@@ -7,7 +7,11 @@ views:
       - type: markdown
         title: Installatie
         content: |-
-          {% set e = integration_entities('vitapower_setup') | select('match', '^sensor\\.') | first | default('') %}
+          {% set ns = namespace(items=[]) %}
+          {% for id in integration_entities('vitapower_setup') if device_id(id) is none and state_attr(id, 'checks') is not none %}
+          {% set ns.items = ns.items + [id] %}
+          {% endfor %}
+          {% set e = ns.items[0] if ns.items|count == 1 else '' %}
           {% if e and has_value(e) %}
           **{{ states(e) | capitalize }}**
           {{ state_attr(e, 'summary') or '' }}

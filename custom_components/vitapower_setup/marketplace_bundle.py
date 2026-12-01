@@ -22,6 +22,7 @@ MONITOR = "vitapower-monitor.yaml"
 WORK = ".vitapower-marktplaats"
 DRIVER = "alphaess_modbus_vitapower"
 INTERNAL = {"internal/installeren.py", "internal/previous.json"}
+START_BLUEPRINT = "blueprints/automation/vitapower/cyclusstart.yaml"
 TOP_LEVEL = {MONITOR, "vitapower-dashboard.yaml", "vitapower-LICENSE.txt", "LEES-MIJ-EERST-VITAPOWER.txt"}
 FOLDERS = {"packages", "custom_templates", "vitapower", "driver", "planner", "www"}
 DEVICE_NAME = re.compile(r"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
@@ -38,7 +39,7 @@ def _relative(name):
 
 def _payload_name(name):
     parts = _relative(name).parts
-    if name in TOP_LEVEL or (len(parts) > 1 and parts[0] in FOLDERS):
+    if name in TOP_LEVEL or name == START_BLUEPRINT or (len(parts) > 1 and parts[0] in FOLDERS):
         return name
     raise ValueError("Onverwachte bestemming in het Marktplaatspakket.")
 

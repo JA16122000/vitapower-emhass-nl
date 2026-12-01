@@ -21,9 +21,10 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_appliance_cycles.py",
     "core_smoke.py", "dashboard.mjs", "test_cards.py", "test_control.py", "test_driver_control.py", "test_driver_install.py", "test_driver_timing.py",
-    "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py",
-    "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py",
+    "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py", "test_history_transition.py",
+    "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py", "test_observations.py",
     "marketplace_core_smoke.py", "test_marketplace_bundle.py", "test_marketplace_config.py", "test_dependency_onboarding.py", "test_emhass_app.py",
     "test_upstream_driver.py", "test_upstream_release.py", "test_upstream_releases.py", "test_upstream_candidate.py",
 )

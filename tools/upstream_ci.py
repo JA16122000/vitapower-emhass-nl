@@ -99,7 +99,8 @@ def verify(base):
               "tools/upstream_ci.py", "tools/upstream_releases.py", "tools/prepare_dependency_update.py"}
     full = not has_old or bool(paths & common)
     driver_changed = full or "tools/sync_driver_upstream.py" in paths or any(p.startswith("driver/") for p in paths)
-    planner_changed = full or bool(paths & {"tools/check_emhass_upstream.py", "planner/emhass_plan.py"})
+    planner_changed = full or bool(paths & {"tools/check_emhass_upstream.py", "planner/emhass_plan.py",
+                                            "planner/appliance_forecast.py"})
     if not (driver_changed or planner_changed):
         print("De geteste bronversies, driver en planner zijn ongewijzigd.")
         return

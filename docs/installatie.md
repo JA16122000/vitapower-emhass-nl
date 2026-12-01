@@ -34,7 +34,15 @@ Open de installatiehulp opnieuw en kies **Mijn opstelling, meters en planner ins
 3. Koppel een werkende EMHASS-server en vul de toegangstokens uitsluitend in je eigen Home Assistant in. Kies de bron voor je huishoudverbruik en je zonneprognose. Je kunt met een eigen verbruiksprofiel van 24 uur beginnen. Voor een woning zonder panelen kun je nulproductie kiezen. [EMHASS en tokens](planner.md)
 4. Controleer het overzicht voor je de instellingen opslaat. Volg de melding over de configuratiecontrole en een Core-herstart bij gewijzigde YAML. De checklist toont daarna de eerstvolgende ontbrekende meting of koppeling. [Alle vereisten](vereisten.md)
 
+Heb je al een werkend plan? Neem in **EMHASS en prognoses** de SOC-grenzen en rendementen van je bestaande model over. Bij een historische huisprognose kies je een vergelijking met hetzelfde dagtype of met de drie voorafgaande kalenderdagen. Selecteer eventuele kwartiersensoren voor extra apparaatverbruik dat nog niet in de basisprognose zit. Voor de terugleververgoeding kun je een vast bedrag, een kwartiersensor met eindprijzen of de onderdelen van je eigen contract kiezen. De wizard laat je bestaande model- en tariefkeuzes bij herconfiguratie behouden.
+
 Ontbreekt een onderdeel? [Open de stappen voor je meter, tarieven of EMHASS](onderdelen.md).
+
+### Vergelijken met je bestaande accuregeling
+
+Heb je de volledige pakketten geplaatst en staat het pakket nog in het meekijkprofiel? Open de installatiehulp opnieuw en kies **Proefplanning naast mijn bestaande regeling instellen**. Selecteer je meetbronnen, contract, prognoses en modelwaarden. Je bestaande regeling kan de accu tijdens het vergelijken blijven aansturen. Deze route schrijft alleen de gekozen bronnen en plannerinstellingen.
+
+Vergelijk plannen vanaf hetzelfde kwartier, met dezelfde beginlading en de volledige rekenhorizon. Controleer de inkoopprijs en prijsband, de verwachte huisvraag en zonproductie, de terugleververgoeding, de vermogensopdracht en de eindlading. Neem daarbij een aparte start van grote apparaten en een dure periode mee. Een bron die de uitvoer van je oude planner kopieert, valt weg als je die planner uitzet. Laat de onafhankelijke bron eerst zelf een nieuw plan voeden. Voor fysieke overname volg je stap 5.
 
 ## 4. Controleer een kwartier
 
@@ -57,6 +65,22 @@ Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de st
 | Het plan is zichtbaar, de accu volgt nog niet | Controleer eerst of jouw installatieprofiel bevestigd is en fysieke bediening ondersteunt. Vergelijk daarna stand, hoofdschakelaar, SOC, actuele meettijden en apparaatgrenzen. Controleer de teruggelezen Modbus-opdracht. |
 | De meters bestaan maar geven geen waarde | Controleer de gekozen meter en eenheid in de installatiewizard. Zoek na eerdere proefinstallaties naar automatisch hernoemde entiteiten met het achtervoegsel `_2`. |
 | De grafiekkaart ontbreekt | Controleer het pad van de JavaScript-module en ververs de browser. Zie [Dashboard installeren](dashboard.md). |
+
+## Meet- en adviesentiteiten
+
+Onder **VitaPower installatiehulp** staat het apparaat **VitaPower metingen en advies**. Het bevat negen sensoren. De aparte installatiestatus blijft onder de installatiehulp staan. Via **Opnieuw configureren → Metingen en virtueel advies** kies je de meetbronnen en virtuele grenzen voor jouw woning. Deze route leest bestaande sensoren en kan ook naast een andere accuregeling werken.
+
+| Sensor | Betekenis |
+|---|---|
+| Gemeten AC-vermogen | Werkelijk accuvermogen in W. Positief is ontladen. |
+| Laadpercentage en batterijgezondheid | Twee afzonderlijke percentages voor SOC en SOH. Kies voor SOH de gezondheidsmeting van dezelfde accu. |
+| Geschat laadplafond en geschat ontlaadplafond | Twee schattingen in W uit de P1-metingen, de gekozen fasestroomgrens en virtuele vermogensgrenzen. De BMS-grenzen voor de fysieke regeling hebben hun eigen bronnen. |
+| Gemeten lading na begrenzing | Het gemeten laadvermogen, begrensd op het virtuele laadplafond. |
+| Toestand virtueel advies | Geeft onder meer aan of metingen ontbreken, het plan is verlopen of de schatting het plan begrenst. |
+| Begrensd plan | Het actuele planvermogen na begrenzing. Positief is laden. Zonder actueel plan heeft deze sensor geen waarde. |
+| Geschatte prijsband | Schat de prijsklasse per kalenderdag. Standaard telt de goedkoopste 30% als laag en de duurste 30% als hoog. Negatieve tarieven hebben een eigen klasse. Gelijke prijzen op een grens kunnen een onbekende band geven. Het attribuut `quarters` bevat de resterende bekende kwartieren. |
+
+Zonder eigen bronkeuze volgen de sensoren de pakketmetingen, de geselecteerde kwartierprijzen en het geldige kwartier uit **VP plan**. Een externe planbron in W of kW mag een andere planning volgen. Voor vergelijking met een bestaande installatie kies je aan beide kanten dezelfde bronnen, tekens, vermogensgrenzen, maximale meetleeftijd en prijspercentages. De fysieke planner gebruikt zijn eigen prijsbanden. De nieuwe entiteiten krijgen eigen ID's en kunnen naast bestaande Local-sensoren staan.
 
 ## Historie bij een snelle P1-meter
 

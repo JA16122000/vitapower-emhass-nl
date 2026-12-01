@@ -17,7 +17,10 @@ SCAN_INTERVAL = timedelta(seconds=15)
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback,
 ) -> None:
+    from .observation_entities import setup_observations
+
     async_add_entities([SetupStatus(entry)], True)
+    setup_observations(hass, entry, async_add_entities)
 
 
 class SetupStatus(SensorEntity):

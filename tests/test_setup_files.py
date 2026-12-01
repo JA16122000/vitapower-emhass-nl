@@ -24,6 +24,25 @@ class FileSetup(unittest.TestCase):
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes((ROOT/name).read_bytes())
 
+    def test_comparison_cannot_modify_hardware_or_overtake_confirmed_profile(self):
+        edit = {"planning_only": True, "planner": {"model": {"capacity_wh": 6500}}}
+        path = self.root / sf.HARDWARE
+        before = path.read_bytes()
+        review = sf.preview_settings(self.root, edit)
+        sf.apply_settings(self.root, edit, expected=review["versions"])
+        self.assertEqual(before, path.read_bytes())
+        self.assertIsNone(sf.read_settings(self.root)["confirmed_profile"])
+        for update in ({"hardware": {"writer_number": "number.other"}},
+                       {"installation_profile": "fixed_8"},
+                       {"planner": {"model": {"installation_profile": "fixed_8"}}}):
+            with self.assertRaises(sf.ConfigConflict):
+                sf.preview_settings(self.root, dict(edit, **update))
+        review = sf.preview_settings(self.root, edit)
+        sf.apply_settings(self.root, {"installation_profile": "fixed_8"}, confirm_profile_change=True)
+        with self.assertRaises(sf.ConfigConflict):
+            sf.apply_settings(self.root, edit, expected=review["versions"])
+        self.assertEqual("fixed_8", sf.read_settings(self.root)["confirmed_profile"])
+
     def test_profile_binds_both_files_and_preserves_lower_power(self):
         sf.apply_settings(self.root, {"planner": {"model": {"charge_w": 300, "discharge_w": 3500}}})
         for profile, kwh, limit in (("fixed_4", 4, 2000), ("plug_12", 12, 800), ("fixed_16", 16, 800)):
@@ -38,6 +57,27 @@ class FileSetup(unittest.TestCase):
             self.assertEqual((model["capacity_wh"], model["charge_w"], model["discharge_w"]), (kwh * 1000, 300, limit))
         with self.assertRaises(sf.ConfigConflict):
             sf.preview_settings(self.root, {"installation_profile": "fixed_99"})
+
+    def test_planner_choices_survive_reopen_and_removed_years_stay_removed(self):
+        rate = {"mode": "components", "entity": "sensor.export_rates", "attribute": "forecast",
+                "start_field": "from", "end_field": "until", "price_field": "spot.net",
+                "scale_to_eur_kwh": 0.001, "add_eur_kwh_by_year": {"2030": 0.03, "2031": 0.01},
+                "daylight_positive_fraction": 0.04}
+        planner = {"model": {"soc_min": 12, "soc_max": 93, "charge_efficiency": 0.94,
+                             "discharge_efficiency": 0.90},
+                   "load": {"history_method": "previous_three_days"}, "export_price": rate,
+                   "additional_load_entities": ["sensor.appliance_forecast"]}
+        sf.apply_settings(self.root, {"planner": planner})
+        saved = sf.read_settings(self.root)["planner"]
+        for key in ("model", "load", "export_price"):
+            for k, v in planner[key].items():
+                self.assertEqual(saved[key][k], v)
+        self.assertEqual(saved["additional_load_entities"], planner["additional_load_entities"])
+        rate = {**rate, "add_eur_kwh_by_year": {"2031": 0.02}}
+        sf.apply_settings(self.root, {"planner": {"export_price": rate, "additional_load_entities": []}})
+        saved = sf.read_settings(self.root)["planner"]
+        self.assertEqual(saved["export_price"]["add_eur_kwh_by_year"], {"2031": 0.02})
+        self.assertEqual(saved["additional_load_entities"], [])
 
     def test_failed_profile_commit_holds_physical_confirmation_until_a_confirmed_retry(self):
         sf.apply_settings(self.root, {"installation_profile": "fixed_4"}, confirm_profile_change=True)

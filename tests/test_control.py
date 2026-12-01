@@ -322,6 +322,7 @@ class CommissioningTest(unittest.TestCase):
         module = control_template(
             states=self.states, state_attr=self.states.attr,
             integration_entities=lambda domain: self.status_entities if domain == "vitapower_setup" else [],
+            device_id=lambda eid: "observations" if eid.startswith("sensor.read_only_") else None,
             config_entry_id=lambda eid: "setup_entry" if eid == self.status_id else None,
             config_entry_attr=lambda entry, key: self.entry_info[key] if entry == "setup_entry" else None,
         )
@@ -431,7 +432,8 @@ class CommissioningTest(unittest.TestCase):
         for ids in ([], ["sensor.foreign"], [self.status_id, "sensor.duplicate"]):
             self.status_entities[:] = ids
             self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
-        self.status_entities[:] = [self.status_id]
+        self.status_entities[:] = ["sensor.read_only_health", self.status_id, "sensor.read_only_limits"]
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 1000)
         del self.states[self.status_id]
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 

@@ -273,9 +273,10 @@ def read_settings(config_dir):
         for section, keys in (
             ("model", ("installation_profile", "capacity_wh", "charge_w", "discharge_w", "grid_w", "soc_min", "soc_max",
                        "charge_efficiency", "discharge_efficiency", "use_control_limits")),
-            ("load", ("mode", "history_entity", "entity", "hourly_w", "cooking_hours")),
+            ("load", ("mode", "history_entity", "entity", "hourly_w", "cooking_hours", "history_method")),
             ("pv", ("mode", "entity", "config_entry")),
-            ("export_price", ("mode", "entity", "eur_kwh")),
+            ("export_price", ("mode", "entity", "eur_kwh", "attribute", "start_field", "end_field", "price_field",
+                              "scale_to_eur_kwh", "daylight_positive_fraction", "add_eur_kwh_by_year")),
         ):
             group = data.get(section, {})
             if isinstance(group, dict):
@@ -332,6 +333,16 @@ def read_settings(config_dir):
 
 
 def _prepare(root, settings):
+    if settings.get("planning_only"):
+        # Recheck under the transaction lock, including after a concurrent physical setup.
+        hardware = _parse(_bytes(root, HARDWARE), HARDWARE)
+        current = _bytes(root, PLANNER)
+        model = _parse(current, PLANNER).get("model", {}) if current is not None else {}
+        model_patch = settings.get("planner", {}).get("model", {})
+        if (hardware.get("installation_profile") != "monitor_only" or _path(root, PROFILE_HOLD).exists()
+                or model.get("installation_profile") not in (None, "monitor_only")
+                or "hardware" in settings or "installation_profile" in settings or "installation_profile" in model_patch):
+            raise ConfigConflict("Proefplanning vereist het meekijkprofiel; open de installatiehulp opnieuw.")
     changes = {}
     for key, file in (("meters", METERS), ("hardware", HARDWARE), ("tibber", TIBBER), ("planner", PLANNER)):
         if settings.get(key):
@@ -390,6 +401,9 @@ def _prepare(root, settings):
                         and not _has_credential(patch.get(token))):
                     raise ConfigConflict(f"Voer bij een nieuw adres voor {url} ook een nieuw token in.")
         new = _merge(old, patch)
+        if name == PLANNER and "mode" in patch.get("export_price", {}):
+            # The form supplies the complete rate, including deliberately removed years.
+            new["export_price"] = deepcopy(patch["export_price"])
         if name == PLANNER and profile in INSTALLATION_PROFILES:
             capacity, ceiling = INSTALLATION_PROFILES[profile]
             model = new["model"]

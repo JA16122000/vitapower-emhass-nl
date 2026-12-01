@@ -37,6 +37,11 @@ class MarketplaceBundle(unittest.TestCase):
             self.assertEqual(z.read("payload/vitapower-LICENSE.txt"), (ROOT / "LICENSE").read_bytes())
             self.assertIn("internal/installeren.py", names)
             self.assertIn("payload/planner/config.example.json", names)
+            self.assertIn("payload/planner/appliance_forecast.py", names)
+            self.assertIn("payload/" + bundle.START_BLUEPRINT, names)
+            with self.assertRaises(ValueError):
+                bundle._payload_name("blueprints/automation/elders/cyclusstart.yaml")
+            self.assertNotIn("payload/planner/apparaten.json", names)
             self.assertNotIn("payload/planner/config.json", names)
             self.assertFalse(any("custom_components/" in s or "tests/" in s or s.endswith(".zip") for s in names))
 

@@ -22,6 +22,8 @@ def build(destination):
         "packages/vitapower_meters.yaml",
         "www/vitapower-plan-card.js",
         "planner/config.example.json",
+        "planner/appliance_forecast.py",
+        "planner/apparaten.example.json",
         "driver/beheer.py",
         "driver/vingerafdrukken.json",
         "driver/alphaess_modbus_vitapower/control.py",

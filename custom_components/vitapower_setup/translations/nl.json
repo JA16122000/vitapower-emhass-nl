@@ -95,8 +95,13 @@
           "grid_w": "Maximale netafname in het rekenmodel",
           "load_mode": "Verwachting huishoudelijk verbruik",
           "pv_mode": "Verwachting zonneproductie",
-          "export_eur_kwh": "Vaste terugleverprijs (optioneel, vervangt een eerdere prijsbron)",
-          "capacity_wh": "Capaciteit van de ene gemodelleerde accutoren voor de proefplanning (Wh)"
+          "capacity_wh": "Capaciteit van de ene gemodelleerde accutoren voor de proefplanning (Wh)",
+          "export_mode": "Terugleververgoeding",
+          "additional_load_entities": "Gepland extra apparaatverbruik (kwartiersensoren)",
+          "soc_min": "Minimaal laadpercentage voor de planning",
+          "soc_max": "Maximaal laadpercentage voor de planning",
+          "charge_efficiency": "Laadrendement (0,01–1)",
+          "discharge_efficiency": "Ontlaadrendement (0,01–1)"
         }
       },
       "forecasts": {
@@ -106,7 +111,8 @@
           "load_entity": "Huismeter of gekozen verbruiksprognose",
           "hourly_w": "24 eigen uurwaarden in watt",
           "solar_entry": "Forecast.Solar-installatie",
-          "pv_entity": "Kwartierprognose zonneproductie"
+          "pv_entity": "Kwartierprognose zonneproductie",
+          "history_method": "Historische dagen voor de huisprognose"
         }
       },
       "power": {
@@ -219,6 +225,44 @@
           "reverse_battery": "Mijn AC-meting toont laden positief",
           "soc": "Acculading (%)"
         }
+      },
+      "export": {
+        "title": "Terugleververgoeding instellen",
+        "description": "Gebruik de vergoeding volgens je eigen contract. Een kwartierbron levert slots met start, end en price in €/kWh. Bij contractcomponenten kies je de bronvelden en omrekenfactor. Gebruik een punt voor een veld in een onderliggend object. Vul jaarbedragen in als jaar=bedrag per regel. Zonder jaarbedrag is de toeslag nul. De daglichtbonus is een fractie van de positieve basisprijs.",
+        "data": {
+          "eur_kwh": "Vaste vergoeding in €/kWh",
+          "entity": "Sensor met kwartierprijzen voor teruglevering",
+          "attribute": "Attribuut met kwartieren",
+          "start_field": "Veld voor de begintijd",
+          "end_field": "Veld voor de eindtijd",
+          "price_field": "Veld voor de basisprijs",
+          "scale_to_eur_kwh": "Vermenigvuldigingsfactor naar €/kWh",
+          "daylight_positive_fraction": "Daglichtbonus op positieve basisprijs (0–1)",
+          "annual_additions": "Toeslag per kWh per kalenderjaar (optioneel)"
+        }
+      },
+      "observations": {
+        "title": "Metingen en virtueel advies",
+        "description": "Kies sensoren van dezelfde éénfase-installatie. Lege bronnen volgen de meetpunten, het plan en de tarieven uit het pakket. Selecteer batterijgezondheid apart. Vul de drie grenzen in voor het virtuele advies. De schatting gebruikt de actuele P1-metingen en doet geen schrijfopdrachten. De prijspercentages gelden alleen voor deze geschatte prijsband.",
+        "data": {
+          "battery": "AC-vermogen accu (ontladen positief)",
+          "soc": "Laadpercentage (%)",
+          "soh": "Batterijgezondheid (%)",
+          "grid": "Netvermogen (import positief)",
+          "current": "Fasestroom",
+          "voltage": "Fasespanning",
+          "plan": "Planvermogen (laden positief, of VP plan)",
+          "prices": "Kwartierprijzen (slots of Zonneplan-forecast)",
+          "reverse_battery": "Mijn accuvermogensbron telt laden positief",
+          "reverse_grid": "Mijn netvermogensbron telt export positief",
+          "reverse_plan": "Mijn externe plan telt ontladen positief",
+          "limit_a": "Virtuele fasestroomgrens",
+          "charge_w": "Virtueel maximaal laden",
+          "discharge_w": "Virtueel maximaal ontladen",
+          "max_age_s": "Maximale leeftijd van vermogens- en stroommetingen",
+          "low_pct": "Goedkoopste kwartieren (%)",
+          "high_pct": "Duurste kwartieren (%)"
+        }
       }
     },
     "error": {
@@ -251,7 +295,11 @@
       "profile_limit": "Kies een vermogen binnen de grens van je opstelling.",
       "emhass_unsupported": "De officiële EMHASS-app is niet beschikbaar voor dit systeem.",
       "emhass_unavailable": "Home Assistant kon de installatie of de status van de EMHASS-app niet bevestigen.",
-      "driver_multiple": "Er zijn meerdere VitaPower-hoofdunits ingesteld. Vervangen van deze driver kan ze allemaal beïnvloeden. Gebruik de route voor meekijken."
+      "driver_multiple": "Er zijn meerdere VitaPower-hoofdunits ingesteld. Vervangen van deze driver kan ze allemaal beïnvloeden. Gebruik de route voor meekijken.",
+      "invalid_soc_bounds": "De bovengrens moet hoger zijn dan de ondergrens.",
+      "invalid_annual_additions": "Gebruik één regel per jaar met jaar=bedrag in €/kWh, bijvoorbeeld 2030=0,02.",
+      "observation_loop": "Kies een afzonderlijke bron. Een adviesentiteit van deze installatie zou een lus vormen.",
+      "observation_percentages": "De twee prijsbanden mogen samen hooguit 100% beslaan."
     },
     "abort": {
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
@@ -278,14 +326,17 @@
       "options": {
         "monitor": "Meekijken met een statusdashboard",
         "guided": "Planning en lokale sturing voorbereiden",
-        "status": "Alleen de installatiecheck toevoegen"
+        "status": "Alleen de installatiecheck toevoegen",
+        "observations": "Metingen en virtueel advies"
       }
     },
     "existing_route": {
       "options": {
         "guided": "Mijn opstelling, meters en planner instellen",
+        "shadow": "Proefplanning naast mijn bestaande regeling instellen",
         "manage": "Pakketbestanden en dashboard bijwerken",
-        "status": "Alleen de installatiecheck bekijken"
+        "status": "Alleen de installatiecheck bekijken",
+        "observations": "Metingen en virtueel advies"
       }
     },
     "after_install": {
@@ -338,6 +389,66 @@
       "options": {
         "continue": "Verder met de VitaPower-installatiehulp",
         "retry": "Appstatus opnieuw controleren"
+      }
+    },
+    "export_mode": {
+      "options": {
+        "keep": "Bestaande instelling behouden",
+        "fixed": "Vaste vergoeding",
+        "slots": "Kwartiersensor met eindvergoeding",
+        "components": "Kwartierprijzen met contractcomponenten"
+      }
+    },
+    "history_method": {
+      "options": {
+        "day_type": "Vergelijkbare werkdagen of weekenddagen",
+        "previous_three_days": "De drie voorafgaande kalenderdagen"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ac_power_w": {
+        "name": "Gemeten AC-vermogen (ontladen positief)"
+      },
+      "soc_pct": {
+        "name": "Laadpercentage"
+      },
+      "soh_pct": {
+        "name": "Batterijgezondheid"
+      },
+      "charge_room_w": {
+        "name": "Geschat laadplafond"
+      },
+      "discharge_room_w": {
+        "name": "Geschat ontlaadplafond"
+      },
+      "app_charge_w": {
+        "name": "Gemeten lading na begrenzing"
+      },
+      "reason": {
+        "name": "Toestand virtueel advies",
+        "state": {
+          "missing_or_stale_measurement": "Meting ontbreekt of is verouderd",
+          "invalid_voltage": "Ongeldige spanning",
+          "inconsistent_measurement": "Metingen komen niet overeen",
+          "nonactive_current_limit": "Grens voor niet-actieve stroom bereikt",
+          "no_current_plan": "Geen actueel plan",
+          "within_limits": "Binnen de grenzen",
+          "plan_limited": "Plan begrensd"
+        }
+      },
+      "planned_w": {
+        "name": "Begrensd plan (laden positief)"
+      },
+      "estimated_price_band": {
+        "name": "Geschatte prijsband",
+        "state": {
+          "negative": "Negatief",
+          "low": "Laag",
+          "normal": "Normaal",
+          "high": "Hoog"
+        }
       }
     }
   }

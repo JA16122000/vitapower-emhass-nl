@@ -56,7 +56,11 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <li>Koppel een werkende EMHASS-server en vul de toegangstokens uitsluitend in je eigen Home Assistant in. Kies de bron voor je huishoudverbruik en je zonneprognose. Je kunt met een eigen verbruiksprofiel van 24 uur beginnen. Voor een woning zonder panelen kun je nulproductie kiezen. <a href="#planner">EMHASS en tokens</a></li>
 <li>Controleer het overzicht voor je de instellingen opslaat. Volg de melding over de configuratiecontrole en een Core-herstart bij gewijzigde YAML. De checklist toont daarna de eerstvolgende ontbrekende meting of koppeling. <a href="#vereisten">Alle vereisten</a></li>
 </ol>
+<p>Heb je al een werkend plan? Neem in <strong>EMHASS en prognoses</strong> de SOC-grenzen en rendementen van je bestaande model over. Bij een historische huisprognose kies je een vergelijking met hetzelfde dagtype of met de drie voorafgaande kalenderdagen. Selecteer eventuele kwartiersensoren voor extra apparaatverbruik dat nog niet in de basisprognose zit. Voor de terugleververgoeding kun je een vast bedrag, een kwartiersensor met eindprijzen of de onderdelen van je eigen contract kiezen. De wizard laat je bestaande model- en tariefkeuzes bij herconfiguratie behouden.</p>
 <p>Ontbreekt een onderdeel? <a href="#onderdelen">Open de stappen voor je meter, tarieven of EMHASS</a>.</p>
+<h3>Vergelijken met je bestaande accuregeling</h3>
+<p>Heb je de volledige pakketten geplaatst en staat het pakket nog in het meekijkprofiel? Open de installatiehulp opnieuw en kies <strong>Proefplanning naast mijn bestaande regeling instellen</strong>. Selecteer je meetbronnen, contract, prognoses en modelwaarden. Je bestaande regeling kan de accu tijdens het vergelijken blijven aansturen. Deze route schrijft alleen de gekozen bronnen en plannerinstellingen.</p>
+<p>Vergelijk plannen vanaf hetzelfde kwartier, met dezelfde beginlading en de volledige rekenhorizon. Controleer de inkoopprijs en prijsband, de verwachte huisvraag en zonproductie, de terugleververgoeding, de vermogensopdracht en de eindlading. Neem daarbij een aparte start van grote apparaten en een dure periode mee. Een bron die de uitvoer van je oude planner kopieert, valt weg als je die planner uitzet. Laat de onafhankelijke bron eerst zelf een nieuw plan voeden. Voor fysieke overname volg je stap 5.</p>
 <h2>4. Controleer een kwartier</h2>
 <p>Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1 en met de VitaPower. Kijk bij <strong>Hulpmiddelen → Statussen</strong> naar <code>sensor.vp_plan</code>. Controleer de status, de berekentijd en het begin van het huidige kwartier. De gekleurde stroken op het dashboard staan op dezelfde tijdas als de prijzen. Controleer bij de volgende kwartiergrens of de planner een nieuw plan maakt. <a href="#dashboard">Uitleg over de grafiek en de knoppen</a></p>
 <h2>5. Fysieke accubediening afzonderlijk inrichten</h2>
@@ -94,6 +98,47 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 </tbody>
 </table>
+<h2>Meet- en adviesentiteiten</h2>
+<p>Onder <strong>VitaPower installatiehulp</strong> staat het apparaat <strong>VitaPower metingen en advies</strong>. Het bevat negen sensoren. De aparte installatiestatus blijft onder de installatiehulp staan. Via <strong>Opnieuw configureren → Metingen en virtueel advies</strong> kies je de meetbronnen en virtuele grenzen voor jouw woning. Deze route leest bestaande sensoren en kan ook naast een andere accuregeling werken.</p>
+<table>
+<thead>
+<tr>
+<th>Sensor</th>
+<th>Betekenis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gemeten AC-vermogen</td>
+<td>Werkelijk accuvermogen in W. Positief is ontladen.</td>
+</tr>
+<tr>
+<td>Laadpercentage en batterijgezondheid</td>
+<td>Twee afzonderlijke percentages voor SOC en SOH. Kies voor SOH de gezondheidsmeting van dezelfde accu.</td>
+</tr>
+<tr>
+<td>Geschat laadplafond en geschat ontlaadplafond</td>
+<td>Twee schattingen in W uit de P1-metingen, de gekozen fasestroomgrens en virtuele vermogensgrenzen. De BMS-grenzen voor de fysieke regeling hebben hun eigen bronnen.</td>
+</tr>
+<tr>
+<td>Gemeten lading na begrenzing</td>
+<td>Het gemeten laadvermogen, begrensd op het virtuele laadplafond.</td>
+</tr>
+<tr>
+<td>Toestand virtueel advies</td>
+<td>Geeft onder meer aan of metingen ontbreken, het plan is verlopen of de schatting het plan begrenst.</td>
+</tr>
+<tr>
+<td>Begrensd plan</td>
+<td>Het actuele planvermogen na begrenzing. Positief is laden. Zonder actueel plan heeft deze sensor geen waarde.</td>
+</tr>
+<tr>
+<td>Geschatte prijsband</td>
+<td>Schat de prijsklasse per kalenderdag. Standaard telt de goedkoopste 30% als laag en de duurste 30% als hoog. Negatieve tarieven hebben een eigen klasse. Gelijke prijzen op een grens kunnen een onbekende band geven. Het attribuut <code>quarters</code> bevat de resterende bekende kwartieren.</td>
+</tr>
+</tbody>
+</table>
+<p>Zonder eigen bronkeuze volgen de sensoren de pakketmetingen, de geselecteerde kwartierprijzen en het geldige kwartier uit <strong>VP plan</strong>. Een externe planbron in W of kW mag een andere planning volgen. Voor vergelijking met een bestaande installatie kies je aan beide kanten dezelfde bronnen, tekens, vermogensgrenzen, maximale meetleeftijd en prijspercentages. De fysieke planner gebruikt zijn eigen prijsbanden. De nieuwe entiteiten krijgen eigen ID's en kunnen naast bestaande Local-sensoren staan.</p>
 <h2>Historie bij een snelle P1-meter</h2>
 <p>De genormaliseerde meetentiteiten publiceren ook de tijd van de laatste bronmelding. Als je de historie al op de oorspronkelijke sensoren opslaat, kun je deze duplicaten uitsluiten in je bestaande Recorder-configuratie. Houd de huismeter die je aan de planner koppelt in Recorder. <a href="https://www.home-assistant.io/integrations/recorder/#configure-filter">Recorder-filters</a></p>
 </section><section id="onderdelen"><h1>Onderdelen koppelen</h1>
@@ -382,7 +427,7 @@ plan: sensor.vp_plan
 <p><strong>Vandaag</strong> en <strong>Morgen</strong> volgen de ingestelde tijdzone, inclusief de overgang tussen zomer- en wintertijd. Bij een verlopen plan of wijziging van leverancier wacht de kaart op een geldig plan. De stroken blijven de planning weergeven als je handmatig een stand kiest. Het werkelijke laad- of ontlaadvermogen lees je af op de accumeter. In de dure band kan het vermogen schommelen als de huisvraag verandert.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
 <p>Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder <strong>Instellingen → Updates</strong>. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.</p>
-<p>Wil je ook de bètaversies zien? Open <strong>Instellingen → Apparaten &amp; diensten → Marktplaats</strong>, open de apparaatpagina van dit project en schakel <strong>Pre-release</strong> in. Is die schakelaar verborgen, activeer eerst de bijbehorende entiteit. Een versienummer met een <code>b</code>, zoals <code>0.5.0b1</code>, is een bèta. Een stabiele uitgave, bijvoorbeeld <code>0.5.0</code>, verschijnt ook bij gebruikers die alleen stabiele updates volgen. De Marktplaats toont het versienummer en de tekst van de gepubliceerde GitHub-release. <a href="https://contributors.home-assistant.io/marketplace/guides/releases/">Hoe Home Assistant nieuwe versies toont</a></p>
+<p>Wil je ook de bètaversies zien? Open <strong>Instellingen → Marktplaats → VitaPower met EMHASS NL</strong> en schakel <strong>Pre-release</strong> in. Is die schakelaar verborgen, activeer eerst de bijbehorende entiteit. Een versienummer met een <code>b</code>, zoals <code>0.5.0b1</code>, is een bèta. Een stabiele uitgave, bijvoorbeeld <code>0.5.0</code>, verschijnt ook bij gebruikers die alleen stabiele updates volgen. De Marktplaats toont het versienummer en de tekst van de gepubliceerde GitHub-release. <a href="https://contributors.home-assistant.io/marketplace/guides/releases/">Hoe Home Assistant nieuwe versies toont</a></p>
 <p>Voor een melding op je telefoon kun je in de automatiseringseditor de update-entiteit van dit project kiezen. Gebruik de overgang <strong>Uit → Aan</strong> als trigger en selecteer als actie <strong>Stuur een melding</strong> naar jouw telefoon. <a href="https://www.home-assistant.io/integrations/marketplace/#automation-show-a-notification-when-an-update-is-available">Voorbeeld van een updatemelding</a></p>
 <h2>Hoe komen verbeteringen van onsmam en EMHASS hier terecht?</h2>
 <p>Het project controleert dagelijks de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe driver combineert het pakket de verbeteringen met de lokale opstartbeveiliging. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.</p>
@@ -704,6 +749,20 @@ tarief:
 <li><code>&quot;load&quot;: {&quot;mode&quot;: &quot;slots&quot;, &quot;entity&quot;: &quot;sensor.mijn_huisprognose&quot;}</code> gebruikt je eigen kwartierprognose.</li>
 <li><code>&quot;load&quot;: {&quot;mode&quot;: &quot;hourly_profile&quot;, &quot;hourly_w&quot;: [...]}</code> gebruikt 24 door jou ingevulde gemiddelde vermogens in watt. Waarde 0 hoort bij het lokale uur 00:00–01:00. Neem een herkenbaar avondverbruik op. Dit profiel leert niet bij uit metingen.</li>
 </ul>
+<p><strong>Een andere huismeter na een verbouwing of installatie.</strong> Als de oude meter het brutoverbruik vóór de wijziging goed weergaf, kun je bij <code>previous_three_days</code> beide statistiekreeksen gebruiken. Geef in het lokale bestand <code>planner/config.json</code> de oude vermogensstatistiek en twee tijdstippen met tijdzone op. <code>previous_until</code> is het eerste meettijdstip dat je uit de oude reeks weglaat. <code>current_from</code> is het eerste betrouwbare meettijdstip van de nieuwe reeks. Onbetrouwbare tussenliggende metingen tellen zo niet mee.</p>
+<pre><code class="language-json">&quot;load&quot;: {
+  &quot;mode&quot;: &quot;history&quot;,
+  &quot;history_method&quot;: &quot;previous_three_days&quot;,
+  &quot;history_entity&quot;: &quot;sensor.nieuw_bruto_huisvermogen&quot;,
+  &quot;history_transition&quot;: {
+    &quot;previous_entity&quot;: &quot;sensor.vorig_bruto_huisvermogen&quot;,
+    &quot;previous_until&quot;: &quot;2024-06-10T00:00:00+02:00&quot;,
+    &quot;current_from&quot;: &quot;2024-06-10T14:20:00+02:00&quot;
+  },
+  &quot;cooking_hours&quot;: [17, 19]
+}
+</code></pre>
+<p>Voor de basisvraag weegt elke beschikbare dag even zwaar, ook bij onvolledige kwartieren. In deze modus eindigt de vooruitblik vóór het eerste kwartier waarvoor alle drie de eerdere dagen ontbreken. Minstens twee opeenvolgende kwartieren zijn nodig voor een plan. De kookmarge gebruikt alleen complete avondblokken uit de nieuwe reeks en telt uitsluitend bij nog te beginnen kwartieren extra vraag op. Na het verstrijken van het historische zoekvenster vraagt de planner alleen de nieuwe vermogensstatistiek op.</p>
 <p><strong>Kookmarge.</strong> Bij historische voorspelling zoekt <code>&quot;cooking_hours&quot;: [17, 19]</code> de hoogste eerder gemeten vraag over de overeenkomstige dure kwartieren van één avond. Hiervoor moeten ten minste twee complete avondblokken uit de afgelopen zeven dagen beschikbaar zijn. Alleen het deel boven de huisprognose wordt bijgeteld. Zo kan EMHASS eerder laden voor een verwachte avondpiek. Deze extra verwachte vraag is geen garantie voor een vaste hoeveelheid resterende energie. Gebruik <code>[]</code> als je geen kookmarge wilt.</p>
 <p><strong>Apparaten.</strong> Bij <code>additional_load_entities</code> kun je meerdere sensoren met geplande <em>extra</em> vermogens opnemen. Bijvoorbeeld een sensor die na het sluiten van de vaatwasserdeur de kwartieren van het gekozen programma aanbiedt. De planner telt alleen opgegeven kwartieren bij de basisvraag op. Een lege lijst betekent dat er niets gepland staat. Voorkom dubbeltelling als de bestaande huisprognose dit apparaat al meerekent. De huishoudspecifieke programmadetectie en de bediening van apparaten vallen buiten het pakket. Zo kan iedere gebruiker zijn eigen integraties koppelen.</p>
 <p><strong>Zonneprognose.</strong> Het voorbeeld gebruikt het uurprofiel van Forecast.Solar. Zoek onder <strong>Ontwikkelaarstools → Acties</strong> naar <code>forecast_solar.get_forecast</code>, kies je installatie en lees in de YAML-weergave de waarde van <code>config_entry</code> af. Ieder uurvolume in Wh wordt als gemiddeld vermogen verdeeld over de vier kwartieren. Ontbrekende uren binnen een gepubliceerde Forecast.Solar-dag tellen als nul. Ontbrekende dagen verkorten de horizon. Andere keuzen:</p>
@@ -720,6 +779,22 @@ tarief:
     end: &quot;2026-01-12T17:30:00+01:00&quot;
     power_w: 800
 </code></pre>
+<h2>Apparaatcycli en drogen na het wassen</h2>
+<p>De planner kan metingen van wasmachine en droger zelf verwerken, plus een optioneel gepland vaatwasprogramma. Kopieer na installatie <code>planner/apparaten.example.json</code> naar <code>planner/apparaten.json</code> op je eigen Home Assistant en vervang iedere voorbeeldwaarde. Alleen het laatste bestand schakelt deze rekenstap in. De voorbeelden bevatten fictieve entiteiten en programmakeuzes. Alle metingen blijven in de eigen Home Assistant.</p>
+<ul>
+<li><strong>Huismeting.</strong> Kies bij <code>current_load_entity</code> een actuele bruto huismeter in watt, met vijfminutenstatistieken. <code>load_max_age_seconds</code> begrenst de ouderdom. Het lopende kwartier begint met de actuele totale vraag. Voor toekomstige kwartieren neemt de planner de gekozen huisprognose als basis.</li>
+<li><strong>Programmabronnen.</strong> Vul voor beide machines de ruwe toestanden en de entiteiten voor fase, totale duur in minuten en verwachte eindtijd met tijdzone in. Geef bij <code>energy_entity</code> een kWh-sensor of numerieke helper, of gebruik in plaats daarvan een getal bij <code>energy_kwh</code>. <code>finished_states</code> geeft het werkelijke einde aan. <code>idle_states</code> kan een lopende droger daarnaast vrijgeven. Tijdvelden met <code>_minutes</code> zijn minuten. De eindtolerantie begrenst hoe ver een gemelde eindtijd boven de totale programma­duur mag liggen.</li>
+<li><strong>Startregistratie.</strong> Als het apparaat zijn laatste werkelijke start als blijvende tijdstempelsensor aanbiedt, selecteer je die. Anders maak je per machine een datum- <strong>en</strong> tijdhelper en een automatisering uit de meegeleverde blueprint <strong>VitaPower · registreer een nieuwe apparaatcyclus</strong>. Kies de ruwe rust- en startfasen, programmaduur, verwachte eindtijd en de eigen helper. Bij een overgang van rust naar starten wordt het begintijdstip opgeslagen. Nieuwe status-, duur- en eindmeldingen vragen een vers plan aan. De blueprint bedient alleen de starttijdhelper. Een lege, beschikbare helper bij een eerste inactieve cyclus belemmert de overige planning niet.</li>
+<li><strong>Wasprofiel.</strong> Geef de duur en energie van de eerste fase als fracties op. Bij gelijke fracties is het vermogen gelijkmatig verdeeld. Gebruik <code>first_phase_states</code> voor de fase waarin de vroege energieverdeling nog geldt. Onder <code>programs</code> mogen eigen metingen staan, zoals <code>{&quot;min_minutes&quot;: 80, &quot;max_minutes&quot;: 82, &quot;kwh&quot;: 0.7}</code>. De eerste passende duurreeks levert de cyclusenergie. Met een bekende start binnen de ingestelde tolerantie gebruikt de planner de mediaan van ten minste twee beschikbare bruto metingen uit de drie vorige vijfminutenblokken.</li>
+<li><strong>Volgende droogbeurt.</strong> <code>followup.transfer_minutes</code> is de tijd tussen beschikbare was en geplande droogstart, <code>expected_minutes</code> de verwachte duur en <code>wait_minutes</code> het venster waarin een nog onbevestigde droogstart aannemelijk blijft. Iedere nieuwe herkende was krijgt één plaats in de rij. Een echte droogstart neemt de oudste passende was over. Andere beurten schuiven door tot de droger vrij is. Bij late meldingen kan een gecorrigeerd waseinde een eerder waargenomen droogstart alsnog bevestigen.</li>
+<li><strong>Vaatwasser.</strong> Laat het blok <code>dishwasher</code> weg als je geen eigen startplanner hebt. Anders telt een geplande start alleen als aan alle statusvoorwaarden onder <code>when</code> is voldaan. Specificeer duur en energie van het geplande programma. Het pakket plant of start de vaatwasser zelf niet.</li>
+<li><strong>Dubbele vraag voorkomen.</strong> De module berekent voor elk kwartier de overlap van de cycli met de bestaande huisprognose. Daarbij gaat de al gemeten actuele vraag voor en wordt de toekomstige vraag alleen verhoogd voor zover het berekende apparaatverbruik daarboven uitkomt. De bestaande kookmarge volgt na deze stap. Gebruik <code>additional_load_entities</code> alleen voor andere extra verbruikers. Voer dezelfde cycli niet nogmaals aan in een al gecorrigeerde huisprognose.</li>
+</ul>
+<p>De planner bewaart zijn wachtrij en de laatst verwerkte starttijden in de lokale <code>planner/vp_appliance_queue.sqlite3</code>. Een ontbrekende verplichte bron of ongeldige actieve eindtijd levert een ongeldig plan op. De laatste goed verwerkte wachtrij blijft dan beschikbaar. Na een procesherstart gaat de planner daarmee verder. Was de onderbreking langer dan <code>max_observation_gap_minutes</code> en is intussen een nieuwe start geregistreerd, dan moet je eerst de werkelijke wachtrij vergelijken. Begin bij eerste ingebruikname bij voorkeur wanneer beide machines stilstaan en er geen was op de droger wacht.</p>
+<p><strong>Wissel van apparaten of herstel na gemiste start.</strong> Zet de fysieke bediening uit en pauzeer de berekening (ook eventuele startblueprints). Bewaar een kopie van de huidige database, samen met eventueel aanwezige SQLite-bijbestanden. Corrigeer eerst de starttijdhelpers. Je kunt met een lege nieuwe database beginnen zodra er geen open cycli zijn, of in <code>apparaten.json</code> met <code>initial_queue</code> de bevestigde beginstand meegeven. Die wordt uitsluitend gebruikt zolang de nieuwe database nog geen checkpoint bevat. Voorbeeld van een lege beginstand:</p>
+<pre><code class="language-json">{&quot;last_wash&quot;: 0, &quot;last_dry&quot;: 0, &quot;free_at&quot;: 0, &quot;active&quot;: false, &quot;pending&quot;: []}
+</code></pre>
+<p>Gebruik UNIX-seconden voor <code>last_wash</code>, <code>last_dry</code> en <code>free_at</code>. Elke open wasbeurt in <code>pending</code> heeft een unieke <code>id</code> (werkelijke wasstart) en <code>ready</code> (bekend of verwacht waseinde), van oudste naar nieuwste. Geef de bewaarde database een andere naam voordat je de nieuwe beginstand gebruikt. Hervat eerst de planning met fysieke bediening uit en controleer de open beurten en eerstvolgende kwartieren.</p>
 <h2>4. Het resultaat controleren</h2>
 <p>Open <code>sensor.vp_plan</code> in <strong>Ontwikkelaarstools → Toestanden</strong>. Verwacht <code>ready</code>, <code>valid: true</code>, de gekozen <code>price_source</code> en bij <code>slots</code> ten minste het huidige en volgende kwartier. Controleer <strong>prijs</strong>, <strong>load_w</strong>, <strong>pv_w</strong>, <strong>soc_end_pct</strong> en <strong>power_w</strong>. Positief vermogen is gepland laden en negatief is gepland ontladen. In midden geeft een positief vermogen verwacht zonneoverschot aan. In hoog is het vermogen een verwachting van de huisvraag. De fysieke nul-op-de-meterregelaar volgt in dat tijdvak het werkelijk gemeten huisverbruik binnen zijn grenzen.</p>
 <p>Vergelijk <code>session_id</code> met <code>input_text.vp_plan_session</code>. De attributen <code>solve_started_at</code> en <code>generated_at</code> tonen het begin en einde van de berekening in UTC. <code>prices_updated_at</code> vermeldt welke versie van de prijsgegevens is gebruikt. <code>valid_until</code> is het einde van het huidige kwartier. De overige rijen tonen de vooruitblik. Vanaf de volgende kwartiergrens is voor automatische sturing een nieuwe berekening nodig. Bij een mislukte berekening publiceert de planner <code>invalid</code>, een reden en een lege planning. De planner verwerpt ook antwoorden waarbij het kwartier, de sessie of de prijsgegevens tijdens de berekening veranderen.</p>
