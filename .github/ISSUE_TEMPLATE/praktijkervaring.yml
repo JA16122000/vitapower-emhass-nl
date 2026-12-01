@@ -1,0 +1,35 @@
+name: Probleem melden of testervaring delen
+description: Vertel hoe de installatie of het gebruik van VitaPower bij jou verliep.
+body:
+  - type: markdown
+    attributes:
+      value: Deze melding is openbaar. Laat wachtwoorden, API-sleutels en serienummers weg, ook op screenshots.
+  - type: dropdown
+    id: onderwerp
+    attributes:
+      label: Wat wil je delen?
+      options:
+        - Ik liep ergens tegenaan
+        - Ik wil een testervaring delen
+    validations:
+      required: true
+  - type: textarea
+    id: ervaring
+    attributes:
+      label: Wat probeerde je en hoe ging dat?
+      description: Vertel bijvoorbeeld bij welke stap je was en wat je zag. Ook als alles werkte, horen we dat graag.
+      placeholder: Ik koos in de installatiehulp voor het statusdashboard. Daarna ...
+    validations:
+      required: true
+  - type: input
+    id: versies
+    attributes:
+      label: Welke versies gebruik je?
+      description: Vul de versie van Home Assistant en van het VitaPower-pakket in als je die weet.
+      placeholder: Bijv. Home Assistant 2026.11.3 en VitaPower-pakket 0.5.0b1
+  - type: textarea
+    id: opstelling
+    attributes:
+      label: Welke opstelling heb je thuis?
+      description: Vermeld wat je weet over het aantal VitaPower-hoofdunits en VitaMate-uitbreidingen, het aantal netfasen en de aansluiting van de accu.
+      placeholder: Bijv. één VitaPower met één VitaMate, één netfase, aangesloten met een stekker.
