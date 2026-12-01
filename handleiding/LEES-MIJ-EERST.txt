@@ -1,0 +1,20 @@
+AlphaESS VitaPower met Home Assistant en EMHASS – installatiehulp
+
+Installeer de VitaPower installatiehulp uit de Marktplaats in Home Assistant.
+Open de repository via
+https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration
+
+Open na installatie de VitaPower installatiehulp via Instellingen →
+Apparaten & diensten. Kies het statusdashboard om eerst mee te kijken,
+of de begeleide route voor EMHASS en de volledige planning.
+
+De hoofdstukken Begin hier, Wat heb je nodig? en Dashboardkaarten staan in
+deze handleiding. Werk je een eerdere installatie bij, lees dan Bijwerken.
+
+De actieve driver vraagt een eigen bevestiging. Bij het starten van een
+geconfigureerde driver geeft de driver de vorige opdracht op de accu vrij.
+Volg de driverhandleiding en de eerste fysieke proef voordat je de
+hoofdschakelaar voor fysieke sturing aanzet.
+
+Je vindt de handleiding na de volledige installatie in Home Assistant op
+/local/vitapower-hulp/index.html .

@@ -1,0 +1,78 @@
+# EMHASS en de kwartierplanning
+
+De planner maakt voor één AC-gekoppelde accu een schema vanaf het huidige kwartier tot uiterlijk het einde van morgen. Home Assistant vraagt iedere vijf minuten een berekening aan. Ook bij een nieuw kwartier, gewijzigde prijzen of vermogensgrenzen en de overgang van een handmatige stand naar **Automatisch** rekent EMHASS opnieuw. De fysieke nul-op-de-meterregeling heeft haar eigen snellere meetcyclus.
+
+Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.
+
+## 1. EMHASS verbinden
+
+1. Installeer EMHASS als Home Assistant-app of gebruik een bestaande EMHASS-server. Gebruik voor deze uitgave **EMHASS 0.19.0**. De parser is gecontroleerd met het antwoord van een echte berekening op deze versie. Een werkende EMHASS-basisconfiguratie met Home Assistant-verbinding is vereist. Configureer één AC-gekoppelde batterij en kies de tijdzone van Home Assistant.
+2. Open in de **VitaPower installatiehulp** de stap voor EMHASS en prognoses. De begeleide installatie plaatst de benodigde plannerbestanden en de wizard slaat de verbinding op in het lokale bestand `planner/config.json`. Vul de toegangstokens alleen in op je eigen Home Assistant. Deel ze ook niet in een screenshot of foutmelding.
+3. Vul bij de Home Assistant-verbinding (`ha_url`) het adres van HA Core in, bereikbaar vanuit HA Core zelf. Standaard is dat `http://127.0.0.1:8123`. Gebruik het juiste HTTPS-adres wanneer je TLS op Core hebt ingesteld. Maak onder je gebruikersprofiel in Home Assistant een langlevend toegangstoken aan voor `ha_token`. Het moet de opgegeven sensoren kunnen lezen en, afhankelijk van je prognosekeuzes, de acties `recorder.get_statistics` en `forecast_solar.get_forecast` mogen gebruiken.
+4. Vul bij de EMHASS-verbinding (`emhass_url`) het directe adres van de EMHASS-webserver in. Voor de gebruikelijke Home Assistant-app is het voorbeeldadres `http://5b918bf2-emhass:5000`. Controleer de hostnaam en poort van jouw app. Vul in `emhass_token` het API-token uit EMHASS in. Een dashboard- of ingress-URL werkt hier niet.
+5. Controleer na wijziging van de pakketten in Home Assistant de configuratie en laad de pakketten volgens de hoofdhandleiding. Bij latere wijzigingen aan alleen `config.json` leest de eerstvolgende berekening de nieuwe waarden.
+
+Het enige EMHASS-eindpunt dat de code aanroept is `POST /api/v1/dry-run/naive-mpc-optim`. Dit rekent echt, geeft de tijdreeks van de optimizer terug en overschrijft een eventuele andere EMHASS-planning niet. De berekening doet geen aanroep naar de accu. [EMHASS dry-run-API](https://emhass.readthedocs.io/en/latest/dry_run.html) · [Gegevens aan EMHASS meegeven](https://emhass.readthedocs.io/en/latest/passing_data.html)
+
+## 2. Je eigen model en tarieven invullen
+
+| Instelling in `model` | Betekenis |
+|---|---|
+| `capacity_wh` | Nominale opslagcapaciteit in Wh, bijvoorbeeld 8000 voor 8 kWh |
+| `charge_w`, `discharge_w` | Gemodelleerd maximaal AC-vermogen in watt, voor deze VitaPower tot 3.680 W per richting. Vul voor jouw configuratie de werkelijk toegestane waarden in |
+| `grid_w` | Gepland budget voor totale netafname. Een al hogere huisvraag geeft geen extra laadruimte |
+| `soc_min`, `soc_max` | Onder- en bovengrens in procent. Stem deze af op je hardware |
+| `charge_efficiency`, `discharge_efficiency` | Afzonderlijke rendementen tussen 0 en 1 |
+| `use_control_limits` | Bij uitgeschakelde fysieke bediening gebruikt `false` de modelwaarden en betrekt `true` de vier ingestelde stroom- en vermogensgrenzen bij het proefplan. Bij ingeschakelde fysieke bediening gelden de vier helpers altijd |
+
+De getallen uit het voorbeeld zijn een simulatiemodel. Neem de modelgrenzen van je eigen batterij en installatie over. De planner rekent voor de accugroep met de ingevulde amperes bij 230 V, tot maximaal 16 A. Voor de hoofdaansluiting past hij een stuurruimte van 0,5 A toe, met een bovengrens van 24,5 A voor dit eenfaseprofiel. De fysieke regelaar controleert daarnaast de actuele spanning, stroom, accugrenzen en het huisverbruik. Bij 222 V aan de omvormer geeft een accugroep met 16 A bijvoorbeeld maximaal ongeveer 3.550 W laadadvies, ook als 3.680 W gepland is. Een bestaande installatie met een 3.200 W model of lagere lokale grens behoudt die keuze. Bij een ontbrekende benodigde limiet geeft de planner `invalid`.
+
+De **inkoopprijs** komt uit de prijsbronselector op het dashboard. De planner controleert of de bron op `sensor.vp_prices` overeenkomt met de selectie. Hij deelt alleen een **volledige lokale prijsdag** in. Op een gewone dag vallen de 34 goedkoopste kwartieren in laag en de 29 duurste in hoog. De rest is midden. De aantallen passen zich aan bij zomer- en wintertijd. Bij een gelijke prijs telt het vroegste kwartier eerst. Bij een uurcontract rangschikt de planner de 23, 24 of 25 echte afrekenuren. Alle vier de kwartieren binnen zo’n uur krijgen dezelfde band. Als de prijs een hele uurprijsdag gelijk blijft, valt de dag in midden. Een onvolledige dag morgen verkort de horizon tot vannacht. Een onvolledige dag vandaag of nog maar één bekend rekenkwartier levert geen geldig schema op.
+
+Stel de **terugleververgoeding** afzonderlijk in. Het voorbeeld gebruikt expliciet € 0/kWh. Voor een vaste vergoeding wijzig je `export_price.eur_kwh`. Voor wisselende vergoedingen stel je `"export_price": {"mode": "slots", "entity": "sensor.mijn_teruglevertarieven"}` in. Die sensor bevat kwartieren met `price` in €/kWh. Gebruik de vergoeding die op jouw contract van toepassing is. De keuze van inkoopleverancier zet dit bedrag niet automatisch om.
+
+## 3. Je huisverbruik en zonneproductie voorspellen
+
+**Huishoudhistorie.** Stel `load.mode` in op `history` en koppel `load.history_entity` aan het werkelijke bruto huisverbruik in **W**, exclusief laden en ontladen van de accu en inclusief het gedeelte dat zonnepanelen direct aan het huis leveren. Gebruik een vermogenssensor met Home Assistant-statistieken (doorgaans `state_class: measurement` en Recorder ingeschakeld). Een netto P1-meter op zichzelf is hiervoor ongeschikt. Controleer de geschiedenis van de gekozen sensor rond een laadmoment. Het inschakelen van geforceerd laden hoort daar geen even grote sprong te veroorzaken.
+
+De planner leest 5-minutengemiddelden uit Recorder. Voor elk toekomstig kwartier zoekt hij dezelfde lokale kloktijd op eerdere dagen. Hij neemt de laatste drie beschikbare waarden van hetzelfde dagtype (werkdag of weekend); bij ontbrekende waarden valt hij terug op het andere dagtype. Elk historisch kwartier moet drie geldige gemiddelden hebben. Zonder bruikbare historie ontstaat geen plan. Voor een nieuwe installatie zijn er twee alternatieven:
+
+- `"load": {"mode": "slots", "entity": "sensor.mijn_huisprognose"}` gebruikt je eigen kwartierprognose.
+- `"load": {"mode": "hourly_profile", "hourly_w": [...]}` gebruikt 24 door jou ingevulde gemiddelde vermogens in watt. Waarde 0 hoort bij het lokale uur 00:00–01:00. Neem een herkenbaar avondverbruik op. Dit profiel leert niet bij uit metingen.
+
+**Kookmarge.** Bij historische voorspelling zoekt `"cooking_hours": [17, 19]` de hoogste eerder gemeten vraag over de overeenkomstige dure kwartieren van één avond. Hiervoor moeten ten minste twee complete avondblokken uit de afgelopen zeven dagen beschikbaar zijn. Alleen het deel boven de huisprognose wordt bijgeteld. Zo kan EMHASS eerder laden voor een verwachte avondpiek. Deze extra verwachte vraag is geen garantie voor een vaste hoeveelheid resterende energie. Gebruik `[]` als je geen kookmarge wilt.
+
+**Apparaten.** Bij `additional_load_entities` kun je meerdere sensoren met geplande *extra* vermogens opnemen. Bijvoorbeeld een sensor die na het sluiten van de vaatwasserdeur de kwartieren van het gekozen programma aanbiedt. De planner telt alleen opgegeven kwartieren bij de basisvraag op. Een lege lijst betekent dat er niets gepland staat. Voorkom dubbeltelling als de bestaande huisprognose dit apparaat al meerekent. De huishoudspecifieke programmadetectie en de bediening van apparaten vallen buiten het pakket. Zo kan iedere gebruiker zijn eigen integraties koppelen.
+
+**Zonneprognose.** Het voorbeeld gebruikt het uurprofiel van Forecast.Solar. Zoek onder **Ontwikkelaarstools → Acties** naar `forecast_solar.get_forecast`, kies je installatie en lees in de YAML-weergave de waarde van `config_entry` af. Ieder uurvolume in Wh wordt als gemiddeld vermogen verdeeld over de vier kwartieren. Ontbrekende uren binnen een gepubliceerde Forecast.Solar-dag tellen als nul. Ontbrekende dagen verkorten de horizon. Andere keuzen:
+
+- `"pv": {"mode":"slots","entity":"sensor.mijn_pv_prognose"}` voor je eigen kwartierprognose.
+- `"pv": {"mode":"no_pv"}` voor een woning zonder zonnepanelen of een bewuste simulatie met nulproductie.
+
+Een bronsensor in modus `slots` heeft een geldig state en dit **lijstattribuut**. Gebruik getallen in watt en tijdstippen met tijdzone. Voor een tarief heet het waardeveld `price`. Een ontbrekend kwartier in een vereiste energie- of tariefreeks begrenst het plan. Een ontbrekend kwartier bij een extra apparaatreeks betekent nul extra belasting.
+
+```yaml
+slots:
+  - start: "2026-01-12T17:00:00+01:00"
+    end: "2026-01-12T17:15:00+01:00"
+    power_w: 1450
+  - start: "2026-01-12T17:15:00+01:00"
+    end: "2026-01-12T17:30:00+01:00"
+    power_w: 800
+```
+
+## 4. Het resultaat controleren
+
+Open `sensor.vp_plan` in **Ontwikkelaarstools → Toestanden**. Verwacht `ready`, `valid: true`, de gekozen `price_source` en bij `slots` ten minste het huidige en volgende kwartier. Controleer **prijs**, **load_w**, **pv_w**, **soc_end_pct** en **power_w**. Positief vermogen is gepland laden en negatief is gepland ontladen. In midden geeft een positief vermogen verwacht zonneoverschot aan. In hoog is het vermogen een verwachting van de huisvraag. De fysieke nul-op-de-meterregelaar volgt in dat tijdvak het werkelijk gemeten huisverbruik binnen zijn grenzen.
+
+Vergelijk `session_id` met `input_text.vp_plan_session`. De attributen `solve_started_at` en `generated_at` tonen het begin en einde van de berekening in UTC. `prices_updated_at` vermeldt welke versie van de prijsgegevens is gebruikt. `valid_until` is het einde van het huidige kwartier. De overige rijen tonen de vooruitblik. Vanaf de volgende kwartiergrens is voor automatische sturing een nieuwe berekening nodig. Bij een mislukte berekening publiceert de planner `invalid`, een reden en een lege planning. De planner verwerpt ook antwoorden waarbij het kwartier, de sessie of de prijsgegevens tijdens de berekening veranderen.
+
+| Signaal | Controle |
+|---|---|
+| HTTP 401 of 403 | Juiste token bij juiste server en rechten van de HA-gebruiker |
+| HTTP 404 | Adres, poort, EMHASS-versie en ingeschakelde HA-integraties |
+| HTTP 429 van EMHASS | Een andere dry-run liep al. De volgende berekening probeert het opnieuw |
+| Onvolledige dag / onvoldoende kwartieren | Bekijk `sensor.vp_prices.attributes.slots`, inclusief gepasseerde kwartieren van vandaag |
+| Ontbrekende historie | Controleer de statistiek en eenheid van de huismeter of kies expliciet een externe prognose |
+| Wachten op een verse SOC-meting | Controleer op `sensor.vp_soc` dat de bron na de start van Home Assistant gerapporteerd heeft en de meting hooguit vijf minuten oud is |
+| Geen optimaal plan | Bekijk de EMHASS-log rond de berekening en controleer capaciteit, grenzen, tijdzone en prognoses |

@@ -1,0 +1,13 @@
+# Vul de config_entry van de officiële Nord Pool-integratie in.
+config_entry: ""
+# Kopieer dit blok onder de exacte naam van jouw leverancier in de selector.
+# De lege waarden zijn bewust: neem actuele gegevens uit jouw eigen tariefblad over.
+contracts:
+  Voorbeeld:
+    confirmed: false
+    resolution_minutes: null
+    valid_from: ""
+    valid_through: ""
+    purchase_fee_ex_vat_eur_kwh: null
+    energy_tax_ex_vat_eur_kwh: null
+    vat_percent: null

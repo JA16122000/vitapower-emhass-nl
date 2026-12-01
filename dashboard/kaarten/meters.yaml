@@ -1,0 +1,25 @@
+type: vertical-stack
+cards:
+  - type: gauge
+    entity: sensor.vp_soc
+    name: Acculading
+    min: 0
+    max: 100
+    needle: true
+    severity: {red: 0, yellow: 15, green: 40}
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: gauge
+        entity: sensor.vp_grid_power
+        name: Net (+ afname)
+        min: -6000
+        max: 6000
+        needle: true
+      - type: gauge
+        entity: sensor.vp_battery_power
+        name: Accu (+ ontladen)
+        min: -3680
+        max: 3680
+        needle: true

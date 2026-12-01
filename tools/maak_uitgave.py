@@ -1,0 +1,86 @@
+"""Maak de twee distributie-ZIP's uit de geteste bronnen, zonder lokale instellingen."""
+import argparse
+from io import BytesIO
+from pathlib import Path
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from installeren import PRIOR_HASHES, ROOT, files
+from maak_handleiding import CHAPTERS
+from maak_installatiemap import build
+
+VERSION = "0.4.0b1"
+INSTALL_NAME = "Home-Assistant-installatie.zip"
+SOURCE_NAME = f"AlphaESS-VitaPower-EMHASS-NL-{VERSION}-GitHub.zip"
+PREFIX = "vitapower-emhass-nl/"
+TOOLS = ("installeren.py", "maak_installatiemap.py", "maak_handleiding.py", "maak_marktplaatspakket.py", "maak_uitgave.py", *PRIOR_HASHES)
+TESTS = (
+    "core_smoke.py", "dashboard.mjs", "test_cards.py", "test_control.py", "test_driver_control.py", "test_driver_install.py",
+    "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py",
+    "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py",
+    "marketplace_core_smoke.py", "test_marketplace_bundle.py", "test_marketplace_config.py",
+)
+
+
+def source_files(root):
+    """Gebruik voor de bron-ZIP dezelfde publieke runtimebestanden als de installatie."""
+    source = {path for path, _ in files(root, tibber=True, nordpool=True)}
+    source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".gitignore", ".gitattributes", ".github/workflows/controle.yml"))
+    source.update(root / "docs" / f"{chapter}.md" for chapter in CHAPTERS)
+    source.add(root / "docs" / "releases" / (VERSION + ".md"))
+    source.update(root / "tools" / name for name in TOOLS)
+    source.update(root / "tests" / name for name in TESTS)
+    return sorted(source)
+
+
+def add(archive, name, data):
+    info = ZipInfo(name, (2026, 12, 1, 0, 0, 0))
+    info.compress_type = ZIP_DEFLATED
+    info.create_system = 3
+    info.external_attr = 0o100644 << 16
+    archive.writestr(info, data)
+
+
+def distribution(output):
+    output = Path(output).expanduser().resolve()
+    if output.is_relative_to(ROOT) or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
+        raise ValueError("Kies een lege of nieuwe map buiten de projectmap.")
+    install_zip = BytesIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp) / "config"
+        build(stage)
+        with ZipFile(install_zip, "w") as archive:
+            for file in sorted(stage.rglob("*")):
+                if file.is_file():
+                    add(archive, file.relative_to(stage).as_posix(), file.read_bytes())
+    installer = install_zip.getvalue()
+    source_zip = BytesIO()
+    with ZipFile(source_zip, "w") as archive:
+        for file in source_files(ROOT):
+            if file.resolve() != file or not file.is_file():
+                raise ValueError(f"Ontbrekend of omgeleid bronbestand: {file}")
+            add(archive, PREFIX + file.relative_to(ROOT).as_posix(), file.read_bytes())
+        add(archive, PREFIX + INSTALL_NAME, installer)
+    # Publiceer pas als alle bronbestanden zijn gecontroleerd en beide ZIP's compleet zijn.
+    output.mkdir(parents=True, exist_ok=True)
+    created = []
+    try:
+        for name, content in ((INSTALL_NAME, installer), (SOURCE_NAME, source_zip.getvalue())):
+            path = output / name
+            with path.open("xb") as handle:
+                created.append(path)
+                handle.write(content)
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bestemming", type=Path, help="Lege of nieuwe uitvoermap buiten de projectmap")
+    dest = parser.parse_args().bestemming.expanduser().resolve()
+    try:
+        distribution(dest)
+    except (ValueError, OSError) as err:
+        parser.exit(1, f"Uitgave kon niet worden opgebouwd. {err}\n")

@@ -1,0 +1,286 @@
+{# Numeric Unix timestamps and ISO 8601 in the installation's local time are supported. #}
+{% macro timestamp(value, returns) -%}
+  {% do returns(value|float if is_number(value) else as_timestamp(value, 0)) %}
+{%- endmacro %}
+
+{% macro sample_time(s, normalized, returns) -%}
+  {% if s is none or s.attributes.get('restored', false) %}
+    {% do returns(0) %}
+  {% elif normalized %}
+    {% do returns((timestamp|as_function)(s.attributes.get('source_reported_ts'))) %}
+  {% else %}
+    {% do returns(as_timestamp(s.last_reported, 0)) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro sample(id, unit, age, now_s, normalized, returns) -%}
+  {% set s = states[id] %}
+  {% set t = (sample_time|as_function)(s, normalized) %}
+  {% set ok = s is not none and unit == s.attributes.get('unit_of_measurement')
+      and is_number(s.state) and 0 <= now_s-t <= age %}
+  {% do returns(dict(value=s.state|float, at=t) if ok else none) %}
+{%- endmacro %}
+
+{% macro flag(id, age, now_s, returns) -%}
+  {% set s = states[id] %}
+  {% set t = (sample_time|as_function)(s, false) %}
+  {% do returns(s.state if s is not none and 0 <= now_s-t <= age and s.state in ['on','off'] else none) %}
+{%- endmacro %}
+
+{% macro p1(hw, now_s, returns) -%}
+  {% set get = sample|as_function %}
+  {% set w = get('sensor.vp_grid_power', 'W', 10, now_s, true) %}
+  {% set v = get('sensor.vp_voltage', 'V', 10, now_s, true) %}
+  {% set a = get('sensor.vp_grid_current', 'A', 10, now_s, true) %}
+  {% if none in [w,v,a] %}
+    {% do returns(none) %}
+  {% else %}
+    {% set stamps = [w.at, v.at, a.at] %}
+    {% if stamps|max-stamps|min <= 0.6 and 207 <= v.value <= 253
+          and a.value >= 0 and w.value|abs <= (a.value + 1) * v.value %}
+      {% do returns(dict(grid=w.value, volts=v.value, amps=a.value, at=stamps|min)) %}
+    {% else %}
+      {% do returns(none) %}
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns) -%}
+  {% set previous_w = [0, -fb.previous] | max %}
+  {% set hold = [previous_w, ceiling] | min %}
+  {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
+  {% set previous_settled = (ac + fb.previous)|abs <= [45, fb.previous|abs * 0.025]|max %}
+  {% set usable_ac = fb.ac_at + 0.2 >= fb.command_at %}
+  {# A P1 telegram lagged its poll by ~2.7 s in the measured reversal. After a
+     long-held confirmed target, fresh AC at the target permits an immediate load step. #}
+  {% set meter_caught_up = fb.meter_at >= fb.accepted_at + 3.2 and (fb.meter_at >= fb.ac_at + 3.2 or fb.meter_at - fb.command_at >= 15) %}
+  {% set settled = ack and previous_settled and usable_ac and meter_caught_up %}
+  {% if not fb.remote or (not ack and fb.now_s - fb.command_at >= 12) %}
+    {% do returns(0) %}
+  {% elif fb.previous > 0 %}
+    {# The observer stays on across minor trims only while request, ACK and actual
+       charging agree. Require a subsequent fresh AC poll before trusting its interval. #}
+    {% set since = fb.get('charging_since') %}
+    {% set tracked = fb.previous >= 50 and since is number and fb.now_s - since >= 8 and fb.ac_at >= since + 5
+        and 0 <= fb.now_s - fb.ac_at <= 7.5 and fb.meter_at >= since + 5 %}
+    {% do returns(target if settled or (tracked and ack and usable_ac and (ac + fb.previous)|abs <= 35) else 0) %}
+  {% elif grid < -10 %}
+    {# An outstanding reduction may already cover the measured export. #}
+    {% do returns([hold, target]|min) %}
+  {% elif not settled and ack and usable_ac and fb.meter_at >= fb.ac_at + 3.2 and ac + 60 < previous_w and target < previous_w - [100, previous_w * 0.10]|max %}
+    {# A fresh, time-aligned decrease in house demand can cancel an unfinished rise
+       before export. Once AC is above the reduced request, do not subtract it again. #}
+    {% do returns([hold, target]|min) %}
+  {% elif not settled or grid <= 15 %}
+    {% do returns(hold) %}
+  {% else %}
+    {# Limit an increase to the observed grid import above the previous request. #}
+    {% do returns([ceiling, target, previous_w + grid]|min) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none) -%}
+  {% set base = grid_w + ac_w %}
+  {% set margin_w = 25 %}
+  {% set solar = [0, -base - margin_w] | max %}
+  {% set house = [0, base] | max %}
+  {% set limit_a = [24.5, house_amps - 0.5] | min %}
+  {% set va = [amps | abs * volts, grid_w | abs] | max %}
+  {% set nonactive_sq = [0, va * va - grid_w * grid_w] | max %}
+  {% set budget_sq = (limit_a * volts) ** 2 - nonactive_sq %}
+  {% set budget = ([0, budget_sq] | max) ** 0.5 %}
+  {% set branch_w = [3680, [16, branch_amps] | min * volts] | min %}
+  {# Missing inverter voltage cannot authorize charging. The two voltages may differ under load. #}
+  {% set v_charge = [inverter_volts, volts]|min if inverter_volts is number and 207 <= inverter_volts <= 253 else 0 %}
+  {% set charge = [3680, charge_setting, charge_cap, [16, branch_amps]|min * v_charge, budget - base] | min %}
+  {% set discharge = [3680, discharge_cap, branch_w, budget + base] | min %}
+  {% if budget_sq <= 0 %}
+    {% do returns(0) %}
+  {% elif band == 'high' and soc > minimum %}
+    {# Match live net household demand, rounding down so the command does not request export. #}
+    {% set ceiling = [0,discharge]|max %}
+    {% set target = [house,ceiling]|min %}
+    {% if feedback is not none %}
+      {% set target = (discharge_request|as_function)(target, ceiling, grid_w, ac_w, feedback) %}
+    {% endif %}
+    {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
+  {% elif band in ['low','middle','manual_charge'] and soc < maximum %}
+    {% if band == 'manual_charge' %}
+      {% set wanted = charge %}
+    {% else %}
+      {% set wanted = [solar, plan_w] | max if band == 'low' else solar %}
+    {% endif %}
+    {% do returns((([0, [wanted,charge] | min] | max / 10) | round(0,'floor') | int) * 10) %}
+  {% else %}
+    {% do returns(0) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro session_start(now_s, returns) -%}
+  {% set s = states['input_text.vp_plan_session'] %}
+  {% set start = as_timestamp(s.state, 0) if s is not none and not s.attributes.get('restored',false) else 0 %}
+  {% do returns(start if 0 < start <= now_s else 0) %}
+{%- endmacro %}
+
+{% macro guarded(hw, returns) -%}
+  {% set n = states[hw.writer_number] %}
+  {% do returns(n is not none and not n.attributes.get('restored', false)
+      and n.attributes.get('opstartbeveiliging') is number and n.attributes.get('opstartbeveiliging') is not boolean
+      and n.attributes.get('opstartbeveiliging') == 1 and is_number(n.state)) %}
+{%- endmacro %}
+
+{% macro released(hw, now_s, returns) -%}
+  {% set start = (session_start|as_function)(now_s) %}
+  {% set marker = states['input_text.vp_release_session'] %}
+  {% do returns(start > 0 and (guarded|as_function)(hw) and marker is not none
+      and not marker.attributes.get('restored', false) and marker.state == states('input_text.vp_plan_session')
+      and start <= as_timestamp(marker.last_changed,0) <= now_s) %}
+{%- endmacro %}
+
+{% macro neutral(hw, now_s, returns) -%}
+  {# A neutral select alone cannot prove that an inverter dropped a previous dispatch. #}
+  {% set start = (session_start|as_function)(now_s) %}
+  {% set remote = states[hw.remote_active] %}
+  {% set native = states[hw.writer_select] %}
+  {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',16,now_s,true) %}
+  {% do returns(start > 0 and (guarded|as_function)(hw) and states(hw.writer_number)|float(1)==0
+      and native is not none and not native.attributes.get('restored',false) and native.state == hw.release_option
+      and remote is not none and (flag|as_function)(hw.remote_active,16,now_s)=='off'
+      and as_timestamp(remote.last_reported,0) >= start and ack is mapping and ack.at >= start and ack.value == 0) %}
+{%- endmacro %}
+
+{% macro plan_row(now_s, returns, physical=false) -%}
+  {% set plan = states['sensor.vp_plan'] %}
+  {% set prices = states['sensor.vp_prices'] %}
+  {% set source = states['input_select.vp_price_source'] %}
+  {% set session = (session_start|as_function)(now_s) %}
+  {% set q = (now_s//900)|int * 900 %}
+  {% set started = as_timestamp(state_attr('sensor.vp_plan','solve_started_at'),0) %}
+  {% set generated = as_timestamp(state_attr('sensor.vp_plan','generated_at'),0) %}
+  {% set until = as_timestamp(state_attr('sensor.vp_plan','valid_until'),0) %}
+  {% set slots = state_attr('sensor.vp_plan','slots') %}
+  {% set marker = states['input_text.vp_release_session'] %}
+  {% set armed = states['input_boolean.vp_control_enabled'] %}
+  {% set mode = states['input_select.vp_mode'] %}
+  {% set permitted = not physical or (marker is not none and armed is not none and mode is not none
+      and marker.state == states('input_text.vp_plan_session') and armed.state=='on' and mode.state=='Automatisch'
+      and [as_timestamp(marker.last_changed,0),as_timestamp(armed.last_changed,0),as_timestamp(mode.last_changed,0)]|max <= started) %}
+  {% set valid = permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
+      and plan.attributes.get('valid') == true and session > 0 and plan.attributes.get('session_id') == states('input_text.vp_plan_session')
+      and q <= started <= generated <= now_s < until and until == q+900 and session <= started
+      and prices is not none and not prices.attributes.get('restored',false) and prices.state|float(0)>0
+      and source is not none and source.state not in ['unknown','unavailable',''] and not source.attributes.get('restored', false)
+      and as_timestamp(source.last_changed,0) <= started
+      and 0 < as_timestamp(prices.last_updated,0) == as_timestamp(plan.attributes.get('prices_updated_at'),0) <= started
+      and prices.attributes.get('source') == source.state and plan.attributes.get('price_source') == source.state
+      and slots is sequence and slots is not string and slots is not mapping %}
+  {% set ns = namespace(matches=[]) %}
+  {% if valid %}
+    {% for row in slots if row is mapping %}
+      {% set start = (timestamp|as_function)(row.get('start')) %}
+      {% set end = (timestamp|as_function)(row.get('end')) %}
+      {% if start <= now_s < end %}
+        {% set ok = start == q and end == q+900 and row.get('band') in ['low','middle','high','unknown'] and is_number(row.get('power_w')) %}
+        {% set ns.matches = ns.matches + [row if ok else none] %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  {% do returns(ns.matches[0] if ns.matches|count == 1 else none) %}
+{%- endmacro %}
+
+{% macro charge_matched(hw, now_s, returns) -%}
+  {% set get = sample|as_function %}
+  {% set request = states(hw.writer_number) %}
+  {% set ac = get('sensor.vp_battery_power','W',7.5,now_s,true) %}
+  {% set ack = get('sensor.vp_confirmed_setpoint','W',16,now_s,true) %}
+  {% set remote = (flag|as_function)(hw.remote_active,16,now_s) %}
+  {% do returns(is_number(request) and request|float >= 50 and remote=='on'
+      and ac is not none and ack is not none and (ack.value-request|float)|abs <= 1
+      and (ac.value+request|float)|abs <= 35) %}
+{%- endmacro %}
+
+{% macro current(hw, now_s, returns, physical=false) -%}
+  {% set mode = states('input_select.vp_mode') %}
+  {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby'} %}
+  {% set row = (plan_row|as_function)(now_s, physical=physical) if mode == 'Automatisch' else none %}
+  {% set band = manual.get(mode) if row is none else row.band %}
+  {% set planned = row.power_w|float if row is not none else 0 %}
+  {# Unknown tariff allows only net solar when a valid row is provided. #}
+  {% if band == 'unknown' %}{% set band = 'middle' %}{% endif %}
+  {% set meter = (p1|as_function)(hw, now_s) %}
+  {% set start = (session_start|as_function)(now_s) if physical else 0 %}
+  {% set get = sample|as_function %}
+  {% set val = namespace(caps=[], healthy=true) %}
+  {% for key,age,unit,lo,hi in [('charge_limit',20,'W',0,50000),
+      ('charge_ac_limit',16,'W',0,50000),('discharge_limit',20,'W',0,50000),
+      ('discharge_ac_limit',16,'W',0,50000),('soc_min',360,'%',0,100),('soc_max',360,'%',0,100)] %}
+    {% set optional = key in ['charge_ac_limit','discharge_ac_limit'] and not hw.get(key) %}
+    {% set item = get(hw[key],unit,age,now_s,false) if not optional else none %}
+    {% if optional %}{% set val.caps=val.caps+[3680] %}
+    {% elif item is none or not lo <= item.value <= hi %}{% set val.healthy=false %}
+    {% else %}{% set val.caps=val.caps+[item.value] %}{% endif %}
+  {% endfor %}
+  {% set binary = flag|as_function %}
+  {% for key in ['battery_fault','battery_warning','inverter_fault','system_fault'] %}
+    {% if binary(hw[key],20,now_s) != 'off' or as_timestamp(states[hw[key]].last_reported,0) < start %}
+      {% set val.healthy=false %}
+    {% endif %}
+  {% endfor %}
+  {% set soc = get('sensor.vp_soc','%',20,now_s,true) %}
+  {% set ac = get('sensor.vp_battery_power','W',16,now_s,true) %}
+  {% set ack = get('sensor.vp_confirmed_setpoint','W',16,now_s,true) %}
+  {% set remote = binary(hw.remote_active,16,now_s) %}
+  {% set inverter_v = get(hw.get('inverter_voltage'), 'V', 16, now_s, false) if hw.get('inverter_voltage') else none %}
+  {% set requested = states[hw.writer_number] %}
+  {% set native_mode = states(hw.writer_select) %}
+  {% set charge = states('input_number.vp_charge_limit_w')|float(0) %}
+  {% set discharge = states('input_number.vp_discharge_limit_w')|float(0) %}
+  {% set branch = states('input_number.vp_branch_limit_a')|float(0) %}
+  {% set main = states('input_number.vp_main_limit_a')|float(0) %}
+  {% set active_ok = hw.remote_option != hw.release_option and native_mode in [hw.release_option,hw.remote_option]
+      and hw.remote_option in (state_attr(hw.writer_select,'options') or [])
+      and hw.release_option in (state_attr(hw.writer_select,'options') or []) %}
+  {% set gate = not physical or ((released|as_function)(hw,now_s) and states('input_boolean.vp_control_enabled')=='on'
+      and meter is mapping and soc is mapping and ac is mapping and ack is mapping
+      and remote is not none and as_timestamp(states[hw.remote_active].last_reported,0) >= start
+      and not state_attr(hw.writer_select,'restored')
+      and [meter.at,soc.at,ac.at,ack.at]|min >= start) %}
+  {% set charging = band in ['low','middle','manual_charge'] %}
+  {% if not gate or not band or (charging and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
+        or meter is none or not val.healthy or none in [soc,ac,ack,remote,requested]
+        or not active_ok or not is_number(requested.state) or requested.attributes.get('restored',false)
+        or requested.attributes.get('unit_of_measurement') != 'W'
+        or requested.attributes.get('min')|float(0) >= 0 or requested.attributes.get('max')|float(0) <= 0
+        or requested.attributes.get('step')|float(0) not in [1,10]
+        or requested.state|float|abs > 3680 or ack.value|abs > 3680 or ac.value|abs > 4500
+        or not 0 <= soc.value <= 100 or not 0 <= val.caps[4] < val.caps[5] <= 100
+        or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
+    {% do returns(none) %}
+  {% else %}
+    {% set answer = states['sensor.vp_confirmed_setpoint'] %}
+    {% set observer = states['binary_sensor.vp_charge_matched'] %}
+    {% set remote_state = states[hw.remote_active] %}
+    {% set since = [as_timestamp(observer.last_changed),as_timestamp(remote_state.last_changed)]|max
+        if observer is not none and observer.state=='on' and not observer.attributes.get('restored',false)
+        and now_s-meter.at <= 3 else none %}
+    {% set fb = dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
+        command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
+        ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since) %}
+    {% set charge_cap=[val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
+    {% set discharge_cap=[val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
+    {% do returns((setpoint|as_function)(band,planned,meter.grid,ac.value,meter.volts,meter.amps,
+        charge_cap,discharge_cap,charge,branch,main,soc.value,[10,val.caps[4]]|max,val.caps[5],feedback=fb,inverter_volts=inverter_v.value if inverter_v is mapping else none)) %}
+  {% endif %}
+{%- endmacro %}
+
+
+{% macro permitted(hw, assessed, mode, plan_id, desired, now_s, returns) -%}
+  {# Revalidate immediately before number/select actions that can energise the inverter. #}
+  {% set active = states('input_boolean.vp_control_enabled') == 'on' and states('input_select.vp_mode') == mode
+       and 0 <= now_s-assessed < 5 and now_s//900 == assessed//900 and now_s % 900 < 896
+       and (states(hw.writer_select) != hw.release_option or (flag|as_function)(hw.remote_active,16,now_s)=='off')
+       and (released|as_function)(hw,now_s)
+       and (mode != 'Automatisch' or state_attr('sensor.vp_plan','solve_started_at') == plan_id) %}
+  {% do returns(active and desired is number and (current|as_function)(hw,now_s,physical=true) == desired) %}
+{%- endmacro %}

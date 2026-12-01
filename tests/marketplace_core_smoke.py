@@ -1,0 +1,171 @@
+"""Exercise the Marketplace install on a fresh, offline, disposable HA Core."""
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import aiohttp
+from homeassistant import bootstrap
+from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.config_entries import ConfigEntryState, SOURCE_USER
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import callback
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.entity import entity_sources
+from homeassistant.helpers.template import Template
+from homeassistant.runner import RuntimeConfig, create_event_loop
+
+CONFIG = Path("/config")
+MARKER = CONFIG / ".vp-marketplace-smoke"
+DOMAIN = "vitapower_setup"
+DASHBOARD = "vitapower-accu"
+CARD_URL = "/local/vitapower-plan-card.js"
+HTTP = "http://127.0.0.1:8123"
+LIMITS = ("main_limit_a", "branch_limit_a", "charge_limit_w", "discharge_limit_w")
+
+
+async def install(hass, route):
+    assert not hass.config_entries.async_entries(DOMAIN)
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    for step, answer in (
+        ("user", {"route": route}),
+        ("install", {"confirm": True}),
+        ("installed", {"next": "finish"}),
+    ):
+        assert flow["type"] == FlowResultType.FORM and flow["step_id"] == step, (step, flow)
+        assert not flow.get("errors"), (step, flow["errors"])
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], answer)
+    assert flow["type"] == FlowResultType.CREATE_ENTRY, flow
+    await hass.async_block_till_done()
+
+
+def check_monitor_templates(hass, views):
+    """Render the delivered cards using HA's real Jinja environment and stock entity metadata."""
+    cards = {card["title"]: card["content"] for card in views[0]["cards"]}
+    diagnostics = Template(cards["Installatie"], hass).async_render(parse_result=False)
+    status = hass.states.get("sensor.vp_installatiestatus")
+    assert status.state.capitalize() in diagnostics, diagnostics
+
+    measurements = Template(cards["Metingen"], hass)
+    assert "Hier verschijnen metingen" in measurements.async_render(parse_result=False)
+    # Only the incoming telemetry is synthetic. Model a renamed stock power sensor
+    # alongside the driver's text/status sensors and a sensor belonging to another integration.
+    fixtures = (
+        ("sensor.renamed_battery_meter", "alphaess_modbus_vitapower", "654",
+         {"friendly_name": "Renamed battery meter", "device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.battery_note", "alphaess_modbus_vitapower", "test-status", {}),
+        ("sensor.other_meter", "unrelated", "987", {"device_class": "power", "unit_of_measurement": "W"}),
+    )
+    sources = entity_sources(hass)
+    try:
+        for entity_id, domain, value, attrs in fixtures:
+            sources[entity_id] = {"domain": domain}
+            hass.states.async_set(entity_id, value, attrs)
+        report = measurements.async_render(parse_result=False)
+        assert "Renamed battery meter" in report and "654 W" in report, report
+        assert "test-status" not in report and "987" not in report and "Hier verschijnen metingen" not in report
+    finally:
+        for entity_id, *_ in fixtures:
+            sources.pop(entity_id, None)
+            hass.states.async_remove(entity_id)
+
+
+async def frontend(hass, guided):
+    """Use the same dashboard and HTTP requests as a signed-in HA frontend."""
+    user = await hass.auth.async_create_user("Marketplace test", group_ids=[GROUP_ID_ADMIN])
+    refresh = await hass.auth.async_create_refresh_token(user, client_id=HTTP + "/")
+    token = hass.auth.async_create_access_token(refresh)
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as client:
+        async with client.ws_connect(HTTP + "/api/websocket") as socket:
+            assert (await socket.receive_json())["type"] == "auth_required"
+            await socket.send_json({"type": "auth", "access_token": token})
+            assert (await socket.receive_json())["type"] == "auth_ok"
+            await socket.send_json({"id": 1, "type": "get_panels"})
+            panels = await socket.receive_json()
+            assert panels["success"] and DASHBOARD in panels["result"], panels
+            await socket.send_json({"id": 2, "type": "lovelace/config", "url_path": DASHBOARD})
+            dashboard = await socket.receive_json()
+            assert dashboard["success"], dashboard
+            content = json.dumps(dashboard["result"]["views"])
+            if guided:
+                assert "sensor.vp_installatiestatus" in content and "custom:vitapower-plan-card" in content
+            else:
+                assert "integration_entities('vitapower_setup')" in content
+                assert "custom:" not in content and "perform-action" not in content
+                check_monitor_templates(hass, dashboard["result"]["views"])
+
+        # Verify Core registered the module and its HTTP handler can actually serve it.
+        from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+
+        assert (CARD_URL in hass.data[DATA_EXTRA_MODULE_URL].urls) == guided
+        if guided:
+            async with client.get(HTTP + CARD_URL) as response:
+                assert response.status == 200 and "javascript" in response.content_type, response
+                assert 'customElements.define("vitapower-plan-card"' in await response.text()
+
+
+async def exercise(route, restart):
+    guided = route == "guided"
+    if not restart:
+        assert {p.name for p in (CONFIG / "custom_components").iterdir()} == {DOMAIN}
+        for name in ("packages", "planner", "vitapower", "www", "vitapower-dashboard.yaml"):
+            assert not (CONFIG / name).exists(), name
+
+    hass = await bootstrap.async_setup_hass(RuntimeConfig(config_dir=str(CONFIG), skip_pip=True))
+    assert hass is not None and not hass.config.recovery_mode, "Core entered recovery mode"
+    writes = []
+
+    @callback
+    def capture(event):
+        service = event.data["domain"], event.data["service"]
+        if service in {("number", "set_value"), ("select", "select_option")}:
+            writes.append(service)
+
+    hass.bus.async_listen(EVENT_CALL_SERVICE, capture)
+    try:
+        await hass.async_start()
+        await hass.async_block_till_done()
+        assert hass.config.location_name == "Marketplace testhuis"
+        if not restart:
+            await install(hass, route)
+        entry, = hass.config_entries.async_entries(DOMAIN)
+        assert entry.state == ConfigEntryState.LOADED, entry.state
+        assert entry.data.get("installation_mode") == route, entry.data.keys()
+        status = hass.states.get("sensor.vp_installatiestatus")
+        assert status is not None and status.attributes["checks"], status
+        expected = CONFIG / ("vitapower-dashboard.yaml" if guided else "vitapower-monitor.yaml")
+        assert expected.is_file(), expected
+        if restart:
+            assert entry.entry_id == MARKER.read_text(encoding="utf-8").strip()
+            await frontend(hass, guided)
+            if guided:
+                assert hass.states.is_state("input_boolean.vp_control_enabled", "off")
+                assert hass.states.is_state("input_boolean.vp_remote_owned", "off")
+                assert hass.states.is_state("input_select.vp_mode", "Automatisch")
+                assert hass.states.is_state("sensor.vp_plan", "invalid")
+                for limit in LIMITS:
+                    state = hass.states.get("input_number.vp_" + limit)
+                    assert state is not None and float(state.state) == 0, (limit, state)
+            else:
+                assert not hass.states.get("input_boolean.vp_control_enabled")
+                assert not hass.states.get("automation.vp_regulate")
+        else:
+            MARKER.write_text(entry.entry_id, encoding="utf-8")
+    finally:
+        await hass.async_stop(force=True)
+    assert not writes, writes
+
+
+if __name__ == "__main__":
+    if not MARKER.is_file() or sys.argv[1:2] not in (["guided"], ["monitor"]):
+        sys.exit("Requires the CI disposable /config and the guided or monitor route.")
+    if len(sys.argv) == 2:
+        for stage in ("install", "restart"):
+            subprocess.run([sys.executable, __file__, sys.argv[1], stage], check=True)
+        print(f"Marketplace {sys.argv[1]} installation and Core restart passed.")
+    elif sys.argv[2:] in (["install"], ["restart"]):
+        with asyncio.Runner(loop_factory=create_event_loop) as runner:
+            runner.run(exercise(sys.argv[1], sys.argv[2] == "restart"))
+    else:
+        sys.exit("Unexpected arguments.")

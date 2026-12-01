@@ -1,0 +1,224 @@
+{
+  "title": "VitaPower installatiehulp",
+  "config": {
+    "step": {
+      "user": {
+        "title": "VitaPower instellen",
+        "description": "Kies wat je wilt installeren. Het statusdashboard laat de installatiechecks zien. Bij de begeleide installatie krijg je ook de planner en kun je later de lokale sturing instellen voor één VitaPower 3600 AC op één bemeten netfase. De losse installatiecheck voegt een diagnosesensor toe. Heb je het pakket al, dan kun je de eigen meters en tarieven instellen of updates bekijken. [Installatiehandleiding](https://github.com/JA16122000/vitapower-emhass-nl#readme)\n\n{checks}",
+        "data": {
+          "route": "Wat wil je nu doen?"
+        }
+      },
+      "meters": {
+        "title": "1 · Netmeter en accu herkennen",
+        "description": "Kies de werkelijke bronentiteiten onder Apparaten & diensten. Controleer elk voorstel bij jouw eigen meter en accutoren. Laat ontbrekende bronnen leeg en vul ze later aan. P1-netvermogen, spanning en stroom moeten van dezelfde netfase komen. De bevestiging is een meting uit de accu zelf. Voor de onsmam-driver is omkeren van de bevestiging normaal. [Meetbronnen](/local/vitapower-hulp/index.html)",
+        "data": {
+          "grid": "Netvermogen P1 (afname positief)",
+          "reverse_grid": "Mijn P1 toont afname negatief",
+          "battery": "Gemeten AC-vermogen accu (ontladen positief)",
+          "reverse_battery": "Mijn AC-meting toont laden positief",
+          "soc": "Acculading (%)",
+          "voltage": "Spanning P1 op de accufase (V)",
+          "current": "Stroom P1 op de accufase (A)",
+          "confirmed": "Uit de accu teruggelezen vermogensopdracht",
+          "reverse_confirmed": "Mijn terugleessensor toont ontladen positief"
+        }
+      },
+      "price": {
+        "title": "2 · Energieleverancier kiezen",
+        "description": "Kies de naam op je stroomcontract. Zonneplan en Tibber hebben een voorbereide koppeling. Bij een andere leverancier gebruik je je eigen all-in sensor of een bevestigd tariefblad voor Nord Pool. **Behouden / later** bewaart de bestaande prijsbron. De keuze wordt pas na bevestiging doorgevoerd, terwijl de fysieke regeling vrijgegeven is.",
+        "data": {
+          "supplier": "Mijn leverancier",
+          "kind": "Hoe komen de prijzen in Home Assistant?"
+        }
+      },
+      "zonneplan": {
+        "title": "Zonneplan One koppelen",
+        "description": "Selecteer de kwartierrij van Zonneplan One met het attribuut **forecast**. De koppeling leest de consumentenprijs rechtstreeks uit de rij. Ontbreekt de Zonneplan-integratie, sla deze stap dan over en installeer ze via de handleiding. Eigen gebruik stel je op de accu in de AlphaESS-app in.",
+        "data": {
+          "source": "Sensor met de kwartierprijzen van Zonneplan One"
+        }
+      },
+      "tibber": {
+        "title": "Tibber koppelen",
+        "description": "Installeer Tibber via [Apparaten & diensten](/config/integrations/dashboard). Kies de prijsentiteit van dezelfde woning en neem de woningnaam exact over uit de actie tibber.get_prices. De adapter verwacht EUR/kWh. Laat beide velden leeg om later terug te komen.",
+        "data": {
+          "home_name": "Naam van de Tibber-woning",
+          "price_sensor": "Huidige Tibber-prijssensor (EUR/kWh)"
+        }
+      },
+      "price_profile": {
+        "title": "Eigen contractprijzen koppelen",
+        "description": "Gebruik een sensor met alle afnameprijzen van de lokale dag. Vul de namen van attributen en velden in zoals ze onder Hulpmiddelen → Toestanden staan. Voor een uurcontract kies je 60 minuten. Vier opeenvolgende kwartieren krijgen dan dezelfde prijs. Laat de bron leeg om deze stap uit te stellen.",
+        "data": {
+          "source": "Sensor met de prijslijst",
+          "attribute": "Lijstattribuut",
+          "extra": "Tweede lijstattribuut voor morgen (optioneel)",
+          "start": "Veldnaam begintijd",
+          "end": "Veldnaam eindtijd (leeg bij alleen begintijden)",
+          "price": "Veldnaam all-in prijs",
+          "unit": "Eenheid van de prijzen",
+          "interval": "Afrekenperiode in minuten"
+        }
+      },
+      "market": {
+        "title": "Tariefblad koppelen aan Nord Pool",
+        "description": "Voor deze route moet je tarief gelijk zijn aan (NL-beursprijs + inkoopopslag + energiebelasting) × (1 + btw). Neem de variabele bedragen exclusief btw uit je eigen contract over. Koppel de officiële Nord Pool-integratie voor NL en EUR. Door **Bevestigd** aan te zetten kies je dit tariefblad voor de geselecteerde leverancier. Laat dit uit om deze stap over te slaan.",
+        "data": {
+          "market_config_entry": "Nord Pool-integratie",
+          "valid_from": "Tarief geldig vanaf",
+          "valid_through": "Tarief geldig tot en met",
+          "resolution": "Afrekenperiode (minuten)",
+          "purchase_fee_ex_vat_eur_kwh": "Inkoopopslag excl. btw (€/kWh)",
+          "energy_tax_ex_vat_eur_kwh": "Energiebelasting excl. btw (€/kWh)",
+          "vat_percent": "Btw (%)",
+          "confirmed": "Formule, bedragen en periode komen overeen met mijn tariefblad"
+        }
+      },
+      "planner": {
+        "title": "3 · EMHASS en je huisprofiel",
+        "description": "Installeer EMHASS volgens de [handleiding](/local/vitapower-hulp/index.html#installatie). De URL is het rechtstreekse adres van de EMHASS-server. Je HA-token maak je in je gebruikersprofiel onder Beveiliging. Aanwezige tokens blijven bewaard als je de velden leeg laat. De voorgestelde vermogens zijn voorbeeldwaarden voor een simulatie. Neem je eigen modelwaarden over. De fysieke grenzen volgen in de laatste stap.\n\nTokenstatus: {tokens}.",
+        "data": {
+          "ha_url": "Home Assistant-URL bereikbaar vanuit Core",
+          "ha_token": "Nieuw Home Assistant-toegangstoken",
+          "emhass_url": "Rechtstreekse EMHASS-URL",
+          "emhass_token": "Nieuw EMHASS-API-token",
+          "capacity_wh": "Nominale accucapaciteit (Wh)",
+          "charge_w": "Maximaal laden in het rekenmodel",
+          "discharge_w": "Maximaal ontladen in het rekenmodel",
+          "grid_w": "Maximale netafname in het rekenmodel",
+          "load_mode": "Verwachting huishoudelijk verbruik",
+          "pv_mode": "Verwachting zonneproductie",
+          "export_eur_kwh": "Vaste terugleverprijs (optioneel, vervangt een eerdere prijsbron)"
+        }
+      },
+      "forecasts": {
+        "title": "Prognoses koppelen",
+        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots.",
+        "data": {
+          "load_entity": "Huismeter of gekozen verbruiksprognose",
+          "hourly_w": "24 eigen uurwaarden in watt",
+          "solar_entry": "Forecast.Solar-installatie",
+          "pv_entity": "Kwartierprognose zonneproductie"
+        }
+      },
+      "power": {
+        "title": "4 · Lokale accubediening voorbereiden",
+        "description": "Controleer de suggesties voor dezelfde VitaPower 3600 AC. Koppel het schrijfbare setpoint van de meegeleverde driver met opstartbeveiliging en de AC-spanning van de omvormer. Laat ontbrekende velden leeg voor proefbedrijf. Kies in Energy Life de stand Eigen gebruik. Neem de stroomgrenzen van je eigen aansluiting en aparte accugroep over. Beide vermogensgrenzen beginnen op 0 W. Kies alleen 3.680 W als je installatie daarvoor geschikt is. [Driver installeren of bijwerken](/local/vitapower-hulp/index.html#driver)",
+        "data": {
+          "writer_number": "Schrijfbaar Vermogen setpoint",
+          "writer_select": "Keuzelijst Sturing",
+          "remote_active": "Terugmelding Dispatch op afstand",
+          "charge_limit": "BMS maximum laadvermogen",
+          "discharge_limit": "BMS maximum ontlaadvermogen",
+          "soc_min": "Onderste SOC-grens accu",
+          "soc_max": "Bovenste SOC-grens accu",
+          "battery_fault": "Batterijfout",
+          "battery_warning": "Batterijwaarschuwing",
+          "inverter_fault": "Omvormerfout",
+          "system_fault": "Systeemfout",
+          "main_limit_a": "Grens van de hoofdaansluiting (A)",
+          "branch_limit_a": "Grens van de eigen accugroep (A)",
+          "charge_limit_w": "Lokaal toegestaan laadvermogen (W)",
+          "discharge_limit_w": "Lokaal toegestaan ontlaadvermogen (W)",
+          "inverter_voltage": "AC-netspanning gemeten op de omvormer (V)"
+        }
+      },
+      "review": {
+        "title": "5 · Controleren en opslaan",
+        "description": "Te wijzigen lokale configuratiebestanden: {files}.\n\nLeverancier en pakkethelpers: {selections}. De wizard zet de fysieke sturing nooit aan. Na een wijziging van YAML controleer je de configuratie en herstart je Home Assistant Core. Na de herstart toont **VP installatiestatus** wat al werkt en wat er ontbreekt.",
+        "data": {
+          "save": "Deze instellingen opslaan"
+        }
+      },
+      "install": {
+        "title": "Installatie controleren",
+        "description": "**{scope}**\n\nDeze bestanden worden geplaatst of bijgewerkt: {files}\n\nAandachtspunten: {details}\n\nHome Assistant registreert het dashboard voor de zijbalk. Bij wijziging van configuration.yaml bewaart de wizard eerst een lokale kopie. Een bestaande stuurschakelaar moet uit staan. Voor de driver volgt een aparte keuze.",
+        "data": {
+          "confirm": "Deze bestanden en het zijbalkdashboard installeren"
+        }
+      },
+      "installed": {
+        "title": "Installatie afronden",
+        "description": "Gewijzigde bestanden: {changed}. Kopieën van de configuratie: {backups}. Opslagmeldingen: {warnings}. Resultaat driveractie: {driver}. Herstelnummer driver: {recovery}.\n\nOpen na het afronden [Instellingen → Hulpmiddelen → YAML](https://my.home-assistant.io/redirect/tools_yaml/) en kies **Configuratie controleren**. Zijn er bestanden gewijzigd en slaagt de controle? Ga naar [Instellingen → Systeem](/config/system), open rechtsboven het aan/uitmenu en kies **Home Assistant opnieuw starten**. Vernieuw je browser en open [VitaPower](/vitapower-accu).\n\nVoor begeleid instellen ga je daarna naar **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Daar kies je meters, tarieven en limieten. Op een nieuwe installatie start de lokale sturing uit en staan beide vermogenslimieten op 0 W.",
+        "data": {
+          "next": "Volgende stap"
+        }
+      },
+      "driver": {
+        "title": "Optionele accudriver controleren",
+        "description": "Huidige driver op schijf: **{state}**. Bevestig om de driver met opstartbeveiliging te installeren of de herkende driver te vervangen. Bij vervanging wordt een herstelkopie bewaard. De wijziging gaat in zodra je Home Assistant opnieuw start. Voeg daarna via Apparaten & diensten de AlphaESS Modbus VitaPower-integratie toe als je die nog niet hebt ingesteld.",
+        "data": {
+          "confirm": "Deze gecontroleerde driver installeren of vervangen",
+          "back": "Terug naar afronden"
+        }
+      },
+      "driver_restore": {
+        "title": "Vorige driver herstellen",
+        "description": "De huidige driver is **{state}**. Bevestig om de vorige toestand uit lokale herstelkopie **{recovery}** terug te zetten. Was er toen nog geen driver aanwezig, dan verwijdert herstel de nu geïnstalleerde driver. Herstart Home Assistant na de configuratiecontrole.",
+        "data": {
+          "confirm": "Deze vorige toestand herstellen",
+          "back": "Terug naar afronden"
+        }
+      }
+    },
+    "error": {
+      "busy": "Geef de fysieke bediening vrij en wacht totdat de hoofdschakelaar én de interne opdracht in beheer uit staan.",
+      "meter_invalid": "Kies een actuele fysieke bron met de juiste eenheid. Een pakketsensor kan niet zijn eigen bron zijn.",
+      "different_measurements": "Gebruik een afzonderlijke fysieke AC-meting en een teruggelezen dispatchopdracht.",
+      "one_tower": "Koppel alle batterijmetingen en de bediening aan dezelfde VitaPower-toren.",
+      "no_native": "Dit merk gebruikt een eigen prijssensor of een bevestigd tariefblad.",
+      "incomplete": "Vul beide velden in, of laat ze allebei leeg voor later.",
+      "required_for_contract": "Vul dit veld in om het tariefblad te bevestigen.",
+      "invalid_period": "De einddatum moet op of na de begindatum liggen.",
+      "invalid_url": "Geef een volledig HTTP(S)-adres zonder token, gebruikersnaam of query.",
+      "new_token_required": "Vul bij een gewijzigd serveradres het token van die server opnieuw in.",
+      "load_invalid": "Kies een actuele huismeter in W of een externe prognose zoals aangegeven.",
+      "hourly_invalid": "Geef precies 24 eindige, positieve of nul uurwaarden in watt.",
+      "source_invalid": "Gebruik een externe bronsensor voor deze gegevens.",
+      "driver_source": "Kies de ingeschakelde Modbus-entiteit van je VitaPower die bij deze functie hoort.",
+      "duplicate_mapping": "Elke fysieke functie vereist een eigen bron.",
+      "conflict": "De configuratie is tijdens de wizard gewijzigd. Controleer het nieuwe overzicht en bevestig opnieuw.",
+      "cannot_save": "Controleer bestandsrechten, YAML/JSON en de aanwezigheid van de installatiebestanden. Persoonlijke gegevens staan niet in deze melding.",
+      "confirm": "Vink Opslaan aan om de getoonde instellingen toe te passen.",
+      "voltage_unit": "Kies de netspanningssensor van de omvormer met eenheid V.",
+      "install_confirm": "Vink de bevestiging aan om de getoonde wijziging toe te passen.",
+      "install_conflict": "Een lokaal bestand wijkt af. Bekijk de aandachtspunten en open opnieuw een overzicht, of kies de losse installatiecheck.",
+      "install_failed": "De installatie is niet afgerond. Controleer de bestandstoegang en open opnieuw het overzicht voordat je Home Assistant herstart.",
+      "driver_changed": "De driver kon niet worden gewijzigd. Controleer de huidige toestand en bekijk de wijziging opnieuw.",
+      "driver_unrecognised": "De driver kon niet worden herkend. Laat de bestaande driver staan en kies Terug naar afronden.",
+      "driver_busy": "Geef de bestaande accubediening vrij en wacht tot de stuurschakelaar en alle actieve Modbus-opdrachten uit staan. Controleer of de terugmelding van de driver bereikbaar is."
+    },
+    "abort": {
+      "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
+      "status_saved": "De bestaande installatiecheck is beschikbaar bij de integratie.",
+      "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap."
+    },
+    "create_entry": {
+      "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan [Configuratie controleren](https://my.home-assistant.io/redirect/tools_yaml/) en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren."
+    }
+  },
+  "selector": {
+    "new_route": {
+      "options": {
+        "monitor": "Meekijken met een statusdashboard",
+        "guided": "Planning en lokale sturing voorbereiden",
+        "status": "Alleen de installatiecheck toevoegen"
+      }
+    },
+    "existing_route": {
+      "options": {
+        "guided": "Mijn meters, leverancier en planner instellen",
+        "manage": "Pakketbestanden en dashboard bijwerken",
+        "status": "Alleen de installatiecheck bekijken"
+      }
+    },
+    "after_install": {
+      "options": {
+        "finish": "Installatie afronden",
+        "driver": "Beveiligde Modbus-driver bekijken",
+        "restore": "Herstel van de vorige driver bekijken"
+      }
+    }
+  }
+}

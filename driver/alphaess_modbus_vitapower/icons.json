@@ -1,0 +1,47 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "dispatch_active": {
+        "default": "mdi:cloud-outline",
+        "state": {
+          "on": "mdi:cloud-sync-outline"
+        }
+      }
+    },
+    "number": {
+      "power_setpoint": {
+        "default": "mdi:battery-sync-outline"
+      }
+    },
+    "select": {
+      "control_mode": {
+        "default": "mdi:remote",
+        "state": {
+          "on": "mdi:battery-sync",
+          "off": "mdi:battery-lock",
+          "auto": "mdi:battery-outline"
+        }
+      }
+    },
+    "sensor": {
+      "charge_cutoff_soc": {
+        "default": "mdi:battery-arrow-up-outline"
+      },
+      "discharge_cutoff_soc": {
+        "default": "mdi:battery-arrow-down-outline"
+      },
+      "dispatch_soc_target": {
+        "default": "mdi:battery-sync-outline"
+      },
+      "efficiency": {
+        "default": "mdi:percent-outline"
+      },
+      "max_feed_in": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "state_of_health": {
+        "default": "mdi:battery-heart-variant"
+      }
+    }
+  }
+}

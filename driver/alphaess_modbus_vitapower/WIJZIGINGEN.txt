@@ -1,0 +1,15 @@
+AlphaESS VitaPower (Modbus) 0.4.0 met lokale opstartbeveiliging 1
+
+Oorspronkelijke bron: https://github.com/onsmam/HA-Alphaess-vitapower
+Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d5c987135a730438b934509ab3d1
+Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
+de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
+ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Lokale wijzigingen ten opzichte van de oorspronkelijke 0.4.0:
+- __init__.py geeft bij het starten en afsluiten de externe opdracht vrij.
+- control.py wist de oude aanvraag, controleert de fysieke vrijgave en
+  begrenst elke nieuw bevestigde opdracht in tijd en tot de kwartiergrens.
+- number.py maakt opstartbeveiliging=1 zichtbaar op het vermogenssetpoint.
+Dit is een door dit project aangepaste distributie. Vragen over deze
+wijzigingen horen bij de aanbieder van het VitaPower-EMHASS-pakket.

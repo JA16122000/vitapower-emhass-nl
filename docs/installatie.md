@@ -1,0 +1,59 @@
+# Je VitaPower toevoegen aan Home Assistant
+
+Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core **2026.11.3 of hoger** nodig. Je vindt je versie onder **Instellingen → Systeem → Over**. Je kunt kiezen tussen een dashboard om mee te kijken en de volledige voorbereiding voor EMHASS. Voor beide routes gebruik je de ingebouwde **Marktplaats** en de VitaPower-installatiehulp. Gebruik je al een oudere VitaPower-installatie, lees dan eerst [Bijwerken](bijwerken.md).
+
+## 1. Open het project in de Marktplaats
+
+1. Klik op **[Open VitaPower in mijn Marktplaats](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)**. Vul zo nodig het adres in dat je normaal gebruikt om jouw Home Assistant te openen.
+2. Bevestig het toevoegen van de repository. Vraagt de Marktplaats om een GitHub-verbinding? Volg de aanmelding met je eigen GitHub-account en ga terug naar Home Assistant.
+3. Kies op de projectpagina voor **Installeren**. Schakel **Pre-release** in als de gewenste bètaversie nog ontbreekt.
+4. Open **[VitaPower installatiehulp](https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup)**. Je kunt ook naar **Instellingen → Apparaten & diensten → Integratie toevoegen** gaan en **VitaPower installatiehulp** zoeken. Volg een herstartmelding van Home Assistant als die verschijnt.
+
+Liever via de menu’s? Ga naar **Instellingen → Marktplaats → Toevoegen via link**, plak `https://github.com/JA16122000/vitapower-emhass-nl` en kies **Integratie**. De Marktplaats is ingebouwd vanaf Home Assistant 2026.11. [Officiële uitleg](https://www.home-assistant.io/integrations/marketplace/)
+
+## 2. Kies wat je wilt gebruiken
+
+| Keuze in de wizard | Wat krijg je? |
+|---|---|
+| **Meekijken met een statusdashboard** | Een zijbalkdashboard met de installatiecontrole en beschikbare metingen van een al gekoppelde VitaPower-driver. Dit is een goede eerste stap als je net begint of nog op de accu, meter of planner wacht. |
+| **Planning en lokale sturing voorbereiden** | De prijsadapters, de EMHASS-koppeling, de regelpakketten en het volledige dashboard voor één VitaPower 3600 AC op één bemeten netfase. |
+| **Alleen de installatiecheck toevoegen** | Een sensor die aangeeft wat ontbreekt. Kies deze route als je de checklist wilt gebruiken in je bestaande inrichting. |
+
+Bij de twee dashboardroutes toont de wizard welke bestanden veranderen. Lees het overzicht, bevestig het plaatsen van de bestanden en rond de wizard af. Vraagt de hulp om de configuratie te controleren, open dan **Instellingen → Hulpmiddelen → YAML → Configuratie controleren**. Ga na een geslaagde controle naar **Instellingen → Systeem** en klik rechtsboven op het aan/uit-symbool. Kies **Home Assistant opnieuw starten**. Open daarna **VitaPower** in de zijbalk. [Configuratiecontrole openen](https://my.home-assistant.io/redirect/tools_yaml/)
+
+Je kunt later terug via **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Zo kun je de planning toevoegen nadat je met het statusdashboard bent begonnen.
+
+## 3. Koppel je eigen meters, tarieven en planner
+
+Open de installatiehulp opnieuw en kies **Begeleid instellen** zodra de pakketbestanden zijn geplaatst. Je kunt ontbrekende onderdelen later aanvullen.
+
+1. Selecteer je P1-sensoren voor het nettovermogen, de spanning en de stroom van dezelfde netfase. Koppel het laadpercentage en het werkelijke AC-vermogen van jouw accu. Bij netafname hoort het genormaliseerde netvermogen positief te zijn. Bij ontladen hoort het genormaliseerde accuvermogen positief te zijn.
+2. Kies de leverancier en de **volledige reeks all-in inkoopprijzen** van jouw contract. Vergelijk een goedkoop en een duur kwartier met de leveranciersapp. Een tarief van 30 cent verschijnt als **€ 0,30/kWh**. [Prijsbron koppelen](prijzen.md)
+3. Koppel een werkende EMHASS-server en vul de toegangstokens uitsluitend in je eigen Home Assistant in. Kies de bron voor je huishoudverbruik en je zonneprognose. Je kunt met een eigen verbruiksprofiel van 24 uur beginnen. Voor een woning zonder panelen kun je nulproductie kiezen. [EMHASS en tokens](planner.md)
+4. Controleer het overzicht voor je de instellingen opslaat. Volg de melding over de configuratiecontrole en een Core-herstart bij gewijzigde YAML. De checklist toont daarna de eerstvolgende ontbrekende meting of koppeling. [Alle vereisten](vereisten.md)
+
+## 4. Controleer een kwartier
+
+Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1 en met de VitaPower. Kijk bij **Hulpmiddelen → Statussen** naar `sensor.vp_plan`. Controleer de status, de berekentijd en het begin van het huidige kwartier. De gekleurde stroken op het dashboard staan op dezelfde tijdas als de prijzen. Controleer bij de volgende kwartiergrens of de planner een nieuw plan maakt. [Uitleg over de grafiek en de knoppen](dashboard.md)
+
+## 5. Fysieke accubediening afzonderlijk inrichten
+
+Wil je dat Home Assistant opdrachten naar de accu stuurt? Controleer eerst het model, de bedrade LAN-verbinding, de P1-metingen en de grenzen van de aansluiting en de accugroep. De wizard laat je de **beveiligde Modbus-driver** afzonderlijk bekijken en de installatie apart bevestigen.
+
+**Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.** Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life de stand **Eigen gebruik**. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.
+
+Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de storingssignalen van dezelfde accu. Gebruik daarna de fysieke proef om bij een kleine opdracht de werkelijke reactie van accu en P1 te controleren. Ga pas over op **Automatisch** als de proef klopt. [Driver installeren en controleren](driver.md) · [Eerste fysieke proef en vrijgeven](hardware.md)
+
+## Als iets ontbreekt
+
+| Wat je ziet | Wat je kunt controleren |
+|---|---|
+| Geen prijzen | Gekozen leverancier, lokale tijdzone, bronentiteit, attribuut en eenheid. Bekijk `sensor.vp_prices` en het attribuut `status`. |
+| Prijzen aanwezig, geen plan | Bekijk `sensor.vp_plan` en `reason`. Controleer de volledige dagprijzen, de EMHASS-URL, de verbruiksgegevens en de ingestelde limieten. |
+| Het plan is zichtbaar, de accu volgt nog niet | Vergelijk stand, hoofdschakelaar, SOC, actuele meettijden en apparaatgrenzen. Controleer de teruggelezen Modbus-opdracht. |
+| De meters bestaan maar geven geen waarde | Controleer de gekozen meter en eenheid in de installatiewizard. Zoek na eerdere proefinstallaties naar automatisch hernoemde entiteiten met het achtervoegsel `_2`. |
+| De grafiekkaart ontbreekt | Controleer het pad van de JavaScript-module en ververs de browser. Zie [Dashboard installeren](dashboard.md). |
+
+## Historie bij een snelle P1-meter
+
+De genormaliseerde meetentiteiten publiceren ook de tijd van de laatste bronmelding. Als je de historie al op de oorspronkelijke sensoren opslaat, kun je deze duplicaten uitsluiten in je bestaande Recorder-configuratie. Houd de huismeter die je aan de planner koppelt in Recorder. [Recorder-filters](https://www.home-assistant.io/integrations/recorder/#configure-filter)

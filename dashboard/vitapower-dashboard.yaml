@@ -1,0 +1,118 @@
+title: VitaPower
+views:
+  - title: Thuisaccu
+    path: thuisaccu
+    icon: mdi:home-battery
+    type: masonry
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: markdown
+            title: Installatiecontrole
+            entity_id: sensor.vp_installatiestatus
+            content: |-
+              {% set sensor = 'sensor.vp_installatiestatus' %}
+              {% if has_value(sensor) %}
+              **{{ states(sensor) | capitalize }}**  
+              {{ state_attr(sensor, 'summary') or '' }}
+
+              {{ state_attr(sensor, 'next_step') or '' }}
+              {% else %}
+              Open **Instellingen → Apparaten & diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
+              {% endif %}
+          - type: custom:vitapower-plan-card
+            prices: sensor.vp_prices
+            plan: sensor.vp_plan
+          - type: grid
+            title: Accubediening
+            columns: 2
+            square: false
+            cards:
+              - type: button
+                name: Automatisch
+                icon: mdi:calendar-clock
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Automatisch}
+              - type: button
+                name: Geforceerd laden
+                icon: mdi:battery-charging
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Laden}
+              - type: button
+                name: Ontladen (nul op de meter)
+                icon: mdi:home-lightning-bolt
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Ontladen}
+              - type: button
+                name: Stand-by
+                icon: mdi:pause-circle-outline
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Stand-by}
+          - type: vertical-stack
+            cards:
+              - type: gauge
+                entity: sensor.vp_soc
+                name: Acculading
+                min: 0
+                max: 100
+                needle: true
+                severity: {red: 0, yellow: 15, green: 40}
+              - type: grid
+                columns: 2
+                square: false
+                cards:
+                  - type: gauge
+                    entity: sensor.vp_grid_power
+                    name: Net (+ afname)
+                    min: -6000
+                    max: 6000
+                    needle: true
+                  - type: gauge
+                    entity: sensor.vp_battery_power
+                    name: Accu (+ ontladen)
+                    min: -3680
+                    max: 3680
+                    needle: true
+          - type: markdown
+            title: Accu vandaag
+            content: |-
+              {% set meters = state_attr('sensor.vp_installatiestatus', 'daily_energy') or {} %}
+              {% for key, label in [('charged_ac','Geladen (AC)'), ('discharged','Ontladen')] %}
+              {% set id = meters.get(key) if meters is mapping else none %}
+              {% if id is string and is_number(states(id)) and state_attr(id, 'unit_of_measurement') == 'kWh' %}
+              **{{ label }}** · {{ ('%.2f' | format(states(id) | float)) | replace('.', ',') }} kWh
+              {% else %}
+              **{{ label }}** · geen meting
+              {% endif %}
+
+              {% endfor %}
+          - type: entities
+            title: Prijsbron en regeling
+            show_header_toggle: false
+            entities:
+              - entity: input_select.vp_mode
+                name: Gekozen accustand
+              - entity: input_select.vp_price_source
+                name: Energiemaatschappij / prijsbron
+              - type: simple-entity
+                entity: input_boolean.vp_control_enabled
+                name: Fysieke accusturing ingeschakeld
+                tap_action: {action: none}
+                hold_action: {action: none}
+                double_tap_action: {action: none}
+              - entity: sensor.vp_control_advice
+                name: Gevraagd vermogen (+ laden)
+              - entity: sensor.vp_confirmed_setpoint
+                name: Bevestigd setpoint (+ laden)

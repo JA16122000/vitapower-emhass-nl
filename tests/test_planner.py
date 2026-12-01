@@ -1,0 +1,252 @@
+"""Zelfstandige tests, inclusief een volledige berekening tegen een lokale API-dubbel."""
+import copy
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from jinja2 import Environment, StrictUndefined
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "planner"))
+import emhass_plan as plan
+
+TZ = ZoneInfo("Europe/Amsterdam")
+MODEL = {"capacity_wh": 8000, "charge_w": 2000, "discharge_w": 2200,
+         "grid_w": 4000, "soc_min": 10, "soc_max": 95,
+         "charge_efficiency": 0.92, "discharge_efficiency": 0.92}
+
+
+def day_prices(day):
+    start, end = plan.midnight(day, TZ), plan.midnight(day + timedelta(days=1), TZ)
+    return [{"start": plan.iso(t), "end": plan.iso(t + 900), "price": 0.25} for t in range(start, end, 900)]
+
+
+class PlannerTests(unittest.TestCase):
+    def test_recovery_policy_retries_late_releases_and_stale_plans(self):
+        pkg = yaml.safe_load((Path(__file__).parents[1] / "packages/vitapower_planner.yaml").read_text())
+        self.assertEqual(pkg["input_text"]["vp_plan_session"]["initial"], "pending")
+        action = next(a for a in pkg["automation"] if a["id"] == "vp_bundle_refresh_quarter_plan")
+        self.assertEqual({t["seconds"] for t in action["triggers"] if t.get("id") == "inhalen"}, {22, 52})
+        t0 = plan.midnight(date(2026, 11, 17), TZ)
+        now = t0 + 909
+        sid = plan.iso(now - 8)
+        states = {
+            "input_select.vp_mode": ("Automatisch", now - 6),
+            "input_boolean.vp_control_enabled": ("on", now - 4),
+            "input_text.vp_release_session": (sid, now - 3),
+            "input_text.vp_plan_session": (sid, now - 8),
+            "sensor.vp_plan": ("ready", now - 1),
+            "sensor.vp_prices": ("96", t0),
+            "input_select.vp_price_source": ("Test", t0),
+        }
+        attrs = {"solve_started_at": plan.iso(now - 2), "valid_until": plan.iso(t0 + 1800),
+                 "session_id": sid, "valid": True, "price_source": "Test"}
+        active = 0
+
+        class States:
+            def __call__(self, entity):
+                return states[entity][0]
+            def __getitem__(self, entity):
+                if entity in states:
+                    stamp = states[entity][1]
+                    return SimpleNamespace(last_changed=plan.iso(stamp), last_updated=plan.iso(stamp))
+                return None
+
+        def as_timestamp(value, default=None):
+            try:
+                return plan.timestamp(value)
+            except (ValueError, TypeError):
+                return default
+
+        env = Environment(undefined=StrictUndefined)
+        template = env.from_string(action["conditions"][1]["value_template"])
+        def retry():
+            result = template.render(now=lambda: datetime.fromtimestamp(now, plan.UTC),
+                trigger=SimpleNamespace(id="inhalen"), this=SimpleNamespace(entity_id="automation.test"),
+                states=States(), as_timestamp=as_timestamp,
+                is_state=lambda entity, value: states[entity][0] == value,
+                state_attr=lambda entity, attr: active if attr == "current" else attrs.get(attr))
+            return result.strip() == "True"
+
+        self.assertFalse(retry())
+        for field, changed in (("session_id", plan.iso(t0 - 600)), ("solve_started_at", plan.iso(t0 + 899)),
+                               ("solve_started_at", plan.iso(now - 5)), ("valid", False)):
+            original = attrs[field]
+            with self.subTest(field=field):
+                attrs[field] = changed
+                self.assertTrue(retry())
+                attrs[field] = original
+        states["sensor.vp_plan"] = ("unavailable", now)
+        self.assertTrue(retry())
+        active = 1
+        self.assertFalse(retry())
+
+    def test_ranks_cover_both_dst_transitions_and_ties(self):
+        for day, n, low, high in [(date(2026, 3, 29), 92, 32, 28),
+                                  (date(2026, 10, 25), 100, 35, 30),
+                                  (date(2026, 9, 1), 96, 34, 29)]:
+            slots = day_prices(day)
+            rows = plan.ranked_slots(list(reversed(slots)), plan.stamp(slots[0]["start"]), TZ)
+            self.assertEqual([r["band"] for r in rows], ["low"] * low + ["middle"] * (n-low-high) + ["high"] * high)
+            self.assertEqual(len({r["t"] for r in rows}), n)
+
+    def test_hourly_contract_keeps_whole_hours_on_short_and_long_days(self):
+        for d in (date(2026, 3, 29), date(2026, 10, 25)):
+            slots = day_prices(d)
+            start = plan.stamp(slots[0]["start"])
+            flat = plan.ranked_slots(slots, start, TZ, 60)
+            self.assertEqual({r["band"] for r in flat}, {"middle"})
+            for i, slot in enumerate(slots):
+                slot["price"] = (i // 4) / 100
+            rows = plan.ranked_slots(slots, start, TZ, 60)
+            for i in range(0, len(rows), 4):
+                self.assertEqual(len({r["band"] for r in rows[i:i+4]}), 1)
+            slots[2]["price"] = -0.22
+            with self.assertRaises(plan.PlanError):
+                plan.ranked_slots(slots, start, TZ, 60)
+
+    def test_missing_current_day_and_duplicates(self):
+        prices = day_prices(date(2026, 11, 4))
+        now = plan.stamp(prices[20]["start"])
+        for bad in (prices[1:], prices + [prices[0]]):
+            with self.assertRaises(plan.PlanError):
+                plan.ranked_slots(bad, now, TZ)
+
+    def test_history_and_cooking_use_complete_evening(self):
+        day = date(2026, 11, 16)
+        start = plan.stamp(datetime.combine(day, datetime.min.time().replace(hour=17), TZ))
+        history = {start - d*86400 + i*900: 3000 if i == 0 else 200
+                   for d in [1, 2] for i in range(8)}
+        self.assertEqual(plan.past_quarters(start, TZ, history), 3000)
+        rows = [{"t": start + i*900, "band": "high", "load_w": 400, "cooking_w": 0} for i in range(2)]
+        plan.cooking_margin(rows, history, TZ, [17, 19])
+        self.assertEqual([r["cooking_w"] for r in rows], [2400, 0])
+        self.assertEqual(sum(r["load_w"] for r in rows), 3200)
+
+    def test_roundtrip_http_with_real_wire_schema(self):
+        now = datetime.now(plan.UTC).timestamp()
+        today = datetime.fromtimestamp(now, TZ).date()
+        prices = day_prices(today) + day_prices(today + timedelta(days=1))
+        start = int(now // 900) * 900
+        seen = []
+        scenario = {"solve": "ok", "solved": False}
+        session = plan.iso(now - 10)
+        price_revision = plan.iso(now - 2)
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def send(self, obj):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(obj).encode())
+            def do_GET(self):
+                switched = scenario["solved"]
+                states = {"/api/config": {"time_zone": "Europe/Amsterdam"},
+                          "/api/states/input_text.vp_plan_session": {
+                              "state": "stopped" if switched and scenario["solve"] == "shutdown" else session},
+                          "/api/states/input_boolean.vp_control_enabled": {"state": "off"},
+                          "/api/states/sensor.vp_soc": {"state":"50","attributes":{"source_reported_ts":now}},
+                          "/api/states/sensor.vp_prices": {"state":str(len(prices)),
+                              "last_updated": (plan.iso(now) if switched and scenario["solve"] == "tariff" else price_revision),
+                              "attributes":{
+                              "source":"Testbron", "status":"ok", "slots":prices}},
+                          "/api/states/input_select.vp_price_source": {"state":"Testbron"}}
+                self.send(states[self.path])
+            def do_POST(self):
+                scenario["solved"] = True
+                seen.append(self.path)
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                reply = {"action": plan.ACTION, "dry_run": True, "status": "ok", "plan": [],
+                         "timestamp": datetime.now(plan.UTC).isoformat()}
+                for i in range(data["prediction_horizon"]):
+                    reply["plan"].append({"timestamp": plan.iso(start + i * 900),
+                        "P_Load": data["load_power_forecast"][i], "P_PV": 0, "P_batt": 0,
+                        "unit_load_cost": data["load_cost_forecast"][i], "unit_prod_price": 0.04,
+                        "optim_status": "Optimal", "SOC_opt": 0.5})
+                self.send(reply)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as tmp:
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            addr = "http://127.0.0.1:" + str(server.server_port)
+            config = {"ha_url":addr,"emhass_url":addr,"ha_token":"dummy","emhass_token":"dummy",
+                      "model":MODEL,"load":{"mode":"hourly_profile","hourly_w":[405]*24},
+                      "pv":{"mode":"no_pv"},"export_price":{"mode":"fixed","eur_kwh":0.04}}
+            path = Path(tmp, "config.json")
+            path.write_text(json.dumps(config))
+            try:
+                answer = plan.run(path)
+                for reason, message in (("shutdown", "startsessie"), ("tariff", "tarieven")):
+                    scenario.update(solve=reason, solved=False)
+                    with self.subTest(reason=reason), self.assertRaisesRegex(plan.PlanError, message):
+                        plan.run(path)
+            finally:
+                server.shutdown()
+                th.join(timeout=2)
+        self.assertTrue(answer["valid"])
+        self.assertEqual(answer["slots"][0]["start"], plan.iso(start))
+        self.assertEqual(answer["price_source"], "Testbron")
+        self.assertEqual(answer["session_id"], session)
+        self.assertEqual(answer["prices_updated_at"], price_revision)
+        self.assertLessEqual(plan.timestamp(session), plan.timestamp(answer["solve_started_at"]))
+        self.assertLessEqual(plan.timestamp(answer["solve_started_at"]), plan.timestamp(answer["generated_at"]))
+        self.assertEqual(answer["valid_until"], plan.iso(start + 900))
+        self.assertEqual(seen, ["/api/v1/dry-run/naive-mpc-optim"] * 3)
+
+    def test_enabled_physical_control_always_caps_model(self):
+        class Limits:
+            values = {"main_limit_a": 25, "branch_limit_a": 16,
+                      "charge_limit_w": 3680, "discharge_limit_w": 2400}
+
+            def state(self, entity):
+                return {"state": self.values[entity.removeprefix("input_number.vp_")]}
+
+        ha = Limits()
+        model = dict(MODEL, grid_w=30000, charge_w=3680, discharge_w=3680, use_control_limits=False)
+        physical = plan.model_config(ha, model, control_enabled=True)
+        self.assertEqual((physical["grid_w"], physical["charge_w"], physical["discharge_w"]), (5635, 3680, 2400))
+        ha.values["branch_limit_a"] = 15.5
+        self.assertEqual(plan.model_config(ha, model, True)["charge_w"], 3565)
+        ha.values["charge_limit_w"] = 800
+        self.assertEqual(plan.model_config(ha, model, True)["charge_w"], 800)
+        ha.values["charge_limit_w"] = 0
+        with self.assertRaises(plan.PlanError):
+            plan.model_config(ha, model, True)
+        self.assertEqual(plan.model_config(ha, model, False)["charge_w"], 3680)
+        with self.assertRaises(plan.PlanError):
+            plan.model_config(ha, dict(model, charge_w=4000))
+
+    def test_mismatched_or_out_of_band_solve_rejected(self):
+        start = plan.midnight(date(2026, 11, 17), TZ)
+        rows = [{"t":start+i*900,"band":band,"price":price, "sell":0.05,
+                 "load_w":800,"pv_w":100,"cooking_w":0}
+                for i,(band,price) in enumerate([("middle",0.21),("high",0.32)])]
+        body = plan.solve_body(rows, MODEL, 60)
+        self.assertEqual(body["maximum_power_from_grid"], [700,700])
+        self.assertEqual(body["battery_discharge_availability"], [0,1])
+        self.assertLess(body["weight_battery_discharge"][1], 0)
+        response = {"dry_run":True,"action":plan.ACTION,"status":"ok","timestamp":plan.iso(start+2),
+                    "plan":[{"timestamp":plan.iso(r["t"]),"P_PV":100,"P_Load":800,"unit_load_cost":r["price"],
+                    "unit_prod_price":0.05,"P_batt":0 if i==0 else 700,"SOC_opt":0.55,"optim_status":"Optimal"}
+                    for i,r in enumerate(rows)]}
+        accepted = plan.validate(response,rows,body,start+2,start+3)
+        self.assertEqual(accepted["slots"][1]["power_w"], -700)
+        for idx, field, value in [(0,"P_batt",-200),(1,"P_batt",850),(1,"timestamp",plan.iso(start)),
+                                  (1,"unit_load_cost",0.9),(0,"P_Load",1000),(1,"SOC_opt",0.99)]:
+            wrong=copy.deepcopy(response)
+            wrong["plan"][idx][field]=value
+            with self.assertRaises(plan.PlanError):
+                plan.validate(wrong,rows,body,start+2,start+3)
+        with self.assertRaises(plan.PlanError):
+            plan.validate(response,rows,body,start+2,start+902)
+
+
+if __name__ == "__main__":
+    unittest.main()

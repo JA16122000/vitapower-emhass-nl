@@ -1,0 +1,8 @@
+# Voorbeeld-ID's. Vul je eigen entiteiten in via Instellingen → Apparaten & diensten → Entiteiten.
+# polarity: 1 als de bron dezelfde tekenrichting heeft als hieronder, anders -1.
+grid: {entity: sensor.vervang_netvermogen, polarity: 1}                 # import positief
+battery: {entity: sensor.vitapower_ac_vermogen, polarity: 1}          # ontladen positief
+soc: {entity: sensor.vervang_accupercentage, polarity: 1}               # %
+voltage: {entity: sensor.vervang_fasespanning, polarity: 1}             # V
+current: {entity: sensor.vervang_fasestroom, polarity: 1}               # A (grootte)
+confirmed: {entity: sensor.vitapower_dispatch_vermogen, polarity: -1}   # onsmam NL: ruwe teruglezing ontladen positief

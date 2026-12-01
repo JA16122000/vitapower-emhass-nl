@@ -1,0 +1,76 @@
+"""Keep copy-and-paste snippets, the full dashboard and the real HA helpers in sync."""
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+from jinja2 import Environment, StrictUndefined
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CARD_DIR = ROOT / "dashboard" / "kaarten"
+ORDER = ("installatiestatus", "planning", "bediening", "meters", "dagtellers", "prijs-en-status")
+
+
+def read_card(name):
+    return yaml.safe_load((CARD_DIR / f"{name}.yaml").read_text())
+
+
+class DashboardCards(unittest.TestCase):
+    def test_every_snippet_is_pasteable_and_in_order_in_full_dashboard(self):
+        guide = (ROOT / "docs/dashboard.md").read_text()
+        snippets = [yaml.safe_load(block) for block in re.findall(r"^```yaml\n(.*?)^```", guide, re.S | re.M)]
+        dashboard = yaml.safe_load((ROOT / "dashboard/vitapower-dashboard.yaml").read_text())
+        stack, = dashboard["views"][0]["cards"]
+        self.assertEqual(stack["type"], "vertical-stack")
+        self.assertEqual(stack["cards"], [read_card(name) for name in ORDER])
+        for card in stack["cards"]:
+            self.assertIn(card, snippets)
+            self.assertIn("type", card)
+            self.assertNotIn("views", card)
+
+    def test_physical_master_has_no_direct_action_and_all_modes_are_exact(self):
+        class Loader(yaml.SafeLoader):
+            pass
+        Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
+        config = yaml.load((ROOT / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
+        modes = config["input_select"]["vp_mode"]["options"]
+        buttons = read_card("bediening")["cards"]
+        self.assertEqual([b["tap_action"]["data"]["option"] for b in buttons], modes)
+        for button in buttons:
+            action = button["tap_action"]
+            self.assertEqual(button["type"], "button")
+            self.assertEqual(action["perform_action"], "input_select.select_option")
+            self.assertEqual(action["action"], "perform-action")
+            self.assertEqual(action["target"], {"entity_id": "input_select.vp_mode"})
+        rows = read_card("prijs-en-status")["entities"]
+        master, = [r for r in rows if r["entity"] == "input_boolean.vp_control_enabled"]
+        self.assertEqual(master["type"], "simple-entity")
+        for key in ("tap_action", "hold_action", "double_tap_action"):
+            self.assertEqual(master[key], {"action": "none"})
+
+    def test_status_without_and_with_setup_integration(self):
+        template = Environment(undefined=StrictUndefined).from_string(read_card("installatiestatus")["content"])
+        self.assertIn("Apparaten & diensten", template.render(has_value=lambda _: False))
+        text = template.render(has_value=lambda _: True, states=lambda _: "ontbreekt",
+                               state_attr=lambda _, attr: {"summary": "1 punt", "next_step": "Koppel P1"}[attr])
+        for expected in ("Ontbreekt", "1 punt", "Koppel P1"):
+            self.assertIn(expected, text)
+
+    def test_daily_energy_distinguishes_zero_missing_and_units(self):
+        template = Environment(undefined=StrictUndefined).from_string(read_card("dagtellers")["content"])
+        def render(meters, readings):
+            def attribute(entity, name):
+                if entity == "sensor.vp_installatiestatus" and name == "daily_energy":
+                    return meters
+                return readings[entity][1]
+            return template.render(state_attr=attribute, states=lambda entity: readings[entity][0],
+                                   is_number=lambda value: value.replace(".", "", 1).isdigit())
+
+        self.assertEqual(render(None, {}).count("geen meting"), 2)
+        meters = {"charged_ac": "sensor.ac", "discharged": "sensor.out"}
+        text = render(meters, {"sensor.ac": ("0", "kWh"), "sensor.out": ("1.257", "kWh")})
+        self.assertIn("**Geladen (AC)** · 0,00 kWh", text)
+        self.assertIn("**Ontladen** · 1,26 kWh", text)
+        text = render(meters, {"sensor.ac": ("unavailable", "kWh"), "sensor.out": ("152", "Wh")})
+        self.assertEqual(text.count("geen meting"), 2)

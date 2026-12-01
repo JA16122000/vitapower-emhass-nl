@@ -1,0 +1,24 @@
+{# Centrale conversie. De eenheid komt van de bron, de tekenrichting uit meters.yaml. #}
+{% macro reading(source, kind, returns) -%}
+  {% set units = {'power': {'W': 1, 'kW': 1000}, 'soc': {'%': 1},
+                  'voltage': {'V': 1}, 'current': {'A': 1}} %}
+  {% set unit = state_attr(source.entity, 'unit_of_measurement') %}
+  {% set scale = units[kind].get(unit) %}
+  {% set raw = states(source.entity) %}
+  {% set restored = state_attr(source.entity, 'restored') %}
+  {% set ok = not restored and scale is not none and source.polarity in [-1, 1] and is_number(raw) %}
+  {% set value = ((raw | float) * scale * source.polarity) if ok else none %}
+  {% if value is not none and kind == 'soc' and not 0 <= value <= 100 %}
+    {% set value = none %}
+  {% elif value is not none and kind == 'voltage' and value <= 0 %}
+    {% set value = none %}
+  {% elif value is not none and kind == 'current' %}
+    {% set value = value | abs %}
+  {% endif %}
+  {% do returns(value) %}
+{%- endmacro %}
+
+{% macro source_time(source) -%}
+  {% set st = states[source.entity] %}
+  {{ as_timestamp(st.last_reported, none) if st is defined and st is not none and not st.attributes.get('restored') else none }}
+{%- endmacro %}

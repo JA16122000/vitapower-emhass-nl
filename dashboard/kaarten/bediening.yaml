@@ -1,0 +1,37 @@
+type: grid
+title: Accubediening
+columns: 2
+square: false
+cards:
+  - type: button
+    name: Automatisch
+    icon: mdi:calendar-clock
+    tap_action:
+      action: perform-action
+      perform_action: input_select.select_option
+      target: {entity_id: input_select.vp_mode}
+      data: {option: Automatisch}
+  - type: button
+    name: Geforceerd laden
+    icon: mdi:battery-charging
+    tap_action:
+      action: perform-action
+      perform_action: input_select.select_option
+      target: {entity_id: input_select.vp_mode}
+      data: {option: Laden}
+  - type: button
+    name: Ontladen (nul op de meter)
+    icon: mdi:home-lightning-bolt
+    tap_action:
+      action: perform-action
+      perform_action: input_select.select_option
+      target: {entity_id: input_select.vp_mode}
+      data: {option: Ontladen}
+  - type: button
+    name: Stand-by
+    icon: mdi:pause-circle-outline
+    tap_action:
+      action: perform-action
+      perform_action: input_select.select_option
+      target: {entity_id: input_select.vp_mode}
+      data: {option: Stand-by}

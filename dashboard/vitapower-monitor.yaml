@@ -1,0 +1,32 @@
+title: VitaPower
+views:
+  - title: Thuisaccu
+    path: monitor
+    icon: mdi:home-battery
+    cards:
+      - type: markdown
+        title: Installatie
+        content: |-
+          {% set e = integration_entities('vitapower_setup') | select('match', '^sensor\\.') | first | default('') %}
+          {% if e and has_value(e) %}
+          **{{ states(e) | capitalize }}**
+          {{ state_attr(e, 'summary') or '' }}
+
+          {{ state_attr(e, 'next_step') or '' }}
+          {% else %}
+          De installatiecontrole verzamelt de eerste gegevens.
+          {% endif %}
+      - type: markdown
+        title: Metingen
+        content: |-
+          {% set ns = namespace(found=false) %}
+          {% for e in expand(integration_entities('alphaess_modbus_vitapower')) %}
+          {% if e.domain == 'sensor' and has_value(e.entity_id)
+                and e.attributes.get('device_class') in ['battery', 'power', 'energy', 'voltage', 'current'] %}
+          {% set ns.found = true %}
+          - {{ e.name | e }} · {{ e.state | e }} {{ e.attributes.unit_of_measurement | default('') | e }}
+          {% endif %}
+          {% endfor %}
+          {% if not ns.found %}
+          Hier verschijnen metingen zodra de lokale VitaPower-koppeling gegevens levert.
+          {% endif %}

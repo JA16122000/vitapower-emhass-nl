@@ -1,0 +1,625 @@
+"""Guided, resumable preparation of a single VitaPower installation."""
+from __future__ import annotations
+
+import math
+from functools import partial
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import probatio as vol
+from homeassistant.config_entries import ConfigFlow, SOURCE_RECONFIGURE
+from homeassistant.helpers import entity_registry as er, selector as sel
+
+from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
+from .diagnose import check_installation, daily_energy_entities
+from .marketplace_bundle import check_guarded_driver, install_bundle, install_guarded_driver, preview_bundle
+from .marketplace_config import ConfigConflict as MarketplaceConfigError, apply_config, prepare_config
+from .setup_files import ConfigConflict, apply_settings, preview_settings, read_settings
+
+
+def choice(options):
+    items = [{"value": k, "label": v} for k, v in options.items()] if isinstance(options, dict) else options
+    return sel.SelectSelector({"options": items, "mode": "dropdown"})
+
+
+def translated_choice(key, options):
+    return sel.SelectSelector({"options": options, "translation_key": key, "mode": "dropdown"})
+
+
+def marketplace_preview(root, mode):
+    return preview_bundle(root, mode=mode), prepare_config(root, mode=mode)
+
+
+def commit_marketplace(root, mode, assets, registration):
+    """Validate both previews before the first write. Register only a complete bundle."""
+    if prepare_config(root, mode=mode) != registration:
+        raise MarketplaceConfigError("De configuratie is sinds het overzicht gewijzigd.")
+    config_result = {}
+
+    def register():
+        config_result.update(apply_config(root, registration))
+
+    files = install_bundle(root, mode=mode, expected=assets["versions"], after_install=register)
+    return {"changed": files["changed"] + config_result["changed"], "backups": config_result["backups"],
+            "warnings": config_result.get("warnings", [])}
+
+
+def entity(domain="sensor", driver=False):
+    return sel.EntitySelector({"filter": {"domain": domain, **({"integration": DRIVER} if driver else {})}})
+
+
+def opt(name, suggested=None):
+    hints = {"suggested_value": suggested} if suggested is not None and suggested != "" else {}
+    return vol.Optional(name, description=hints)
+
+
+def num(lo, hi, step=1, unit=None):
+    return sel.NumberSelector({"min": lo, "max": hi, "step": step, "mode": "box",
+                               **({"unit_of_measurement": unit} if unit else {})})
+
+
+def valid_url(value):
+    try:
+        parts = urlsplit(value)
+        return bool(parts.scheme in ("http", "https") and parts.hostname and not parts.username and
+                    not parts.password and not parts.query and not parts.fragment)
+    except (TypeError, ValueError):
+        return False
+
+
+def matches_source(item, domain, key):
+    return (item is not None and item.platform == DRIVER and item.domain == domain and not item.disabled_by
+            and (item.translation_key == key or item.unique_id.endswith("_" + key)))
+
+
+def state_value(hass, entity_id, unit=None):
+    state = hass.states.get(entity_id) if entity_id else None
+    if not state or state.state in ("unknown", "unavailable") or state.attributes.get("restored"):
+        return None
+    if unit and state.attributes.get("unit_of_measurement") not in unit:
+        return None
+    return state
+
+
+class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
+    """Create an installation checklist or prepare settings without arming the controller."""
+    VERSION = 1
+
+    def __init__(self):
+        self.before = {}
+        self.edits = {}
+        self.helpers = {}
+        self.review = None
+        self.load_error = False
+        self.install_mode = None
+        self.install_preview = None
+        self.install_result = {}
+        self.driver_state = None
+        self.restore_driver = False
+
+    def _path(self):
+        return Path(self.hass.config.path())
+
+    def _editing(self):
+        return self._get_reconfigure_entry() if self.source == SOURCE_RECONFIGURE else None
+
+    def _busy(self):
+        return any(self.hass.states.is_state(key, "on") for key in GUARDS)
+
+    def _installation_busy(self):
+        if self._busy():
+            return True
+        # Absence is normal on a first installation. An existing controller in an
+        # indeterminate state must not be modified during a reload or recovery.
+        return any(state.state != "off" or state.attributes.get("restored")
+                   for key in GUARDS if (state := self.hass.states.get(key)) is not None)
+
+    def _driver_busy(self):
+        if self._installation_busy():
+            return True
+        # A separately installed driver can already own a remote command before
+        # the VitaPower package exists. Its code serves every configured tower.
+        for item in er.async_get(self.hass).entities.values():
+            if matches_source(item, "binary_sensor", "dispatch_active"):
+                state = self.hass.states.get(item.entity_id)
+                if state is None or state.state != "off" or state.attributes.get("restored"):
+                    return True
+        return False
+
+    def _form(self, step, fields, errors=None, **notes):
+        return self.async_show_form(step_id=step, data_schema=vol.Schema(fields),
+                                    errors=errors or {}, description_placeholders=notes)
+
+    def _finish(self, entry_data=None):
+        editing = self._editing()
+        if editing:
+            if entry_data is None:
+                return self.async_abort(reason="status_saved")
+            data = {**editing.data, **entry_data}
+            if "pending_helpers" in entry_data:
+                data["pending_helpers"] = {**editing.data.get("pending_helpers", {}), **entry_data["pending_helpers"]}
+            return self.async_update_reload_and_abort(editing, data=data)
+        return self.async_create_entry(title=TITLE, data=entry_data or {})
+
+    async def async_step_user(self, user_input=None):
+        if not self._editing():
+            await self.async_set_unique_id(DOMAIN)
+            self._abort_if_unique_id_configured()
+        if user_input is None:
+            try:
+                self.before = await self.hass.async_add_executor_job(read_settings, self._path())
+            except (OSError, ValueError):
+                self.load_error = True
+        route = user_input and user_input["route"]
+        configured = bool(self.before.get("suppliers")) and not self.load_error
+        if route == "status":
+            return self._finish()
+        if route and self._installation_busy():
+            err = {"base": "busy"}
+        elif route == "guided" and configured:
+            return await self.async_step_meters()
+        elif route in ("guided", "manage", "monitor"):
+            self.install_mode = "monitor" if route == "monitor" else "guided"
+            self.install_preview = None
+            return await self.async_step_install()
+        else:
+            err = {}
+        counters = daily_energy_entities(er.async_get(self.hass), self.before)
+        checks = check_installation(self.hass, config=self.before, daily_energy=counters)
+        # Include actionable items; do not dump HA states or credentials into the form.
+        issues = [item for item in checks["checks"] if item["status"] not in ("ok", "optioneel")]
+        findings = "\n".join(f"- **{i['label']}** — {i['action']} [Open]({i['url']})" for i in issues) or checks["summary"]
+        routes = ["guided", "manage", "status"] if configured else ["monitor", "guided", "status"]
+        return self._form("user", {vol.Required("route", default=routes[0]): translated_choice(
+            "existing_route" if configured else "new_route", routes)}, err, checks=findings)
+
+    async def async_step_reconfigure(self, user_input=None):
+        return await self.async_step_user(user_input)
+
+    async def async_step_install(self, user_input=None):
+        errors = {}
+        problem = ""
+        if self._installation_busy():
+            errors["base"] = "busy"
+        elif user_input and not user_input.get("confirm"):
+            errors["base"] = "install_confirm"
+        elif user_input and self.install_preview and not self.install_preview[0]["conflicts"]:
+            try:
+                self.install_result = await self.hass.async_add_executor_job(
+                    commit_marketplace, self._path(), self.install_mode, *self.install_preview)
+            except MarketplaceConfigError as exc:
+                errors["base"] = "install_conflict"
+                problem = str(exc)
+            except (OSError, ValueError):
+                errors["base"] = "install_failed"
+            else:
+                return await self.async_step_installed()
+            self.install_preview = None
+        if self.install_preview is None:
+            try:
+                self.install_preview = await self.hass.async_add_executor_job(
+                    marketplace_preview, self._path(), self.install_mode)
+            except MarketplaceConfigError as exc:
+                problem = str(exc)
+                errors["base"] = "install_conflict"
+            except (OSError, ValueError):
+                errors["base"] = "install_failed"
+        assets, registration = self.install_preview or ({}, {})
+        if assets.get("conflicts"):
+            errors["base"] = "install_conflict"
+            problem = ", ".join(assets["conflicts"])
+            self.install_preview = None  # A retry must preview again before saving.
+        names = [*assets.get("changed", []), *registration.get("changed", [])]
+        return self._form("install", {vol.Required("confirm", default=False): sel.BooleanSelector()},
+                          errors, files=", ".join(names) or "—", details=problem or "—",
+                          scope="VitaPower statusdashboard" if self.install_mode == "monitor"
+                                else "VitaPower dashboard + EMHASS + packages")
+
+    def _driver_backup(self):
+        entry = self._editing()
+        return self.install_result.get("driver_backup") or (entry.data.get("driver_backup") if entry else None)
+
+    async def async_step_installed(self, user_input=None):
+        if user_input and user_input["next"] == "finish":
+            data = {"installation_mode": self.install_mode}
+            if self.install_result.get("driver_backup"):
+                data["driver_backup"] = self.install_result["driver_backup"]
+            return self._finish(data)
+        options = ["finish"]
+        if self.install_mode == "guided":
+            options.append("driver")
+            if self._driver_backup():
+                options.append("restore")
+        if user_input and user_input["next"] in options:
+            self.restore_driver = user_input["next"] == "restore"
+            self.driver_state = None
+            return await self.async_step_driver()
+        return self._form("installed", {vol.Required("next", default="finish"):
+                          translated_choice("after_install", options)},
+                          changed=str(len(self.install_result.get("changed", []))),
+                          backups=", ".join(self.install_result.get("backups", [])) or "—",
+                          warnings=" ".join(self.install_result.get("warnings", [])) or "—",
+                          driver=self.install_result.get("driver") or "—",
+                          recovery=self._driver_backup() or "—")
+
+    async def async_step_driver(self, user_input=None):
+        errors = {}
+        if user_input and user_input.get("back"):
+            return await self.async_step_installed()
+        if self._driver_busy():
+            errors["base"] = "driver_busy"
+        elif user_input and not user_input.get("confirm"):
+            errors["base"] = "install_confirm"
+        elif user_input and self.driver_state is not None:
+            try:
+                restore = self._driver_backup() if self.restore_driver else None
+                state, backup, _ = await self.hass.async_add_executor_job(partial(
+                    install_guarded_driver, self._path(), expected=self.driver_state, restore_token=restore))
+            except (OSError, ValueError):
+                errors["base"] = "driver_changed"
+                self.driver_state = None
+            else:
+                self.install_result["driver"] = state
+                if backup:
+                    self.install_result["driver_backup"] = backup
+                return await self.async_step_installed()
+        if self.driver_state is None:
+            try:
+                self.driver_state = await self.hass.async_add_executor_job(check_guarded_driver, self._path())
+            except (OSError, ValueError):
+                errors["base"] = "driver_unrecognised"
+        fields = {vol.Required("confirm", default=False): sel.BooleanSelector(),
+                  vol.Optional("back"): sel.BooleanSelector()}
+        if self.restore_driver:
+            return self._form("driver_restore", fields, errors, state=self.driver_state or "—",
+                              recovery=self._driver_backup() or "—")
+        return self._form("driver", fields, errors, state=self.driver_state or "—")
+
+    async def async_step_driver_restore(self, user_input=None):
+        return await self.async_step_driver(user_input)
+
+    def _driver_source(self, key, domain="sensor"):
+        # Match the driver registry key, including when the user renamed the entity.
+        entries = er.async_get(self.hass).entities.values()
+        matches = [item.entity_id for item in entries
+                   if matches_source(item, domain, key)
+                   and self.hass.states.get(item.entity_id) is not None]
+        return matches[0] if len(matches) == 1 else None
+
+    def _meter_suggestion(self, key):
+        old = self.before.get("meters", {}).get(key, {}).get("entity")
+        if old and not old.startswith("sensor.vp_") and state_value(self.hass, old, METER_UNITS[key]):
+            return old
+        if key in METER_DRIVER_KEYS:
+            return self._driver_source(METER_DRIVER_KEYS[key])
+        # Only suggest recognised signed meter channels, never an export/import-only sensor.
+        suffixes = {"grid": ("active_power", "net_power", "netvermogen"),
+                    "current": ("active_current_l1", "current_phase_l1", "stroom_fase_1"),
+                    "voltage": ("active_voltage_l1", "voltage_phase_l1", "spanning_fase_1")}
+        candidates = [e.entity_id for e in er.async_get(self.hass).entities.values()
+                      if e.domain == "sensor" and not e.disabled_by and
+                      (e.platform in ("dsmr", "homewizard", "dsmr_reader") or "p1" in e.entity_id)
+                      and any(e.entity_id.endswith("_" + s) for s in suffixes[key])
+                      and state_value(self.hass, e.entity_id, METER_UNITS[key])]
+        return candidates[0] if len(candidates) == 1 else None
+
+    def _same_tower(self, selected):
+        owners = set()
+        for eid in selected:
+            item = er.async_get(self.hass).async_get(eid)
+            if item and item.platform == DRIVER:
+                owners.add(item.device_id or item.config_entry_id)
+        return len(owners) <= 1
+
+    async def async_step_meters(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            mappings = {}
+            for key, units in METER_UNITS.items():
+                eid = user_input.get(key)
+                if not eid:
+                    continue
+                if eid.startswith("sensor.vp_") or not state_value(self.hass, eid, units):
+                    errors[key] = "meter_invalid"
+                if key in ("battery", "confirmed") and user_input.get("battery") == user_input.get("confirmed"):
+                    errors[key] = "different_measurements"
+                mappings[key] = {"entity": eid, "polarity": -1 if user_input.get("reverse_" + key) else 1}
+            if not self._same_tower([mappings[k]["entity"] for k in METER_DRIVER_KEYS if k in mappings]):
+                errors["base"] = "one_tower"
+            if not errors:
+                if mappings:
+                    self.edits["meters"] = mappings
+                return await self.async_step_price()
+        fields = {}
+        for key in METER_UNITS:
+            suggested = self._meter_suggestion(key)
+            fields[opt(key, suggested)] = entity()
+            if key in ("grid", "battery", "confirmed"):
+                old = self.before.get("meters", {}).get(key, {})
+                invert = old.get("polarity") == -1 if old.get("entity") == suggested and suggested else key == "confirmed"
+                fields[vol.Required("reverse_" + key, default=invert)] = sel.BooleanSelector()
+        return self._form("meters", fields, errors)
+
+    async def async_step_price(self, user_input=None):
+        suppliers = self.before["suppliers"]
+        live = self.hass.states.get("input_select.vp_price_source")
+        current = live.state if live and live.state in suppliers else suppliers[0]
+        errors = {}
+        if user_input is not None:
+            provider, kind = user_input["supplier"], user_input["kind"]
+            self.edits["supplier"] = provider
+            self.helpers["input_select.vp_price_source"] = provider
+            if kind == "native" and provider not in ("Zonneplan", "Tibber (EUR)"):
+                errors["kind"] = "no_native"
+            elif kind == "market":
+                return await self.async_step_market()
+            elif kind == "custom":
+                return await self.async_step_price_profile()
+            elif kind == "native":
+                if provider == "Tibber (EUR)":
+                    return await self.async_step_tibber()
+                return await self.async_step_zonneplan()
+            else:
+                return await self.async_step_planner()
+        return self._form("price", {vol.Required("supplier", default=current): choice(suppliers),
+                          vol.Required("kind", default="keep"): choice({"keep": "Bestaande koppeling behouden / later",
+                          "native": "Zonneplan One of Tibber gebruiken", "custom": "Eigen sensor met contractprijzen",
+                          "market": "Nord Pool en mijn eigen tariefblad"})}, errors)
+
+    async def async_step_zonneplan(self, user_input=None):
+        profile = self.before.get("price_profiles", {}).get("Zonneplan", {})
+        ids = [s.entity_id for s in self.hass.states.async_all("sensor") if isinstance(s.attributes.get("forecast"), list)
+               and s.attributes["forecast"] and isinstance(s.attributes["forecast"][0], dict)
+               and "price_tax_included" in s.attributes["forecast"][0] and "start_date" in s.attributes["forecast"][0]]
+        prior = profile.get("entity")
+        if user_input is not None:
+            if user_input.get("source"):
+                self.edits["price_profile"] = {"entity": user_input["source"], "attribute": "forecast",
+                    "start": "start_date", "end": "end_date", "price": "price_tax_included.amount", "unit": "Zonneplan-intern",
+                    "interval_minutes": 15, "extra": ""}
+            return await self.async_step_planner()
+        suggestion = prior if prior in ids else (ids[0] if len(ids) == 1 else None)
+        return self._form("zonneplan", {opt("source", suggestion): entity()})
+
+    async def async_step_tibber(self, user_input=None):
+        old = self.before.get("tibber", {})
+        if user_input is not None:
+            if user_input.get("home_name") or user_input.get("price_sensor"):
+                if not user_input.get("home_name", "").strip() or not user_input.get("price_sensor"):
+                    return self._form("tibber", self._tibber_fields(user_input), {"base": "incomplete"})
+                self.edits["tibber"] = {"home_name": user_input["home_name"].strip(), "price_sensor": user_input["price_sensor"]}
+                self.edits["price_profile"] = {"entity": "sensor.vp_tibber_raw", "attribute": "prices",
+                    "start": "start_time", "end": "", "price": "price", "unit": "EUR/kWh", "interval_minutes": 15, "extra": ""}
+            return await self.async_step_planner()
+        return self._form("tibber", self._tibber_fields(old))
+
+    def _tibber_fields(self, values):
+        price_sensor = values.get("price_sensor")
+        suggested = price_sensor if state_value(self.hass, price_sensor, ("EUR/kWh", "€/kWh")) else None
+        return {opt("home_name", values.get("home_name")): sel.TextSelector(),
+                opt("price_sensor", suggested): entity()}
+
+    async def async_step_price_profile(self, user_input=None):
+        old = self.before.get("price_profiles", {}).get(self.edits["supplier"], {})
+        errors = {}
+        if user_input is not None and str(user_input.get("source", "")).startswith("sensor.vp_"):
+            errors["source"] = "source_invalid"
+        elif user_input is not None:
+            if user_input.get("source"):
+                self.edits["price_profile"] = {"entity": user_input["source"],
+                    **{k: user_input.get(k, "") for k in ("attribute", "extra", "start", "end", "price", "unit")},
+                    "interval_minutes": int(user_input["interval"])}
+            return await self.async_step_planner()
+        fields = {opt("source", old.get("entity") if state_value(self.hass, old.get("entity")) else None): entity()}
+        for key, default in {"attribute": "prices", "start": "start", "price": "price"}.items():
+            fields[vol.Required(key, default=old.get(key, default))] = sel.TextSelector()
+        fields[opt("end", old.get("end", "end"))] = sel.TextSelector()
+        fields[opt("extra", old.get("extra"))] = sel.TextSelector()
+        prev_unit = old.get("unit", "EUR/kWh")
+        units = ["EUR/kWh", "ct/kWh", "EUR/MWh"]
+        fields[vol.Required("unit", default=prev_unit if prev_unit in units else units[0])] = choice(units)
+        fields[vol.Required("interval", default=str(old.get("interval_minutes", 15)))] = choice(["15", "60"])
+        return self._form("price_profile", fields, errors)
+
+    async def async_step_market(self, user_input=None):
+        old = self.before.get("market_contracts", {}).get(self.edits["supplier"], {})
+        fields = {opt("market_config_entry", self.before.get("market_config_entry")): sel.ConfigEntrySelector({"integration": "nordpool"}),
+                  vol.Required("resolution", default=str(old.get("resolution_minutes") or 15)): choice(["15", "60"])}
+        for key in ("valid_from", "valid_through"):
+            fields[opt(key, old.get(key))] = sel.DateSelector()
+        for key in ("purchase_fee_ex_vat_eur_kwh", "energy_tax_ex_vat_eur_kwh", "vat_percent"):
+            fields[opt(key, old.get(key))] = num(-10 if key != "vat_percent" else 0, 100, "any")
+        fields[vol.Required("confirmed", default=False)] = sel.BooleanSelector()
+        if user_input is not None:
+            if user_input.get("confirmed"):
+                required = ("market_config_entry", "valid_from", "valid_through", "purchase_fee_ex_vat_eur_kwh",
+                          "energy_tax_ex_vat_eur_kwh", "vat_percent")
+                errors = {k: "required_for_contract" for k in required if user_input.get(k) in (None, "")}
+                if not errors and user_input["valid_from"] > user_input["valid_through"]:
+                    errors["valid_through"] = "invalid_period"
+                if errors:
+                    return self._form("market", self.add_suggested_values_to_schema(vol.Schema(fields), user_input).schema, errors)
+                self.edits["market_config_entry"] = user_input["market_config_entry"]
+                self.edits["market_contract"] = {k: user_input[k] for k in required if k != "market_config_entry"}
+                self.edits["market_contract"].update(confirmed=True, resolution_minutes=int(user_input["resolution"]))
+                self.edits["price_profile"] = None
+            return await self.async_step_planner()
+        return self._form("market", fields)
+
+    async def async_step_planner(self, user_input=None):
+        old = self.before.get("planner", {})
+        fields = {}
+        for key in ("ha_url", "emhass_url"):
+            fields[opt(key, old.get(key))] = sel.TextSelector({"type": "url"})
+        password = sel.TextSelector({"type": "password", "autocomplete": "new-password"})
+        fields[opt("ha_token")] = password
+        fields[opt("emhass_token")] = password
+        for key, high in (("capacity_wh", 1000000), ("charge_w", 100000), ("discharge_w", 100000), ("grid_w", 1000000)):
+            fields[opt(key, old.get("model", {}).get(key))] = num(1, high, 1, "Wh" if key == "capacity_wh" else "W")
+        fields[opt("export_eur_kwh")] = num(-10, 10, "any", "€/kWh")
+        fields[vol.Required("load_mode", default="keep")] = choice({"keep": "Behouden / later",
+            "history": "Gemeten huisverbruik uit historie", "slots": "Bestaande kwartierprognose",
+            "hourly_profile": "Mijn dagprofiel (24 uurwaarden)"})
+        fields[vol.Required("pv_mode", default="keep")] = choice({"keep": "Behouden / later",
+            "forecast_solar": "Forecast.Solar", "slots": "Bestaande kwartierprognose",
+            "no_pv": "Geen PV meenemen"})
+        authorized = bool(self.before.get("has_ha_token")), bool(self.before.get("has_emhass_token"))
+        notes = {"tokens": "Home Assistant: " + ("ingevuld" if authorized[0] else "ontbreekt") +
+               " · EMHASS: " + ("ingevuld" if authorized[1] else "ontbreekt")}
+        if user_input is not None:
+            errors = {}
+            patch = {}
+            for server in ("ha", "emhass"):
+                url = server + "_url"
+                token = server + "_token"
+                if value:=user_input.get(url):
+                    if not valid_url(value):
+                        errors[url] = "invalid_url"
+                    elif old.get(url) and value.rstrip("/") != old[url].rstrip("/") and self.before.get("has_" + token) and not user_input.get(token):
+                        errors[token] = "new_token_required"
+                    patch[url] = value.rstrip("/")
+                if value:=user_input.get(token, "").strip():
+                    patch[token] = value
+            if errors:
+                # Never echo a submitted password back to the frontend.
+                safe = {key: value for key, value in user_input.items() if not key.endswith("_token")
+                        and (not key.endswith("_url") or valid_url(value))}
+                return self._form("planner", self.add_suggested_values_to_schema(vol.Schema(fields), safe).schema, errors, **notes)
+            model = {k: int(user_input[k]) for k in ("capacity_wh", "charge_w", "discharge_w", "grid_w") if k in user_input}
+            if model:
+                patch["model"] = model
+            if "export_eur_kwh" in user_input:
+                patch["export_price"] = {"mode": "fixed", "eur_kwh": user_input["export_eur_kwh"]}
+            self.edits["planner"] = patch
+            self.load_mode = user_input.get("load_mode", "keep")
+            self.pv_mode = user_input.get("pv_mode", "keep")
+            if self.load_mode != "keep" or self.pv_mode in ("forecast_solar", "slots"):
+                return await self.async_step_forecasts()
+            if self.pv_mode == "no_pv":
+                patch["pv"] = {"mode": "no_pv"}
+            return await self.async_step_power()
+        return self._form("planner", fields, **notes)
+
+    async def async_step_forecasts(self, user_input=None):
+        old = self.before.get("planner", {})
+        fields = {}
+        if self.load_mode in ("history", "slots"):
+            key = "history_entity" if self.load_mode == "history" else "entity"
+            fields[vol.Required("load_entity")] = entity()
+        if self.load_mode == "hourly_profile":
+            fields[vol.Required("hourly_w")] = sel.TextSelector({"multiline": True})
+        if self.pv_mode == "forecast_solar":
+            fields[vol.Required("solar_entry")] = sel.ConfigEntrySelector({"integration": "forecast_solar"})
+        if self.pv_mode == "slots":
+            fields[vol.Required("pv_entity")] = entity()
+        errors = {}
+        if user_input is not None:
+            load = {}
+            pv = {}
+            if self.load_mode in ("history", "slots"):
+                src = user_input["load_entity"]
+                if src.startswith("sensor.vp_") or (self.load_mode == "history" and
+                   not state_value(self.hass, src, ("W",))):
+                    errors["load_entity"] = "load_invalid"
+                load = {"mode": self.load_mode, key: src}
+                if self.load_mode == "history":
+                    load["cooking_hours"] = old.get("load", {}).get("cooking_hours", [17, 19])
+            elif self.load_mode == "hourly_profile":
+                try:
+                    vals = [float(v) for v in user_input["hourly_w"].replace(",", " ").replace(";", " ").split()]
+                    if len(vals) != 24 or not all(math.isfinite(v) and v >= 0 for v in vals):
+                        raise ValueError
+                    load = {"mode": "hourly_profile", "hourly_w": vals}
+                except ValueError:
+                    errors["hourly_w"] = "hourly_invalid"
+            if self.pv_mode == "slots":
+                src = user_input["pv_entity"]
+                if src.startswith("sensor.vp_"):
+                    errors["pv_entity"] = "source_invalid"
+                pv = {"mode": "slots", "entity": src}
+            elif self.pv_mode == "forecast_solar":
+                pv = {"mode": "forecast_solar", "config_entry": user_input["solar_entry"]}
+            elif self.pv_mode == "no_pv":
+                pv = {"mode": "no_pv"}
+            if not errors:
+                if load:
+                    self.edits["planner"]["load"] = load
+                if pv:
+                    self.edits["planner"]["pv"] = pv
+                return await self.async_step_power()
+        return self._form("forecasts", fields, errors)
+
+    async def async_step_power(self, user_input=None):
+        old = self.before.get("hardware", {})
+        fields = {}
+        for key, (domain, driver_key) in HARDWARE.items():
+            eid = old.get(key)
+            prior = er.async_get(self.hass).async_get(eid) if eid else None
+            suggested = eid if matches_source(prior, domain, driver_key) else self._driver_source(driver_key, domain)
+            fields[opt(key, suggested)] = entity(domain, driver=True)
+        for key, (high, step, unit) in LIMITS.items():
+            current = state_value(self.hass, "input_number.vp_" + key)
+            val = float(current.state) if current and current.state.replace(".", "", 1).isdigit() else None
+            fields[opt(key, val if val and val > 0 else None)] = num(0, high, step, unit)
+        if user_input is not None:
+            chosen = {k: v for k, v in user_input.items() if k in HARDWARE}
+            errors = {}
+            for key, eid in chosen.items():
+                item = er.async_get(self.hass).async_get(eid)
+                if not matches_source(item, *HARDWARE[key]) or not state_value(self.hass, eid):
+                    errors[key] = "driver_source"
+                elif key == "inverter_voltage" and not state_value(self.hass, eid, ("V",)):
+                    errors[key] = "voltage_unit"
+            if len(set(chosen.values())) != len(chosen):
+                errors["base"] = "duplicate_mapping"
+            meters = dict(self.before.get("meters", {}), **self.edits.get("meters", {}))
+            hw = dict(old, **chosen)
+            combined = [meters.get(k, {}).get("entity") for k in METER_DRIVER_KEYS] + [hw.get(k) for k in HARDWARE]
+            if not self._same_tower([s for s in combined if s]):
+                errors["base"] = "one_tower"
+            if errors:
+                return self._form("power", fields, errors)
+            if chosen:
+                self.edits["hardware"] = chosen
+            self.helpers.update({"input_number.vp_" + k: v for k, v in user_input.items() if k in LIMITS})
+            return await self.async_step_review()
+        return self._form("power", fields)
+
+    async def async_step_review(self, user_input=None):
+        errors = {}
+        file_problem = ""
+        if self._busy():
+            errors["base"] = "busy"
+        elif user_input and self.review is not None and user_input.get("save"):
+            try:
+                result = await self.hass.async_add_executor_job(partial(apply_settings, self._path(), self.edits,
+                                                                      expected=self.review["versions"]))
+            except ConfigConflict as err:
+                file_problem = str(err)
+                self.review = None
+                errors["base"] = "conflict"
+            except (OSError, ValueError):
+                errors["base"] = "cannot_save"
+            else:
+                data = {"supplier": self.edits.get("supplier"), "changed_files": result["changed"],
+                      "pending_helpers": self.helpers}
+                return self._finish(data)
+        elif user_input and not user_input.get("save"):
+            errors["base"] = "confirm"
+        if self.review is None and not self._busy():
+            try:
+                self.review = await self.hass.async_add_executor_job(preview_settings, self._path(), self.edits)
+            except ConfigConflict as err:
+                file_problem = str(err)
+                errors["base"] = "cannot_save"
+            except (OSError, ValueError):
+                errors["base"] = "cannot_save"
+        changed = self.review.get("changed", []) if self.review else []
+        files = file_problem or ", ".join(changed) or "Geen gewijzigde bestanden"
+        choices = [self.edits.get("supplier", "—")]
+        for key, val in self.helpers.items():
+            suffix = key.removeprefix("input_number.vp_")
+            if suffix in LIMITS:
+                choices.append(f"{suffix} = {val:g} {LIMITS[suffix][2]}")
+        return self._form("review", {vol.Required("save", default=False): sel.BooleanSelector()}, errors,
+                          files=files, selections=" · ".join(choices))

@@ -1,0 +1,224 @@
+{
+  "title": "VitaPower installatiehulp",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up VitaPower",
+        "description": "Choose what to install. The status dashboard shows checks. Guided setup adds the planner and prepares local control for one VitaPower 3600 AC and a metered single-phase connection. The installation check alone creates a diagnostic sensor. With an existing package you can configure your own meters and tariffs, or review updates. [Installation guide](https://github.com/JA16122000/vitapower-emhass-nl#readme)\n\n{checks}",
+        "data": {
+          "route": "Setup route"
+        }
+      },
+      "meters": {
+        "title": "1 · Meters and battery",
+        "description": "Choose actual source entities from one grid phase and one battery. Check every suggestion. Leave missing inputs empty and return later. Select the battery’s physically read-back command separately from its measured AC power.",
+        "data": {
+          "grid": "Grid power (import positive)",
+          "reverse_grid": "My grid meter reports import as negative",
+          "battery": "Battery AC power (discharge positive)",
+          "reverse_battery": "My AC meter reports charging as positive",
+          "soc": "State of charge (%)",
+          "voltage": "Grid phase voltage (V)",
+          "current": "Grid phase current (A)",
+          "confirmed": "Power command read back from battery",
+          "reverse_confirmed": "My readback sensor reports discharge as positive"
+        }
+      },
+      "price": {
+        "title": "2 · Electricity supplier",
+        "description": "Choose the brand on your electricity contract. Zonneplan and Tibber have prepared adapters. Other contracts can use an all-in sensor or an explicitly confirmed contract formula. The physical controller must be released before changing settings.",
+        "data": {
+          "supplier": "Supplier",
+          "kind": "Price source"
+        }
+      },
+      "zonneplan": {
+        "title": "Connect Zonneplan One",
+        "description": "Choose the Zonneplan One quarter-hour tariff sensor with a forecast attribute. Leave empty to configure Zonneplan One later.",
+        "data": {
+          "source": "Zonneplan quarter-hour tariff sensor"
+        }
+      },
+      "tibber": {
+        "title": "Connect Tibber",
+        "description": "Configure the built-in Tibber integration and choose your home name and matching EUR/kWh price entity. Leave both fields empty to return later.",
+        "data": {
+          "home_name": "Tibber home name",
+          "price_sensor": "Current home price sensor (EUR/kWh)"
+        }
+      },
+      "price_profile": {
+        "title": "Connect a contract price sensor",
+        "description": "Use an all-in price list for the entire local day. Enter the attribute and field names used by your sensor. For an hourly contract choose 60 minutes. Leave the source empty to skip.",
+        "data": {
+          "source": "Price sensor",
+          "attribute": "List attribute",
+          "extra": "Second list attribute for tomorrow (optional)",
+          "start": "Start field",
+          "end": "End field (empty for start-only feeds)",
+          "price": "All-in price field",
+          "unit": "Price unit",
+          "interval": "Billing interval (minutes)"
+        }
+      },
+      "market": {
+        "title": "Connect a Dutch Nord Pool contract",
+        "description": "Use only when your formula equals (NL market price + purchase fee + energy tax) × (1 + VAT). Enter variable charges excluding VAT. Confirm the values against your own contract. Leave confirmation off to skip.",
+        "data": {
+          "market_config_entry": "Nord Pool configuration entry",
+          "valid_from": "Effective date",
+          "valid_through": "Last valid date",
+          "resolution": "Billing interval (minutes)",
+          "purchase_fee_ex_vat_eur_kwh": "Purchase fee excluding VAT (EUR/kWh)",
+          "energy_tax_ex_vat_eur_kwh": "Energy tax excluding VAT (EUR/kWh)",
+          "vat_percent": "VAT (%)",
+          "confirmed": "I checked formula, period and amounts against my contract"
+        }
+      },
+      "planner": {
+        "title": "3 · EMHASS and forecasts",
+        "description": "Use the direct URL of your EMHASS server and enter the private tokens, if available. An empty token field retains the existing token. Model limits are simulation inputs. The physical limits follow later. [Setup guide in Dutch](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}.",
+        "data": {
+          "ha_url": "Home Assistant URL reachable from Core",
+          "ha_token": "New Home Assistant access token",
+          "emhass_url": "Direct EMHASS URL",
+          "emhass_token": "New EMHASS API token",
+          "capacity_wh": "Rated capacity (Wh)",
+          "charge_w": "Model charging power",
+          "discharge_w": "Model discharging power",
+          "grid_w": "Model grid import limit",
+          "load_mode": "Household load forecast",
+          "pv_mode": "Solar forecast",
+          "export_eur_kwh": "Fixed export rate (optional; replaces an existing export source)"
+        }
+      },
+      "forecasts": {
+        "title": "Connect forecasts",
+        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.",
+        "data": {
+          "load_entity": "Household meter or load forecast entity",
+          "hourly_w": "Your 24 hourly watt values",
+          "solar_entry": "Forecast.Solar configuration entry",
+          "pv_entity": "Quarter-hour solar forecast"
+        }
+      },
+      "power": {
+        "title": "4 · Prepare local battery control",
+        "description": "Check each suggestion against the same VitaPower 3600 AC. The guided installation offers a separate driver with startup protection. Link its writable setpoint and the inverter’s own AC voltage. Leave missing fields empty for planning only. In Energy Life select Eigen gebruik (Self-use). Set the current limits of your own main connection and dedicated battery circuit. Both local power limits start at 0 W. Select up to 3,680 W only if your installation supports it. [Driver installation and upgrade](/local/vitapower-hulp/index.html#driver)",
+        "data": {
+          "writer_number": "Writable power setpoint",
+          "writer_select": "Control mode select",
+          "remote_active": "Remote dispatch feedback",
+          "charge_limit": "BMS charge limit",
+          "discharge_limit": "BMS discharge limit",
+          "soc_min": "Battery minimum SOC",
+          "soc_max": "Battery maximum SOC",
+          "battery_fault": "Battery fault",
+          "battery_warning": "Battery warning",
+          "inverter_fault": "Inverter fault",
+          "system_fault": "System fault",
+          "main_limit_a": "Grid connection current (A)",
+          "branch_limit_a": "Dedicated battery circuit limit (A)",
+          "charge_limit_w": "Local charging cap (W)",
+          "discharge_limit_w": "Local discharging cap (W)",
+          "inverter_voltage": "AC grid voltage measured at the inverter (V)"
+        }
+      },
+      "review": {
+        "title": "5 · Review and save",
+        "description": "Local files to change: {files}.\n\nSupplier and package helpers: {selections}. Check the configuration and restart Core after editing YAML. Open the setup status sensor to see remaining tasks.",
+        "data": {
+          "save": "Save these settings"
+        }
+      },
+      "install": {
+        "title": "Review the installation",
+        "description": "**{scope}**\n\nFiles to add or update: {files}\n\nItems to review: {details}\n\nHome Assistant will register the sidebar dashboard. Where required it first saves a local copy of configuration.yaml. An existing control switch must be off. Driver installation has its own confirmation.",
+        "data": {
+          "confirm": "Install the reviewed files and sidebar dashboard"
+        }
+      },
+      "installed": {
+        "title": "Finish the installation",
+        "description": "Changed files: {changed}. Configuration backups: {backups}. Storage notices: {warnings}. Driver action result: {driver}. Driver recovery reference: {recovery}.\n\nWhen you have finished, open [Settings → Tools → YAML](https://my.home-assistant.io/redirect/tools_yaml/) and select **Check configuration**. If the check succeeds after any file changes, open [Settings → System](/config/system), select the power menu, then **Restart Home Assistant**. Refresh your browser and open [VitaPower](/vitapower-accu).\n\nFor guided setup, use **Settings → Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure** to select meters, tariffs and limits. Local control starts off with 0 W limits on a new installation.",
+        "data": {
+          "next": "Next step"
+        }
+      },
+      "driver": {
+        "title": "Review the optional battery driver",
+        "description": "Driver identified on disk: **{state}**. Confirm to install the driver with startup protection, or replace the recognised driver and keep a recovery copy. The change takes effect after you restart Home Assistant. After restart, add the AlphaESS Modbus VitaPower integration under Devices & services if it has not been configured yet.",
+        "data": {
+          "confirm": "Install or replace this identified driver",
+          "back": "Return without changing the driver"
+        }
+      },
+      "driver_restore": {
+        "title": "Restore the previous driver",
+        "description": "The current driver is **{state}**. Confirm to restore its previous state from local recovery reference **{recovery}**. If your earlier installation had no driver, restoration removes the currently installed driver. Restart Home Assistant after the configuration check.",
+        "data": {
+          "confirm": "Restore this previous state",
+          "back": "Return without restoring"
+        }
+      }
+    },
+    "error": {
+      "busy": "Release battery control and wait until both controller guards are off.",
+      "meter_invalid": "Choose a current external source with the correct unit.",
+      "different_measurements": "Use different physical sources for AC power and dispatch readback.",
+      "one_tower": "Use a single battery tower for all readings and commands.",
+      "no_native": "Choose a custom price source or market contract for this supplier.",
+      "incomplete": "Complete both fields or leave both empty.",
+      "required_for_contract": "This value is needed to confirm a contract.",
+      "invalid_period": "The end date precedes the start date.",
+      "invalid_url": "Use a full HTTP(S) URL without credentials or queries.",
+      "new_token_required": "Enter a new token when changing the server of an existing credential.",
+      "load_invalid": "Choose a household power measurement in W or an external forecast.",
+      "hourly_invalid": "Provide exactly 24 finite, non-negative watt values.",
+      "source_invalid": "Choose an external input entity.",
+      "driver_source": "Select the enabled native Modbus entity for this specific function on your VitaPower.",
+      "duplicate_mapping": "Use a distinct entity for each physical function.",
+      "conflict": "The configuration changed during review. Verify the new preview and confirm again.",
+      "cannot_save": "Check local file permissions, configuration syntax and package installation.",
+      "confirm": "Confirm to save the settings.",
+      "voltage_unit": "Select the inverter grid-voltage sensor with unit V.",
+      "install_confirm": "Select the confirmation to apply the displayed change.",
+      "install_conflict": "A local file conflicts with this installation. Review the details and open a new preview, or use the installation check only.",
+      "install_failed": "The installation could not be completed. Check file access and open a new preview before restarting Home Assistant.",
+      "driver_changed": "The driver could not be changed. Check its current state and review the operation again.",
+      "driver_unrecognised": "The driver could not be verified. Leave the current driver in place and choose Return.",
+      "driver_busy": "Release any existing battery control and wait until the control switch and all active Modbus dispatch commands are off. Check that driver feedback is available."
+    },
+    "abort": {
+      "already_configured": "Already installed. Use Reconfigure to continue.",
+      "status_saved": "The installation check remains available.",
+      "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes."
+    },
+    "create_entry": {
+      "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use [Check configuration](https://my.home-assistant.io/redirect/tools_yaml/) before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure."
+    }
+  },
+  "selector": {
+    "new_route": {
+      "options": {
+        "monitor": "Monitor with a status dashboard",
+        "guided": "Set up planning and prepare local control",
+        "status": "Add the installation check only"
+      }
+    },
+    "existing_route": {
+      "options": {
+        "guided": "Configure my meters, supplier and planner",
+        "manage": "Install or update the package and dashboard",
+        "status": "Keep the installation check only"
+      }
+    },
+    "after_install": {
+      "options": {
+        "finish": "Finish setup",
+        "driver": "Review the protected Modbus driver",
+        "restore": "Review restoring the previous driver"
+      }
+    }
+  }
+}

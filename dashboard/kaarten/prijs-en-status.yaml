@@ -1,0 +1,18 @@
+type: entities
+title: Prijsbron en regeling
+show_header_toggle: false
+entities:
+  - entity: input_select.vp_mode
+    name: Gekozen accustand
+  - entity: input_select.vp_price_source
+    name: Energiemaatschappij / prijsbron
+  - type: simple-entity
+    entity: input_boolean.vp_control_enabled
+    name: Fysieke accusturing ingeschakeld
+    tap_action: {action: none}
+    hold_action: {action: none}
+    double_tap_action: {action: none}
+  - entity: sensor.vp_control_advice
+    name: Gevraagd vermogen (+ laden)
+  - entity: sensor.vp_confirmed_setpoint
+    name: Bevestigd setpoint (+ laden)

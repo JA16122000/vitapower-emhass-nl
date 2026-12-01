@@ -1,0 +1,13 @@
+type: markdown
+title: Installatiecontrole
+entity_id: sensor.vp_installatiestatus
+content: |-
+  {% set sensor = 'sensor.vp_installatiestatus' %}
+  {% if has_value(sensor) %}
+  **{{ states(sensor) | capitalize }}**  
+  {{ state_attr(sensor, 'summary') or '' }}
+
+  {{ state_attr(sensor, 'next_step') or '' }}
+  {% else %}
+  Open **Instellingen → Apparaten & diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
+  {% endif %}
