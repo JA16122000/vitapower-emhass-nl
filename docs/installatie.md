@@ -25,12 +25,16 @@ Je kunt later terug via **Instellingen → Apparaten & diensten → VitaPower in
 
 ## 3. Koppel je eigen meters, tarieven en planner
 
-Open de installatiehulp opnieuw en kies **Begeleid instellen** zodra de pakketbestanden zijn geplaatst. Je kunt ontbrekende onderdelen later aanvullen.
+In een woning met twee of drie fasen kun je het statusdashboard gebruiken. Wil je ook een voorbeeldplan zien, vink dan bij het installatieprofiel de optie voor simulatie aan. Kies het nettovermogen van de hele woning en de metingen van één gekozen VitaPower. De simulatie geeft een indicatie voor die accu. Ook bij meerdere hoofdunits blijft de fysieke bediening uit.
+
+Open de installatiehulp opnieuw en kies **Mijn opstelling, meters en planner instellen** zodra de pakketbestanden zijn geplaatst. Bij **Hoe is je VitaPower aangesloten?** geef je de gegevens van je eigen installatie op. Bij de installatiecheck vind je hulp voor ontbrekende koppelingen. Voeg bijvoorbeeld de koppeling voor jouw P1-lezer of leverancier toe, doorloop de aanmelding en kom daarna terug in de wizard. Voor de planning is een werkende EMHASS-app op Home Assistant OS of een eigen bereikbare EMHASS-server nodig.
 
 1. Selecteer je P1-sensoren voor het nettovermogen, de spanning en de stroom van dezelfde netfase. Koppel het laadpercentage en het werkelijke AC-vermogen van jouw accu. Bij netafname hoort het genormaliseerde netvermogen positief te zijn. Bij ontladen hoort het genormaliseerde accuvermogen positief te zijn.
 2. Kies de leverancier en de **volledige reeks all-in inkoopprijzen** van jouw contract. Vergelijk een goedkoop en een duur kwartier met de leveranciersapp. Een tarief van 30 cent verschijnt als **€ 0,30/kWh**. [Prijsbron koppelen](prijzen.md)
 3. Koppel een werkende EMHASS-server en vul de toegangstokens uitsluitend in je eigen Home Assistant in. Kies de bron voor je huishoudverbruik en je zonneprognose. Je kunt met een eigen verbruiksprofiel van 24 uur beginnen. Voor een woning zonder panelen kun je nulproductie kiezen. [EMHASS en tokens](planner.md)
 4. Controleer het overzicht voor je de instellingen opslaat. Volg de melding over de configuratiecontrole en een Core-herstart bij gewijzigde YAML. De checklist toont daarna de eerstvolgende ontbrekende meting of koppeling. [Alle vereisten](vereisten.md)
+
+Ontbreekt een onderdeel? [Open de stappen voor je meter, tarieven of EMHASS](onderdelen.md).
 
 ## 4. Controleer een kwartier
 
@@ -38,7 +42,7 @@ Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1
 
 ## 5. Fysieke accubediening afzonderlijk inrichten
 
-Wil je dat Home Assistant opdrachten naar de accu stuurt? Controleer eerst het model, de bedrade LAN-verbinding, de P1-metingen en de grenzen van de aansluiting en de accugroep. De wizard laat je de **beveiligde Modbus-driver** afzonderlijk bekijken en de installatie apart bevestigen.
+Wil je dat Home Assistant opdrachten naar de accu stuurt? Bevestig je installatieprofiel in de wizard. Geef het aantal netfasen, het aantal complete VitaPower-hoofdunits en het aantal VitaMate-uitbreidingen op. Kies je het stekkerprofiel, bevestig dan ook dat de groep met de andere aangesloten apparaten voldoende ruimte heeft. Kies een vaste eigen groep met vermogensvrijgave alleen wanneer dat op jouw installatie van toepassing is. Bij twijfel, meerdere fasen of meerdere hoofdunits kun je meekijken. Controleer bij een ondersteund profiel de bedrade LAN-verbinding, de P1-metingen en de grenzen van je aansluiting en accugroep. [Profielen en vermogensgrenzen](compatibiliteit.md) De wizard laat je de **beveiligde Modbus-driver** afzonderlijk bekijken en de installatie apart bevestigen.
 
 **Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.** Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life de stand **Eigen gebruik**. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.
 
@@ -50,7 +54,7 @@ Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de st
 |---|---|
 | Geen prijzen | Gekozen leverancier, lokale tijdzone, bronentiteit, attribuut en eenheid. Bekijk `sensor.vp_prices` en het attribuut `status`. |
 | Prijzen aanwezig, geen plan | Bekijk `sensor.vp_plan` en `reason`. Controleer de volledige dagprijzen, de EMHASS-URL, de verbruiksgegevens en de ingestelde limieten. |
-| Het plan is zichtbaar, de accu volgt nog niet | Vergelijk stand, hoofdschakelaar, SOC, actuele meettijden en apparaatgrenzen. Controleer de teruggelezen Modbus-opdracht. |
+| Het plan is zichtbaar, de accu volgt nog niet | Controleer eerst of jouw installatieprofiel bevestigd is en fysieke bediening ondersteunt. Vergelijk daarna stand, hoofdschakelaar, SOC, actuele meettijden en apparaatgrenzen. Controleer de teruggelezen Modbus-opdracht. |
 | De meters bestaan maar geven geen waarde | Controleer de gekozen meter en eenheid in de installatiewizard. Zoek na eerdere proefinstallaties naar automatisch hernoemde entiteiten met het achtervoegsel `_2`. |
 | De grafiekkaart ontbreekt | Controleer het pad van de JavaScript-module en ververs de browser. Zie [Dashboard installeren](dashboard.md). |
 

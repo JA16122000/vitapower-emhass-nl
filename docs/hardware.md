@@ -1,10 +1,10 @@
 # Fysieke VitaPower-regeling instellen
 
-Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Het ondersteunde profiel is één VitaPower 3600 AC op een eigen accugroep in een eenfasewoning. Voor de plaatsing en versie van de lokale Modbus-integratie, zie [Compatibiliteit en herkomst](compatibiliteit.md).
+Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC in een eenfasewoning, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. Voor de plaatsing en versie van de lokale Modbus-integratie, zie [Compatibiliteit en herkomst](compatibiliteit.md).
 
 ## Meetbronnen koppelen
 
-Kies de meters in de wizard onder **Begeleid instellen**. Deze koppelingen worden lokaal vastgelegd in `vitapower/meters.yaml`. Open **Ontwikkelaarstools → Statussen** om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.
+Kies de meters in de wizard via **Mijn opstelling, meters en planner instellen**. Deze koppelingen worden lokaal vastgelegd in `vitapower/meters.yaml`. Open **Ontwikkelaarstools → Statussen** om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.
 
 | Genormaliseerde entiteit | Betekenis | Voorbeeld bij stabiel laden |
 |---|---|---|
@@ -36,15 +36,15 @@ Controleer de configuratie en herstart Home Assistant volgens de [installatiehan
 | Helper | Waarde die je invult |
 |---|---|
 | `input_number.vp_main_limit_a` | Toegestane amperes op de hoofdaansluiting volgens de gegevens van je eigen aansluiting. De software houdt 0,5 A marge en hanteert maximaal 24,5 A als bovengrens. |
-| `input_number.vp_branch_limit_a` | Toegestane stroom voor alleen de accu op haar eigen groep, maximaal 16 A. Kies voor de eerste proef een lagere waarde. |
-| `input_number.vp_charge_limit_w` | Gewenst lokaal maximum bij laden, maximaal **3.680 W**. Kies voor de eerste proef bijvoorbeeld 300 W, binnen de vrijgave voor je eigen model en installatie. |
-| `input_number.vp_discharge_limit_w` | Gewenst lokaal maximum bij ontladen, maximaal 3680 W. Vul beide vermogensgrenzen in voor een geldig profiel. |
+| `input_number.vp_branch_limit_a` | Toegestane stroom voor de accu op deze groep, maximaal 16 A. Houd bij een gedeelde stekkergroep rekening met gelijktijdig verbruik van andere apparaten. Kies voor de eerste proef een lagere waarde. |
+| `input_number.vp_charge_limit_w` | Gewenst lokaal maximum bij laden. Het aansluitprofiel begrenst het resultaat verder. Kies voor de eerste proef bijvoorbeeld 300 W als de groep en accu die ruimte hebben. |
+| `input_number.vp_discharge_limit_w` | Gewenst lokaal maximum bij ontladen. Vul beide vermogensgrenzen in en controleer ze tegen het bevestigde profiel. |
 
 De regelaar telt het gemeten AC-vermogen bij het P1-netvermogen op om de huisvraag zonder accu te schatten. Hij reserveert ook ruimte voor de niet-actieve stroomcomponent. Het laagste toepasselijke plafond van meetwaarden, BMS, lokale instellingen en schrijfbare entiteit begrenst het doel. Een meet- en regelvertraging kan kortdurend overschrijding of teruglevering geven. De installatiebeveiliging en de opgegeven belastbaarheid van de groep blijven bepalend.
 
 ### Wanneer kun je 3.680 W kiezen?
 
-Voor de 8 kWh-uitvoering noemt AlphaESS maximaal **3.680 W en 16 A** na de toepasselijke vaste aansluiting en vermogensvrijgave. Bij de 4 kWh-uitvoering noemt AlphaESS maximaal **2.000 W** na vrijgave. Neem de toegestane waarden uit de installatiegegevens van jouw accu over. Een P1-meter ziet het verbruik van de woning, maar kan de belastbaarheid van een stopcontact, schakelaar of kabel niet beoordelen. [Nederlandse voorwaarden en vermogensvrijgave van AlphaESS](https://www.alphaess.nl/products/alphaess-vitapower-3600-ac) · [Aansluitvoorwaarden van de fabrikant](https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation)
+Voor de uitvoeringen van 8, 12 en 16 kWh noemt AlphaESS maximaal **3.680 W en 16 A** bij een geschikte vaste aansluiting, eigen groep en vermogensvrijgave. Voor 4 kWh is dat maximaal **2.000 W**. Bij het stekkerprofiel geldt in de software maximaal **800 W** in beide richtingen. Neem de passende lagere grenzen uit de gegevens van jouw installatie over. Met alleen een P1-meting weet de regelaar niet hoeveel andere apparaten op dezelfde eindgroep gebruiken. Ook de belastbaarheid van een contactdoos of kabel kan de P1-meter niet vaststellen. [Aansluitprofielen](compatibiliteit.md) [Nederlandse voorwaarden en vermogensvrijgave van AlphaESS](https://www.alphaess.nl/products/alphaess-vitapower-3600-ac) · [Aansluitvoorwaarden van de fabrikant](https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation)
 
 Ook bij een plan van 3.680 W kan de werkelijke opdracht lager zijn. Bij 222 V op de omvormer en een groepslimiet van 16 A is er ruimte voor 3.552 W. De regeling rondt de aanvraag omlaag naar 3.550 W en kan verder terugregelen als de hoofdmeting of de accu daarom vraagt. Dit geldt bij automatisch én handmatig laden.
 

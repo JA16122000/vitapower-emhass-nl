@@ -177,7 +177,7 @@ class PlannerTests(unittest.TestCase):
             th.start()
             addr = "http://127.0.0.1:" + str(server.server_port)
             config = {"ha_url":addr,"emhass_url":addr,"ha_token":"dummy","emhass_token":"dummy",
-                      "model":MODEL,"load":{"mode":"hourly_profile","hourly_w":[405]*24},
+                      "model":dict(MODEL, installation_profile="plug_4"),"load":{"mode":"hourly_profile","hourly_w":[405]*24},
                       "pv":{"mode":"no_pv"},"export_price":{"mode":"fixed","eur_kwh":0.04}}
             path = Path(tmp, "config.json")
             path.write_text(json.dumps(config))
@@ -191,6 +191,9 @@ class PlannerTests(unittest.TestCase):
                 server.shutdown()
                 th.join(timeout=2)
         self.assertTrue(answer["valid"])
+        self.assertEqual(answer["installation_profile"], "plug_4")
+        package = yaml.safe_load((Path(__file__).parents[1] / "packages/vitapower_planner.yaml").read_text())
+        self.assertIn("installation_profile", package["command_line"][0]["sensor"]["json_attributes"])
         self.assertEqual(answer["slots"][0]["start"], plan.iso(start))
         self.assertEqual(answer["price_source"], "Testbron")
         self.assertEqual(answer["session_id"], session)
@@ -209,7 +212,8 @@ class PlannerTests(unittest.TestCase):
                 return {"state": self.values[entity.removeprefix("input_number.vp_")]}
 
         ha = Limits()
-        model = dict(MODEL, grid_w=30000, charge_w=3680, discharge_w=3680, use_control_limits=False)
+        model = dict(MODEL, installation_profile="fixed_8", grid_w=30000,
+                     charge_w=3680, discharge_w=3680, use_control_limits=False)
         physical = plan.model_config(ha, model, control_enabled=True)
         self.assertEqual((physical["grid_w"], physical["charge_w"], physical["discharge_w"]), (5635, 3680, 2400))
         ha.values["branch_limit_a"] = 15.5
@@ -220,8 +224,30 @@ class PlannerTests(unittest.TestCase):
         with self.assertRaises(plan.PlanError):
             plan.model_config(ha, model, True)
         self.assertEqual(plan.model_config(ha, model, False)["charge_w"], 3680)
+        self.assertEqual(plan.model_config(ha, dict(model, charge_w=4000))["charge_w"], 3680)
+
+    def test_design_ceiling_applies_independent_of_control_helpers(self):
+        for kwh in (4, 8, 12, 16):
+            for connection, watts in (("plug", 800), ("fixed", 2000 if kwh == 4 else 3680)):
+                profile = f"{connection}_{kwh}"
+                model = dict(MODEL, installation_profile=profile, capacity_wh=100000,
+                             charge_w=10000, discharge_w=20000)
+                with self.subTest(profile=profile):
+                    planned = plan.model_config(None, model)
+                    self.assertEqual((planned["capacity_wh"], planned["charge_w"], planned["discharge_w"]),
+                                     (1000 * kwh, watts, watts))
+                    lowered = plan.model_config(None, dict(model, capacity_wh=3900, discharge_w=600))
+                    self.assertEqual((lowered["capacity_wh"], lowered["discharge_w"]), (3900, 600))
+
+    def test_unconfirmed_models_can_simulate_but_never_plan_physical_dispatch(self):
+        for value in (None, "monitor_only", "fixed_7", []):
+            model = dict(MODEL) if value is None else dict(MODEL, installation_profile=value)
+            with self.subTest(value=value):
+                self.assertEqual(plan.model_config(None, model)["charge_w"], MODEL["charge_w"])
+                with self.assertRaisesRegex(plan.PlanError, "installatieprofiel"):
+                    plan.model_config(None, model, control_enabled=True)
         with self.assertRaises(plan.PlanError):
-            plan.model_config(ha, dict(model, charge_w=4000))
+            plan.model_config(None, dict(MODEL, charge_w=4000))
 
     def test_mismatched_or_out_of_band_solve_rejected(self):
         start = plan.midnight(date(2026, 11, 17), TZ)

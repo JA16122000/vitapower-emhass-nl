@@ -200,7 +200,45 @@
       and (ac.value+request|float)|abs <= 35) %}
 {%- endmacro %}
 
+{% macro profile_confirmed(profile, now_s, returns) -%}
+  {# The installation integration owns one status sensor. Resolve renamed entities by owner. #}
+  {% set ids = integration_entities('vitapower_setup')|list %}
+  {% set eid = ids[0] if ids|count == 1 and ids[0].startswith('sensor.') else none %}
+  {% set entry = config_entry_id(eid) if eid else none %}
+  {% set status = states[eid] if entry else none %}
+  {% set at = (sample_time|as_function)(status,false) %}
+  {% set start = (session_start|as_function)(now_s) %}
+  {% do returns(entry is string and config_entry_attr(entry,'domain') == 'vitapower_setup'
+      and config_entry_attr(entry,'state') == 'loaded' and status is not none
+      and status.state not in ['unknown','unavailable',''] and status.attributes.get('confirmed_profile') == profile
+      and 0 < start <= at and 0 <= now_s-at <= 35) %}
+{%- endmacro %}
+
 {% macro current(hw, now_s, returns, physical=false) -%}
+  {# These are limits on both directions for one confirmed inverter on one measured phase. #}
+  {% set profile = hw.get('installation_profile') %}
+  {% if profile in ['plug_4','plug_8','plug_12','plug_16'] %}
+    {% set limit = 800 %}
+  {% elif profile == 'fixed_4' %}
+    {% set limit = 2000 %}
+  {% elif profile in ['fixed_8','fixed_12','fixed_16'] %}
+    {% set limit = 3680 %}
+  {% elif not physical and profile is none %}
+    {% set limit = 3680 %}
+  {% else %}
+    {% set limit = none %}
+  {% endif %}
+  {% if limit is none or (physical and not (profile_confirmed|as_function)(profile,now_s))
+                      or (physical and states('input_select.vp_mode') == 'Automatisch'
+                          and state_attr('sensor.vp_plan','installation_profile') != profile) %}
+    {# No setpoint, even for standby. The writer releases any dispatch it owns. #}
+    {% do returns(none) %}
+  {% else %}
+    {% do returns((measured_setpoint|as_function)(hw,now_s,limit,physical)) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
   {% set mode = states('input_select.vp_mode') %}
   {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby'} %}
   {% set row = (plan_row|as_function)(now_s, physical=physical) if mode == 'Automatisch' else none %}
@@ -267,8 +305,8 @@
     {% set fb = dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since) %}
-    {% set charge_cap=[val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
-    {% set discharge_cap=[val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
+    {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
+    {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
     {% do returns((setpoint|as_function)(band,planned,meter.grid,ac.value,meter.volts,meter.amps,
         charge_cap,discharge_cap,charge,branch,main,soc.value,[10,val.caps[4]]|max,val.caps[5],feedback=fb,inverter_volts=inverter_v.value if inverter_v is mapping else none)) %}
   {% endif %}

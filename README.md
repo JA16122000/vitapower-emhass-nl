@@ -2,7 +2,7 @@
 
 Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren kan de accu het gemeten huisverbruik volgen. Het dashboard laat zien wat EMHASS plant, wat de accu werkelijk doet en hoeveel vermogen er nog door je P1-meter gaat.
 
-**Voor Home Assistant 2026.11.3 of hoger en één AlphaESS VitaPower 3600 AC op één bemeten netfase.** De installatiehulp en het dashboard kun je alvast bekijken. Om de accu te laten reageren, koppel je later je eigen meter, prijsbron, EMHASS en lokale accudriver. [Benodigdheden](docs/vereisten.md)
+**Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
 
 ## Installeren via de Marktplaats
 
@@ -15,6 +15,14 @@ Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren 
 **[VitaPower installatiehulp openen](https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup)** · [Installatie stap voor stap](docs/installatie.md) · [Een eerdere versie bijwerken](docs/bijwerken.md)
 
 Je vindt de Marktplaats sinds Home Assistant 2026.11 onder **Instellingen → Marktplaats**. Gebruik je de menu’s, kies dan **Toevoegen via link** en plak `https://github.com/JA16122000/vitapower-emhass-nl`. Kies als type **Integratie**. Gebruik de directe link zolang het project nog niet via de algemene catalogus te vinden is. [Home Assistant over de Marktplaats](https://www.home-assistant.io/integrations/marketplace/)
+
+## Past mijn opstelling?
+
+In een **eenfasewoning met één VitaPower 3600 AC** kies je het aantal VitaMate-uitbreidingen en de manier van aansluiten. Bij een stekker begrenst dit pakket zowel laden als ontladen op maximaal **800 W**. Met een geschikte vaste aansluiting en een door AlphaESS vrijgegeven hoger vermogen is het softwareplafond **2.000 W voor 4 kWh**, of **3.680 W voor 8, 12 en 16 kWh**. Een lagere eigen limiet blijft gelden.
+
+Heb je **meerdere netfasen, meerdere complete VitaPower-torens of twijfel je over de aansluiting**? Kies dan voor **Meekijken met een statusdashboard**. Een VitaMate onder de hoofdunit breidt alleen de opslag uit. Een tweede VitaPower heeft een eigen omvormer. [Profielen en metingen](docs/compatibiliteit.md)
+
+Ontbreekt er iets? De installatiecontrole opent de volgende stap voor jouw meter of prijsbron. Op Home Assistant OS kan de wizard na jouw bevestiging ook EMHASS installeren. Je koppelt zelf je meter en accounts en start de app na het instellen. [Onderdelen koppelen](docs/onderdelen.md)
 
 ## Wat zie je op het dashboard?
 
@@ -34,7 +42,7 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 ## Bereik van deze uitgave
 
-Versie **0.4.0b1** is een zelfstandige bèta, gebaseerd op een werkende referentieregeling voor de **VitaPower 3600 AC met 8 kWh op één fase**. Individuele verbruiksmeters, accucapaciteit en installatiegrenzen worden lokaal gekoppeld. Schakel bij een bestaande accuregeling pas over wanneer de proef is afgerond en de andere regelaar de bediening heeft vrijgegeven. De lokale installatiehulp begeleidt de koppeling aan je eigen Home Assistant-entiteiten.
+De fysieke referentie voor bèta **0.5.0b1** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
 
 De [MIT-licentie](LICENSE) geldt voor de eigen pakketcode. De gebundelde, aangepaste Modbus-driver en de daarin opgenomen bronnen hebben afzonderlijke licenties en naamsvermeldingen. Zie [driver en licenties](docs/driver.md). Home Assistant, EMHASS en je prijsintegratie installeer je apart. [Home Assistant-pakketten](https://www.home-assistant.io/docs/configuration/packages/) · [EMHASS](https://emhass.readthedocs.io/en/latest/) · [Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower)
 

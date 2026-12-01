@@ -9,6 +9,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .diagnose import check_installation, daily_energy_entities
+from .setup_files import INSTALLATION_PROFILES
 
 SCAN_INTERVAL = timedelta(seconds=15)
 
@@ -28,9 +29,27 @@ class SetupStatus(SensorEntity):
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_installation_status"
 
+    def _profile_held(self):
+        config = getattr(self._entry, "runtime_data", None) or {}
+        return (self._entry.data.get("profile_change_pending")
+                or config.get("read_profile_revision") != self._entry.data.get("profile_revision"))
+
+    @property
+    def extra_state_attributes(self):
+        attrs = self._attr_extra_state_attributes or {}
+        config = getattr(self._entry, "runtime_data", None) or {}
+        # Even a state write scheduled before a save must not republish its old profile.
+        if self._profile_held() or attrs.get("confirmed_profile") != config.get("confirmed_profile"):
+            return {**attrs, "confirmed_profile": None}
+        return attrs
+
     async def async_update(self) -> None:
         config = getattr(self._entry, "runtime_data", None)
+        if self._profile_held():
+            config = {**(config or {}), "profile_change_pending": True}
         counters = daily_energy_entities(er.async_get(self.hass), config)
-        report = check_installation(self.hass, config=config, daily_energy=counters)
+        report = check_installation(self.hass, config=config, daily_energy=counters,
+                                    installation_mode=self._entry.data.get("installation_mode"),
+                                    supported_profiles=INSTALLATION_PROFILES)
         self._attr_native_value = report.pop("status")
         self._attr_extra_state_attributes = report

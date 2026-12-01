@@ -78,31 +78,37 @@ jobs:
               -v "$PWD/tests/marketplace_core_smoke.py:/qa/marketplace_core_smoke.py:ro" \
               --entrypoint python "$CORE_IMAGE" /qa/marketplace_core_smoke.py "$route"
           done
-  publish-beta:
+  publish-release:
     needs: controle
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: vitapower-beta-publicatie
+    concurrency: vitapower-publicatie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Publiceer de geteste bèta met de vrijgegeven versienotities
+      - name: Publiceer de geteste versie met de bijbehorende versienotities
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           version="$(jq -r .version custom_components/vitapower_setup/manifest.json)"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]] || exit 0
+          flags=()
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]]; then
+            flags+=(--prerelease)
+          elif ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Gebruik een stabiel versienummer (x.y.z) of een bètaversie (x.y.zbN)."
+            exit 1
+          fi
           notes="docs/releases/$version.md"
-          [[ -f "$notes" ]] || exit 0
+          [[ -s "$notes" ]] || { echo "Versienotities voor $version ontbreken."; exit 1; }
           if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" >/dev/null 2>&1; then
             echo "De tag bestaat al. Controleer de bijbehorende release op GitHub."
             exit 1
           fi
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "VitaPower met EMHASS $version" --notes-file "$notes"
+            "${flags[@]}" --title "VitaPower met EMHASS $version" --notes-file "$notes"

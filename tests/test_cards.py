@@ -53,9 +53,14 @@ class DashboardCards(unittest.TestCase):
         template = Environment(undefined=StrictUndefined).from_string(read_card("installatiestatus")["content"])
         self.assertIn("Apparaten & diensten", template.render(has_value=lambda _: False))
         text = template.render(has_value=lambda _: True, states=lambda _: "ontbreekt",
-                               state_attr=lambda _, attr: {"summary": "1 punt", "next_step": "Koppel P1"}[attr])
-        for expected in ("Ontbreekt", "1 punt", "Koppel P1"):
+                               state_attr=lambda _, attr: {"summary": "1 punt", "next_step": "Koppel P1",
+                                                           "next_title": "Netmeter", "next_url": "/config/integrations"}.get(attr))
+        for expected in ("Ontbreekt", "1 punt", "Koppel P1", "[Verder met Netmeter](/config/integrations)"):
             self.assertIn(expected, text)
+
+        ready = template.render(has_value=lambda _: True, states=lambda _: "gereed",
+                                state_attr=lambda _, key: {"summary": "Gereed"}.get(key))
+        self.assertNotIn("[Verder met", ready)
 
     def test_daily_energy_distinguishes_zero_missing_and_units(self):
         template = Environment(undefined=StrictUndefined).from_string(read_card("dagtellers")["content"])

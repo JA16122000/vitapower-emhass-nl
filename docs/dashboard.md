@@ -82,6 +82,9 @@ content: |-
   {{ state_attr(sensor, 'summary') or '' }}
 
   {{ state_attr(sensor, 'next_step') or '' }}
+  {% if state_attr(sensor, 'next_url') %}
+  [Verder met {{ state_attr(sensor, 'next_title') }}]({{ state_attr(sensor, 'next_url') }})
+  {% endif %}
   {% else %}
   Open **Instellingen → Apparaten & diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
   {% endif %}

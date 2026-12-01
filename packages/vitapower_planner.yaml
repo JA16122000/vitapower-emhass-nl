@@ -22,6 +22,7 @@ command_line:
         - prices_updated_at
         - reason
         - price_source
+        - installation_profile
         - slots
 
 automation:

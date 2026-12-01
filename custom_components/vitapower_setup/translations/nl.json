@@ -2,6 +2,13 @@
   "title": "VitaPower installatiehulp",
   "config": {
     "step": {
+      "phase_mismatch": {
+        "title": "Je P1-meter meet meerdere netfasen",
+        "description": "De gekozen meter meldt een actuele fasespanning op L2 of L3 via **{meter}**. Controleer of je de juiste meter hebt geselecteerd. Je kunt met deze aansluiting meekijken. Kies opslaan en herstart Core na de configuratiecontrole om de fysieke regeling uit te houden.",
+        "data": {
+          "next": "Volgende stap"
+        }
+      },
       "user": {
         "title": "VitaPower instellen",
         "description": "Kies wat je wilt installeren. Het statusdashboard laat de installatiechecks zien. Bij de begeleide installatie krijg je ook de planner en kun je later de lokale sturing instellen voor één VitaPower 3600 AC op één bemeten netfase. De losse installatiecheck voegt een diagnosesensor toe. Heb je het pakket al, dan kun je de eigen meters en tarieven instellen of updates bekijken. [Installatiehandleiding](https://github.com/JA16122000/vitapower-emhass-nl#readme)\n\n{checks}",
@@ -77,19 +84,19 @@
       },
       "planner": {
         "title": "3 · EMHASS en je huisprofiel",
-        "description": "Installeer EMHASS volgens de [handleiding](/local/vitapower-hulp/index.html#installatie). De URL is het rechtstreekse adres van de EMHASS-server. Je HA-token maak je in je gebruikersprofiel onder Beveiliging. Aanwezige tokens blijven bewaard als je de velden leeg laat. De voorgestelde vermogens zijn voorbeeldwaarden voor een simulatie. Neem je eigen modelwaarden over. De fysieke grenzen volgen in de laatste stap.\n\nTokenstatus: {tokens}.",
+        "description": "Vul het rechtstreekse EMHASS-adres en eventueel je tokens in. Laat tokenvelden leeg om je bestaande gegevens te behouden. Je opstelling bepaalt de capaciteit en het maximale vermogen. Kleinere plannerlimieten blijven behouden. De fysieke grenzen volgen in de laatste stap. [Handleiding](/local/vitapower-hulp/index.html#installatie)\n\nTokenstatus: {tokens}.",
         "data": {
           "ha_url": "Home Assistant-URL bereikbaar vanuit Core",
           "ha_token": "Nieuw Home Assistant-toegangstoken",
           "emhass_url": "Rechtstreekse EMHASS-URL",
           "emhass_token": "Nieuw EMHASS-API-token",
-          "capacity_wh": "Nominale accucapaciteit (Wh)",
           "charge_w": "Maximaal laden in het rekenmodel",
           "discharge_w": "Maximaal ontladen in het rekenmodel",
           "grid_w": "Maximale netafname in het rekenmodel",
           "load_mode": "Verwachting huishoudelijk verbruik",
           "pv_mode": "Verwachting zonneproductie",
-          "export_eur_kwh": "Vaste terugleverprijs (optioneel, vervangt een eerdere prijsbron)"
+          "export_eur_kwh": "Vaste terugleverprijs (optioneel, vervangt een eerdere prijsbron)",
+          "capacity_wh": "Capaciteit van de ene gemodelleerde accutoren voor de proefplanning (Wh)"
         }
       },
       "forecasts": {
@@ -104,7 +111,7 @@
       },
       "power": {
         "title": "4 · Lokale accubediening voorbereiden",
-        "description": "Controleer de suggesties voor dezelfde VitaPower 3600 AC. Koppel het schrijfbare setpoint van de meegeleverde driver met opstartbeveiliging en de AC-spanning van de omvormer. Laat ontbrekende velden leeg voor proefbedrijf. Kies in Energy Life de stand Eigen gebruik. Neem de stroomgrenzen van je eigen aansluiting en aparte accugroep over. Beide vermogensgrenzen beginnen op 0 W. Kies alleen 3.680 W als je installatie daarvoor geschikt is. [Driver installeren of bijwerken](/local/vitapower-hulp/index.html#driver)",
+        "description": "Controleer de suggesties voor dezelfde VitaPower 3600 AC. Koppel het schrijfbare setpoint van de meegeleverde driver met opstartbeveiliging en de AC-spanning van de omvormer. Laat ontbrekende velden leeg voor proefbedrijf. Kies in Energy Life de stand Eigen gebruik. Neem de stroomgrenzen van je eigen aansluiting en aparte accugroep over. Beide vermogensgrenzen beginnen op 0 W. Kies voor laden en ontladen de laagste grens van je opstelling, accu en aansluiting. [Driver installeren of bijwerken](/local/vitapower-hulp/index.html#driver)",
         "data": {
           "writer_number": "Schrijfbaar Vermogen setpoint",
           "writer_select": "Keuzelijst Sturing",
@@ -126,7 +133,7 @@
       },
       "review": {
         "title": "5 · Controleren en opslaan",
-        "description": "Te wijzigen lokale configuratiebestanden: {files}.\n\nLeverancier en pakkethelpers: {selections}. De wizard zet de fysieke sturing nooit aan. Na een wijziging van YAML controleer je de configuratie en herstart je Home Assistant Core. Na de herstart toont **VP installatiestatus** wat al werkt en wat er ontbreekt.",
+        "description": "Te wijzigen lokale configuratiebestanden: {files}.\n\nLeverancier en pakkethelpers: {selections}. De wizard zet de fysieke sturing nooit aan. Na een wijziging van YAML controleer je de configuratie en herstart je Home Assistant Core. Na de herstart toont **VP installatiestatus** wat al werkt en wat er ontbreekt. Laat de fysieke regeling uit tot Core opnieuw is gestart met het opgeslagen profiel.",
         "data": {
           "save": "Deze instellingen opslaan"
         }
@@ -147,7 +154,7 @@
       },
       "driver": {
         "title": "Optionele accudriver controleren",
-        "description": "Huidige driver op schijf: **{state}**. Bevestig om de driver met opstartbeveiliging te installeren of de herkende driver te vervangen. Bij vervanging wordt een herstelkopie bewaard. De wijziging gaat in zodra je Home Assistant opnieuw start. Voeg daarna via Apparaten & diensten de AlphaESS Modbus VitaPower-integratie toe als je die nog niet hebt ingesteld.",
+        "description": "Huidige driver op schijf: **{state}**. Bevestig om de driver met opstartbeveiliging te installeren of de herkende driver te vervangen. Bij vervanging wordt een herstelkopie bewaard. De wijziging gaat in zodra je Home Assistant opnieuw start. Voeg daarna via Apparaten & diensten de AlphaESS Modbus VitaPower-integratie toe als je die nog niet hebt ingesteld. Bij het opstarten geeft een geconfigureerde driver een bestaande externe opdracht vrij, ook wanneer de fysieke regeling van dit pakket uit staat.",
         "data": {
           "confirm": "Deze gecontroleerde driver installeren of vervangen",
           "back": "Terug naar afronden"
@@ -159,6 +166,58 @@
         "data": {
           "confirm": "Deze vorige toestand herstellen",
           "back": "Terug naar afronden"
+        }
+      },
+      "installation_profile": {
+        "title": "Hoe is je VitaPower aangesloten?",
+        "description": "Kies je eigen opstelling. Tel complete VitaPower 3600 AC-hoofdunits los van de VitaMate-batterijmodules eronder. Kies de vaste aansluiting alleen als deze door een installateur is aangelegd én het hogere vermogen in Energy Life is vrijgegeven. Met twee of drie netfasen, meerdere hoofdunits of een onbekende aansluiting kun je meekijken. Sla die keuze op en herstart Core na de configuratiecontrole om de fysieke regeling te blokkeren. De P1-meter ziet alleen de netaansluiting. De ruimte op een gedeelde stopcontactgroep moet je apart controleren.",
+        "data": {
+          "phases": "Aantal netfasen van de woning",
+          "inverters": "Aantal VitaPower 3600 AC-hoofdunits",
+          "modules": "Aantal VitaMate-modules onder de hoofdunit",
+          "connection": "Aansluiting van de accu",
+          "plug_checked": "Bij een stekker heb ik gecontroleerd welk vermogen de groep aankan bij gelijktijdig gebruik van de andere apparaten",
+          "plan_monitor": "Bij alleen meekijken ook een proefplanning instellen met mijn meters, tarieven en EMHASS"
+        }
+      },
+      "emhass_source": {
+        "title": "Waar draait jouw planner?",
+        "description": "EMHASS berekent het laadplan. Gebruik je al een EMHASS-server, of wil je dit later instellen? Kies dan de eerste optie. Je kunt ook eerst bekijken of de officiële EMHASS-app op deze Home Assistant beschikbaar is.",
+        "data": {
+          "route": "Volgende stap"
+        }
+      },
+      "emhass_confirm": {
+        "title": "EMHASS hier installeren?",
+        "description": "Na je bevestiging voegt Home Assistant zo nodig de [officiële EMHASS-appbron](https://github.com/davidusb-geek/emhass-add-on) toe en installeert de stabiele app. Dit kan enkele minuten duren. Je configureert en start de app vervolgens zelf.",
+        "data": {
+          "confirm": "Ja, voeg de officiële bron zo nodig toe en installeer de stabiele EMHASS-app",
+          "back": "Terug naar de keuze"
+        }
+      },
+      "emhass_result": {
+        "title": "Je EMHASS-app is aanwezig",
+        "description": "[Open de app in Home Assistant]({app}). Selecteer zo nodig jouw EMHASS-versie. Controleer de configuratie en start de app zodra die klaar is voor jouw woning. Koppel je eigen serveradres en tokens bij het instellen van de planner.",
+        "data": {
+          "route": "Volgende stap"
+        }
+      },
+      "emhass_retry": {
+        "title": "EMHASS nog niet beschikbaar",
+        "description": "Controleer zo nodig [Instellingen → Apps](/hassio/dashboard). Je kunt de status opnieuw opvragen, een eigen server gebruiken of later terugkomen.",
+        "data": {
+          "route": "Volgende stap"
+        }
+      },
+      "monitor_meters": {
+        "title": "Metingen voor een proefplanning",
+        "description": "Kies het nettovermogen van de hele woning en het gemeten AC-vermogen en laadpercentage van één hoofdunit. De proefplanning geeft geen accuopdrachten. Je kunt ontbrekende meters overslaan.",
+        "data": {
+          "grid": "Netvermogen P1 (afname positief)",
+          "reverse_grid": "Mijn P1 toont afname negatief",
+          "battery": "Gemeten AC-vermogen accu (ontladen positief)",
+          "reverse_battery": "Mijn AC-meting toont laden positief",
+          "soc": "Acculading (%)"
         }
       }
     },
@@ -187,18 +246,34 @@
       "install_failed": "De installatie is niet afgerond. Controleer de bestandstoegang en open opnieuw het overzicht voordat je Home Assistant herstart.",
       "driver_changed": "De driver kon niet worden gewijzigd. Controleer de huidige toestand en bekijk de wijziging opnieuw.",
       "driver_unrecognised": "De driver kon niet worden herkend. Laat de bestaande driver staan en kies Terug naar afronden.",
-      "driver_busy": "Geef de bestaande accubediening vrij en wacht tot de stuurschakelaar en alle actieve Modbus-opdrachten uit staan. Controleer of de terugmelding van de driver bereikbaar is."
+      "driver_busy": "Geef de bestaande accubediening vrij en wacht tot de stuurschakelaar en alle actieve Modbus-opdrachten uit staan. Controleer of de terugmelding van de driver bereikbaar is.",
+      "profile_required": "Sla eerst een ondersteunde opstelling op via begeleid instellen. De lokale driver is beschikbaar voor één bevestigde eenfaseopstelling.",
+      "profile_limit": "Kies een vermogen binnen de grens van je opstelling.",
+      "emhass_unsupported": "De officiële EMHASS-app is niet beschikbaar voor dit systeem.",
+      "emhass_unavailable": "Home Assistant kon de installatie of de status van de EMHASS-app niet bevestigen.",
+      "driver_multiple": "Er zijn meerdere VitaPower-hoofdunits ingesteld. Vervangen van deze driver kan ze allemaal beïnvloeden. Gebruik de route voor meekijken."
     },
     "abort": {
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
       "status_saved": "De bestaande installatiecheck is beschikbaar bij de integratie.",
-      "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap."
+      "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap.",
+      "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap."
     },
     "create_entry": {
       "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan [Configuratie controleren](https://my.home-assistant.io/redirect/tools_yaml/) en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren."
+    },
+    "progress": {
+      "install_emhass": "Home Assistant installeert de officiële EMHASS-app. Dit kan enkele minuten duren."
     }
   },
   "selector": {
+    "phase_mismatch": {
+      "options": {
+        "monitor": "Alleen meekijken opslaan",
+        "meters": "Andere meter kiezen",
+        "plan": "Een proefplanning instellen met de fysieke regeling uit"
+      }
+    },
     "new_route": {
       "options": {
         "monitor": "Meekijken met een statusdashboard",
@@ -208,7 +283,7 @@
     },
     "existing_route": {
       "options": {
-        "guided": "Mijn meters, leverancier en planner instellen",
+        "guided": "Mijn opstelling, meters en planner instellen",
         "manage": "Pakketbestanden en dashboard bijwerken",
         "status": "Alleen de installatiecheck bekijken"
       }
@@ -217,7 +292,52 @@
       "options": {
         "finish": "Installatie afronden",
         "driver": "Beveiligde Modbus-driver bekijken",
-        "restore": "Herstel van de vorige driver bekijken"
+        "restore": "Herstel van de vorige driver bekijken",
+        "configure": "Mijn opstelling, meters en planner instellen",
+        "emhass": "EMHASS-app bekijken of installeren"
+      }
+    },
+    "phases": {
+      "options": {
+        "1": "1",
+        "2": "2",
+        "3": "3",
+        "unknown": "Weet ik nog niet"
+      }
+    },
+    "inverters": {
+      "options": {
+        "1": "1",
+        "unknown": "Weet ik nog niet",
+        "multiple": "2 of meer"
+      }
+    },
+    "modules": {
+      "options": {
+        "0": "0 · 4 kWh",
+        "1": "1 · 8 kWh",
+        "2": "2 · 12 kWh",
+        "3": "3 · 16 kWh",
+        "unknown": "Weet ik nog niet"
+      }
+    },
+    "connection": {
+      "options": {
+        "unknown": "Weet ik nog niet",
+        "plug": "Stekker / standaardmodus van 800 W",
+        "fixed": "Vaste eigen groep, hoger vermogen vrijgegeven door AlphaESS"
+      }
+    },
+    "emhass_source": {
+      "options": {
+        "existing": "Eigen EMHASS-server gebruiken of later instellen",
+        "inspect": "De officiële EMHASS-app op dit systeem bekijken"
+      }
+    },
+    "emhass_result": {
+      "options": {
+        "continue": "Verder met de VitaPower-installatiehulp",
+        "retry": "Appstatus opnieuw controleren"
       }
     }
   }

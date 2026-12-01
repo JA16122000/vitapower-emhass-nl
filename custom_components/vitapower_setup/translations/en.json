@@ -2,6 +2,13 @@
   "title": "VitaPower installatiehulp",
   "config": {
     "step": {
+      "phase_mismatch": {
+        "title": "Your selected meter reports more than one phase",
+        "description": "The selected meter reports live L2 or L3 voltage on **{meter}**. Check your meter choice. For a multiphase installation, save monitoring only, check the configuration and restart Core to keep physical control off.",
+        "data": {
+          "next": "Next step"
+        }
+      },
       "user": {
         "title": "Set up VitaPower",
         "description": "Choose what to install. The status dashboard shows checks. Guided setup adds the planner and prepares local control for one VitaPower 3600 AC and a metered single-phase connection. The installation check alone creates a diagnostic sensor. With an existing package you can configure your own meters and tariffs, or review updates. [Installation guide](https://github.com/JA16122000/vitapower-emhass-nl#readme)\n\n{checks}",
@@ -77,19 +84,19 @@
       },
       "planner": {
         "title": "3 · EMHASS and forecasts",
-        "description": "Use the direct URL of your EMHASS server and enter the private tokens, if available. An empty token field retains the existing token. Model limits are simulation inputs. The physical limits follow later. [Setup guide in Dutch](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}.",
+        "description": "Use the direct EMHASS server address and enter your tokens, if available. Leave token fields empty to keep the existing credentials. The chosen installation determines capacity and maximum power. Smaller model limits are retained. Physical limits follow in the last step. [Setup guide](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}.",
         "data": {
           "ha_url": "Home Assistant URL reachable from Core",
           "ha_token": "New Home Assistant access token",
           "emhass_url": "Direct EMHASS URL",
           "emhass_token": "New EMHASS API token",
-          "capacity_wh": "Rated capacity (Wh)",
           "charge_w": "Model charging power",
           "discharge_w": "Model discharging power",
           "grid_w": "Model grid import limit",
           "load_mode": "Household load forecast",
           "pv_mode": "Solar forecast",
-          "export_eur_kwh": "Fixed export rate (optional; replaces an existing export source)"
+          "export_eur_kwh": "Fixed export rate (optional; replaces an existing export source)",
+          "capacity_wh": "Capacity of the single battery modeled for the trial plan (Wh)"
         }
       },
       "forecasts": {
@@ -104,7 +111,7 @@
       },
       "power": {
         "title": "4 · Prepare local battery control",
-        "description": "Check each suggestion against the same VitaPower 3600 AC. The guided installation offers a separate driver with startup protection. Link its writable setpoint and the inverter’s own AC voltage. Leave missing fields empty for planning only. In Energy Life select Eigen gebruik (Self-use). Set the current limits of your own main connection and dedicated battery circuit. Both local power limits start at 0 W. Select up to 3,680 W only if your installation supports it. [Driver installation and upgrade](/local/vitapower-hulp/index.html#driver)",
+        "description": "Check each suggestion against the same VitaPower 3600 AC. The guided installation offers a separate driver with startup protection. Link its writable setpoint and the inverter’s own AC voltage. Leave missing fields empty for planning only. In Energy Life select Eigen gebruik (Self-use). Set the current limits of your own main connection and dedicated battery circuit. Both local power limits start at 0 W. Use the lower limit of your confirmed profile, battery and installation in each direction. [Driver installation and upgrade](/local/vitapower-hulp/index.html#driver)",
         "data": {
           "writer_number": "Writable power setpoint",
           "writer_select": "Control mode select",
@@ -126,7 +133,7 @@
       },
       "review": {
         "title": "5 · Review and save",
-        "description": "Local files to change: {files}.\n\nSupplier and package helpers: {selections}. Check the configuration and restart Core after editing YAML. Open the setup status sensor to see remaining tasks.",
+        "description": "Local files to change: {files}.\n\nSupplier and package helpers: {selections}. Check the configuration and restart Core after editing YAML. Open the setup status sensor to see remaining tasks. Keep physical control off until Core has restarted with the saved profile.",
         "data": {
           "save": "Save these settings"
         }
@@ -147,7 +154,7 @@
       },
       "driver": {
         "title": "Review the optional battery driver",
-        "description": "Driver identified on disk: **{state}**. Confirm to install the driver with startup protection, or replace the recognised driver and keep a recovery copy. The change takes effect after you restart Home Assistant. After restart, add the AlphaESS Modbus VitaPower integration under Devices & services if it has not been configured yet.",
+        "description": "Driver identified on disk: **{state}**. Confirm to install the driver with startup protection, or replace the recognised driver and keep a recovery copy. The change takes effect after you restart Home Assistant. After restart, add the AlphaESS Modbus VitaPower integration under Devices & services if it has not been configured yet. At startup a configured driver releases a prior external command, including when package control is off.",
         "data": {
           "confirm": "Install or replace this identified driver",
           "back": "Return without changing the driver"
@@ -159,6 +166,58 @@
         "data": {
           "confirm": "Restore this previous state",
           "back": "Return without restoring"
+        }
+      },
+      "installation_profile": {
+        "title": "How is the VitaPower connected?",
+        "description": "Select the arrangement at your home. Count complete VitaPower 3600 AC inverters separately from VitaMate battery modules underneath them. Select fixed wiring only after professional installation and power unlock in Energy Life. Two or three supply phases, multiple inverters or unknown details lead to monitoring. Save that choice to block active control after the configuration check and Core restart. A P1 meter measures the main connection. Verify the available capacity of a shared socket circuit separately.",
+        "data": {
+          "phases": "Phases at the main connection",
+          "inverters": "Complete VitaPower 3600 AC inverters",
+          "modules": "VitaMate battery modules on this inverter",
+          "connection": "Battery connection",
+          "plug_checked": "For a plug connection I have checked the circuit limit including simultaneous use of its other appliances",
+          "plan_monitor": "If only monitoring is available, also configure a trial plan with my meters, tariffs and EMHASS"
+        }
+      },
+      "emhass_source": {
+        "title": "Where will your planner run?",
+        "description": "EMHASS calculates your charging plan. Choose the first option if you already have an EMHASS server or want to set it up later. You can also check whether the official EMHASS app is available on this Home Assistant.",
+        "data": {
+          "route": "Next step"
+        }
+      },
+      "emhass_confirm": {
+        "title": "Install EMHASS here?",
+        "description": "After you confirm, Home Assistant will add the [official EMHASS app repository](https://github.com/davidusb-geek/emhass-add-on) if needed and install the stable app. This can take a few minutes. You then configure and start the app yourself.",
+        "data": {
+          "confirm": "Yes, add the official app repository if needed and install the stable EMHASS app",
+          "back": "Return to the options"
+        }
+      },
+      "emhass_result": {
+        "title": "An EMHASS app is installed",
+        "description": "[Open the app in Home Assistant]({app}). Select your edition of EMHASS if necessary. Check the configuration and start the app when it is ready for your home. Enter your own server address and tokens in the planner settings.",
+        "data": {
+          "route": "Next step"
+        }
+      },
+      "emhass_retry": {
+        "title": "EMHASS is not available yet",
+        "description": "Check [Settings → Apps](/hassio/dashboard) if needed. You can check again, use your own server or return later.",
+        "data": {
+          "route": "Next step"
+        }
+      },
+      "monitor_meters": {
+        "title": "Measurements for a trial plan",
+        "description": "Select the signed grid power for the entire home. Choose the measured AC power and charge level of one inverter. A trial plan never commands a battery. You can skip unavailable meters.",
+        "data": {
+          "grid": "Grid power (import positive)",
+          "reverse_grid": "My grid meter reports import as negative",
+          "battery": "Battery AC power (discharge positive)",
+          "reverse_battery": "My AC meter reports charging as positive",
+          "soc": "State of charge (%)"
         }
       }
     },
@@ -187,18 +246,34 @@
       "install_failed": "The installation could not be completed. Check file access and open a new preview before restarting Home Assistant.",
       "driver_changed": "The driver could not be changed. Check its current state and review the operation again.",
       "driver_unrecognised": "The driver could not be verified. Leave the current driver in place and choose Return.",
-      "driver_busy": "Release any existing battery control and wait until the control switch and all active Modbus dispatch commands are off. Check that driver feedback is available."
+      "driver_busy": "Release any existing battery control and wait until the control switch and all active Modbus dispatch commands are off. Check that driver feedback is available.",
+      "profile_required": "First save a supported installation profile under guided setup. Only one confirmed single-phase setup can use the local driver.",
+      "profile_limit": "Enter a power within the selected installation's limit.",
+      "emhass_unsupported": "The official EMHASS app is unavailable for this system.",
+      "emhass_unavailable": "Home Assistant could not confirm the installation or status of the EMHASS app.",
+      "driver_multiple": "Several VitaPower inverters are configured. Replacing this driver can affect all of them. Use the monitoring route."
     },
     "abort": {
       "already_configured": "Already installed. Use Reconfigure to continue.",
       "status_saved": "The installation check remains available.",
-      "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes."
+      "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes.",
+      "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step."
     },
     "create_entry": {
       "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use [Check configuration](https://my.home-assistant.io/redirect/tools_yaml/) before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure."
+    },
+    "progress": {
+      "install_emhass": "Home Assistant is installing the official EMHASS app. This can take a few minutes."
     }
   },
   "selector": {
+    "phase_mismatch": {
+      "options": {
+        "monitor": "Save monitoring only",
+        "meters": "Choose a different meter",
+        "plan": "Configure a trial plan with physical control off"
+      }
+    },
     "new_route": {
       "options": {
         "monitor": "Monitor with a status dashboard",
@@ -208,7 +283,7 @@
     },
     "existing_route": {
       "options": {
-        "guided": "Configure my meters, supplier and planner",
+        "guided": "Configure my installation, meters and planner",
         "manage": "Install or update the package and dashboard",
         "status": "Keep the installation check only"
       }
@@ -217,7 +292,52 @@
       "options": {
         "finish": "Finish setup",
         "driver": "Review the protected Modbus driver",
-        "restore": "Review restoring the previous driver"
+        "restore": "Review restoring the previous driver",
+        "configure": "Configure my installation profile, meters and planner",
+        "emhass": "Check or install the EMHASS app"
+      }
+    },
+    "phases": {
+      "options": {
+        "1": "1",
+        "2": "2",
+        "3": "3",
+        "unknown": "I don’t know yet"
+      }
+    },
+    "inverters": {
+      "options": {
+        "1": "1",
+        "unknown": "I don’t know yet",
+        "multiple": "2 or more"
+      }
+    },
+    "modules": {
+      "options": {
+        "0": "0 · 4 kWh",
+        "1": "1 · 8 kWh",
+        "2": "2 · 12 kWh",
+        "3": "3 · 16 kWh",
+        "unknown": "I don’t know yet"
+      }
+    },
+    "connection": {
+      "options": {
+        "unknown": "I don’t know yet",
+        "plug": "Plug / standard 800 W mode",
+        "fixed": "Fixed dedicated circuit, higher power unlocked by AlphaESS"
+      }
+    },
+    "emhass_source": {
+      "options": {
+        "existing": "Use an existing EMHASS server or set it up later",
+        "inspect": "Check the official EMHASS app on this system"
+      }
+    },
+    "emhass_result": {
+      "options": {
+        "continue": "Continue with VitaPower setup",
+        "retry": "Check the app status again"
       }
     }
   }
