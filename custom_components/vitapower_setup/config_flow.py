@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import probatio as vol
 from homeassistant.config_entries import ConfigFlow, SOURCE_RECONFIGURE
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector as sel
 
+from . import async_invalidate_profile
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
 from .diagnose import check_installation, daily_energy_entities
+from .emhass_app import APP_SLUG, async_emhass_status, async_install_emhass
 from .marketplace_bundle import check_guarded_driver, install_bundle, install_guarded_driver, preview_bundle
 from .marketplace_config import ConfigConflict as MarketplaceConfigError, apply_config, prepare_config
-from .setup_files import ConfigConflict, apply_settings, preview_settings, read_settings
+from .setup_files import INSTALLATION_PROFILES, ConfigConflict, apply_settings, preview_settings, read_settings
 
 
 def choice(options):
@@ -96,6 +100,13 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.install_result = {}
         self.driver_state = None
         self.restore_driver = False
+        self.emhass_origin = None
+        self.emhass_source_chosen = False
+        self.emhass_reviewed = False
+        self.emhass_task = None
+        self.emhass_status = None
+        self.phase_conflict_meter = None
+        self.shadow_capacity = None
 
     def _path(self):
         return Path(self.hass.config.path())
@@ -157,7 +168,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         if route and self._installation_busy():
             err = {"base": "busy"}
         elif route == "guided" and configured:
-            return await self.async_step_meters()
+            return await self.async_step_installation_profile()
         elif route in ("guided", "manage", "monitor"):
             self.install_mode = "monitor" if route == "monitor" else "guided"
             self.install_preview = None
@@ -165,7 +176,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         else:
             err = {}
         counters = daily_energy_entities(er.async_get(self.hass), self.before)
-        checks = check_installation(self.hass, config=self.before, daily_energy=counters)
+        editing = self._editing()
+        checks = check_installation(self.hass, config=self.before, daily_energy=counters,
+                                    installation_mode=editing.data.get("installation_mode") if editing else None,
+                                    supported_profiles=INSTALLATION_PROFILES)
         # Include actionable items; do not dump HA states or credentials into the form.
         issues = [item for item in checks["checks"] if item["status"] not in ("ok", "optioneel")]
         findings = "\n".join(f"- **{i['label']}** — {i['action']} [Open]({i['url']})" for i in issues) or checks["summary"]
@@ -227,10 +241,23 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return self._finish(data)
         options = ["finish"]
         if self.install_mode == "guided":
-            options.append("driver")
+            options.append("configure")
+            if "hassio" in self.hass.config.components:
+                options.append("emhass")
+            if self._stored_profile() in INSTALLATION_PROFILES:
+                options.append("driver")
             if self._driver_backup():
                 options.append("restore")
         if user_input and user_input["next"] in options:
+            if user_input["next"] == "emhass":
+                self.emhass_origin = "installed"
+                return await self.async_step_emhass_source()
+            if user_input["next"] == "configure":
+                try:
+                    self.before = await self.hass.async_add_executor_job(read_settings, self._path())
+                except (OSError, ValueError):
+                    return self.async_abort(reason="cannot_read")
+                return await self.async_step_installation_profile()
             self.restore_driver = user_input["next"] == "restore"
             self.driver_state = None
             return await self.async_step_driver()
@@ -248,6 +275,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_installed()
         if self._driver_busy():
             errors["base"] = "driver_busy"
+        elif not self.restore_driver and self._multiple_driver_towers():
+            errors["base"] = "driver_multiple"
+        elif not self.restore_driver and not await self._driver_profile_confirmed():
+            errors["base"] = "profile_required"
         elif user_input and not user_input.get("confirm"):
             errors["base"] = "install_confirm"
         elif user_input and self.driver_state is not None:
@@ -263,7 +294,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 if backup:
                     self.install_result["driver_backup"] = backup
                 return await self.async_step_installed()
-        if self.driver_state is None:
+        if self.driver_state is None and not errors:
             try:
                 self.driver_state = await self.hass.async_add_executor_job(check_guarded_driver, self._path())
             except (OSError, ValueError):
@@ -278,6 +309,73 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_driver_restore(self, user_input=None):
         return await self.async_step_driver(user_input)
 
+    def _stored_profile(self):
+        hardware_profile = self.before.get("hardware", {}).get("installation_profile")
+        planner_profile = self.before.get("planner", {}).get("model", {}).get("installation_profile")
+        return hardware_profile if hardware_profile == planner_profile else None
+
+    def _multiple_driver_towers(self):
+        entries = {entry.entry_id for entry in self.hass.config_entries.async_entries(DRIVER)
+                   if not entry.disabled_by and entry.source != "ignore"}
+        if len(entries) != 1:
+            return len(entries) > 1
+        devices = {row.device_id for row in er.async_get(self.hass).entities.values()
+                   if row.platform == DRIVER and row.config_entry_id in entries and row.device_id}
+        return len(devices) > 1
+
+    async def _driver_profile_confirmed(self):
+        # Recheck on confirmation. Another setup flow may have selected monitoring.
+        try:
+            latest = await self.hass.async_add_executor_job(read_settings, self._path())
+        except (OSError, ValueError):
+            return False
+        profile = latest.get("hardware", {}).get("installation_profile")
+        entry = self._editing()
+        return (profile in INSTALLATION_PROFILES and profile == self._stored_profile()
+                and profile == latest.get("confirmed_profile") and not latest.get("profile_change_pending")
+                and not (entry and entry.data.get("profile_change_pending"))
+                and profile == latest.get("planner", {}).get("model", {}).get("installation_profile")
+                and not self._extra_phase(latest.get("meters", {})))
+
+    async def async_step_installation_profile(self, user_input=None):
+        stored = self._stored_profile()
+        connection, modules = "unknown", "unknown"
+        if stored in INSTALLATION_PROFILES:
+            connection, capacity = stored.split("_")
+            modules = str(int(capacity) // 4 - 1)
+        # The number of phases and the electrical connection cannot be deduced from P1 totals.
+        known = stored in INSTALLATION_PROFILES
+        questions = (
+            ("phases", ["unknown", "1", "2", "3"], "1" if known else "unknown"),
+            ("inverters", ["unknown", "1", "multiple"], "1" if known else "unknown"),
+            ("modules", ["unknown", "0", "1", "2", "3"], modules),
+            ("connection", ["unknown", "plug", "fixed"], connection),
+        )
+        fields = {vol.Required(key, default=default): translated_choice(key, options)
+                  for key, options, default in questions}
+        fields[vol.Required("plug_checked", default=known and connection == "plug")] = sel.BooleanSelector()
+        fields[vol.Required("plan_monitor", default=False)] = sel.BooleanSelector()
+        if self._driver_busy():
+            return self._form("installation_profile", fields, {"base": "busy"})
+        if user_input is None:
+            return self._form("installation_profile", fields)
+        profile = "monitor_only"
+        if (user_input.get("phases") == "1" and user_input.get("inverters") == "1" and not self._multiple_driver_towers()
+                and user_input.get("modules") in ("0", "1", "2", "3")
+                and (user_input.get("connection") == "fixed" or (
+                    user_input.get("connection") == "plug" and user_input.get("plug_checked") is True))):
+            capacity = 4 * (1 + int(user_input["modules"]))
+            profile = f"{user_input['connection']}_{capacity}"
+        self.edits["installation_profile"] = profile
+        self.review = None
+        if profile == "monitor_only":
+            if user_input.get("plan_monitor"):
+                modules = user_input.get("modules")
+                self.shadow_capacity = 4000 * (1 + int(modules)) if modules in ("0", "1", "2", "3") else None
+                return await self.async_step_monitor_meters()
+            return await self.async_step_review()
+        return await self.async_step_meters()
+
     def _driver_source(self, key, domain="sensor"):
         # Match the driver registry key, including when the user renamed the entity.
         entries = er.async_get(self.hass).entities.values()
@@ -286,10 +384,52 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                    and self.hass.states.get(item.entity_id) is not None]
         return matches[0] if len(matches) == 1 else None
 
+    def _extra_phase(self, meters):
+        """Look only at live secondary-phase voltage from a selected meter's own device."""
+        registry = er.async_get(self.hass)
+        selected = set()
+        for key in ("grid", "current", "voltage"):
+            eid = meters.get(key, {}).get("entity")
+            item = registry.async_get(eid) if eid else None
+            if item and item.platform in ("homewizard", "dsmr") and item.device_id and item.config_entry_id:
+                selected.add((item.platform, item.config_entry_id, item.device_id))
+        if not selected:
+            return None
+        voltage_keys = {"homewizard": ("_active_voltage_l2_v", "_active_voltage_l3_v"),
+                        "dsmr": ("_instantaneous_voltage_l2", "_instantaneous_voltage_l3")}
+        for item in registry.entities.values():
+            if (item.platform not in voltage_keys or item.domain != "sensor" or item.disabled_by
+                    or (item.platform, item.config_entry_id, item.device_id) not in selected
+                    or not item.unique_id.endswith(voltage_keys[item.platform])):
+                continue
+            state = state_value(self.hass, item.entity_id, ("V",))
+            if state is None:
+                continue
+            try:
+                fresh = 0 <= (datetime.now(UTC) - state.last_reported).total_seconds() <= 120
+                if fresh and 180 <= float(state.state) <= 280:
+                    return item.entity_id
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return None
+
+    async def async_step_phase_mismatch(self, user_input=None):
+        if user_input and user_input["next"] in ("monitor", "plan"):
+            self.edits = {"installation_profile": "monitor_only"}
+            self.helpers = {}
+            self.review = None
+            if user_input["next"] == "plan":
+                return await self.async_step_monitor_meters()
+            return await self.async_step_review()
+        if user_input and user_input["next"] == "meters":
+            return await self.async_step_meters()
+        fields = {vol.Required("next", default="monitor"): translated_choice("phase_mismatch", ["monitor", "plan", "meters"])}
+        return self._form("phase_mismatch", fields, meter=self.phase_conflict_meter or "—")
+
     def _meter_suggestion(self, key):
         old = self.before.get("meters", {}).get(key, {}).get("entity")
         if old and not old.startswith("sensor.vp_") and state_value(self.hass, old, METER_UNITS[key]):
-            return old
+            return None if self._extra_phase({key: {"entity": old}}) else old
         if key in METER_DRIVER_KEYS:
             return self._driver_source(METER_DRIVER_KEYS[key])
         # Only suggest recognised signed meter channels, never an export/import-only sensor.
@@ -301,7 +441,9 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                       (e.platform in ("dsmr", "homewizard", "dsmr_reader") or "p1" in e.entity_id)
                       and any(e.entity_id.endswith("_" + s) for s in suffixes[key])
                       and state_value(self.hass, e.entity_id, METER_UNITS[key])]
-        return candidates[0] if len(candidates) == 1 else None
+        if len(candidates) == 1 and not self._extra_phase({key: {"entity": candidates[0]}}):
+            return candidates[0]
+        return None
 
     def _same_tower(self, selected):
         owners = set()
@@ -313,9 +455,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_meters(self, user_input=None):
         errors = {}
+        monitoring = self.edits.get("installation_profile") == "monitor_only"
+        keys = ("grid", "battery", "soc") if monitoring else tuple(METER_UNITS)
         if user_input is not None:
             mappings = {}
-            for key, units in METER_UNITS.items():
+            for key in keys:
+                units = METER_UNITS[key]
                 eid = user_input.get(key)
                 if not eid:
                     continue
@@ -329,16 +474,25 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 if mappings:
                     self.edits["meters"] = mappings
+                selected = {**self.before.get("meters", {}), **mappings}
+                self.phase_conflict_meter = self._extra_phase(selected)
+                if self.phase_conflict_meter and not monitoring:
+                    return await self.async_step_phase_mismatch()
                 return await self.async_step_price()
         fields = {}
-        for key in METER_UNITS:
-            suggested = self._meter_suggestion(key)
+        for key in keys:
+            # Shadow planning accepts the user's signed whole-house grid meter.
+            # Never pair that total with one phase's voltage or current.
+            suggested = None if monitoring and key == "grid" else self._meter_suggestion(key)
             fields[opt(key, suggested)] = entity()
             if key in ("grid", "battery", "confirmed"):
                 old = self.before.get("meters", {}).get(key, {})
                 invert = old.get("polarity") == -1 if old.get("entity") == suggested and suggested else key == "confirmed"
                 fields[vol.Required("reverse_" + key, default=invert)] = sel.BooleanSelector()
-        return self._form("meters", fields, errors)
+        return self._form("monitor_meters" if monitoring else "meters", fields, errors)
+
+    async def async_step_monitor_meters(self, user_input=None):
+        return await self.async_step_meters(user_input)
 
     async def async_step_price(self, user_input=None):
         suppliers = self.before["suppliers"]
@@ -446,7 +600,89 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_planner()
         return self._form("market", fields)
 
+    async def async_step_emhass_source(self, user_input=None):
+        """Offer the official app or continue with the user's own EMHASS server."""
+        if self.emhass_origin is None or "hassio" not in self.hass.config.components:
+            return await self._continue_emhass_setup()
+        if user_input and user_input.get("route") == "inspect":
+            return await self._check_emhass_app()
+        if user_input and user_input.get("route") == "existing":
+            return await self._continue_emhass_setup()
+        return self._form("emhass_source", {
+            vol.Required("route", default="existing"): translated_choice("emhass_source", ["existing", "inspect"])})
+
+    async def _continue_emhass_setup(self):
+        origin = self.emhass_origin
+        self.emhass_origin = None
+        self.emhass_reviewed = False
+        if origin == "installed":
+            return await self.async_step_installed()
+        self.emhass_source_chosen = True
+        return await self.async_step_planner()
+
+    async def _check_emhass_app(self):
+        self.emhass_status = await async_emhass_status(self.hass)
+        if self.emhass_status in ("available", "repository_missing"):
+            self.emhass_reviewed = True
+            return await self.async_step_emhass_confirm()
+        return await self.async_step_emhass_result()
+
+    async def async_step_emhass_confirm(self, user_input=None):
+        if self.emhass_task is not None:
+            return self.async_show_progress(step_id="emhass_install", progress_action="install_emhass",
+                                            progress_task=self.emhass_task)
+        if user_input and user_input.get("back"):
+            self.emhass_reviewed = False
+            return await self.async_step_emhass_source()
+        if not self.emhass_reviewed or self.emhass_origin is None:
+            return await self.async_step_emhass_source()
+        errors = {}
+        if user_input and user_input.get("confirm") is True:
+            self.emhass_reviewed = False
+            self.emhass_task = self.hass.async_create_task(async_install_emhass(self.hass, confirmed=True))
+            # Always return a progress step first, even if the install task completes eagerly.
+            return self.async_show_progress(step_id="emhass_install", progress_action="install_emhass",
+                                            progress_task=self.emhass_task)
+        if user_input:
+            errors["base"] = "install_confirm"
+        return self._form("emhass_confirm", {
+            vol.Required("confirm", default=False): sel.BooleanSelector(),
+            vol.Optional("back"): sel.BooleanSelector()}, errors)
+
+    async def async_step_emhass_install(self, user_input=None):
+        task = self.emhass_task
+        if task is not None and not task.done():
+            return self.async_show_progress(step_id="emhass_install", progress_action="install_emhass",
+                                            progress_task=task)
+        self.emhass_task = None
+        try:
+            self.emhass_status = task.result() if task is not None and not task.cancelled() else "unavailable"
+        except (HomeAssistantError, OSError):
+            self.emhass_status = "unavailable"
+        return self.async_show_progress_done(next_step_id="emhass_result")
+
+    async def async_step_emhass_result(self, user_input=None):
+        if user_input and user_input.get("route") == "continue":
+            return await self._continue_emhass_setup()
+        if user_input and user_input.get("route") == "retry" and self.emhass_origin is not None:
+            return await self._check_emhass_app()
+        if self.emhass_status in ("installed", "alternative"):
+            # A different edition can have a different slug. Let its owner select it in Apps.
+            url = f"/hassio/addon/{APP_SLUG}/info" if self.emhass_status == "installed" else "/hassio/dashboard"
+            return self._form("emhass_result", {vol.Required("route", default="continue"):
+                translated_choice("emhass_result", ["continue"])}, app=url)
+        error = "emhass_unsupported" if self.emhass_status == "unsupported" else "emhass_unavailable"
+        return self._form("emhass_retry", {vol.Required("route", default="continue"):
+            translated_choice("emhass_result", ["continue", "retry"])}, {"base": error})
+
+    async def async_step_emhass_retry(self, user_input=None):
+        return await self.async_step_emhass_result(user_input)
+
+
     async def async_step_planner(self, user_input=None):
+        if user_input is None and not self.emhass_source_chosen and "hassio" in self.hass.config.components:
+            self.emhass_origin = "planner"
+            return await self.async_step_emhass_source()
         old = self.before.get("planner", {})
         fields = {}
         for key in ("ha_url", "emhass_url"):
@@ -454,8 +690,14 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         password = sel.TextSelector({"type": "password", "autocomplete": "new-password"})
         fields[opt("ha_token")] = password
         fields[opt("emhass_token")] = password
-        for key, high in (("capacity_wh", 1000000), ("charge_w", 100000), ("discharge_w", 100000), ("grid_w", 1000000)):
-            fields[opt(key, old.get("model", {}).get(key))] = num(1, high, 1, "Wh" if key == "capacity_wh" else "W")
+        profile = self.edits.get("installation_profile")
+        ceiling = INSTALLATION_PROFILES.get(profile, (None, 3680))[1]
+        if profile == "monitor_only":
+            fields[opt("capacity_wh", self.shadow_capacity or old.get("model", {}).get("capacity_wh"))] = num(1, 16000, 1, "Wh")
+        for key, high in (("charge_w", ceiling), ("discharge_w", ceiling), ("grid_w", 1000000)):
+            prior = old.get("model", {}).get(key)
+            suggestion = min(prior, high) if isinstance(prior, (int, float)) and prior >= 1 else None
+            fields[opt(key, suggestion)] = num(1, high, 1, "W")
         fields[opt("export_eur_kwh")] = num(-10, 10, "any", "€/kWh")
         fields[vol.Required("load_mode", default="keep")] = choice({"keep": "Behouden / later",
             "history": "Gemeten huisverbruik uit historie", "slots": "Bestaande kwartierprognose",
@@ -485,7 +727,9 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 safe = {key: value for key, value in user_input.items() if not key.endswith("_token")
                         and (not key.endswith("_url") or valid_url(value))}
                 return self._form("planner", self.add_suggested_values_to_schema(vol.Schema(fields), safe).schema, errors, **notes)
-            model = {k: int(user_input[k]) for k in ("capacity_wh", "charge_w", "discharge_w", "grid_w") if k in user_input}
+            model = {k: int(user_input[k]) for k in ("charge_w", "discharge_w", "grid_w") if k in user_input}
+            if profile == "monitor_only" and (shadow_wh := user_input.get("capacity_wh", self.shadow_capacity)):
+                model["capacity_wh"] = int(shadow_wh)
             if model:
                 patch["model"] = model
             if "export_eur_kwh" in user_input:
@@ -550,7 +794,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         return self._form("forecasts", fields, errors)
 
     async def async_step_power(self, user_input=None):
+        if self.edits.get("installation_profile") == "monitor_only":
+            return await self.async_step_review()
         old = self.before.get("hardware", {})
+        ceiling = INSTALLATION_PROFILES.get(self.edits.get("installation_profile"), (None, 3680))[1]
         fields = {}
         for key, (domain, driver_key) in HARDWARE.items():
             eid = old.get(key)
@@ -558,12 +805,17 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             suggested = eid if matches_source(prior, domain, driver_key) else self._driver_source(driver_key, domain)
             fields[opt(key, suggested)] = entity(domain, driver=True)
         for key, (high, step, unit) in LIMITS.items():
+            if unit == "W":
+                high = min(high, ceiling)
             current = state_value(self.hass, "input_number.vp_" + key)
             val = float(current.state) if current and current.state.replace(".", "", 1).isdigit() else None
-            fields[opt(key, val if val and val > 0 else None)] = num(0, high, step, unit)
+            fields[opt(key, min(val, high) if val and val > 0 else None)] = num(0, high, step, unit)
         if user_input is not None:
             chosen = {k: v for k, v in user_input.items() if k in HARDWARE}
             errors = {}
+            for key in ("charge_limit_w", "discharge_limit_w"):
+                if key in user_input and not 0 <= user_input[key] <= ceiling:
+                    errors[key] = "profile_limit"
             for key, eid in chosen.items():
                 item = er.async_get(self.hass).async_get(eid)
                 if not matches_source(item, *HARDWARE[key]) or not state_value(self.hass, eid):
@@ -588,12 +840,30 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_review(self, user_input=None):
         errors = {}
         file_problem = ""
-        if self._busy():
+        if self.edits.get("installation_profile") in INSTALLATION_PROFILES:
+            meters = {**self.before.get("meters", {}), **self.edits.get("meters", {})}
+            self.phase_conflict_meter = self._extra_phase(meters)
+            if self.phase_conflict_meter:
+                return await self.async_step_phase_mismatch()
+        busy = self._driver_busy() if "installation_profile" in self.edits else self._installation_busy()
+        if busy:
             errors["base"] = "busy"
         elif user_input and self.review is not None and user_input.get("save"):
+            entry = self._editing()
+            update_profile = "installation_profile" in self.edits and (
+                self.edits["installation_profile"] != self._stored_profile()
+                or (self.edits["installation_profile"] in INSTALLATION_PROFILES
+                    and self.edits["installation_profile"] != self.before.get("confirmed_profile"))
+                or self.before.get("profile_change_pending")
+                or (entry is not None and entry.data.get("profile_change_pending"))
+            )
+            revision = async_invalidate_profile(self.hass, entry) if update_profile else None
+            if update_profile:
+                self.before["profile_change_pending"] = True
             try:
                 result = await self.hass.async_add_executor_job(partial(apply_settings, self._path(), self.edits,
-                                                                      expected=self.review["versions"]))
+                                                                      expected=self.review["versions"],
+                                                                      confirm_profile_change=bool(update_profile)))
             except ConfigConflict as err:
                 file_problem = str(err)
                 self.review = None
@@ -601,12 +871,19 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             except (OSError, ValueError):
                 errors["base"] = "cannot_save"
             else:
-                data = {"supplier": self.edits.get("supplier"), "changed_files": result["changed"],
-                      "pending_helpers": self.helpers}
+                data = {"changed_files": result["changed"], "pending_helpers": self.helpers}
+                if revision is not None and revision == entry.data.get("profile_revision"):
+                    data["profile_change_pending"] = False
+                if self.install_result.get("driver_backup"):
+                    data["driver_backup"] = self.install_result["driver_backup"]
+                if "supplier" in self.edits:
+                    data["supplier"] = self.edits["supplier"]
+                if self.install_mode:
+                    data["installation_mode"] = self.install_mode
                 return self._finish(data)
         elif user_input and not user_input.get("save"):
             errors["base"] = "confirm"
-        if self.review is None and not self._busy():
+        if self.review is None and not busy:
             try:
                 self.review = await self.hass.async_add_executor_job(preview_settings, self._path(), self.edits)
             except ConfigConflict as err:
@@ -616,10 +893,18 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_save"
         changed = self.review.get("changed", []) if self.review else []
         files = file_problem or ", ".join(changed) or "Geen gewijzigde bestanden"
-        choices = [self.edits.get("supplier", "—")]
+        profile = self.edits.get("installation_profile")
+        choices = []
+        if profile in INSTALLATION_PROFILES:
+            capacity, ceiling = INSTALLATION_PROFILES[profile]
+            choices.append(f"{capacity // 1000} kWh · ≤ {ceiling} W")
+        elif profile == "monitor_only":
+            choices.append("Alleen meekijken / monitoring only · 0 W")
+        if self.edits.get("supplier"):
+            choices.append(self.edits["supplier"])
         for key, val in self.helpers.items():
             suffix = key.removeprefix("input_number.vp_")
             if suffix in LIMITS:
                 choices.append(f"{suffix} = {val:g} {LIMITS[suffix][2]}")
         return self._form("review", {vol.Required("save", default=False): sel.BooleanSelector()}, errors,
-                          files=files, selections=" · ".join(choices))
+                          files=files, selections=" · ".join(choices) or "—")

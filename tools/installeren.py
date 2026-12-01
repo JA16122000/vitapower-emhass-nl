@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIOR_HASHES = ("distributie-0.1.0-beta.json", "distributie-0.2.0-beta.json", "distributie-0.3.0-beta.json")
+PRIOR_HASHES = ("distributie-0.1.0-beta.json", "distributie-0.2.0-beta.json", "distributie-0.3.0-beta.json", "distributie-0.4.0b1.json")
 COMPONENT = Path("custom_components/vitapower_setup")
 DRIVER = Path("driver/alphaess_modbus_vitapower")
 
@@ -38,7 +38,7 @@ def files(root, tibber=False, nordpool=False):
         "custom_templates": ("vitapower_control.jinja", "vp_market.jinja", "vp_meter.jinja", "vp_prices.jinja"),
         "vitapower": ("hardware.yaml", "leveranciers.yaml", "marktcontract.yaml", "meters.yaml", "prijsbronnen.yaml", "tibber.yaml"),
         "planner": ("emhass_plan.py", "config.example.json"),
-        COMPONENT: ("__init__.py", "config_flow.py", "const.py", "diagnose.py", "sensor.py", "setup_files.py",
+        COMPONENT: ("__init__.py", "config_flow.py", "const.py", "diagnose.py", "emhass_app.py", "sensor.py", "setup_files.py",
                     "marketplace_bundle.py", "marketplace_config.py", "bundle.zip", "brand/icon.png",
                     "manifest.json", "strings.json", "translations/en.json", "translations/nl.json"),
     }

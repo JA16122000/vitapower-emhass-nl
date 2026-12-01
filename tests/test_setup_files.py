@@ -24,6 +24,51 @@ class FileSetup(unittest.TestCase):
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes((ROOT/name).read_bytes())
 
+    def test_profile_binds_both_files_and_preserves_lower_power(self):
+        sf.apply_settings(self.root, {"planner": {"model": {"charge_w": 300, "discharge_w": 3500}}})
+        for profile, kwh, limit in (("fixed_4", 4, 2000), ("plug_12", 12, 800), ("fixed_16", 16, 800)):
+            update = {"installation_profile": profile}
+            review = sf.preview_settings(self.root, update)
+            self.assertEqual(set(review["changed"]), {sf.HARDWARE, sf.PLANNER})
+            sf.apply_settings(self.root, update, expected=review["versions"])
+            current = sf.read_settings(self.root)
+            self.assertEqual(current["hardware"]["installation_profile"], profile)
+            model = current["planner"]["model"]
+            self.assertEqual(model["installation_profile"], profile)
+            self.assertEqual((model["capacity_wh"], model["charge_w"], model["discharge_w"]), (kwh * 1000, 300, limit))
+        with self.assertRaises(sf.ConfigConflict):
+            sf.preview_settings(self.root, {"installation_profile": "fixed_99"})
+
+    def test_failed_profile_commit_holds_physical_confirmation_until_a_confirmed_retry(self):
+        sf.apply_settings(self.root, {"installation_profile": "fixed_4"}, confirm_profile_change=True)
+        self.assertEqual(sf.read_settings(self.root)["confirmed_profile"], "fixed_4")
+        desired = {"installation_profile": "plug_4"}
+        review = sf.preview_settings(self.root, desired)
+        hardware = self.root / sf.HARDWARE
+        hardware.write_text(hardware.read_text() + "# Handmatige wijziging\n")
+        with self.assertRaises(sf.ConfigConflict):
+            sf.apply_settings(self.root, desired, expected=review["versions"], confirm_profile_change=True)
+        holding = sf.read_settings(self.root)
+        self.assertTrue(holding["profile_change_pending"])
+        self.assertIsNone(holding["confirmed_profile"])
+        sf.apply_settings(self.root, {"planner": {"load": {"mode": "no_pv"}}})
+        self.assertIsNone(sf.read_settings(self.root)["confirmed_profile"])
+        # Explicit reconfirmation of the original settings also resolves an abandoned change.
+        sf.apply_settings(self.root, {"installation_profile": "fixed_4"}, confirm_profile_change=True)
+        self.assertEqual(sf.read_settings(self.root)["confirmed_profile"], "fixed_4")
+        self.assertFalse((self.root / sf.PROFILE_HOLD).exists())
+        sf.apply_settings(self.root, desired, confirm_profile_change=True)
+        self.assertEqual(sf.read_settings(self.root)["confirmed_profile"], "plug_4")
+
+    def test_planner_example_never_grants_physical_confirmation(self):
+        sf.apply_settings(self.root, {"installation_profile": "fixed_8"}, confirm_profile_change=True)
+        planner = self.root / sf.PLANNER
+        (self.root / sf.EXAMPLE).write_bytes(planner.read_bytes())
+        planner.unlink()
+        settings = sf.read_settings(self.root)
+        self.assertNotIn("installation_profile", settings["planner"]["model"])
+        self.assertIsNone(settings["confirmed_profile"])
+
     def test_fresh_setup_preview_commit_reconfigure(self):
         changes = {"meters": {"grid": {"entity": "sensor.meter_actual"}},
                    "planner": {"ha_token": "actual-private-token", "emhass_token": "a-second-token"}}

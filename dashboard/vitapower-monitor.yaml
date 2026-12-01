@@ -13,6 +13,9 @@ views:
           {{ state_attr(e, 'summary') or '' }}
 
           {{ state_attr(e, 'next_step') or '' }}
+          {% if state_attr(e, 'next_url') %}
+          [Verder met {{ state_attr(e, 'next_title') }}]({{ state_attr(e, 'next_url') }})
+          {% endif %}
           {% else %}
           De installatiecontrole verzamelt de eerste gegevens.
           {% endif %}

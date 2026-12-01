@@ -11,11 +11,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 SETTINGS = "/config/integrations/integration/vitapower_setup"
 INTEGRATIONS = "/config/integrations"
 STATES = "/developer-tools/state"
-DRIVER = "/local/vitapower-hulp/index.html#driver"
-EMHASS = "https://emhass.readthedocs.io/en/latest/"
-ZONNEPLAN = "https://github.com/fsaris/home-assistant-zonneplan-one"
-TIBBER = "https://www.home-assistant.io/integrations/tibber/"
-NORDPOOL = "https://www.home-assistant.io/integrations/nordpool/"
+DRIVER = SETTINGS
+EMHASS = "https://emhass.readthedocs.io/en/stable/installation_methods.html"
+EMHASS_REPOSITORY = ("https://my.home-assistant.io/redirect/supervisor_add_addon_repository/"
+                     "?repository_url=https%3A%2F%2Fgithub.com%2Fdavidusb-geek%2Femhass-add-on")
+SETUP_FLOW = "https://my.home-assistant.io/redirect/config_flow_start/?domain="
+ZONNEPLAN = ("https://my.home-assistant.io/redirect/marketplace_repository/"
+             "?owner=fsaris&repository=home-assistant-zonneplan-one&category=integration")
+METER_HELP = "https://github.com/JA16122000/vitapower-emhass-nl/blob/main/docs/onderdelen.md#p1-meter"
+TIBBER = SETUP_FLOW + "tibber"
+NORDPOOL = SETUP_FLOW + "nordpool"
 
 METER_FIELDS = {
     "grid": ("sensor.vp_grid_power", "netvermogen", "W", 10),
@@ -171,14 +176,45 @@ def _meter_problem(hass, fields, now, age_override=None, since=None):
     return "ok", "De gekoppelde bronnen geven actuele metingen."
 
 
-def _price_instruction(supplier, entity):
-    if entity and entity.attributes.get("source_entity") == "sensor.vp_contracttarief":
-        return "Controleer de Nord Pool-integratie, contractperiode en geldigheid van het bevestigde tariefblad.", NORDPOOL
-    if supplier == "Zonneplan":
-        return "Koppel je account aan Zonneplan One en kies de kwartiersensor met het forecast-attribuut.", ZONNEPLAN
-    if supplier == "Tibber (EUR)":
-        return "Koppel je woning aan Tibber en controleer de Tibber-adapter, woningnaam en prijsvaluta.", TIBBER
-    return "Koppel de all-in prijssensor van je contract of configureer Nord Pool met je eigen tariefblad.", SETTINGS
+def _integration_step(hass, domain, label, setup, target, configured):
+    """Use an existing entry, including disabled or failed setups, before suggesting a new one."""
+    entries = [entry for entry in hass.config_entries.async_entries(domain)
+               if getattr(entry, "source", None) != "ignore"]
+    if any(entry.state == "loaded" for entry in entries):
+        return configured, SETTINGS
+    if entries:
+        return (f"Open de bestaande koppeling {label} en controleer de status.",
+                f"{INTEGRATIONS}/integration/{domain}")
+    return setup, target
+
+
+def _price_instruction(hass, supplier, entity, settings):
+    source = _map(_map(settings.get("price_profiles")).get(supplier)).get("entity")
+    if not source and entity and entity.attributes.get("source") == supplier:
+        source = entity.attributes.get("source_entity")
+    if source == "sensor.vp_contracttarief":
+        return _integration_step(hass, "nordpool", "Nord Pool",
+                                 "Voeg Nord Pool toe voor je Nederlandse tariefblad.", NORDPOOL,
+                                 "Selecteer de Nord Pool-koppeling en controleer de geldigheid van je tariefblad.")
+    if supplier == "Zonneplan" and source in (None, "", "sensor.zonneplan_current_quarter_hourly_electricity_tariff"):
+        return _integration_step(hass, "zonneplan_one", "Zonneplan",
+                                 "Open Zonneplan in de Marktplaats en koppel je account.", ZONNEPLAN,
+                                 "Kies je Zonneplan-kwartiersensor met het forecast-attribuut.")
+    if supplier == "Tibber (EUR)" and source in (None, "", "sensor.vp_tibber_raw"):
+        return _integration_step(hass, "tibber", "Tibber",
+                                 "Open de Tibber-installatie en koppel je woning.", TIBBER,
+                                 "Selecteer je bestaande Tibber-woning en de bijbehorende prijssensor in de wizard.")
+    return "Koppel de all-in prijssensor van je contract of kies het Nederlandse tariefblad in de wizard.", SETTINGS
+
+
+def _emhass_setup(hass, settings):
+    if settings.get("has_ha_token") or settings.get("has_emhass_token"):
+        return "Vul de ontbrekende tokens voor de bestaande plannerverbinding in bij EMHASS en prognoses.", SETTINGS
+    if "hassio" in getattr(hass.config, "components", ()):
+        return ("Draait EMHASS al? Vul het adres en beide tokens in bij EMHASS en prognoses. "
+                "Anders opent de link de app-repository. Voeg deze toe, installeer EMHASS en kies Starten.", EMHASS_REPOSITORY)
+    return ("Koppel een bestaande EMHASS-server en vul beide tokens in bij EMHASS en prognoses. "
+            "De installatiehandleiding beschrijft ook EMHASS als aparte dienst voor Home Assistant Container.", EMHASS)
 
 
 def _planner_hint(reason):
@@ -222,9 +258,11 @@ def _forecast_check(hass, planner, plan_ok):
         entry_id = pv.get("config_entry")
         entry = hass.config_entries.async_get_entry(entry_id) if isinstance(entry_id, str) else None
         if not entry or entry.domain != "forecast_solar" or entry.state != "loaded":
-            return check("forecasts", "Verbruik en zon", "ontbreekt",
-                         "Koppel Forecast.Solar en selecteer de installatie, of kies een eigen prognose of geen zonnepanelen.",
-                         "https://www.home-assistant.io/integrations/forecast_solar/")
+            action, url = _integration_step(
+                hass, "forecast_solar", "Forecast.Solar",
+                "Voeg Forecast.Solar toe voor de gekozen zonneprognose, of kies in de wizard een andere bron.",
+                SETUP_FLOW + "forecast_solar", "Selecteer je bestaande Forecast.Solar-installatie in de wizard.")
+            return check("forecasts", "Verbruik en zon", "ontbreekt", action, url)
     elif pv.get("mode") == "slots":
         state = hass.states.get(pv.get("entity")) if isinstance(pv.get("entity"), str) else None
         if not alive(state) or not state.attributes.get("slots"):
@@ -234,8 +272,30 @@ def _forecast_check(hass, planner, plan_ok):
     return check("forecasts", "Verbruik en zon", "ok", "De prognosebronnen zijn ingericht. Het eerstvolgende plan toetst de dekking.")
 
 
-def check_installation(hass, *, config=None, now=None, daily_energy=None):
+def _monitor_report(hass, daily_energy):
+    entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
+               if getattr(entry, "source", None) != "ignore"]
+    loaded = any(entry.state == "loaded" for entry in entries)
+    if entries and not loaded:
+        item = check("driver", "Bestaande VitaPower-koppeling", "wachten",
+                     "Open je bestaande VitaPower-koppeling en controleer de verbindingsstatus.",
+                     f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower")
+    else:
+        item = check("driver", "VitaPower-metingen", "ok" if loaded else "optioneel",
+                     "De lokale VitaPower-koppeling is geladen. Beschikbare metingen verschijnen op je dashboard."
+                     if loaded else "Accumetingen verschijnen zodra je lokale VitaPower-koppeling gegevens levert.")
+    pending = item["status"] == "wachten"
+    return {"status": "meekijken", "summary": "Je hebt het statusdashboard gekozen.",
+            "next_step": item["action"], "next_title": item["label"] if pending else None,
+            "next_url": item["url"] if pending else None, "checks": [item], "confirmed_profile": None,
+            "daily_energy": daily_energy or dict.fromkeys(DAILY_ENERGY)}
+
+
+def check_installation(hass, *, config=None, now=None, daily_energy=None, installation_mode=None,
+                       supported_profiles=()):
     """Observe HA state without calling services, opening files or contacting equipment."""
+    if installation_mode == "monitor":
+        return _monitor_report(hass, daily_energy)
     now = time.time() if now is None else now
     settings = _map(config)
     get = hass.states.get
@@ -259,13 +319,15 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
         "input_text.vp_release_session"))
     checks = [check("packages", "Home Assistant-pakketten", "ok" if packages else "ontbreekt",
                     "De metingen, prijzen, planner en bediening zijn geladen." if packages else
-                    "Plaats de projectbestanden, activeer de pakketmap, controleer de configuratie en herstart Home Assistant Core.")]
+                    "Wil je gaan plannen? Kies in de installatiehulp ‘Planning en lokale sturing voorbereiden’. "
+                    "De wizard plaatst de pakketmap. Controleer daarna de configuratie en herstart Home Assistant Core.")]
     required_files = ("vitapower/meters.yaml", "vitapower/hardware.yaml", "vitapower/prijsbronnen.yaml",
                       "vitapower/leveranciers.yaml", "planner/config.example.json")
     missing_files = [path for path in required_files if path in (settings.get("missing_files") or [])]
     if missing_files:
         checks.append(check("missing_files", "Bestanden uit de distributie", "ontbreekt",
-                            "Plaats deze bestanden uit de ZIP in je HA-configuratiemap: " + ", ".join(missing_files) + "."))
+                            "Gebruik de installatiehulp om de pakketbestanden te plaatsen of bij te werken. Ontbrekend: "
+                            + ", ".join(missing_files) + "."))
     if settings.get("warnings"):
         checks.append(check("files", "Instelbestanden", "ontbreekt",
                             "Controleer de instelbestanden en de melding in de wizard voordat je opnieuw opslaat."))
@@ -275,7 +337,7 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
         connection_msg, connection_url = "De laatste geldige EMHASS-berekening is nog actueel.", SETTINGS
     elif settings and not login_configured:
         connection_status = "ontbreekt"
-        connection_msg, connection_url = "Installeer of start EMHASS en vul de adressen en de tokens voor Home Assistant en EMHASS in.", EMHASS
+        connection_msg, connection_url = _emhass_setup(hass, settings)
     else:
         reason = plan.attributes.get("reason") if plan else None
         if isinstance(reason, str) and reason.startswith(("EMHASS:", "Home Assistant:")):
@@ -294,7 +356,7 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
     elif not supplier:
         checks.append(check("prices", "Contractprijzen", "ontbreekt", "Kies je leverancier bij de prijsbron van het pakket."))
     else:
-        action, url = _price_instruction(supplier, prices)
+        action, url = _price_instruction(hass, supplier, prices, settings)
         checks.append(check("prices", "Contractprijzen", "ontbreekt", action + " De volledige dag moet beschikbaar zijn.", url))
     checks.append(_forecast_check(hass, _map(settings.get("planner")), plan_ok))
     if not plan_ok:
@@ -306,11 +368,41 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
     checks.append(check("plan", "Actueel kwartierplan", "ok" if plan_ok else "wachten", message, url))
     planning = list(checks)
 
-    entries = hass.config_entries.async_entries("alphaess_modbus_vitapower")
+    hardware = _map(settings.get("hardware"))
+    profile = hardware.get("installation_profile")
+    planner_profile = _map(_map(settings.get("planner")).get("model")).get("installation_profile")
+    confirmed_profile = (profile if isinstance(profile, str) and profile in supported_profiles
+                         and profile == planner_profile == settings.get("confirmed_profile")
+                         and not settings.get("profile_change_pending") else None)
+    shadow = profile == planner_profile == "monitor_only"
+    mode = get("input_select.vp_mode")
+    if settings.get("profile_change_pending"):
+        state = "ontbreekt"
+        action = "De profielwijziging is nog niet bevestigd. Controleer het profiel en sla het opnieuw op in de wizard."
+    elif shadow:
+        state = "ontbreekt" if armed else "optioneel"
+        action = ("Deze opstelling is ingesteld op meekijken. Zet de fysieke hoofdschakelaar uit."
+                  if armed else "Deze opstelling is ingesteld op meekijken en plannen.")
+    elif confirmed_profile is None:
+        state = "ontbreekt"
+        action = ("Open de installatiehulp en bevestig het installatieprofiel voor je accu en aansluiting. "
+                  "Sla het op voor zowel de bediening als de planner.")
+    elif alive(mode) and mode.state == "Automatisch" and plan_ok and plan.attributes.get("installation_profile") != profile:
+        state = "wachten"
+        action = "Wacht op een nieuw kwartierplan met het opgeslagen installatieprofiel. Controleer bij aanhoudende afwijking de wizard."
+    else:
+        state, action = "ok", "De bediening en de planner gebruiken hetzelfde bevestigde installatieprofiel."
+    profile_check = check("installation_profile", "Installatieprofiel", state, action)
+    checks.append(profile_check)
+
+    entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
+               if getattr(entry, "source", None) != "ignore"]
     driver_ok = any(e.state == "loaded" for e in entries)
     checks.append(check("driver", "AlphaESS VitaPower (Modbus)", "ok" if driver_ok else "ontbreekt",
                         "De lokale Modbus-integratie is geladen." if driver_ok else
-                        "Volg de driverinstallatie uit de ZIP, verbind de LAN-poort van de VitaPower en voeg de integratie toe met het lokale IP-adres.", DRIVER))
+                        ("Controleer de bestaande VitaPower-koppeling bij Apparaten & diensten."
+                         if entries else "Open de installatiehulp en kies de beveiligde Modbus-driver als je de accubediening wilt overdragen."),
+                        f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower" if entries else DRIVER))
     state, action = _meter_problem(hass, ["grid", "voltage", "current"], now, since=start)
     if state == "ok":
         power, voltage, current = (get(METER_FIELDS[field][0]) for field in ("grid", "voltage", "current"))
@@ -320,12 +412,16 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
             state, action = "wachten", "De drie P1-berichten liggen meer dan 0,6 seconde uiteen. Kies metingen uit hetzelfde telegram."
         elif not (207 <= v <= 253 and a >= 0 and abs(w) <= (a + 1) * v):
             state, action = "wachten", "De P1-waarden vallen buiten de samenhang of spanning die dit eenfaseprofiel ondersteunt. Controleer de fase en eenheden."
-    else:
-        action += " Voeg zo nodig de integratie voor jouw P1-lezer toe bij Apparaten & diensten."
-    checks.append(check("p1", "P1 op de accufase", state, action, INTEGRATIONS))
+    meter_url = SETTINGS
+    if state == "ontbreekt":
+        mapped = _map(settings.get("meters"))
+        p1_ids = [_map(mapped.get(key)).get("entity") for key in ("grid", "current", "voltage")]
+        if not any(isinstance(eid, str) and get(eid) is not None for eid in p1_ids):
+            action += " Gebruik je bestaande P1-lezer of open de keuzelijst voor jouw type meter."
+            meter_url = "/local/vitapower-hulp/index.html#onderdelen" if packages else METER_HELP
+    checks.append(check("p1", "P1 op de accufase", state, action, meter_url))
     state, action = _meter_problem(hass, ["battery", "confirmed", "soc"], now, since=start)
     checks.append(check("battery", "Accuvermogen en terugmelding", state, action))
-    hardware = _map(settings.get("hardware"))
     advice = get("sensor.vp_control_advice")
     advice_ok = alive(advice) and number(advice.state) is not None
     writer_id = hardware.get("writer_number")
@@ -377,7 +473,6 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
     release = get("input_text.vp_release_session")
     released = (guarded and start is not None and 0 < start <= now and alive(release)
                 and release.state == session.state and start <= release.last_changed.timestamp() <= now)
-    mode = get("input_select.vp_mode")
     if armed and released and alive(mode) and mode.state == "Automatisch" and plan_ok:
         started = timestamp(plan.attributes.get("solve_started_at"))
         eligible = started >= max(s.last_changed.timestamp() for s in (release, enabled, mode))
@@ -399,6 +494,8 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
     checks.append(check("switch", "Fysieke bediening", "ok" if armed else "optioneel",
                         "De hoofdschakelaar staat aan. Controleer de fysieke terugmelding op het dashboard." if armed else
                         "De hoofdschakelaar staat uit. Bekijk eerst het plan en volg de ingebruiknameproef."))
+    if shadow and not armed:
+        checks = [*planning, profile_check]
     pending = [c for c in checks if c["status"] in ("ontbreekt", "wachten")]
     # Concrete missing dependencies are more helpful than a "waiting for plan" symptom.
     pending.sort(key=lambda item: item["status"] != "ontbreekt")
@@ -410,6 +507,8 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None):
     else:
         status, summary = "gereed", "De planner en de lokale regeling leveren actuele gegevens."
     return {"status": status, "summary": summary, "next_step": pending[0]["action"] if pending else
-            ("Controleer het bevestigde en gemeten accuvermogen op je dashboard." if armed else
+            ("Je kunt de kwartierplanning op het dashboard volgen." if shadow else
+             "Controleer het bevestigde en gemeten accuvermogen op je dashboard." if armed else
              "Controleer de aansluiting en voer de eerste fysieke proef uit wanneer je daarvoor klaar bent."),
-            "checks": checks, "daily_energy": counters}
+            "next_title": pending[0]["label"] if pending else None, "next_url": pending[0]["url"] if pending else None,
+            "checks": checks, "daily_energy": counters, "confirmed_profile": confirmed_profile}

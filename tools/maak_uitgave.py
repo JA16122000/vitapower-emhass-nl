@@ -1,5 +1,6 @@
 """Maak de twee distributie-ZIP's uit de geteste bronnen, zonder lokale instellingen."""
 import argparse
+import json
 from io import BytesIO
 from pathlib import Path
 import tempfile
@@ -9,7 +10,7 @@ from installeren import PRIOR_HASHES, ROOT, files
 from maak_handleiding import CHAPTERS
 from maak_installatiemap import build
 
-VERSION = "0.4.0b1"
+VERSION = json.loads((ROOT / "custom_components/vitapower_setup/manifest.json").read_text(encoding="utf-8"))["version"]
 INSTALL_NAME = "Home-Assistant-installatie.zip"
 SOURCE_NAME = f"AlphaESS-VitaPower-EMHASS-NL-{VERSION}-GitHub.zip"
 PREFIX = "vitapower-emhass-nl/"
@@ -18,7 +19,7 @@ TESTS = (
     "core_smoke.py", "dashboard.mjs", "test_cards.py", "test_control.py", "test_driver_control.py", "test_driver_install.py",
     "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py",
     "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py",
-    "marketplace_core_smoke.py", "test_marketplace_bundle.py", "test_marketplace_config.py",
+    "marketplace_core_smoke.py", "test_marketplace_bundle.py", "test_marketplace_config.py", "test_dependency_onboarding.py", "test_emhass_app.py",
 )
 
 

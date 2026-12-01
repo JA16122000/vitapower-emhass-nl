@@ -32,7 +32,8 @@ class Diagnostics(unittest.TestCase):
         self.settings = {"hardware": {}, "planner": {}, "has_ha_token": False, "has_emhass_token": False}
 
     def report(self):
-        return checks.check_installation(self.hass, config=self.settings, now=self.now)
+        return checks.check_installation(self.hass, config=self.settings, now=self.now,
+                                         supported_profiles=("fixed_8", "plug_4"))
 
     def item(self, name):
         return next(c for c in self.report()["checks"] if c["id"] == name)
@@ -56,7 +57,10 @@ class Diagnostics(unittest.TestCase):
         states["input_text.vp_plan_session"] = state(session)
         states["input_text.vp_release_session"] = state(session)
         states["input_text.vp_release_session"].last_changed = datetime.fromtimestamp(first - 1, NL)
-        states["sensor.vp_plan"] = state("ready", valid=True, price_source="Zonneplan",
+        self.settings["hardware"]["installation_profile"] = "fixed_8"
+        self.settings["planner"]["model"] = {"installation_profile": "fixed_8"}
+        self.settings["confirmed_profile"] = "fixed_8"
+        states["sensor.vp_plan"] = state("ready", valid=True, price_source="Zonneplan", installation_profile="fixed_8",
                                          prices_updated_at=states["sensor.vp_prices"].last_updated.isoformat(),
                                          session_id=session, solve_started_at=self.now - 3,
                                          generated_at=self.now - 2, valid_until=first + 900,
@@ -142,6 +146,48 @@ class Diagnostics(unittest.TestCase):
         prices = self.hass.states["sensor.vp_prices"]
         prices.last_updated += timedelta(seconds=1)
         self.assertEqual(self.item("plan")["status"], "wachten")
+
+    def test_confirmation_and_live_plan_are_required_for_physical_readiness(self):
+        self.prepare()
+        self.assertEqual(self.report()["confirmed_profile"], "fixed_8")
+        self.hass.states["input_boolean.vp_control_enabled"] = state("on")
+        for invalid in (None, "", "other", [], "plug_4", "monitor_only"):
+            with self.subTest(profile=invalid):
+                self.settings["hardware"]["installation_profile"] = invalid
+                self.assertIsNone(self.report()["confirmed_profile"])
+                self.assertEqual(self.item("installation_profile")["status"], "ontbreekt")
+                self.assertEqual(self.report()["next_url"], checks.SETTINGS)
+                self.assertEqual(self.report()["status"], "ontbreekt")
+        self.settings["hardware"]["installation_profile"] = "fixed_8"
+        self.hass.states["sensor.vp_plan"].attributes["installation_profile"] = "plug_4"
+        self.assertEqual(self.item("installation_profile")["status"], "wachten")
+        self.assertEqual(self.report()["confirmed_profile"], "fixed_8")
+        self.assertEqual(self.report()["status"], "ontbreekt")
+        self.hass.states["sensor.vp_plan"].attributes["installation_profile"] = "fixed_8"
+        self.assertEqual(self.report()["status"], "gereed")
+        self.settings["profile_change_pending"] = True
+        self.assertIsNone(self.report()["confirmed_profile"])
+        self.assertEqual(self.report()["status"], "ontbreekt")
+
+    def test_explicit_shadow_profile_preserves_planning_without_physical_requirements(self):
+        self.prepare()
+        self.settings["hardware"] = {"installation_profile": "monitor_only"}
+        self.settings["planner"]["model"]["installation_profile"] = "monitor_only"
+        self.hass.states["sensor.vp_plan"].attributes["installation_profile"] = "monitor_only"
+        self.entries.clear()
+        report = self.report()
+        self.assertEqual(report["status"], "proefbedrijf")
+        self.assertNotIn("driver", [item["id"] for item in report["checks"]])
+        self.assertIsNone(report["next_url"])
+        self.hass.states["input_boolean.vp_control_enabled"] = state("on")
+        self.assertEqual(self.report()["status"], "ontbreekt")
+        self.assertIn("Zet de fysieke hoofdschakelaar uit", self.report()["next_step"])
+
+    def test_p1_help_uses_the_installed_guide_or_public_fallback(self):
+        self.assertEqual(self.item("p1")["url"], checks.METER_HELP)
+        self.prepare()
+        del self.hass.states["sensor.vp_grid_current"]
+        self.assertEqual(self.item("p1")["url"], "/local/vitapower-hulp/index.html#onderdelen")
 
     def test_specific_missing_files_and_synchronization(self):
         self.prepare()

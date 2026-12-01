@@ -4,6 +4,7 @@
   "emhass_url": "http://5b918bf2-emhass:5000",
   "emhass_token": "VUL_EIGEN_EMHASS_API_TOKEN_IN",
   "model": {
+    "installation_profile": "monitor_only",
     "capacity_wh": 8000,
     "charge_w": 3680,
     "discharge_w": 3500,

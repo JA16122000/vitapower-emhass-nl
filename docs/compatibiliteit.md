@@ -1,16 +1,31 @@
 # Compatibiliteit en herkomst
 
-De referentieregeling is gebruikt met een AlphaESS VitaPower 3600 AC van 8 kWh, een eigen accugroep en een eenfase-P1-meter. Dit pakket maakt de instellingen overdraagbaar. Een andere firmware, meter of installatie kan anders reageren. De absolute wattlimieten en elektrische aansluiting horen bij de installatie waarop de regelaar draait.
+De oorspronkelijke fysieke referentie is één VitaPower 3600 AC met één VitaMate (8 kWh), een eigen accugroep en een eenfase-P1-meter. In de wizard geef je aan hoeveel netfasen en hoeveel **volledige VitaPower-hoofdunits** je hebt. Voor één hoofdunit in een eenfasewoning gelden de volgende softwareplafonds bij laden en ontladen.
+
+| Wat staat er bij je thuis? | Geïnstalleerde capaciteit | Met stekker | Vast aangesloten en hoger vermogen vrijgegeven |
+|---|---|---|---|
+| Alleen de VitaPower 3600 AC | 4 kWh | 800 W | 2.000 W |
+| VitaPower + 1 VitaMate | 8 kWh | 800 W | 3.680 W |
+| VitaPower + 2 VitaMates | 12 kWh | 800 W | 3.680 W |
+| VitaPower + 3 VitaMates | 16 kWh | 800 W | 3.680 W |
+
+AlphaESS specificeert 800 W als standaard netuitgang. Voor het stekkerprofiel begrenst het pakket uit voorzorg **beide richtingen** op 800 W. Het hogere profiel hoort bij een door een gekwalificeerde installateur aangelegde geschikte vaste aansluiting op een aparte groep en een bevestigde vermogensvrijgave. De gebruikte grens is de laagste van het profiel, je eigen instellingen en de actuele grenzen van accu en installatie. Een extra VitaMate verhoogt een eerder ingestelde limiet nooit vanzelf. [Vermogens per uitvoering](https://www.alphaess.nl/pages/vitapower-3600-ac-faq) · [Installatievoorwaarden](https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation)
+
+### Meerdere fasen of hoofdunits
+
+De VitaPower 3600 AC werkt op één fase. In een driefasenwoning met één VitaPower kan de som op de P1-meter nul zijn terwijl op de accufase stroom wordt afgenomen of teruggeleverd. Een toekomstig profiel voor die woning moet de accufase identificeren en de spanning, stroom, vermogensrichting en grens op die fase controleren. Bij meerdere complete torens moet de regeling bovendien per omvormer weten op welke fase deze zit en de gezamenlijke belasting per groep en fase bewaken. In deze bèta blijven deze opstellingen in de meeleesstand. Dat geldt ook bij een opgegeven tweefasenaansluiting of als je nog niet weet hoe de accu is aangesloten. [Technische gegevens VitaPower](https://docs.alphaess.com/downloads/alpha-3600-ac/alpha-3600-ac-user-manual-en-nl.pdf)
 
 | Onderdeel | Wat past bij dit pakket? |
 |---|---|
-| Accu en aansluiting | Eén VitaPower 3600 AC, één bemeten netfase. Een driefasenwoning vereist afzonderlijke bewaking van de fase waarop de accu zit. Gebruik dit profiel daar alleen om mee te kijken. |
+| Accu en aansluiting | Voor fysieke bediening bevestig je één fase, één VitaPower en het passende profiel uit de tabel. De lokale fase, aansluitwijze en vrijgave moeten bij jouw installatie horen. |
 | Lokale bediening | Het pakket gebruikt de meegeleverde beveiligde uitvoering van **onsmam/HA-Alphaess-vitapower 0.4.0**. De gemeten opdrachtduur en het kenmerk `opstartbeveiliging: 1` maken het verschil met de standaarduitgave zichtbaar. |
 | Home Assistant | De validatieworkflow van dit pakket gebruikt **Home Assistant Core 2026.11.3**. De driver zelf noemt **2026.10.0** als minimum. Zie de teststatus voor de reikwijdte van die controle. |
 | P1 | Netvermogen, spanning en stroom komen van dezelfde netfase en meetcyclus. Snelle, recente P1-telegrammen zijn nodig voor bijregelen richting nul op de meter. |
 | Andere accu's | De vereiste terugmeldingen, schrijfcommando's en vermogensrichting zijn modelspecifiek. De referentie dekt geen andere AlphaESS-series of andere accumerken. |
 
 ## Modbus-integratie aansluiten
+
+De huidige regelaar houdt bij één ondersteunde, bemeten fase maximaal 24,5 A als interne bovengrens aan. Een lagere ingestelde aansluitgrens begrenst eerder. De installatiecontrole moet tijdens het regelen actuele profielgegevens leveren. Zodra de wizard een ander profiel opslaat, wacht de regeling op overeenkomende instellingen en actuele terugmeldingen.
 
 1. Verbind de **LAN-poort** van de VitaPower met het thuisnetwerk. Volgens de uitgever stelt dit model Modbus op de bedrade aansluiting beschikbaar en accepteert het één Modbus-TCP-client tegelijk. Controleer of er al een ander proces of een aparte YAML-Modbusverbinding met de accu verbonden is.
 2. Installeer de meegeleverde beveiligde driver volgens [Driver installeren en bijwerken](driver.md). Staat er een oudere driver, geef de accu eerst vrij en volg het pad voor een bestaande installatie.

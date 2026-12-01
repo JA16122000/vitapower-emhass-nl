@@ -281,7 +281,7 @@ class CommissioningTest(unittest.TestCase):
     def setUp(self):
         self.now_s = 1_700_000_000
         self.states = StateMap()
-        self.hw = {}
+        self.hw = {"installation_profile": "fixed_8"}
         stamp = datetime.fromtimestamp(self.now_s - 1, timezone.utc)
 
         def add(entity_id, value, unit=None, **attrs):
@@ -290,6 +290,7 @@ class CommissioningTest(unittest.TestCase):
                 attributes=dict(unit_of_measurement=unit, **attrs),
             )
 
+        self.add = add
         for key, val, unit in [("charge_limit", 3000, "W"), ("charge_ac_limit", 2800, "W"),
                                ("discharge_limit", 3000, "W"), ("discharge_ac_limit", 2800, "W"),
                                ("soc_min", 10, "%"), ("soc_max", 95, "%"), ("inverter_voltage", 230, "V")]:
@@ -314,10 +315,125 @@ class CommissioningTest(unittest.TestCase):
         add("input_text.vp_plan_session", sid)
         add("input_text.vp_release_session", sid)
         add("input_boolean.vp_control_enabled", "on")
-        module = control_template(states=self.states, state_attr=self.states.attr)
+        self.status_id = "sensor.renamed_vitapower_status"
+        self.status_entities = [self.status_id]
+        self.entry_info = {"domain": "vitapower_setup", "state": "loaded"}
+        add(self.status_id, "gereed", confirmed_profile="fixed_8")
+        module = control_template(
+            states=self.states, state_attr=self.states.attr,
+            integration_entities=lambda domain: self.status_entities if domain == "vitapower_setup" else [],
+            config_entry_id=lambda eid: "setup_entry" if eid == self.status_id else None,
+            config_entry_attr=lambda entry, key: self.entry_info[key] if entry == "setup_entry" else None,
+        )
         self.current = as_function(module.current)
         self.neutral = as_function(module.neutral)
         self.permitted = as_function(module.permitted)
+
+    def test_unknown_installation_cannot_take_or_hold_physical_control(self):
+        self.hw.pop("installation_profile")
+        for profile in (None, "monitor_only", "three_phase", "fixed_6", []):
+            if profile is not None:
+                self.hw["installation_profile"] = profile
+            for mode in ("Laden", "Ontladen", "Automatisch", "Stand-by"):
+                with self.subTest(profile=profile, mode=mode):
+                    self.states["input_select.vp_mode"].state = mode
+                    self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+                    self.assertFalse(self.permitted(self.hw, self.now_s, mode, None, 0, self.now_s))
+
+    def test_profile_limits_manual_charge_and_discharge_with_raised_helpers(self):
+        for key in ("charge_limit", "charge_ac_limit", "discharge_limit", "discharge_ac_limit"):
+            self.states[self.hw[key]].state = "5000"
+        self.states["input_number.vp_charge_limit_w"].state = "3680"
+        self.states["input_number.vp_discharge_limit_w"].state = "3680"
+        self.states["input_number.vp_branch_limit_a"].state = "16"
+        writer = self.states[self.hw["writer_number"]]
+        writer.attributes.update(min=-5000, max=5000)
+        # Emulate a previous discharge command which exceeds the new ceiling.
+        writer.state = "-3680"
+        self.states["sensor.vp_battery_power"].state = "3680"
+        self.states["sensor.vp_confirmed_setpoint"].state = "-3680"
+        self.states[self.hw["remote_active"]].state = "on"
+        self.states[self.hw["writer_select"]].state = "on"
+        for kwh in (4, 8, 12, 16):
+            for connection, ceiling in (("plug", 800), ("fixed", 2000 if kwh == 4 else 3680)):
+                self.hw["installation_profile"] = f"{connection}_{kwh}"
+                self.states[self.status_id].attributes["confirmed_profile"] = self.hw["installation_profile"]
+                for mode in ("Laden", "Ontladen"):
+                    with self.subTest(profile=self.hw["installation_profile"], mode=mode):
+                        # Plenty of current headroom when charging; demand when discharging.
+                        self.states["sensor.vp_grid_power"].state = "-3600" if mode == "Laden" else "800"
+                        self.states["sensor.vp_grid_current"].state = "16" if mode == "Laden" else "4"
+                        self.states["input_select.vp_mode"].state = mode
+                        expected = ceiling if mode == "Laden" else -ceiling
+                        self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
+                        self.assertTrue(self.permitted(self.hw, self.now_s, mode, None, expected, self.now_s))
+
+    def test_automatic_mode_requires_a_plan_for_the_current_profile(self):
+        self.hw["installation_profile"] = "plug_4"
+        self.states[self.status_id].attributes["confirmed_profile"] = "plug_4"
+        self.states["input_select.vp_mode"].state = "Automatisch"
+        quarter = self.now_s // 900 * 900
+        stamp = datetime.fromtimestamp(self.now_s - 1, timezone.utc)
+        self.add("input_select.vp_price_source", "Test")
+        self.add("sensor.vp_prices", 96, source="Test")
+        self.states["sensor.vp_prices"].last_updated = stamp
+        self.add("sensor.vp_plan", "ready", valid=True,
+                 session_id=self.states("input_text.vp_plan_session"),
+                 price_source="Test", prices_updated_at=stamp.isoformat(),
+                 solve_started_at=stamp.isoformat(), generated_at=stamp.isoformat(),
+                 valid_until=datetime.fromtimestamp(quarter + 900, timezone.utc).isoformat(),
+                 slots=[{"start": quarter, "end": quarter + 900, "band": "low", "power_w": 3000}])
+        attrs = self.states["sensor.vp_plan"].attributes
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        attrs["installation_profile"] = "fixed_8"
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        attrs["installation_profile"] = "plug_4"
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 800)
+        # The wizard invalidates its live snapshot before replacing a file. Both
+        # the YAML loaded into this automation and its last plan still say plug_4.
+        self.states[self.status_id].attributes.pop("confirmed_profile")
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        self.states[self.status_id].attributes["confirmed_profile"] = "monitor_only"
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+
+    def test_stale_yaml_cannot_preserve_manual_dispatch_after_profile_change(self):
+        for mode in ("Laden", "Ontladen", "Stand-by"):
+            self.states["input_select.vp_mode"].state = mode
+            status = self.states[self.status_id]
+            status.attributes["confirmed_profile"] = "fixed_8"
+            previous = self.current(self.hw, self.now_s, physical=True)
+            self.assertIsNotNone(previous)
+            for profile in (None, "plug_4", "monitor_only"):
+                with self.subTest(mode=mode, live_profile=profile):
+                    status.attributes["confirmed_profile"] = profile
+                    self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+                    self.assertFalse(self.permitted(self.hw, self.now_s, mode, None, previous, self.now_s))
+
+    def test_profile_confirmation_requires_one_current_sensor_owned_by_the_integration(self):
+        status = self.states[self.status_id]
+        for state in ("unknown", "unavailable"):
+            status.state = state
+            self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        status.state = "gereed"
+        status.attributes["restored"] = True
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        status.attributes.pop("restored")
+        for age in (-1, 36):
+            status.last_reported = datetime.fromtimestamp(self.now_s-age, timezone.utc)
+            self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        status.last_reported = datetime.fromtimestamp(self.now_s-15, timezone.utc)
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 1000)
+        self.entry_info["state"] = "setup_in_progress"
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        self.entry_info.update(domain="foreign", state="loaded")
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        self.entry_info["domain"] = "vitapower_setup"
+        for ids in ([], ["sensor.foreign"], [self.status_id, "sensor.duplicate"]):
+            self.status_entities[:] = ids
+            self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        self.status_entities[:] = [self.status_id]
+        del self.states[self.status_id]
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 
     def test_missing_stale_and_restored_inverter_voltage_block_charge(self):
         state = self.states[self.hw["inverter_voltage"]]

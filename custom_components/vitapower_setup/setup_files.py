@@ -25,7 +25,14 @@ SUPPLIERS = "vitapower/leveranciers.yaml"
 EXAMPLE = "planner/config.example.json"
 PLANNER = "planner/config.json"
 PENDING = ".vitapower-setup-pending"
+PROFILE_HOLD = ".vitapower-profile-change"
 WRITABLE = frozenset((METERS, HARDWARE, PROFILES, MARKET, TIBBER, PLANNER))
+
+# Rated single-inverter profiles. The plug cap is a software limit in both directions.
+INSTALLATION_PROFILES = {
+    f"{connection}_{kwh}": (kwh * 1000, 800 if connection == "plug" else 2000 if kwh == 4 else 3680)
+    for connection in ("plug", "fixed") for kwh in (4, 8, 12, 16)
+}
 
 
 class ConfigConflict(ValueError):
@@ -264,7 +271,7 @@ def read_settings(config_dir):
         data = _merge(sample, planner)
         safe_planner = {k: data[k] for k in ("ha_url", "emhass_url", "additional_load_entities") if k in data}
         for section, keys in (
-            ("model", ("capacity_wh", "charge_w", "discharge_w", "grid_w", "soc_min", "soc_max",
+            ("model", ("installation_profile", "capacity_wh", "charge_w", "discharge_w", "grid_w", "soc_min", "soc_max",
                        "charge_efficiency", "discharge_efficiency", "use_control_limits")),
             ("load", ("mode", "history_entity", "entity", "hourly_w", "cooking_hours")),
             ("pv", ("mode", "entity", "config_entry")),
@@ -287,10 +294,21 @@ def read_settings(config_dir):
         market_fields = ("confirmed", "resolution_minutes", "valid_from", "valid_through", "vat_percent",
                          "purchase_fee_ex_vat_eur_kwh", "energy_tax_ex_vat_eur_kwh")
         price_fields = ("entity", "attribute", "start", "end", "price", "unit", "extra", "interval_minutes")
-        hardware_fields = ("writer_number", "writer_select", "remote_option", "release_option", "remote_active",
+        hardware_fields = ("installation_profile", "writer_number", "writer_select", "remote_option", "release_option", "remote_active",
                            "inverter_voltage", "charge_limit", "discharge_limit", "charge_ac_limit", "discharge_ac_limit",
                            "soc_min", "soc_max", "battery_fault", "battery_warning", "inverter_fault", "system_fault")
         hw = read(HARDWARE, {})
+        # Only explicitly saved values in both files can authorize a physical profile.
+        # Fields inherited from config.example.json remain suitable for simulations.
+        stored_model = planner.get("model")
+        # The example can suggest planning values. Only a saved choice selects an installation route.
+        if not isinstance(stored_model, dict) or "installation_profile" not in stored_model:
+            safe_planner.get("model", {}).pop("installation_profile", None)
+        profile = hw.get("installation_profile")
+        profile_pending = _path(root, PROFILE_HOLD).exists()
+        confirmed_profile = (profile if not profile_pending and isinstance(profile, str)
+                             and profile in INSTALLATION_PROFILES and isinstance(stored_model, dict)
+                             and stored_model.get("installation_profile") == profile else None)
         tibber = read(TIBBER, {})
         try:
             adapter = _bytes(root, TIBBER_ADAPTER)
@@ -300,6 +318,7 @@ def read_settings(config_dir):
         except ConfigConflict:
             warnings.append(f"Controleer {TIBBER_ADAPTER}.")
         return {
+            "confirmed_profile": confirmed_profile, "profile_change_pending": profile_pending,
             "meters": rows(read(METERS, {}), ("entity", "polarity"), METERS),
             "hardware": {key: hw[key] for key in hardware_fields if key in hw},
             "price_profiles": rows(read(PROFILES, {}), price_fields, PROFILES),
@@ -317,6 +336,15 @@ def _prepare(root, settings):
     for key, file in (("meters", METERS), ("hardware", HARDWARE), ("tibber", TIBBER), ("planner", PLANNER)):
         if settings.get(key):
             changes[file] = dict(settings[key])
+
+    # One confirmed choice updates both files in the same reviewed transaction.
+    profile = settings.get("installation_profile")
+    if profile is not None:
+        if profile != "monitor_only" and profile not in INSTALLATION_PROFILES:
+            raise ConfigConflict("Onbekend VitaPower-installatieprofiel.")
+        changes.setdefault(HARDWARE, {})["installation_profile"] = profile
+        planner = changes.setdefault(PLANNER, {})
+        planner["model"] = dict(planner.get("model", {}), installation_profile=profile)
 
     market = {}
     if "market_config_entry" in settings:
@@ -362,6 +390,15 @@ def _prepare(root, settings):
                         and not _has_credential(patch.get(token))):
                     raise ConfigConflict(f"Voer bij een nieuw adres voor {url} ook een nieuw token in.")
         new = _merge(old, patch)
+        if name == PLANNER and profile in INSTALLATION_PROFILES:
+            capacity, ceiling = INSTALLATION_PROFILES[profile]
+            model = new["model"]
+            model["capacity_wh"] = capacity
+            for key in ("charge_w", "discharge_w"):
+                value = model.get(key)
+                if isinstance(value, bool) or not isinstance(value, (float, int)) or not 0 <= value < float("inf"):
+                    raise ConfigConflict(f"Controleer het plannervermogen {key}.")
+                model[key] = min(value, ceiling)
         if name == PROFILES:
             # The selected profile is a complete adapter description. When its
             # type changes, fields from the former adapter cannot carry over.
@@ -388,13 +425,23 @@ def preview_settings(config_dir, settings):
         return {"changed": list(patches), "skipped": same, "versions": versions}
 
 
-def apply_settings(config_dir, settings, *, expected=None):
+def apply_settings(config_dir, settings, *, expected=None, confirm_profile_change=False):
     """Commit the confirmed group of changes. Recover pending commits on next access."""
     with _locked(config_dir) as root:
+        hold = _path(root, PROFILE_HOLD)
+        if confirm_profile_change:
+            choice = settings.get("installation_profile")
+            if not isinstance(choice, str) or (choice != "monitor_only" and choice not in INSTALLATION_PROFILES):
+                raise ConfigConflict("Bevestig eerst een geldig installatieprofiel.")
+            # This latch survives failed writes, conflict recovery and restarts.
+            _write_private(hold, b"pending\n")
         patches, versions, same = _prepare(root, settings)
         if expected is not None and expected != versions:
             raise ConfigConflict("Configuratie gewijzigd sinds het voorbeeld. Open een nieuw voorbeeld.")
         if not patches:
+            if confirm_profile_change:
+                hold.unlink()
+                _sync_dir(root)
             return {"changed": [], "skipped": same}
         pending = root / PENDING
         temp = Path(tempfile.mkdtemp(prefix=".vp-prep-", dir=root))
@@ -421,4 +468,7 @@ def apply_settings(config_dir, settings, *, expected=None):
         finally:
             if temp.exists():
                 shutil.rmtree(temp)
+        if confirm_profile_change:
+            hold.unlink()
+            _sync_dir(root)
         return {"changed": list(patches), "skipped": same}

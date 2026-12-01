@@ -17,6 +17,14 @@ UTC = timezone.utc
 STEP = 900
 ACTION = "naive-mpc-optim"
 
+# Nominal capacity (Wh) and maximum local setpoint (W) for a confirmed single-phase tower.
+INSTALLATION_PROFILES = {
+    "plug_4": (4000, 800), "plug_8": (8000, 800),
+    "plug_12": (12000, 800), "plug_16": (16000, 800),
+    "fixed_4": (4000, 2000), "fixed_8": (8000, 3680),
+    "fixed_12": (12000, 3680), "fixed_16": (16000, 3680),
+}
+
 
 class PlanError(ValueError):
     pass
@@ -255,6 +263,14 @@ def enrich(ha, cfg, rows, tz, start):
 
 def model_config(ha, cfg, control_enabled=False):
     m = dict(cfg)
+    name = m.get("installation_profile")
+    profile = INSTALLATION_PROFILES.get(name) if isinstance(name, str) else None
+    if control_enabled and profile is None:
+        raise PlanError("Kies een ondersteund installatieprofiel voor fysieke bediening")
+    if profile is not None:
+        capacity, watts = profile
+        for key, ceiling in (("capacity_wh", capacity), ("charge_w", watts), ("discharge_w", watts)):
+            m[key] = min(number(m.get(key), key, 1), ceiling)
     for key, lower, upper in [
         ("capacity_wh", 1, 1000000), ("charge_w", 1, 3680), ("discharge_w", 1, 3680),
         ("grid_w", 1, 1000000), ("soc_min", 0, 99.99), ("soc_max", 0.01, 100),
@@ -386,7 +402,8 @@ def run(config_path):
     rows = ranked_slots(prices["attributes"]["slots"], start, tz, prices["attributes"].get("interval_minutes", 15))
     rows = enrich(ha, cfg, rows, tz, start)
     enabled = ha.state("input_boolean.vp_control_enabled")["state"] == "on"
-    body = solve_body(rows, model_config(ha, cfg["model"], enabled), soc)
+    model = model_config(ha, cfg["model"], enabled)
+    body = solve_body(rows, model, soc)
     response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
     if ha.state("input_text.vp_plan_session")["state"] != session_id:
         raise PlanError("De startsessie van Home Assistant is tijdens de berekening veranderd")
@@ -394,7 +411,8 @@ def run(config_path):
             or ha.state("sensor.vp_prices")["last_updated"] != prices["last_updated"]):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
     result = validate(response, rows, body, started, datetime.now(UTC).timestamp())
-    result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"])
+    result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"],
+                  installation_profile=model.get("installation_profile"))
     return result
 
 
@@ -411,6 +429,7 @@ def main():
         else:
             reason = f"Controleer lokale configuratie, invoer en netwerk ({type(exc).__name__})"
         result = {"state": "invalid", "valid": False, "reason": reason, "price_source": None,
+                  "installation_profile": None,
                   "session_id": None, "solve_started_at": None, "prices_updated_at": None,
                   "generated_at": datetime.now(UTC).isoformat(),
                   "valid_until": None, "slots": []}
