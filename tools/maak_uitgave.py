@@ -14,19 +14,26 @@ VERSION = json.loads((ROOT / "custom_components/vitapower_setup/manifest.json").
 INSTALL_NAME = "Home-Assistant-installatie.zip"
 SOURCE_NAME = f"AlphaESS-VitaPower-EMHASS-NL-{VERSION}-GitHub.zip"
 PREFIX = "vitapower-emhass-nl/"
-TOOLS = ("installeren.py", "maak_installatiemap.py", "maak_handleiding.py", "maak_marktplaatspakket.py", "maak_uitgave.py", *PRIOR_HASHES)
+TOOLS = (
+    "installeren.py", "maak_installatiemap.py", "maak_handleiding.py", "maak_marktplaatspakket.py", "maak_uitgave.py",
+    "check_emhass_upstream.py", "sync_driver_upstream.py", "upstream_releases.py", "upstream.json",
+    "prepare_dependency_update.py", "prepare_upstream_release.py", "upstream_ci.py", "upstream_candidate.py",
+    *PRIOR_HASHES,
+)
 TESTS = (
     "core_smoke.py", "dashboard.mjs", "test_cards.py", "test_control.py", "test_driver_control.py", "test_driver_install.py",
     "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py",
     "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py",
     "marketplace_core_smoke.py", "test_marketplace_bundle.py", "test_marketplace_config.py", "test_dependency_onboarding.py", "test_emhass_app.py",
+    "test_upstream_driver.py", "test_upstream_release.py", "test_upstream_releases.py", "test_upstream_candidate.py",
 )
 
 
 def source_files(root):
     """Gebruik voor de bron-ZIP dezelfde publieke runtimebestanden als de installatie."""
     source = {path for path, _ in files(root, tibber=True, nordpool=True)}
-    source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".gitignore", ".gitattributes", ".github/workflows/controle.yml"))
+    source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".gitignore", ".gitattributes",
+                                           ".github/workflows/controle.yml", ".github/workflows/upstream.yml"))
     source.update(root / "docs" / f"{chapter}.md" for chapter in CHAPTERS)
     source.add(root / "docs" / "releases" / (VERSION + ".md"))
     source.update(root / "tools" / name for name in TOOLS)

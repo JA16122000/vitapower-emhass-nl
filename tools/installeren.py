@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIOR_HASHES = ("distributie-0.1.0-beta.json", "distributie-0.2.0-beta.json", "distributie-0.3.0-beta.json", "distributie-0.4.0b1.json")
+PRIOR_HASHES = tuple(sorted(path.name for path in (ROOT / "tools").glob("distributie-*.json")))
 COMPONENT = Path("custom_components/vitapower_setup")
 DRIVER = Path("driver/alphaess_modbus_vitapower")
 

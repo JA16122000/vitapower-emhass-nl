@@ -15,23 +15,30 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parent
 DOMAIN = "alphaess_modbus_vitapower"
 ABSENT = "afwezig"
-GUARDED = "0.4.0 met opstartbeveiliging 1"
+GUARDED = json.loads((ROOT / "vingerafdrukken.json").read_text(encoding="utf-8")).get(
+    "current_guarded", "0.4.0 met opstartbeveiliging 1")
 NOTICES = {"LICENTIE-UPSTREAM.txt", "WIJZIGINGEN.txt"}
 
 
-def fingerprints():
-    data = json.loads((ROOT / "vingerafdrukken.json").read_text(encoding="utf-8"))
+def known_versions(data):
     guarded = data["guarded"]
+    if "known" in data:
+        return {data["current_guarded"]: guarded, **data["known"]}
+    # Expand the compact original 0.3/0.4 catalogue when preparing its successor.
     stock = {k: v for k, v in guarded.items() if k not in NOTICES}
     stock.update(data["stock_04"])
     old = {**stock, **data["stock_03"]}
     return {
-        GUARDED: guarded,
+        "0.4.0 met opstartbeveiliging 1": guarded,
         "0.4.0 standaard": stock,
         "0.3.0 standaard": old,
         "0.4.0 referentie met beveiliging 1": {**stock, **data["reference_guard"]},
         "0.3.0 referentie met beveiliging 1": {**old, **data["reference_guard"]},
     }
+
+
+def fingerprints():
+    return known_versions(json.loads((ROOT / "vingerafdrukken.json").read_text(encoding="utf-8")))
 
 
 def safe(path):
@@ -149,7 +156,15 @@ def apply(config, action, token=None, *, expected=None, preview_recovery=False):
     config = checked_config(config)
     known = fingerprints()
     packaged = ROOT / DOMAIN
-    if identify(packaged, known) != GUARDED:
+    # A manual in-place package update can retain files retired by an upstream release.
+    # Accept only previously known bytes in this staging folder. The active driver and
+    # all backups always require an exact full-tree match.
+    supplied = contents(packaged)
+    expected_files = known[GUARDED]
+    retired = supplied.keys() - expected_files.keys()
+    if (any(supplied.get(path) != digest for path, digest in expected_files.items())
+            or any(not any(version.get(path) == supplied[path] for version in known.values())
+                   for path in retired)):
         raise ValueError("De meegeleverde driver is onvolledig of gewijzigd. Pak de uitgave opnieuw uit.")
     target = config / "custom_components" / DOMAIN
     work = safe(config / ".vitapower-driver")
@@ -192,7 +207,11 @@ def apply(config, action, token=None, *, expected=None, preview_recovery=False):
         directory = backup_dir(work, txn)
         directory.mkdir(mode=0o700)
         if desired != ABSENT:
-            shutil.copytree(source, directory / "gereed", ignore=shutil.ignore_patterns("__pycache__"))
+            def ignore(directory_name, names):
+                relative = Path(directory_name).relative_to(source)
+                return {name for name in names if name == "__pycache__"
+                        or (source == packaged and (relative / name).as_posix() in retired)}
+            shutil.copytree(source, directory / "gereed", ignore=ignore)
             if identify(directory / "gereed", known) != desired:
                 raise ValueError("De gekopieerde bestanden komen niet overeen met de gecontroleerde bron.")
         (directory / "herstel.json").write_text(json.dumps({"voor": current, "na": desired}), encoding="utf-8")

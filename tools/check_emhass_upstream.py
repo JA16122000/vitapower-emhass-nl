@@ -1,0 +1,160 @@
+"""Exercise the VitaPower planner against the official EMHASS release container."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
+from pathlib import Path
+
+
+def stable_version(value):
+    value = value.removeprefix("v")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
+        raise argparse.ArgumentTypeError("Verwacht een stabiele EMHASS-versie, bijvoorbeeld 0.19.0")
+    return value
+
+
+def test_states(now, planner):
+    day = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = int(day.timestamp())
+    end = int((day + timedelta(days=2)).timestamp())
+    prices = []
+    tariffs = (0.12, 0.27, 0.48)
+    for t in range(start, end, planner.STEP):
+        band = ((t - start) // (4 * planner.STEP)) % len(tariffs)
+        prices.append({"start": planner.iso(t), "end": planner.iso(t + planner.STEP), "price": tariffs[band]})
+    return {
+        "/api/config": {"time_zone": "UTC", "currency": "EUR"},
+        "/api/states/input_text.vp_plan_session": {"state": planner.iso(now - 10)},
+        "/api/states/input_boolean.vp_control_enabled": {"state": "off"},
+        "/api/states/input_select.vp_price_source": {"state": "Proef"},
+        "/api/states/sensor.vp_soc": {"state": "50", "attributes": {"source_reported_ts": now}},
+        "/api/states/sensor.vp_prices": {
+            "state": str(len(prices)), "last_updated": planner.iso(now - 2),
+            "attributes": {"source": "Proef", "status": "ok", "interval_minutes": 15, "slots": prices},
+        },
+    }
+
+
+class ReadOnlyHomeAssistant(BaseHTTPRequestHandler):
+    """Only the listed synthetic readings exist. No services or writable endpoints."""
+
+    def do_GET(self):
+        if self.path not in self.server.states:
+            self.send_error(404)
+            return
+        body = json.dumps(self.server.states[self.path]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def wait_for_server(process):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"EMHASS stopte bij het starten (code {process.returncode})")
+        try:
+            with socket.create_connection(("127.0.0.1", 5000), timeout=1):
+                return
+        except OSError:
+            time.sleep(0.5)
+    raise RuntimeError("EMHASS kwam niet binnen twee minuten beschikbaar")
+
+
+def check_service(expected):
+    # This path contains just the read-only production planner mounted by the outer process.
+    sys.path.insert(0, "/vitapower")
+    import emhass_plan as planner
+
+    installed = version("emhass")
+    if installed != expected:
+        raise RuntimeError(f"Container gebruikt EMHASS {installed}, verwacht {expected}")
+    with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), ReadOnlyHomeAssistant) as ha:
+        work = Path(work)
+        ha_url = f"http://127.0.0.1:{ha.server_port}"
+        ha.states = test_states(time.time(), planner)
+        token = secrets.token_urlsafe(32)
+        server_conf = work / "emhass.json"
+        server_conf.write_text(json.dumps({"optimization_time_step": 15, "use_websocket": False}))
+        local = work / "vitapower.json"
+        local.write_text(json.dumps({
+            "ha_url": ha_url, "ha_token": "synthetic-home-assistant", "emhass_token": token,
+            "emhass_url": "http://127.0.0.1:5000", "model": {
+                "installation_profile": "plug_4", "capacity_wh": 4000, "charge_w": 800,
+                "discharge_w": 800, "grid_w": 4000, "soc_min": 10, "soc_max": 95,
+                "charge_efficiency": 0.95, "discharge_efficiency": 0.95},
+            "load": {"mode": "hourly_profile", "hourly_w": [400] * 24},
+            "pv": {"mode": "no_pv"}, "export_price": {"mode": "fixed", "eur_kwh": 0.04},
+        }))
+        thread = threading.Thread(target=ha.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = dict(os.environ, DATA_PATH=str(work), CONFIG_PATH=str(server_conf), TIME_ZONE="UTC",
+                       EMHASS_API_TOKEN=token, EMHASS_URL=ha_url + "/", EMHASS_KEY="synthetic-home-assistant")
+            with subprocess.Popen([sys.executable, "-m", "uvicorn", "emhass.web_server:app",
+                                   "--host", "127.0.0.1", "--port", "5000"], env=env) as process:
+                try:
+                    wait_for_server(process)
+                    # The production planner rejects a solve crossing a quarter boundary.
+                    remaining = planner.STEP - time.time() % planner.STEP
+                    if remaining < 50:
+                        time.sleep(remaining + 0.2)
+                    ha.states = test_states(time.time(), planner)
+                    answer = planner.run(local)
+                    if not answer["valid"] or not answer["slots"]:
+                        raise RuntimeError("De planner accepteerde geen bruikbaar kwartierplan")
+                    slots = answer["slots"]
+                    if not (any(s["band"] == "low" and s["power_w"] > 1 for s in slots)
+                            and any(s["band"] == "high" and s["power_w"] < -1 for s in slots)):
+                        raise RuntimeError("De voordelige en dure testuren leverden geen laad- en ontlaadplan op")
+                    print(f"EMHASS {installed}: {len(answer['slots'])} kwartieren door de VitaPower-planner goedgekeurd.")
+                finally:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+        finally:
+            ha.shutdown()
+            thread.join()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version", type=stable_version)
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.inside:
+        check_service(args.version)
+        return
+    script = Path(__file__).resolve()
+    planner = script.parents[1] / "planner" / "emhass_plan.py"
+    subprocess.run([
+        "docker", "run", "--rm", "--pull=always", "--network=none", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--mount", f"type=bind,src={script},dst=/vitapower/check.py,readonly",
+        "--mount", f"type=bind,src={planner},dst=/vitapower/emhass_plan.py,readonly",
+        "--entrypoint", "/app/.venv/bin/python", f"ghcr.io/davidusb-geek/emhass:v{args.version}",
+        "/vitapower/check.py", args.version, "--inside",
+    ], check=True)
+
+
+if __name__ == "__main__":
+    main()

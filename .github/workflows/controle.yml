@@ -5,17 +5,22 @@ permissions:
 jobs:
   controle:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
       CORE_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - run: python -m pip install 'Jinja2>=3.1,<4' 'PyYAML>=6,<7' 'markdown-it-py==3.0.0'
+      - name: Toets gewijzigde bronversies met de aangepaste driver en een echte EMHASS-berekening
+        env:
+          COMPARE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python tools/upstream_ci.py --base "$COMPARE_BASE"
       - name: Bouw offline uitleg en controleer op verouderde documentatie
         run: |
           python tools/maak_handleiding.py
@@ -110,5 +115,6 @@ jobs:
             echo "De tag bestaat al. Controleer de bijbehorende release op GitHub."
             exit 1
           fi
+          python3 tools/prepare_upstream_release.py --github-notes "$notes" --output "$RUNNER_TEMP/vp-github-release.md"
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            "${flags[@]}" --title "VitaPower met EMHASS $version" --notes-file "$notes"
+            "${flags[@]}" --title "VitaPower met EMHASS $version" --notes-file "$RUNNER_TEMP/vp-github-release.md"

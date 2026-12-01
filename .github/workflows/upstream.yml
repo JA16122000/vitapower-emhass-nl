@@ -1,0 +1,72 @@
+name: Nieuwe afhankelijkheden voorbereiden
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upstream.yml'
+      - 'tools/upstream*.py'
+      - 'tools/prepare_dependency_update.py'
+      - 'tools/prepare_upstream_release.py'
+      - 'tools/sync_driver_upstream.py'
+permissions:
+  contents: read
+concurrency:
+  group: vitapower-upstream-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  voorbereiden:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      changed: ${{ steps.discover.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Vergelijk officiële stabiele releases met de geteste bronversies
+        id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/upstream_releases.py --baseline tools/upstream.json \
+            --candidate "$RUNNER_TEMP/candidate.json" --changes "$RUNNER_TEMP/changes.json"
+          jq -er 'if type != "array" then error("Geen wijzigingslijst") else "changed=\(length > 0)" end' \
+            "$RUNNER_TEMP/changes.json" >> "$GITHUB_OUTPUT"
+      - name: Bereid het pakket en de versienotities voor
+        if: steps.discover.outputs.changed == 'true'
+        run: |
+          python -m pip install 'Jinja2>=3.1,<4' 'PyYAML>=6,<7' 'markdown-it-py==3.0.0'
+          python tools/prepare_dependency_update.py --candidate "$RUNNER_TEMP/candidate.json" --changes "$RUNNER_TEMP/changes.json"
+          python tools/maak_marktplaatspakket.py --check
+          python tools/upstream_candidate.py prepare "$RUNNER_TEMP/upstream-kandidaat"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.discover.outputs.changed == 'true'
+        with:
+          name: upstream-kandidaat
+          path: ${{ runner.temp }}/upstream-kandidaat/candidate.patch
+          if-no-files-found: error
+          retention-days: 7
+  publiceer-kandidaat:
+    needs: voorbereiden
+    if: github.ref == 'refs/heads/main' && needs.voorbereiden.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upstream-kandidaat
+          path: ${{ runner.temp }}/upstream-kandidaat
+      - name: Plaats het voorstel op een eigen werkbranch
+        run: python3 tools/upstream_candidate.py publish "$RUNNER_TEMP/upstream-kandidaat"
