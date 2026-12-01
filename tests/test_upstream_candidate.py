@@ -72,6 +72,7 @@ class UpstreamCandidateTests(unittest.TestCase):
         self.publish_from_clean_base()
         self.assertEqual(self.remote[branch], commit)
 
+        candidate.git("reset", "--hard", self.base)
         candidate.git("checkout", "--detach", commit)
         self.write(self.notes, b"Volledige Nederlandstalige uitleg.\n")
         candidate.git("add", self.notes)
@@ -81,6 +82,7 @@ class UpstreamCandidateTests(unittest.TestCase):
         self.publish_from_clean_base()
         self.assertEqual(self.remote[branch], reviewed)
 
+        candidate.git("reset", "--hard", self.base)
         candidate.git("checkout", "--detach", reviewed)
         self.write("README.md", b"andere wijziging")
         candidate.git("add", "README.md")
