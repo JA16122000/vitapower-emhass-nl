@@ -152,6 +152,13 @@ def _register_module(text):
     key, node = _lookup(text, ("frontend", "extra_module_url"))
     if node is None:
         return _add(text, ("frontend",), "extra_module_url:\n  - " + MODULE)
+    if isinstance(node, ScalarNode) and node.tag == YAML + "str" and node.start_mark.line == node.end_mark.line:
+        if node.value.split("?")[0] == MODULE:
+            return text
+        # A single URL is also valid in HA. JSON quoting keeps characters such
+        # as commas in the URL literal when changing it to a flow sequence.
+        modules = json.dumps([node.value, MODULE], ensure_ascii=False)
+        return text[:node.start_mark.index] + modules + text[node.end_mark.index:]
     if node.tag != YAML + "null":
         if not isinstance(node, SequenceNode) or node.tag != YAML + "seq":
             raise ConfigConflict("frontend.extra_module_url gebruikt een andere indeling. Voeg de VitaPower-module toe aan de bestaande lijst.")
