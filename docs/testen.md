@@ -23,7 +23,7 @@ Ontwikkelaars kunnen de tests vanuit de uitgepakte GitHub-projectmap draaien met
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'Jinja2>=3.1,<4' 'PyYAML>=6,<7' 'markdown-it-py==3.0.0'
+python -m pip install 'Jinja2>=3.1,<4' 'PyYAML>=6,<7' 'markdown-it-py==3.0.0' 'modbus-connection==4.12.8'
 python tools/maak_handleiding.py
 python -m unittest discover -s tests -v
 node --check dashboard/vitapower-plan-card.js
