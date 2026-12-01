@@ -6,6 +6,8 @@ De begeleide VitaPower-installatie kan de lokale Modbus-driver voor de AlphaESS 
 
 Sluit de VitaPower aan via haar **LAN-poort**, zoek haar lokale IP-adres op en zet de fabrikant-app op **Eigen gebruik**. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je **Sturing** op `auto`, **Dispatch op afstand** op `off` en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.
 
+De lokale driver houdt minstens 120 ms pauze tussen het einde van een Modbus-verzoek en het begin van het volgende verzoek aan de VitaPower. Sensoren en sturing delen dezelfde verbinding. Bij snel antwoordende apparaten kan een reeks metingen iets langer duren.
+
 De beveiligde driver schrijft bij het starten een stopopdracht naar de omvormer en leest terug of die is beëindigd. Sluit hem daarom alleen aan op een accu waarvoor je de externe bediening aan dit pakket overdraagt. Deze vrijgave vindt ook plaats wanneer de fysieke hoofdschakelaar van het pakket uit staat.
 
 ## De driver vanuit Home Assistant toevoegen
@@ -47,7 +49,7 @@ Vervang `HERSTELNUMMER` door het nummer van je eigen installatie. Bij een eerste
 
 De driver begint zonder eerder laad- of ontlaadvermogen. Hij geeft de accu eerst vrij en controleert de fysieke terugmelding. Totdat die controle slaagt kan een nieuwe vermogensopdracht niet worden geaccepteerd. Tijdens normaal regelen bevestigt het pakket een gelijkblijvend vermogen doorgaans om de 5 tot 10 seconden opnieuw. In de laatste vier seconden vóór de kwartiergrens stuurt de regeling geen nieuwe vermogensopdracht. De accu krijgt een looptijd van maximaal 22 seconden gerekend bij het versturen. Kort voor de kwartiergrens wordt die looptijd met een marge voor communicatie verder verkort. Na afloop bepaalt de fabrikantmodus **Eigen gebruik** opnieuw het gedrag. Bij een echte netstoring gelden de eigenschappen van de omvormer zelf.
 
-Deze lokale variant en de oorspronkelijke onsmam-integratie gebruiken dezelfde domeinnaam. Een update vanuit de Marktplaats van de oorspronkelijke driver kan de drie aangepaste bestanden vervangen. Houd automatisch bijwerken voor deze driver uit. Gebruik voor een nieuwe driveruitgave weer de updateprocedure en controleer na het herstarten het attribuut op het setpoint. Alleen het versienummer `0.4.0` vertelt niet welke bediening geladen is.
+Deze lokale variant en de oorspronkelijke onsmam-integratie gebruiken dezelfde domeinnaam. Een update vanuit de Marktplaats van de oorspronkelijke driver kan de lokale aanpassingen vervangen. Houd automatisch bijwerken voor deze driver uit. Gebruik voor een nieuwe driveruitgave weer de updateprocedure en controleer na het herstarten het attribuut op het setpoint. Alleen het versienummer `0.4.0` vertelt niet welke bediening geladen is.
 
 De twee dagtellers beginnen bij de eerste meting en beginnen op lokale middernacht opnieuw. **Energie geladen van net vandaag** is de opname aan de AC-zijde van de batterij, inclusief eigen zonnestroom en omzettingsverlies. **Energie ontladen vandaag** volgt de ontlaadteller van de accu. De cumulatieve waarden van de accu kunnen enkele minuten achterlopen.
 

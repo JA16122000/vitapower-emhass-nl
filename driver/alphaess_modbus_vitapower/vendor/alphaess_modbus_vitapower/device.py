@@ -1,3 +1,4 @@
+# Modified for VitaPower EMHASS: pace TCP requests during discovery and normal use.
 """The top-level object for an AlphaESS VitaPower."""
 
 from __future__ import annotations
@@ -28,7 +29,8 @@ DEFAULT_UNIT_ID: Final = 85
 # Link settings a VitaPower has been running with over its LAN port: a pause
 # after the link opens, and a quiet gap around each request.
 CONNECT_DELAY: Final = 1.0
-MESSAGE_SPACING: Final = 0.03
+# Alpha Micro Modbus Protocol Guide, p. 3: more than 100 ms between instructions.
+MESSAGE_SPACING: Final = 0.120
 
 # Below this, on either side, the AC/DC ratio is mostly standby consumption:
 # at 200 W a VitaPower read 76 % and 99.5 %, at 300 W a plausible 89.7 %.
@@ -82,6 +84,7 @@ class VitaPower(Device):
 
         Raises ``NotAVitaPowerError`` if the device reports no serial number.
         """
+        unit.set_message_spacing(MESSAGE_SPACING)
         identity = Identity(unit)
         await identity.async_update(notify=False)
         serial_number = identity.serial_number
