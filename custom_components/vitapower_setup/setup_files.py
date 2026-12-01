@@ -301,6 +301,9 @@ def read_settings(config_dir):
         # Only explicitly saved values in both files can authorize a physical profile.
         # Fields inherited from config.example.json remain suitable for simulations.
         stored_model = planner.get("model")
+        # The example can suggest planning values. Only a saved choice selects an installation route.
+        if not isinstance(stored_model, dict) or "installation_profile" not in stored_model:
+            safe_planner.get("model", {}).pop("installation_profile", None)
         profile = hw.get("installation_profile")
         profile_pending = _path(root, PROFILE_HOLD).exists()
         confirmed_profile = (profile if not profile_pending and isinstance(profile, str)

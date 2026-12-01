@@ -66,7 +66,7 @@ class FileSetup(unittest.TestCase):
         (self.root / sf.EXAMPLE).write_bytes(planner.read_bytes())
         planner.unlink()
         settings = sf.read_settings(self.root)
-        self.assertEqual(settings["planner"]["model"]["installation_profile"], "fixed_8")
+        self.assertNotIn("installation_profile", settings["planner"]["model"])
         self.assertIsNone(settings["confirmed_profile"])
 
     def test_fresh_setup_preview_commit_reconfigure(self):
