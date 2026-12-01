@@ -1,0 +1,66 @@
+{
+  "current_load_entity": "sensor.mijn_bruto_huisvraag",
+  "load_max_age_seconds": 45,
+  "max_observation_gap_minutes": 20,
+  "washer": {
+    "phase_entity": "sensor.mijn_wasfase",
+    "active_states": [
+      "wash",
+      "rinse",
+      "spin"
+    ],
+    "first_phase_states": [
+      "wash"
+    ],
+    "finished_states": [
+      "finished"
+    ],
+    "duration_entity": "sensor.mijn_wasduur_min",
+    "end_entity": "sensor.mijn_waseinde",
+    "last_start_entity": "input_datetime.mijn_laatste_wasstart",
+    "energy_entity": "input_number.mijn_wasenergie_kwh",
+    "end_tolerance_minutes": 15,
+    "start_tolerance_minutes": 10,
+    "detection_grace_minutes": 15,
+    "first_time_fraction": 0.5,
+    "first_energy_fraction": 0.5,
+    "programs": []
+  },
+  "dryer": {
+    "phase_entity": "sensor.mijn_droogfase",
+    "active_states": [
+      "dry",
+      "cool"
+    ],
+    "finished_states": [
+      "finished"
+    ],
+    "idle_states": [
+      "off"
+    ],
+    "duration_entity": "sensor.mijn_droogduur_min",
+    "end_entity": "sensor.mijn_droogeinde",
+    "last_start_entity": "input_datetime.mijn_laatste_droogstart",
+    "energy_entity": "input_number.mijn_droogenergie_kwh",
+    "end_tolerance_minutes": 15,
+    "start_valid_minutes": 240
+  },
+  "followup": {
+    "transfer_minutes": 15,
+    "expected_minutes": 60,
+    "wait_minutes": 120
+  },
+  "dishwasher": {
+    "when": [
+      {
+        "entity": "binary_sensor.mijn_vaatwasser_gepland",
+        "states": [
+          "on"
+        ]
+      }
+    ],
+    "start_entity": "input_datetime.mijn_vaatwasstart",
+    "duration_minutes": 100,
+    "energy_entity": "input_number.mijn_vaatwasenergie_kwh"
+  }
+}

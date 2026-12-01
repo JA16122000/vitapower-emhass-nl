@@ -40,6 +40,24 @@ De planner leest 5-minutengemiddelden uit Recorder. Voor elk toekomstig kwartier
 - `"load": {"mode": "slots", "entity": "sensor.mijn_huisprognose"}` gebruikt je eigen kwartierprognose.
 - `"load": {"mode": "hourly_profile", "hourly_w": [...]}` gebruikt 24 door jou ingevulde gemiddelde vermogens in watt. Waarde 0 hoort bij het lokale uur 00:00–01:00. Neem een herkenbaar avondverbruik op. Dit profiel leert niet bij uit metingen.
 
+**Een andere huismeter na een verbouwing of installatie.** Als de oude meter het brutoverbruik vóór de wijziging goed weergaf, kun je bij `previous_three_days` beide statistiekreeksen gebruiken. Geef in het lokale bestand `planner/config.json` de oude vermogensstatistiek en twee tijdstippen met tijdzone op. `previous_until` is het eerste meettijdstip dat je uit de oude reeks weglaat. `current_from` is het eerste betrouwbare meettijdstip van de nieuwe reeks. Onbetrouwbare tussenliggende metingen tellen zo niet mee.
+
+```json
+"load": {
+  "mode": "history",
+  "history_method": "previous_three_days",
+  "history_entity": "sensor.nieuw_bruto_huisvermogen",
+  "history_transition": {
+    "previous_entity": "sensor.vorig_bruto_huisvermogen",
+    "previous_until": "2024-06-10T00:00:00+02:00",
+    "current_from": "2024-06-10T14:20:00+02:00"
+  },
+  "cooking_hours": [17, 19]
+}
+```
+
+Voor de basisvraag weegt elke beschikbare dag even zwaar, ook bij onvolledige kwartieren. In deze modus eindigt de vooruitblik vóór het eerste kwartier waarvoor alle drie de eerdere dagen ontbreken. Minstens twee opeenvolgende kwartieren zijn nodig voor een plan. De kookmarge gebruikt alleen complete avondblokken uit de nieuwe reeks en telt uitsluitend bij nog te beginnen kwartieren extra vraag op. Na het verstrijken van het historische zoekvenster vraagt de planner alleen de nieuwe vermogensstatistiek op.
+
 **Kookmarge.** Bij historische voorspelling zoekt `"cooking_hours": [17, 19]` de hoogste eerder gemeten vraag over de overeenkomstige dure kwartieren van één avond. Hiervoor moeten ten minste twee complete avondblokken uit de afgelopen zeven dagen beschikbaar zijn. Alleen het deel boven de huisprognose wordt bijgeteld. Zo kan EMHASS eerder laden voor een verwachte avondpiek. Deze extra verwachte vraag is geen garantie voor een vaste hoeveelheid resterende energie. Gebruik `[]` als je geen kookmarge wilt.
 
 **Apparaten.** Bij `additional_load_entities` kun je meerdere sensoren met geplande *extra* vermogens opnemen. Bijvoorbeeld een sensor die na het sluiten van de vaatwasserdeur de kwartieren van het gekozen programma aanbiedt. De planner telt alleen opgegeven kwartieren bij de basisvraag op. Een lege lijst betekent dat er niets gepland staat. Voorkom dubbeltelling als de bestaande huisprognose dit apparaat al meerekent. De huishoudspecifieke programmadetectie en de bediening van apparaten vallen buiten het pakket. Zo kan iedere gebruiker zijn eigen integraties koppelen.
@@ -60,6 +78,28 @@ slots:
     end: "2026-01-12T17:30:00+01:00"
     power_w: 800
 ```
+
+## Apparaatcycli en drogen na het wassen
+
+De planner kan metingen van wasmachine en droger zelf verwerken, plus een optioneel gepland vaatwasprogramma. Kopieer na installatie `planner/apparaten.example.json` naar `planner/apparaten.json` op je eigen Home Assistant en vervang iedere voorbeeldwaarde. Alleen het laatste bestand schakelt deze rekenstap in. De voorbeelden bevatten fictieve entiteiten en programmakeuzes. Alle metingen blijven in de eigen Home Assistant.
+
+- **Huismeting.** Kies bij `current_load_entity` een actuele bruto huismeter in watt, met vijfminutenstatistieken. `load_max_age_seconds` begrenst de ouderdom. Het lopende kwartier begint met de actuele totale vraag. Voor toekomstige kwartieren neemt de planner de gekozen huisprognose als basis.
+- **Programmabronnen.** Vul voor beide machines de ruwe toestanden en de entiteiten voor fase, totale duur in minuten en verwachte eindtijd met tijdzone in. Geef bij `energy_entity` een kWh-sensor of numerieke helper, of gebruik in plaats daarvan een getal bij `energy_kwh`. `finished_states` geeft het werkelijke einde aan. `idle_states` kan een lopende droger daarnaast vrijgeven. Tijdvelden met `_minutes` zijn minuten. De eindtolerantie begrenst hoe ver een gemelde eindtijd boven de totale programma­duur mag liggen.
+- **Startregistratie.** Als het apparaat zijn laatste werkelijke start als blijvende tijdstempelsensor aanbiedt, selecteer je die. Anders maak je per machine een datum- **en** tijdhelper en een automatisering uit de meegeleverde blueprint **VitaPower · registreer een nieuwe apparaatcyclus**. Kies de ruwe rust- en startfasen, programmaduur, verwachte eindtijd en de eigen helper. Bij een overgang van rust naar starten wordt het begintijdstip opgeslagen. Nieuwe status-, duur- en eindmeldingen vragen een vers plan aan. De blueprint bedient alleen de starttijdhelper. Een lege, beschikbare helper bij een eerste inactieve cyclus belemmert de overige planning niet.
+- **Wasprofiel.** Geef de duur en energie van de eerste fase als fracties op. Bij gelijke fracties is het vermogen gelijkmatig verdeeld. Gebruik `first_phase_states` voor de fase waarin de vroege energieverdeling nog geldt. Onder `programs` mogen eigen metingen staan, zoals `{"min_minutes": 80, "max_minutes": 82, "kwh": 0.7}`. De eerste passende duurreeks levert de cyclusenergie. Met een bekende start binnen de ingestelde tolerantie gebruikt de planner de mediaan van ten minste twee beschikbare bruto metingen uit de drie vorige vijfminutenblokken.
+- **Volgende droogbeurt.** `followup.transfer_minutes` is de tijd tussen beschikbare was en geplande droogstart, `expected_minutes` de verwachte duur en `wait_minutes` het venster waarin een nog onbevestigde droogstart aannemelijk blijft. Iedere nieuwe herkende was krijgt één plaats in de rij. Een echte droogstart neemt de oudste passende was over. Andere beurten schuiven door tot de droger vrij is. Bij late meldingen kan een gecorrigeerd waseinde een eerder waargenomen droogstart alsnog bevestigen.
+- **Vaatwasser.** Laat het blok `dishwasher` weg als je geen eigen startplanner hebt. Anders telt een geplande start alleen als aan alle statusvoorwaarden onder `when` is voldaan. Specificeer duur en energie van het geplande programma. Het pakket plant of start de vaatwasser zelf niet.
+- **Dubbele vraag voorkomen.** De module berekent voor elk kwartier de overlap van de cycli met de bestaande huisprognose. Daarbij gaat de al gemeten actuele vraag voor en wordt de toekomstige vraag alleen verhoogd voor zover het berekende apparaatverbruik daarboven uitkomt. De bestaande kookmarge volgt na deze stap. Gebruik `additional_load_entities` alleen voor andere extra verbruikers. Voer dezelfde cycli niet nogmaals aan in een al gecorrigeerde huisprognose.
+
+De planner bewaart zijn wachtrij en de laatst verwerkte starttijden in de lokale `planner/vp_appliance_queue.sqlite3`. Een ontbrekende verplichte bron of ongeldige actieve eindtijd levert een ongeldig plan op. De laatste goed verwerkte wachtrij blijft dan beschikbaar. Na een procesherstart gaat de planner daarmee verder. Was de onderbreking langer dan `max_observation_gap_minutes` en is intussen een nieuwe start geregistreerd, dan moet je eerst de werkelijke wachtrij vergelijken. Begin bij eerste ingebruikname bij voorkeur wanneer beide machines stilstaan en er geen was op de droger wacht.
+
+**Wissel van apparaten of herstel na gemiste start.** Zet de fysieke bediening uit en pauzeer de berekening (ook eventuele startblueprints). Bewaar een kopie van de huidige database, samen met eventueel aanwezige SQLite-bijbestanden. Corrigeer eerst de starttijdhelpers. Je kunt met een lege nieuwe database beginnen zodra er geen open cycli zijn, of in `apparaten.json` met `initial_queue` de bevestigde beginstand meegeven. Die wordt uitsluitend gebruikt zolang de nieuwe database nog geen checkpoint bevat. Voorbeeld van een lege beginstand:
+
+```json
+{"last_wash": 0, "last_dry": 0, "free_at": 0, "active": false, "pending": []}
+```
+
+Gebruik UNIX-seconden voor `last_wash`, `last_dry` en `free_at`. Elke open wasbeurt in `pending` heeft een unieke `id` (werkelijke wasstart) en `ready` (bekend of verwacht waseinde), van oudste naar nieuwste. Geef de bewaarde database een andere naam voordat je de nieuwe beginstand gebruikt. Hervat eerst de planning met fysieke bediening uit en controleer de open beurten en eerstvolgende kwartieren.
 
 ## 4. Het resultaat controleren
 

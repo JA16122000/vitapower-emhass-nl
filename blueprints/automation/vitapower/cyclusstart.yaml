@@ -1,0 +1,69 @@
+blueprint:
+  name: VitaPower · registreer een nieuwe apparaatcyclus
+  description: >-
+    Herkent een programmastart en bewaart het tijdstip in een eigen datum- en
+    tijdhelper voor de apparaatprognose. Maak een instantie per apparaat.
+  domain: automation
+  source_url: https://github.com/JA16122000/vitapower-emhass-nl/blob/main/blueprints/automation/vitapower/cyclusstart.yaml
+  input:
+    phase:
+      name: Programmastatus
+      selector: {entity: {}}
+    end_time:
+      name: Verwachte eindtijd
+      selector: {entity: {}}
+    duration:
+      name: Totale programmaduur
+      selector: {entity: {}}
+    resting:
+      name: Statussen vóór een start
+      description: Lijst met ruwe toestanden, zoals ["off", "finished"].
+      selector: {object: {}}
+    starting:
+      name: Statussen bij een nieuwe start
+      description: Lijst met ruwe toestanden, zoals ["running"].
+      selector: {object: {}}
+    last_start:
+      name: Datum- en tijdhelper met zowel datum als tijd
+      selector: {entity: {domain: input_datetime}}
+    minimum_gap:
+      name: Minimale afstand tussen twee startmeldingen
+      default: 0
+      selector: {number: {min: 0, max: 120, unit_of_measurement: min}}
+variables:
+  resting: !input resting
+  starting: !input starting
+  last_start: !input last_start
+  minimum_gap: !input minimum_gap
+triggers:
+  - trigger: state
+    entity_id: !input phase
+    to:
+    id: fase
+  - trigger: state
+    entity_id: !input end_time
+    to:
+    for: {seconds: 4}
+  - trigger: state
+    entity_id: !input duration
+    to:
+    for: {seconds: 4}
+actions:
+  - if:
+      - condition: template
+        value_template: >-
+          {{ trigger.id == 'fase' and trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state in resting and trigger.to_state.state in starting
+             and state_attr(last_start,'has_date') and state_attr(last_start,'has_time')
+             and as_timestamp(trigger.to_state.last_changed) - (state_attr(last_start,'timestamp') | float(0)) > minimum_gap * 60 }}
+    then:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: !input last_start
+        data:
+          timestamp: "{{ as_timestamp(trigger.to_state.last_changed) | int }}"
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.vp_plan
+mode: queued
+max: 5

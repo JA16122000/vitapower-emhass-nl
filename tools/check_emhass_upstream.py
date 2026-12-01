@@ -151,6 +151,7 @@ def main():
         "--security-opt=no-new-privileges",
         "--mount", f"type=bind,src={script},dst=/vitapower/check.py,readonly",
         "--mount", f"type=bind,src={planner},dst=/vitapower/emhass_plan.py,readonly",
+        "--mount", f"type=bind,src={planner.with_name('appliance_forecast.py')},dst=/vitapower/appliance_forecast.py,readonly",
         "--entrypoint", "/app/.venv/bin/python", f"ghcr.io/davidusb-geek/emhass:v{args.version}",
         "/vitapower/check.py", args.version, "--inside",
     ], check=True)

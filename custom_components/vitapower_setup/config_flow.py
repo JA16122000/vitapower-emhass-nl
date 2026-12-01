@@ -172,6 +172,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return self._finish()
         if route and self._installation_busy():
             err = {"base": "busy"}
+        elif route == "observations":
+            return await self.async_step_observations()
         elif route == "shadow" and can_shadow:
             self.planning_only = True
             self.edits["planning_only"] = True
@@ -195,11 +197,41 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         routes = ["guided", "manage", "status"] if configured else ["monitor", "guided", "status"]
         if can_shadow:
             routes.insert(1, "shadow")
+        routes.append("observations")
         return self._form("user", {vol.Required("route", default=routes[0]): translated_choice(
             "existing_route" if configured else "new_route", routes)}, err, checks=findings)
 
     async def async_step_reconfigure(self, user_input=None):
         return await self.async_step_user(user_input)
+
+    async def async_step_observations(self, user_input=None):
+        """Explicit inputs for virtual readouts, separate from any physical controller."""
+        editing = self._editing()
+        previous = editing.data.get("observations", {}) if editing else {}
+        values = previous if user_input is None else user_input
+        sources = ("battery", "soc", "soh", "grid", "current", "voltage", "plan", "prices")
+        fields = {opt(key, values.get(key)): entity() for key in sources}
+        for key in ("reverse_battery", "reverse_grid", "reverse_plan"):
+            fields[vol.Required(key, default=values.get(key, False))] = sel.BooleanSelector()
+        for key, lo, hi, step, unit in (("limit_a", 0.1, 63, 0.1, "A"), ("charge_w", 0, 3680, 1, "W"),
+                                        ("discharge_w", 0, 3680, 1, "W")):
+            fields[opt(key, values.get(key))] = num(lo, hi, step, unit)
+        for key, default, lo, hi, unit in (("max_age_s", 15, 1, 300, "s"), ("low_pct", 30, 0, 100, "%"),
+                                          ("high_pct", 30, 0, 100, "%")):
+            fields[vol.Required(key, default=values.get(key, default))] = num(lo, hi, 1, unit)
+        errors = {}
+        if user_input is not None:
+            registry = er.async_get(self.hass)
+            for key in sources:
+                selected = values.get(key)
+                row = registry.async_get(selected) if selected else None
+                if row is not None and row.platform == DOMAIN:
+                    errors[key] = "observation_loop"
+            if values["low_pct"] + values["high_pct"] > 100:
+                errors["high_pct"] = "observation_percentages"
+            if not errors:
+                return self._finish({"observations": dict(values)})
+        return self._form("observations", fields, errors)
 
     async def async_step_install(self, user_input=None):
         errors = {}

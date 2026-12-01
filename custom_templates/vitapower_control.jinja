@@ -201,8 +201,12 @@
 {%- endmacro %}
 
 {% macro profile_confirmed(profile, now_s, returns) -%}
-  {# The installation integration owns one status sensor. Resolve renamed entities by owner. #}
-  {% set ids = integration_entities('vitapower_setup')|list %}
+  {# The installation status is standalone. Read-only advice belongs to a separate device. #}
+  {% set ns = namespace(status=[]) %}
+  {% for entity in integration_entities('vitapower_setup') if device_id(entity) is none %}
+    {% set ns.status = ns.status + [entity] %}
+  {% endfor %}
+  {% set ids = ns.status %}
   {% set eid = ids[0] if ids|count == 1 and ids[0].startswith('sensor.') else none %}
   {% set entry = config_entry_id(eid) if eid else none %}
   {% set status = states[eid] if entry else none %}

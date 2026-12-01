@@ -66,6 +66,22 @@ Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de st
 | De meters bestaan maar geven geen waarde | Controleer de gekozen meter en eenheid in de installatiewizard. Zoek na eerdere proefinstallaties naar automatisch hernoemde entiteiten met het achtervoegsel `_2`. |
 | De grafiekkaart ontbreekt | Controleer het pad van de JavaScript-module en ververs de browser. Zie [Dashboard installeren](dashboard.md). |
 
+## Meet- en adviesentiteiten
+
+Onder **VitaPower installatiehulp** staat het apparaat **VitaPower metingen en advies**. Het bevat negen sensoren. De aparte installatiestatus blijft onder de installatiehulp staan. Via **Opnieuw configureren → Metingen en virtueel advies** kies je de meetbronnen en virtuele grenzen voor jouw woning. Deze route leest bestaande sensoren en kan ook naast een andere accuregeling werken.
+
+| Sensor | Betekenis |
+|---|---|
+| Gemeten AC-vermogen | Werkelijk accuvermogen in W. Positief is ontladen. |
+| Laadpercentage en batterijgezondheid | Twee afzonderlijke percentages voor SOC en SOH. Kies voor SOH de gezondheidsmeting van dezelfde accu. |
+| Geschat laadplafond en geschat ontlaadplafond | Twee schattingen in W uit de P1-metingen, de gekozen fasestroomgrens en virtuele vermogensgrenzen. De BMS-grenzen voor de fysieke regeling hebben hun eigen bronnen. |
+| Gemeten lading na begrenzing | Het gemeten laadvermogen, begrensd op het virtuele laadplafond. |
+| Toestand virtueel advies | Geeft onder meer aan of metingen ontbreken, het plan is verlopen of de schatting het plan begrenst. |
+| Begrensd plan | Het actuele planvermogen na begrenzing. Positief is laden. Zonder actueel plan heeft deze sensor geen waarde. |
+| Geschatte prijsband | Schat de prijsklasse per kalenderdag. Standaard telt de goedkoopste 30% als laag en de duurste 30% als hoog. Negatieve tarieven hebben een eigen klasse. Gelijke prijzen op een grens kunnen een onbekende band geven. Het attribuut `quarters` bevat de resterende bekende kwartieren. |
+
+Zonder eigen bronkeuze volgen de sensoren de pakketmetingen, de geselecteerde kwartierprijzen en het geldige kwartier uit **VP plan**. Een externe planbron in W of kW mag een andere planning volgen. Voor vergelijking met een bestaande installatie kies je aan beide kanten dezelfde bronnen, tekens, vermogensgrenzen, maximale meetleeftijd en prijspercentages. De fysieke planner gebruikt zijn eigen prijsbanden. De nieuwe entiteiten krijgen eigen ID's en kunnen naast bestaande Local-sensoren staan.
+
 ## Historie bij een snelle P1-meter
 
 De genormaliseerde meetentiteiten publiceren ook de tijd van de laatste bronmelding. Als je de historie al op de oorspronkelijke sensoren opslaat, kun je deze duplicaten uitsluiten in je bestaande Recorder-configuratie. Houd de huismeter die je aan de planner koppelt in Recorder. [Recorder-filters](https://www.home-assistant.io/integrations/recorder/#configure-filter)

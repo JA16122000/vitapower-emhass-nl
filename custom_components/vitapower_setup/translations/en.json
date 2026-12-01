@@ -240,6 +240,29 @@
           "daylight_positive_fraction": "Daylight bonus on the positive base price (0–1)",
           "annual_additions": "Addition per kWh per calendar year (optional)"
         }
+      },
+      "observations": {
+        "title": "Measurements and virtual advice",
+        "description": "Select sensors for one single-phase installation. Empty source fields use the package meters, plan and tariffs. Select a separate battery health sensor. Enter the three limits to enable virtual estimates from P1 measurements. These estimates never write commands. The price percentages only apply to the estimated price band.",
+        "data": {
+          "battery": "Battery AC power (discharge positive)",
+          "soc": "State of charge (%)",
+          "soh": "Battery health (%)",
+          "grid": "Grid power (import positive)",
+          "current": "Phase current",
+          "voltage": "Phase voltage",
+          "plan": "Planned power (charge positive, or VP plan)",
+          "prices": "Quarter-hour prices (slots or Zonneplan forecast)",
+          "reverse_battery": "My AC source counts charging as positive",
+          "reverse_grid": "My grid source counts export as positive",
+          "reverse_plan": "My external plan counts discharging as positive",
+          "limit_a": "Virtual phase current limit",
+          "charge_w": "Virtual maximum charge",
+          "discharge_w": "Virtual maximum discharge",
+          "max_age_s": "Maximum power and current sample age",
+          "low_pct": "Cheapest quarters (%)",
+          "high_pct": "Most expensive quarters (%)"
+        }
       }
     },
     "error": {
@@ -274,7 +297,9 @@
       "emhass_unavailable": "Home Assistant could not confirm the installation or status of the EMHASS app.",
       "driver_multiple": "Several VitaPower inverters are configured. Replacing this driver can affect all of them. Use the monitoring route.",
       "invalid_soc_bounds": "The upper charge limit must exceed the lower limit.",
-      "invalid_annual_additions": "Use one line per year with year=amount in €/kWh, for example 2030=0.02."
+      "invalid_annual_additions": "Use one line per year with year=amount in €/kWh, for example 2030=0.02.",
+      "observation_loop": "Select an independent source. An observation from this installation would create a loop.",
+      "observation_percentages": "The two price bands cannot exceed 100% in total."
     },
     "abort": {
       "already_configured": "Already installed. Use Reconfigure to continue.",
@@ -301,7 +326,8 @@
       "options": {
         "monitor": "Monitor with a status dashboard",
         "guided": "Set up planning and prepare local control",
-        "status": "Add the installation check only"
+        "status": "Add the installation check only",
+        "observations": "Measurements and virtual advice"
       }
     },
     "existing_route": {
@@ -309,7 +335,8 @@
         "guided": "Configure my installation, meters and planner",
         "shadow": "Compare plans alongside my existing controller",
         "manage": "Install or update the package and dashboard",
-        "status": "Keep the installation check only"
+        "status": "Keep the installation check only",
+        "observations": "Measurements and virtual advice"
       }
     },
     "after_install": {
@@ -376,6 +403,52 @@
       "options": {
         "day_type": "Comparable weekdays or weekend days",
         "previous_three_days": "The previous three calendar days"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ac_power_w": {
+        "name": "Measured AC power (discharge positive)"
+      },
+      "soc_pct": {
+        "name": "State of charge"
+      },
+      "soh_pct": {
+        "name": "Battery health"
+      },
+      "charge_room_w": {
+        "name": "Estimated charging ceiling"
+      },
+      "discharge_room_w": {
+        "name": "Estimated discharging ceiling"
+      },
+      "app_charge_w": {
+        "name": "Measured charging after limiting"
+      },
+      "reason": {
+        "name": "Virtual advice status",
+        "state": {
+          "missing_or_stale_measurement": "Measurement missing or stale",
+          "invalid_voltage": "Invalid voltage",
+          "inconsistent_measurement": "Inconsistent measurements",
+          "nonactive_current_limit": "Non-active current limit",
+          "no_current_plan": "No current plan",
+          "within_limits": "Within limits",
+          "plan_limited": "Plan limited"
+        }
+      },
+      "planned_w": {
+        "name": "Limited plan (charge positive)"
+      },
+      "estimated_price_band": {
+        "name": "Estimated price band",
+        "state": {
+          "negative": "Negative",
+          "low": "Low",
+          "normal": "Normal",
+          "high": "High"
+        }
       }
     }
   }

@@ -226,6 +226,21 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.wiz.review["changed"], ["planner/config.json"])
             self.hass.services.async_call.assert_not_awaited()
 
+    async def test_observations_configure_without_physical_commands(self):
+        step = await self.wiz.async_step_user({"route": "observations"})
+        self.assertEqual(step["step_id"], "observations")
+        chosen = {"battery": "sensor.selected_battery", "soh": "sensor.health", "limit_a": 11,
+                  "charge_w": 800, "discharge_w": 800, "low_pct": 35, "high_pct": 70,
+                  "reverse_grid": False, "reverse_battery": True, "reverse_plan": False, "max_age_s": 12}
+        self.assertIn("high_pct", (await self.wiz.async_step_observations(chosen))["errors"])
+        chosen["high_pct"] = 25
+        self.hass.registry.async_get.return_value = types.SimpleNamespace(platform="vitapower_setup")
+        self.assertIn("soh", (await self.wiz.async_step_observations(chosen))["errors"])
+        self.hass.registry.async_get.return_value = None
+        result = await self.wiz.async_step_observations(chosen)
+        self.assertEqual(result["data"], {"observations": chosen})
+        self.hass.services.async_call.assert_not_awaited()
+
     async def test_emhass_progress_and_consent(self):
         self.hass.config.components = {"hassio"}
         self.hass.async_create_task = asyncio.create_task
