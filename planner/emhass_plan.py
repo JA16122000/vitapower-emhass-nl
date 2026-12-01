@@ -127,16 +127,19 @@ def ranked_slots(slots, start, tz, interval_minutes=15):
     return result
 
 
-def series(ha, entity, field, signed=False):
+def series(ha, entity, field, signed=False, *, attribute="slots", start_field="start", end_field="end", scale=1):
     raw = ha.state(entity)
     if raw["state"] in ("unknown", "unavailable"):
         raise PlanError(f"{entity} is onbeschikbaar")
     result = {}
-    for item in raw["attributes"]["slots"]:
-        t = stamp(item["start"])
-        if t % STEP or stamp(item["end"]) != t + STEP or t in result:
+    for item in raw["attributes"][attribute]:
+        t = stamp(item[start_field])
+        if t % STEP or stamp(item[end_field]) != t + STEP or t in result:
             raise PlanError(f"{entity} bevat een ongeldig of dubbel kwartier")
-        result[t] = number(item[field], entity, -math.inf if signed else 0)
+        value = item
+        for part in field.split("."):
+            value = value[part]
+        result[t] = number(value, entity, -math.inf if signed else 0) * scale
     return result
 
 
@@ -152,13 +155,24 @@ def house_history(ha, entity, start):
         if point.get("mean") is not None:
             at = stamp(point["start"])
             samples[at] = number(point["mean"], "Historisch huisvermogen", 0)
-    # Eén slecht bemonsterd kwartier mag geen ovenpiek van 5 minuten verbergen.
-    return {t: mean(samples[t + delta] for delta in (0, 300, 600))
-            for t in samples if not t % STEP and t + 300 in samples and t + 600 in samples}
+    quarters = defaultdict(list)
+    for t, value in samples.items():
+        if t % 300 == 0 and t < start:
+            quarters[t - t % STEP].append(value)
+    # Een kookpiek vereist alle drie 5-minutenmetingen, ook bij een flexibel basisprofiel.
+    complete = {t: mean(values) for t, values in quarters.items() if len(values) == 3}
+    available = {t: mean(values) for t, values in quarters.items()}
+    return complete, available
 
 
-def past_quarters(t, tz, history):
+def past_quarters(t, tz, history, method="day_type"):
     local = datetime.fromtimestamp(t, tz)
+    if method == "previous_three_days":
+        observations = [history[earlier] for back in (1, 2, 3)
+                        if (earlier := stamp(local - timedelta(days=back))) in history]
+        if not observations:
+            raise PlanError("Geen huishoudmetingen uit de drie voorgaande kalenderdagen")
+        return mean(observations)
     workday = local.weekday() < 5
     same, other = [], []
     for back in range(1, 9):
@@ -200,10 +214,51 @@ def cooking_margin(rows, history, tz, window):
                 row["load_w"] += row["cooking_w"]
 
 
+def contract_export_series(ha, cfg, tz, start):
+    """Combineer de opgegeven marktprijs per kwartier met de contractvoorwaarden."""
+    entity = cfg["entity"]
+    scale = number(cfg.get("scale_to_eur_kwh", 1), "Schaal marktprijs")
+    if scale <= 0:
+        raise PlanError("Schaal marktprijs moet positief zijn")
+    prices = series(ha, entity, cfg.get("price_field", "price"), signed=True,
+                    attribute=cfg.get("attribute", "slots"), start_field=cfg.get("start_field", "start"),
+                    end_field=cfg.get("end_field", "end"), scale=scale)
+    year_allowance = cfg.get("add_eur_kwh_by_year", {})
+    if not isinstance(year_allowance, dict) or any(
+            not isinstance(year, str) or not year.isascii() or not year.isdecimal() or len(year) != 4
+            for year in year_allowance):
+        raise PlanError("Kies een viercijferig kalenderjaar per teruglevercomponent")
+    year_allowance = {year: number(value, "Teruglevercomponent per jaar") for year, value in year_allowance.items()}
+    bonus = number(cfg.get("daylight_positive_fraction", 0), "Daglichtopslag", 0)
+    if bonus:
+        sun = ha.state("sun.sun")
+        if sun["state"] not in ("above_horizon", "below_horizon"):
+            raise PlanError("Zonstand ontbreekt voor de terugleververgoeding")
+        rise = timestamp(sun["attributes"]["next_rising"])
+        setting = timestamp(sun["attributes"]["next_setting"])
+        if not all(start < event <= start + 2 * 86400 for event in (rise, setting)):
+            raise PlanError("Onbruikbare zonsopkomst of zonsondergang voor de terugleververgoeding")
+        # De HA-zonentiteit geeft voor beide gebeurtenissen alleen de eerstvolgende.
+        if rise > setting:
+            rise -= 86400
+        if not 0 < setting - rise < 86400:
+            raise PlanError("Ongeldig daglichtvenster")
+    for t, price in prices.items():
+        year = str(datetime.fromtimestamp(t, tz).year)
+        daylight = bonus and (t + STEP / 2 - rise) % 86400 < setting - rise
+        prices[t] = price + year_allowance.get(year, 0) + (max(price, 0) * bonus if daylight else 0)
+    return prices
+
+
 def enrich(ha, cfg, rows, tz, start):
     load = cfg["load"]
     kind = load["mode"]
-    hist = house_history(ha, load["history_entity"], start) if kind == "history" else {}
+    if kind == "history":
+        method = load.get("history_method", "day_type")
+        if method not in ("day_type", "previous_three_days"):
+            raise PlanError("Onbekende methode voor huishoudhistorie")
+        complete, available = house_history(ha, load["history_entity"], start)
+        hist = available if method == "previous_three_days" else complete
     load_slots = series(ha, load["entity"], "power_w") if kind == "slots" else {}
     if kind not in ("history", "slots", "hourly_profile"):
         raise PlanError("Kies een huisprognose")
@@ -226,6 +281,8 @@ def enrich(ha, cfg, rows, tz, start):
         fixed = number(export["eur_kwh"], "Vast teruglevertarief")
     elif export["mode"] == "slots":
         sale = series(ha, export["entity"], "price", signed=True)
+    elif export["mode"] == "components":
+        sale = contract_export_series(ha, export, tz, start)
     else:
         raise PlanError("Kies een teruglevertarief")
     extras = [series(ha, e, "power_w") for e in cfg.get("additional_load_entities", [])]
@@ -236,13 +293,13 @@ def enrich(ha, cfg, rows, tz, start):
         if kind == "slots" and t not in load_slots or pv["mode"] == "slots" and t not in pv_slots:
             break
         if (pv["mode"] == "forecast_solar" and local.date() not in sun_days
-                or export["mode"] == "slots" and t not in sale):
+                or export["mode"] != "fixed" and t not in sale):
             break
         # Forecast.Solar publiceert uitsluitend zonnige uren; binnen een gepubliceerde dag ontbreken nachturen.
         hour = stamp(local.replace(minute=0))
         row["pv_w"] = solar_hours.get(hour, 0) if solar_hours else pv_slots.get(t, 0)
         if kind == "history":
-            row["load_w"] = past_quarters(t, tz, hist)
+            row["load_w"] = past_quarters(t, tz, hist, method)
         elif kind == "slots":
             row["load_w"] = load_slots[t]
         else:
@@ -257,7 +314,7 @@ def enrich(ha, cfg, rows, tz, start):
     if window and kind == "history":
         if len(window) != 2 or not all(isinstance(h, int) for h in window) or not 4 <= window[0] < window[1] <= 24:
             raise PlanError("Ongeldig kookvenster (04:00–24:00)")
-        cooking_margin(good, hist, tz, window)
+        cooking_margin(good, complete, tz, window)
     return good
 
 

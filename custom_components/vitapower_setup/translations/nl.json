@@ -95,8 +95,13 @@
           "grid_w": "Maximale netafname in het rekenmodel",
           "load_mode": "Verwachting huishoudelijk verbruik",
           "pv_mode": "Verwachting zonneproductie",
-          "export_eur_kwh": "Vaste terugleverprijs (optioneel, vervangt een eerdere prijsbron)",
-          "capacity_wh": "Capaciteit van de ene gemodelleerde accutoren voor de proefplanning (Wh)"
+          "capacity_wh": "Capaciteit van de ene gemodelleerde accutoren voor de proefplanning (Wh)",
+          "export_mode": "Terugleververgoeding",
+          "additional_load_entities": "Gepland extra apparaatverbruik (kwartiersensoren)",
+          "soc_min": "Minimaal laadpercentage voor de planning",
+          "soc_max": "Maximaal laadpercentage voor de planning",
+          "charge_efficiency": "Laadrendement (0,01–1)",
+          "discharge_efficiency": "Ontlaadrendement (0,01–1)"
         }
       },
       "forecasts": {
@@ -106,7 +111,8 @@
           "load_entity": "Huismeter of gekozen verbruiksprognose",
           "hourly_w": "24 eigen uurwaarden in watt",
           "solar_entry": "Forecast.Solar-installatie",
-          "pv_entity": "Kwartierprognose zonneproductie"
+          "pv_entity": "Kwartierprognose zonneproductie",
+          "history_method": "Historische dagen voor de huisprognose"
         }
       },
       "power": {
@@ -219,6 +225,21 @@
           "reverse_battery": "Mijn AC-meting toont laden positief",
           "soc": "Acculading (%)"
         }
+      },
+      "export": {
+        "title": "Terugleververgoeding instellen",
+        "description": "Gebruik de vergoeding volgens je eigen contract. Een kwartierbron levert slots met start, end en price in €/kWh. Bij contractcomponenten kies je de bronvelden en omrekenfactor. Gebruik een punt voor een veld in een onderliggend object. Vul jaarbedragen in als jaar=bedrag per regel. Zonder jaarbedrag is de toeslag nul. De daglichtbonus is een fractie van de positieve basisprijs.",
+        "data": {
+          "eur_kwh": "Vaste vergoeding in €/kWh",
+          "entity": "Sensor met kwartierprijzen voor teruglevering",
+          "attribute": "Attribuut met kwartieren",
+          "start_field": "Veld voor de begintijd",
+          "end_field": "Veld voor de eindtijd",
+          "price_field": "Veld voor de basisprijs",
+          "scale_to_eur_kwh": "Vermenigvuldigingsfactor naar €/kWh",
+          "daylight_positive_fraction": "Daglichtbonus op positieve basisprijs (0–1)",
+          "annual_additions": "Toeslag per kWh per kalenderjaar (optioneel)"
+        }
       }
     },
     "error": {
@@ -251,7 +272,9 @@
       "profile_limit": "Kies een vermogen binnen de grens van je opstelling.",
       "emhass_unsupported": "De officiële EMHASS-app is niet beschikbaar voor dit systeem.",
       "emhass_unavailable": "Home Assistant kon de installatie of de status van de EMHASS-app niet bevestigen.",
-      "driver_multiple": "Er zijn meerdere VitaPower-hoofdunits ingesteld. Vervangen van deze driver kan ze allemaal beïnvloeden. Gebruik de route voor meekijken."
+      "driver_multiple": "Er zijn meerdere VitaPower-hoofdunits ingesteld. Vervangen van deze driver kan ze allemaal beïnvloeden. Gebruik de route voor meekijken.",
+      "invalid_soc_bounds": "De bovengrens moet hoger zijn dan de ondergrens.",
+      "invalid_annual_additions": "Gebruik één regel per jaar met jaar=bedrag in €/kWh, bijvoorbeeld 2030=0,02."
     },
     "abort": {
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
@@ -284,6 +307,7 @@
     "existing_route": {
       "options": {
         "guided": "Mijn opstelling, meters en planner instellen",
+        "shadow": "Proefplanning naast mijn bestaande regeling instellen",
         "manage": "Pakketbestanden en dashboard bijwerken",
         "status": "Alleen de installatiecheck bekijken"
       }
@@ -338,6 +362,20 @@
       "options": {
         "continue": "Verder met de VitaPower-installatiehulp",
         "retry": "Appstatus opnieuw controleren"
+      }
+    },
+    "export_mode": {
+      "options": {
+        "keep": "Bestaande instelling behouden",
+        "fixed": "Vaste vergoeding",
+        "slots": "Kwartiersensor met eindvergoeding",
+        "components": "Kwartierprijzen met contractcomponenten"
+      }
+    },
+    "history_method": {
+      "options": {
+        "day_type": "Vergelijkbare werkdagen of weekenddagen",
+        "previous_three_days": "De drie voorafgaande kalenderdagen"
       }
     }
   }

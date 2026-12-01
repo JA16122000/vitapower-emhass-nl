@@ -34,7 +34,15 @@ Open de installatiehulp opnieuw en kies **Mijn opstelling, meters en planner ins
 3. Koppel een werkende EMHASS-server en vul de toegangstokens uitsluitend in je eigen Home Assistant in. Kies de bron voor je huishoudverbruik en je zonneprognose. Je kunt met een eigen verbruiksprofiel van 24 uur beginnen. Voor een woning zonder panelen kun je nulproductie kiezen. [EMHASS en tokens](planner.md)
 4. Controleer het overzicht voor je de instellingen opslaat. Volg de melding over de configuratiecontrole en een Core-herstart bij gewijzigde YAML. De checklist toont daarna de eerstvolgende ontbrekende meting of koppeling. [Alle vereisten](vereisten.md)
 
+Heb je al een werkend plan? Neem in **EMHASS en prognoses** de SOC-grenzen en rendementen van je bestaande model over. Bij een historische huisprognose kies je een vergelijking met hetzelfde dagtype of met de drie voorafgaande kalenderdagen. Selecteer eventuele kwartiersensoren voor extra apparaatverbruik dat nog niet in de basisprognose zit. Voor de terugleververgoeding kun je een vast bedrag, een kwartiersensor met eindprijzen of de onderdelen van je eigen contract kiezen. De wizard laat je bestaande model- en tariefkeuzes bij herconfiguratie behouden.
+
 Ontbreekt een onderdeel? [Open de stappen voor je meter, tarieven of EMHASS](onderdelen.md).
+
+### Vergelijken met je bestaande accuregeling
+
+Heb je de volledige pakketten geplaatst en staat het pakket nog in het meekijkprofiel? Open de installatiehulp opnieuw en kies **Proefplanning naast mijn bestaande regeling instellen**. Selecteer je meetbronnen, contract, prognoses en modelwaarden. Je bestaande regeling kan de accu tijdens het vergelijken blijven aansturen. Deze route schrijft alleen de gekozen bronnen en plannerinstellingen.
+
+Vergelijk plannen vanaf hetzelfde kwartier, met dezelfde beginlading en de volledige rekenhorizon. Controleer de inkoopprijs en prijsband, de verwachte huisvraag en zonproductie, de terugleververgoeding, de vermogensopdracht en de eindlading. Neem daarbij een aparte start van grote apparaten en een dure periode mee. Een bron die de uitvoer van je oude planner kopieert, valt weg als je die planner uitzet. Laat de onafhankelijke bron eerst zelf een nieuw plan voeden. Voor fysieke overname volg je stap 5.
 
 ## 4. Controleer een kwartier
 

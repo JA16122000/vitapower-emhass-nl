@@ -107,6 +107,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.emhass_status = None
         self.phase_conflict_meter = None
         self.shadow_capacity = None
+        self.planning_only = False
+        self.export_mode = "keep"
 
     def _path(self):
         return Path(self.hass.config.path())
@@ -163,10 +165,17 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 self.load_error = True
         route = user_input and user_input["route"]
         configured = bool(self.before.get("suppliers")) and not self.load_error
+        can_shadow = (configured and self.before.get("hardware", {}).get("installation_profile") == "monitor_only"
+                      and not self.before.get("profile_change_pending")
+                      and self.before.get("planner", {}).get("model", {}).get("installation_profile") in (None, "monitor_only"))
         if route == "status":
             return self._finish()
         if route and self._installation_busy():
             err = {"base": "busy"}
+        elif route == "shadow" and can_shadow:
+            self.planning_only = True
+            self.edits["planning_only"] = True
+            return await self.async_step_monitor_meters()
         elif route == "guided" and configured:
             return await self.async_step_installation_profile()
         elif route in ("guided", "manage", "monitor"):
@@ -184,6 +193,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         issues = [item for item in checks["checks"] if item["status"] not in ("ok", "optioneel")]
         findings = "\n".join(f"- **{i['label']}** — {i['action']} [Open]({i['url']})" for i in issues) or checks["summary"]
         routes = ["guided", "manage", "status"] if configured else ["monitor", "guided", "status"]
+        if can_shadow:
+            routes.insert(1, "shadow")
         return self._form("user", {vol.Required("route", default=routes[0]): translated_choice(
             "existing_route" if configured else "new_route", routes)}, err, checks=findings)
 
@@ -455,7 +466,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_meters(self, user_input=None):
         errors = {}
-        monitoring = self.edits.get("installation_profile") == "monitor_only"
+        monitoring = self.planning_only or self.edits.get("installation_profile") == "monitor_only"
         keys = ("grid", "battery", "soc") if monitoring else tuple(METER_UNITS)
         if user_input is not None:
             mappings = {}
@@ -690,7 +701,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         password = sel.TextSelector({"type": "password", "autocomplete": "new-password"})
         fields[opt("ha_token")] = password
         fields[opt("emhass_token")] = password
-        profile = self.edits.get("installation_profile")
+        profile = "monitor_only" if self.planning_only else self.edits.get("installation_profile")
         ceiling = INSTALLATION_PROFILES.get(profile, (None, 3680))[1]
         if profile == "monitor_only":
             fields[opt("capacity_wh", self.shadow_capacity or old.get("model", {}).get("capacity_wh"))] = num(1, 16000, 1, "Wh")
@@ -698,7 +709,13 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             prior = old.get("model", {}).get(key)
             suggestion = min(prior, high) if isinstance(prior, (int, float)) and prior >= 1 else None
             fields[opt(key, suggestion)] = num(1, high, 1, "W")
-        fields[opt("export_eur_kwh")] = num(-10, 10, "any", "€/kWh")
+        for key, low, high, unit in (("soc_min", 0, 99.99, "%"), ("soc_max", 0.01, 100, "%"),
+                                     ("charge_efficiency", 0.01, 1, None), ("discharge_efficiency", 0.01, 1, None)):
+            fields[opt(key, old.get("model", {}).get(key))] = num(low, high, "any", unit)
+        fields[vol.Required("export_mode", default="keep")] = translated_choice(
+            "export_mode", ["keep", "fixed", "slots", "components"])
+        fields[vol.Optional("additional_load_entities", default=old.get("additional_load_entities", []))] = (
+            sel.EntitySelector({"filter": {"domain": "sensor"}, "multiple": True}))
         fields[vol.Required("load_mode", default="keep")] = choice({"keep": "Behouden / later",
             "history": "Gemeten huisverbruik uit historie", "slots": "Bestaande kwartierprognose",
             "hourly_profile": "Mijn dagprofiel (24 uurwaarden)"})
@@ -722,18 +739,26 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                     patch[url] = value.rstrip("/")
                 if value:=user_input.get(token, "").strip():
                     patch[token] = value
+            bounds = {key: user_input.get(key, old.get("model", {}).get(key)) for key in ("soc_min", "soc_max")}
+            if (("soc_min" in user_input or "soc_max" in user_input)
+                    and all(isinstance(value, (int, float)) for value in bounds.values())
+                    and bounds["soc_min"] >= bounds["soc_max"]):
+                errors["soc_max"] = "invalid_soc_bounds"
             if errors:
                 # Never echo a submitted password back to the frontend.
                 safe = {key: value for key, value in user_input.items() if not key.endswith("_token")
                         and (not key.endswith("_url") or valid_url(value))}
                 return self._form("planner", self.add_suggested_values_to_schema(vol.Schema(fields), safe).schema, errors, **notes)
             model = {k: int(user_input[k]) for k in ("charge_w", "discharge_w", "grid_w") if k in user_input}
+            model.update({k: user_input[k] for k in ("soc_min", "soc_max", "charge_efficiency", "discharge_efficiency")
+                          if k in user_input})
             if profile == "monitor_only" and (shadow_wh := user_input.get("capacity_wh", self.shadow_capacity)):
                 model["capacity_wh"] = int(shadow_wh)
             if model:
                 patch["model"] = model
-            if "export_eur_kwh" in user_input:
-                patch["export_price"] = {"mode": "fixed", "eur_kwh": user_input["export_eur_kwh"]}
+            self.export_mode = user_input.get("export_mode", "keep")
+            if "additional_load_entities" in user_input:
+                patch["additional_load_entities"] = list(dict.fromkeys(user_input["additional_load_entities"]))
             self.edits["planner"] = patch
             self.load_mode = user_input.get("load_mode", "keep")
             self.pv_mode = user_input.get("pv_mode", "keep")
@@ -741,7 +766,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_forecasts()
             if self.pv_mode == "no_pv":
                 patch["pv"] = {"mode": "no_pv"}
-            return await self.async_step_power()
+            return await self.async_step_export()
         return self._form("planner", fields, **notes)
 
     async def async_step_forecasts(self, user_input=None):
@@ -749,7 +774,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         fields = {}
         if self.load_mode in ("history", "slots"):
             key = "history_entity" if self.load_mode == "history" else "entity"
-            fields[vol.Required("load_entity")] = entity()
+            source = old.get("load", {}).get(key)
+            fields[vol.Required("load_entity", description={"suggested_value": source} if source else {})] = entity()
+        if self.load_mode == "history":
+            method = old.get("load", {}).get("history_method", "day_type")
+            fields[vol.Required("history_method", default=method)] = translated_choice(
+                "history_method", ["day_type", "previous_three_days"])
         if self.load_mode == "hourly_profile":
             fields[vol.Required("hourly_w")] = sel.TextSelector({"multiline": True})
         if self.pv_mode == "forecast_solar":
@@ -768,6 +798,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 load = {"mode": self.load_mode, key: src}
                 if self.load_mode == "history":
                     load["cooking_hours"] = old.get("load", {}).get("cooking_hours", [17, 19])
+                    load["history_method"] = user_input.get("history_method", method)
             elif self.load_mode == "hourly_profile":
                 try:
                     vals = [float(v) for v in user_input["hourly_w"].replace(",", " ").replace(";", " ").split()]
@@ -790,11 +821,53 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                     self.edits["planner"]["load"] = load
                 if pv:
                     self.edits["planner"]["pv"] = pv
-                return await self.async_step_power()
+                return await self.async_step_export()
         return self._form("forecasts", fields, errors)
 
+    async def async_step_export(self, user_input=None):
+        if self.export_mode == "keep":
+            return await self.async_step_power()
+        old = self.before.get("planner", {}).get("export_price", {})
+        fields = {}
+        if self.export_mode == "fixed":
+            fields[vol.Required("eur_kwh", default=old.get("eur_kwh", 0))] = num(-10, 10, "any", "€/kWh")
+        else:
+            hint = {"suggested_value": old["entity"]} if old.get("entity") else {}
+            fields[vol.Required("entity", description=hint)] = entity()
+        if self.export_mode == "components":
+            for key, default in (("attribute", "slots"), ("start_field", "start"),
+                                 ("end_field", "end"), ("price_field", "price")):
+                fields[vol.Required(key, default=old.get(key, default))] = sel.TextSelector()
+            fields[vol.Required("scale_to_eur_kwh", default=old.get("scale_to_eur_kwh", 1))] = num(
+                0.000000001, 1000000, "any")
+            fields[vol.Required("daylight_positive_fraction", default=old.get("daylight_positive_fraction", 0))] = num(
+                0, 1, "any")
+            years = old.get("add_eur_kwh_by_year", {})
+            annual = "\n".join(f"{year}={value}" for year, value in years.items()) if isinstance(years, dict) else ""
+            fields[opt("annual_additions", annual)] = sel.TextSelector({"multiline": True})
+        if user_input is not None:
+            rate = {"mode": self.export_mode, **user_input}
+            if self.export_mode == "components":
+                rates = {}
+                try:
+                    for line in rate.pop("annual_additions", "").splitlines():
+                        if not line.strip():
+                            continue
+                        year, value = (part.strip() for part in line.split("="))
+                        amount = float(value.replace(",", "."))
+                        if len(year) != 4 or not year.isascii() or not year.isdigit() or year in rates or not math.isfinite(amount):
+                            raise ValueError
+                        rates[year] = amount
+                except ValueError:
+                    return self._form("export", self.add_suggested_values_to_schema(
+                        vol.Schema(fields), user_input).schema, {"annual_additions": "invalid_annual_additions"})
+                rate["add_eur_kwh_by_year"] = rates
+            self.edits["planner"]["export_price"] = rate
+            return await self.async_step_power()
+        return self._form("export", fields)
+
     async def async_step_power(self, user_input=None):
-        if self.edits.get("installation_profile") == "monitor_only":
+        if self.planning_only or self.edits.get("installation_profile") == "monitor_only":
             return await self.async_step_review()
         old = self.before.get("hardware", {})
         ceiling = INSTALLATION_PROFILES.get(self.edits.get("installation_profile"), (None, 3680))[1]

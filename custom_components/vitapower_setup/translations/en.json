@@ -95,8 +95,13 @@
           "grid_w": "Model grid import limit",
           "load_mode": "Household load forecast",
           "pv_mode": "Solar forecast",
-          "export_eur_kwh": "Fixed export rate (optional; replaces an existing export source)",
-          "capacity_wh": "Capacity of the single battery modeled for the trial plan (Wh)"
+          "capacity_wh": "Capacity of the single battery modeled for the trial plan (Wh)",
+          "export_mode": "Export rate",
+          "additional_load_entities": "Scheduled appliance loads (quarter-hour sensors)",
+          "soc_min": "Minimum charge level for planning (%)",
+          "soc_max": "Maximum charge level for planning (%)",
+          "charge_efficiency": "Charging efficiency (0.01–1)",
+          "discharge_efficiency": "Discharging efficiency (0.01–1)"
         }
       },
       "forecasts": {
@@ -106,7 +111,8 @@
           "load_entity": "Household meter or load forecast entity",
           "hourly_w": "Your 24 hourly watt values",
           "solar_entry": "Forecast.Solar configuration entry",
-          "pv_entity": "Quarter-hour solar forecast"
+          "pv_entity": "Quarter-hour solar forecast",
+          "history_method": "Historical days for the household forecast"
         }
       },
       "power": {
@@ -219,6 +225,21 @@
           "reverse_battery": "My AC meter reports charging as positive",
           "soc": "State of charge (%)"
         }
+      },
+      "export": {
+        "title": "Set the export rate",
+        "description": "Use your contract's export rate. A quarter-hour source provides slots with start, end and price in €/kWh. For contract components, select the source fields and conversion factor. Use a dot for a nested field. Enter annual additions as year=amount on separate lines. Unlisted years add zero. The daylight bonus is a fraction of the positive base price.",
+        "data": {
+          "eur_kwh": "Fixed rate in €/kWh",
+          "entity": "Quarter-hour export price sensor",
+          "attribute": "Attribute containing the intervals",
+          "start_field": "Start time field",
+          "end_field": "End time field",
+          "price_field": "Base price field",
+          "scale_to_eur_kwh": "Multiplier to convert to €/kWh",
+          "daylight_positive_fraction": "Daylight bonus on the positive base price (0–1)",
+          "annual_additions": "Addition per kWh per calendar year (optional)"
+        }
       }
     },
     "error": {
@@ -251,7 +272,9 @@
       "profile_limit": "Enter a power within the selected installation's limit.",
       "emhass_unsupported": "The official EMHASS app is unavailable for this system.",
       "emhass_unavailable": "Home Assistant could not confirm the installation or status of the EMHASS app.",
-      "driver_multiple": "Several VitaPower inverters are configured. Replacing this driver can affect all of them. Use the monitoring route."
+      "driver_multiple": "Several VitaPower inverters are configured. Replacing this driver can affect all of them. Use the monitoring route.",
+      "invalid_soc_bounds": "The upper charge limit must exceed the lower limit.",
+      "invalid_annual_additions": "Use one line per year with year=amount in €/kWh, for example 2030=0.02."
     },
     "abort": {
       "already_configured": "Already installed. Use Reconfigure to continue.",
@@ -284,6 +307,7 @@
     "existing_route": {
       "options": {
         "guided": "Configure my installation, meters and planner",
+        "shadow": "Compare plans alongside my existing controller",
         "manage": "Install or update the package and dashboard",
         "status": "Keep the installation check only"
       }
@@ -338,6 +362,20 @@
       "options": {
         "continue": "Continue with VitaPower setup",
         "retry": "Check the app status again"
+      }
+    },
+    "export_mode": {
+      "options": {
+        "keep": "Keep existing setting",
+        "fixed": "Fixed rate",
+        "slots": "Quarter-hour sensor with final rate",
+        "components": "Quarter-hour prices with contract components"
+      }
+    },
+    "history_method": {
+      "options": {
+        "day_type": "Comparable weekdays or weekend days",
+        "previous_three_days": "The previous three calendar days"
       }
     }
   }

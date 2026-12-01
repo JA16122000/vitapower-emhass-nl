@@ -130,6 +130,46 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual([r["cooking_w"] for r in rows], [2400, 0])
         self.assertEqual(sum(r["load_w"] for r in rows), 3200)
 
+    def test_last_three_calendar_days_with_incomplete_quarters(self):
+        start = plan.stamp(datetime(2026, 11, 16, 17, tzinfo=TZ))  # Monday
+        points = [(4, 0, 900), (4, 300, 900), (4, 600, 900), (3, 0, 300),
+                  (2, 300, 100), (2, 600, 200), (1, 600, 150)]
+        class HA:
+            def state(self, _):
+                return {"attributes": {"unit_of_measurement": "W"}}
+            def service(self, _, params):
+                return {"statistics": {"meter": [{"start": plan.iso(start - n*86400 + offset), "mean": value}
+                                                  for n, offset, value in points]}}
+        complete, available = plan.house_history(HA(), "meter", start)
+        self.assertEqual(plan.past_quarters(start, TZ, complete), 900)
+        self.assertEqual(plan.past_quarters(start, TZ, available, "previous_three_days"), 200)
+        self.assertEqual(len(complete), 1)  # Incomplete quarters never contribute a cooking margin.
+        with self.assertRaises(plan.PlanError):
+            plan.past_quarters(start + 900, TZ, available, "previous_three_days")
+
+    def test_contract_export_preserves_negative_prices_and_changes_year_locally(self):
+        year = 2026
+        start = plan.stamp(datetime(year, 12, 31, 7, tzinfo=TZ))
+        offsets = (0, 3600, 4500, 9*3600, 17*3600, 25*3600)
+        values = (2, 2, -2, 2, 2, 2)
+        source = [{"s": plan.iso(start+d), "e": plan.iso(start+d+900), "market": {"raw": v}}
+                  for d, v in zip(offsets, values)]
+        cfg = dict(entity="market", attribute="rows", start_field="s", end_field="e", price_field="market.raw",
+                   scale_to_eur_kwh=0.1, add_eur_kwh_by_year={str(year): 0.05}, daylight_positive_fraction=0.25)
+        class HA:
+            def state(self, entity):
+                if entity == "market":
+                    return {"state": "ready", "attributes": {"rows": source}}
+                return {"state": "below_horizon", "attributes": {"next_rising": plan.iso(start+3600),
+                                                                 "next_setting": plan.iso(start+9*3600)}}
+        prices = plan.contract_export_series(HA(), cfg, TZ, start)
+        for actual, expected in zip(prices.values(), (0.25, 0.30, -0.15, 0.25, 0.20, 0.25)):
+            self.assertAlmostEqual(actual, expected)
+        with self.assertRaises(plan.PlanError):
+            plan.contract_export_series(HA(), dict(cfg, scale_to_eur_kwh=0), TZ, start)
+        with self.assertRaises(plan.PlanError):
+            plan.contract_export_series(HA(), cfg, TZ, start+86400)
+
     def test_roundtrip_http_with_real_wire_schema(self):
         now = datetime.now(plan.UTC).timestamp()
         today = datetime.fromtimestamp(now, TZ).date()

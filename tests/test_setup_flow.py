@@ -212,6 +212,20 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.wiz._abort_if_unique_id_configured = Mock()
         self.enterContext(patch.object(self.flow.er, "async_get", return_value=self.hass.registry))
 
+    async def test_planning_alongside_an_external_controller(self):
+        await self.wiz.async_step_user()
+        with patch.object(self.wiz, "_driver_busy", return_value=True):
+            step = await self.wiz.async_step_user({"route": "shadow"})
+            self.assertEqual(step["step_id"], "monitor_meters")
+            self.assertNotIn("confirmed", step["data_schema"].schema)
+            self.assertNotIn("installation_profile", self.wiz.edits)
+            self.assertTrue(self.wiz.edits["planning_only"])
+            self.wiz.edits["planner"] = {"model": {"capacity_wh": 6000}}
+            step = await self.wiz.async_step_power()
+            self.assertEqual(step["step_id"], "review")
+            self.assertEqual(self.wiz.review["changed"], ["planner/config.json"])
+            self.hass.services.async_call.assert_not_awaited()
+
     async def test_emhass_progress_and_consent(self):
         self.hass.config.components = {"hassio"}
         self.hass.async_create_task = asyncio.create_task
@@ -461,6 +475,46 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         result = await self.wiz.async_step_forecasts({"hourly_w": " ".join(["450"] * 24)})
         self.assertEqual(result["step_id"], "power")
         return await self.wiz.async_step_power({"charge_limit_w": 300, "discharge_limit_w": 400})
+
+    async def test_optional_planner_choices_and_contract_components(self):
+        self.wiz.before = {"planner": {"load": {"history_method": "previous_three_days"}}}
+        self.hass.states.get.side_effect = lambda entity: (types.SimpleNamespace(
+            state="450", attributes={"unit_of_measurement": "W"}) if entity == "sensor.house_load" else None)
+        page = await self.wiz.async_step_planner({
+            "load_mode": "history", "export_mode": "components", "soc_min": 13, "soc_max": 96,
+            "charge_efficiency": 0.9, "discharge_efficiency": 0.91,
+            "additional_load_entities": ["sensor.dishwasher_plan"]})
+        self.assertEqual(page["step_id"], "forecasts")
+        page = await self.wiz.async_step_forecasts({"load_entity": "sensor.house_load"})
+        self.assertEqual(page["step_id"], "export")
+        self.assertIn("annual_additions", page["data_schema"].schema)
+        component = {"entity": "sensor.feed_in", "attribute": "forecast", "start_field": "from",
+                     "end_field": "until", "price_field": "net.amount", "scale_to_eur_kwh": 0.001,
+                     "daylight_positive_fraction": 0.05, "annual_additions": "2030=0,03"}
+        invalid = await self.wiz.async_step_export({**component, "annual_additions": "2030=nan"})
+        self.assertIn("annual_additions", invalid["errors"])
+        self.assertEqual((await self.wiz.async_step_export(component))["step_id"], "power")
+        cfg = self.wiz.edits["planner"]
+        self.assertEqual(cfg["model"], {"soc_min": 13, "soc_max": 96, "charge_efficiency": 0.9,
+                                        "discharge_efficiency": 0.91})
+        self.assertEqual(cfg["load"]["history_method"], "previous_three_days")
+        self.assertEqual(cfg["additional_load_entities"], ["sensor.dishwasher_plan"])
+        self.assertEqual(cfg["export_price"]["add_eur_kwh_by_year"], {"2030": 0.03})
+        self.assertEqual(cfg["export_price"]["price_field"], "net.amount")
+        self.assertNotIn("annual_additions", cfg["export_price"])
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_unchanged_rate_and_partial_soc_edit(self):
+        self.wiz.before = {"planner": {"model": {"soc_min": 12, "soc_max": 90},
+                                       "export_price": {"mode": "slots", "entity": "sensor.feed_in"}}}
+        errors = (await self.wiz.async_step_planner({"soc_max": 11}))["errors"]
+        self.assertEqual(errors["soc_max"], "invalid_soc_bounds")
+        self.assertEqual((await self.wiz.async_step_planner({"soc_max": 95}))["step_id"], "power")
+        self.assertEqual(self.wiz.edits["planner"], {"model": {"soc_max": 95}})
+        for mode, settings in (("fixed", {"eur_kwh": -0.02}), ("slots", {"entity": "sensor.feed_in"})):
+            self.assertEqual((await self.wiz.async_step_planner({"export_mode": mode}))["step_id"], "export")
+            self.assertEqual((await self.wiz.async_step_export(settings))["step_id"], "power")
+            self.assertEqual(self.wiz.edits["planner"]["export_price"], {"mode": mode, **settings})
 
     async def test_guided_hour_contract_waits_for_consent_and_writes_private_config(self):
         review = await self._to_review()
