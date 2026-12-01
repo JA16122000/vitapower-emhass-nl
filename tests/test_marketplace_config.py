@@ -87,6 +87,29 @@ class MarketplaceConfigTest(unittest.TestCase):
             self.assertIn(comment, after)
         self.assertEqual(self.install()["changed"], [])
 
+    def test_single_frontend_module_preserves_url_comment_and_backup(self):
+        for value in ("/local/community/example-card/card.js", "'/local/kaart.js?v=a,b#fragment'"):
+            with self.subTest(value=value):
+                source = ("frontend:\r\n  extra_module_url: " + value + "  # mijn kaart\r\n").encode()
+                self.config.write_bytes(source)
+                result = self.install()
+                self.assertEqual((self.root/result["backups"][0]).read_bytes(), source)
+                current = self.config.read_bytes()
+                self.assertIn(b"  # mijn kaart\r\n", current)
+                self.assertNotIn(b"\n", current.replace(b"\r\n", b""))
+                node = mc._lookup(current.decode(), ("frontend", "extra_module_url"))[1]
+                self.assertIsInstance(node, yaml.SequenceNode)
+                self.assertEqual([item.value for item in node.value], [yaml.safe_load(value), mc.MODULE])
+                self.assertEqual(self.install()["changed"], [])
+
+    def test_existing_single_module_with_query_keeps_original_scalar(self):
+        line = "  extra_module_url: '" + mc.MODULE + "?v=2' # bewaar"
+        self.config.write_text("frontend:\n" + line + "\n")
+        self.install()
+        current = self.config.read_text()
+        self.assertIn(line, current)
+        self.assertEqual(current.count(mc.MODULE), 1)
+
     def test_existing_packages_folder_initially_not_installed(self):
         self.config.write_text("homeassistant:\n  packages: !include_dir_named packages\n")
         plan = mc.prepare_config(self.root)
