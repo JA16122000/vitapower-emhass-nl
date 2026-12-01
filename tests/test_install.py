@@ -1,0 +1,174 @@
+import contextlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+sys.path.insert(0, str(TOOLS))
+from installeren import PRIOR_HASHES, ROOT, digest, files, install, prior_hashes, driver_files
+from maak_installatiemap import build
+from maak_uitgave import INSTALL_NAME, PREFIX, SOURCE_NAME, distribution, source_files
+
+
+class Install(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+        self.tmp = Path(self.work.name)
+        self.dst = self.tmp / "home"
+        self.src = self.tmp / "sample"
+        self.src.write_text("distributie")
+        self.capture = io.StringIO()
+        output = contextlib.redirect_stdout(self.capture)
+        output.__enter__()
+        self.addCleanup(output.__exit__, None, None, None)
+
+    def test_distribution(self):
+        paths = [d.as_posix() for _, d in files(ROOT, tibber=True)]
+        self.assertEqual(len(paths), len(set(paths)))
+        self.assertTrue(all(s.is_file() for s, _ in files(ROOT, tibber=True)))
+        self.assertIn("packages/vitapower_tibber.yaml", paths)
+        self.assertIn("www/vitapower-plan-card.js", paths)
+        self.assertIn("www/vitapower-hulp/index.html", paths)
+        for name in ("bediening", "dagtellers", "installatiestatus", "meters", "planning", "prijs-en-status"):
+            self.assertIn(f"www/vitapower-hulp/kaarten/{name}.yaml", paths)
+        self.assertIn("LEES-MIJ-EERST-VITAPOWER.txt", paths)
+        self.assertIn("planner/config.example.json", paths)
+        self.assertNotIn("planner/config.json", paths)
+        self.assertNotIn("configuration.yaml", paths)
+        both = {d.as_posix() for _, d in files(ROOT, tibber=True, nordpool=True)}
+        self.assertIn("vitapower/leveranciers.yaml", both)
+        self.assertIn("vitapower/prijsbronnen.yaml", both)
+        self.assertIn("vitapower/marktcontract.yaml", both)
+        self.assertIn("packages/vitapower_nordpool.yaml", both)
+        self.assertNotIn("packages/vitapower_nordpool.yaml", paths)
+
+    def test_dry_run_and_existing_config(self):
+        copies = [(self.src, Path("a")), (self.src, Path("b"))]
+        install(self.dst, copies, preview=True)
+        self.assertFalse(self.dst.exists())
+        self.dst.mkdir()
+        (self.dst / "b").write_text("custom")
+        with self.assertRaises(ValueError):
+            install(self.dst, copies)
+        self.assertFalse((self.dst / "a").exists())
+        self.assertEqual((self.dst / "b").read_text(), "custom")
+
+    def test_repeat_and_upgrade_preserve_own_files(self):
+        self.dst.mkdir()
+        (self.dst / "settings.py").write_text("oude distributie")
+        old = {"settings.py": {digest(self.dst / "settings.py")}}
+        (self.dst / "vitapower").mkdir()
+        (self.dst / "vitapower/meters.yaml").write_text("eigen meters")
+        copies = [(self.src, Path("settings.py")), (self.src, Path("vitapower/meters.yaml"))]
+        install(self.dst, copies, preview=True, update=True, old=old)
+        self.assertEqual((self.dst / "settings.py").read_text(), "oude distributie")
+        install(self.dst, copies, update=True, old=old)
+        install(self.dst, copies, update=True, old=old)
+        self.assertEqual((self.dst / "settings.py").read_text(), "distributie")
+        self.assertEqual((self.dst / "vitapower/meters.yaml").read_text(), "eigen meters")
+
+    def test_refuse_unknown_modified_package_and_symbolic_links(self):
+        self.dst.mkdir()
+        (self.dst / "package.yaml").write_text("persoonlijke-regels")
+        copies = [(self.src, Path("new")), (self.src, Path("package.yaml"))]
+        with self.assertRaises(ValueError):
+            install(self.dst, copies, update=True, old={"package.yaml": {"different"}})
+        self.assertFalse((self.dst / "new").exists())
+        (self.dst / "shortcut").symlink_to(self.src)
+        with self.assertRaises(ValueError):
+            install(self.dst, [(self.src, Path("shortcut"))])
+
+    def test_ordinary_idempotent_install_and_prior_manifest(self):
+        copies = [(self.src, Path("new"))]
+        install(self.dst, copies)
+        install(self.dst, copies)
+        self.assertEqual((self.dst / "new").read_text(), "distributie")
+        hashes = prior_hashes()
+        for name in PRIOR_HASHES:
+            original = json.loads((ROOT / "tools" / name).read_text())
+            self.assertIn("planner/emhass_plan.py", original)
+            self.assertIn("www/vitapower-plan-card.js", original)
+            self.assertNotIn("planner/config.json", original)
+            self.assertTrue(all(len(d) == 64 and d in hashes[path] for path, d in original.items()))
+
+    def test_upgrade_original_02_manifest_preserves_customization_and_repeats(self):
+        # Original 0.2 manifest, including whitespace. Its hash is part of the published old release.
+        new_manifest = Path("custom_components/vitapower_setup/manifest.json")
+        data = json.loads((ROOT / new_manifest).read_text())
+        v02 = {
+            "domain": "vitapower_setup", "name": "VitaPower installatiehulp", "codeowners": [],
+            "config_flow": True, "documentation": "https://www.home-assistant.io/docs/configuration/packages/",
+            "integration_type": "service", "iot_class": "local_polling", "version": "0.2.0b1"
+        }
+        manifest = self.dst / new_manifest
+        manifest.parent.mkdir(parents=True)
+        manifest.write_bytes((json.dumps(v02, ensure_ascii=False, indent=2) + "\n").encode())
+        saved = {}
+        for path in ("configuration.yaml", "secrets.yaml", "planner/config.json", "vitapower/hardware.yaml",
+                     "vitapower-dashboard.yaml", "packages/vitapower_tibber.yaml", "packages/vitapower_nordpool.yaml",
+                     "custom_components/mijn_integratie/__init__.py"):
+            target = self.dst / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            saved[target] = ("eigen inhoud " + path).encode()
+            target.write_bytes(saved[target])
+        copies = files(ROOT, tibber=True, nordpool=True)
+        install(self.dst, copies, update=True, preview=True)
+        self.assertEqual(json.loads(manifest.read_text())["version"], "0.2.0b1")
+        install(self.dst, copies, update=True)
+        install(self.dst, copies, update=True)
+        self.assertEqual(json.loads(manifest.read_text()), data)
+        for path, contents in saved.items():
+            self.assertEqual(path.read_bytes(), contents, str(path))
+
+    def test_source_tree_export_excludes_local_secrets_and_scratch_code(self):
+        root = self.tmp / "source"
+        shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns("__pycache__", ".git"))
+        private = ("planner/config.json", "planner/local_secret.py", "vitapower/secrets.yaml",
+                   "packages/privately_added.yaml", "driver/alphaess_modbus_vitapower/geheim.json",
+                   "tests/test_local_token.py")
+        for name in private:
+            file = root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("private")
+        published = {src.relative_to(root).as_posix() for src, _ in files(root)}
+        published.update(src.relative_to(root).as_posix() for src in source_files(root))
+        self.assertFalse(set(private) & published)
+        (root / "driver/alphaess_modbus_vitapower/number.py").write_text("incomplete transfer")
+        with self.assertRaises(ValueError):
+            driver_files(root)
+
+    def test_build_installer_is_self_contained(self):
+        build(self.dst)
+        self.assertTrue((self.dst / "custom_components/vitapower_setup/config_flow.py").is_file())
+        self.assertTrue((self.dst / "custom_components/vitapower_setup/translations/nl.json").is_file())
+        self.assertTrue((self.dst / "packages/vitapower_tibber.yaml").is_file())
+        self.assertTrue((self.dst / "packages/vitapower_nordpool.yaml").is_file())
+        self.assertTrue((self.dst / "driver/beheer.py").is_file())
+        self.assertTrue((self.dst / "driver/alphaess_modbus_vitapower/brand/icon.png").is_file())
+        self.assertTrue((self.dst / "driver/alphaess_modbus_vitapower/vendor/alphaess_modbus_vitapower/py.typed").is_file())
+        self.assertFalse((self.dst / "custom_components/alphaess_modbus_vitapower").exists())
+        self.assertFalse((self.dst / "configuration.yaml").exists())
+        self.assertFalse((self.dst / "planner/config.json").exists())
+        self.assertFalse((self.dst / "tools").exists())
+        self.assertFalse(any(self.dst.rglob("__pycache__")))
+        with self.assertRaises(ValueError):
+            build(self.dst)
+
+    def test_source_zip_contains_exact_installer_and_qa_files(self):
+        output = self.tmp / "uitgave"
+        distribution(output)
+        source = output / SOURCE_NAME
+        with ZipFile(source) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read(PREFIX + INSTALL_NAME), (output / INSTALL_NAME).read_bytes())
+            for name in (".gitattributes", ".github/workflows/controle.yml", "docs/driver.md", "tests/core_smoke.py",
+                         "tools/distributie-0.2.0-beta.json", "driver/alphaess_modbus_vitapower/LICENTIE-UPSTREAM.txt"):
+                self.assertIn(PREFIX + name, archive.namelist())
+        with self.assertRaises(ValueError):
+            distribution(output)

@@ -1,0 +1,43 @@
+# Werkt na het koppelen van Tibber. Gegevens komen uit de wizard of vitapower/tibber.yaml.
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: input_select.vp_price_source
+        to: "Tibber (EUR)"
+      - trigger: time_pattern
+        minutes: "/30"
+    variables: !include ../vitapower/tibber.yaml
+    conditions:
+      - condition: state
+        entity_id: input_select.vp_price_source
+        state: "Tibber (EUR)"
+      - condition: template
+        value_template: >-
+          {{ home_name is string and home_name | trim | length > 0
+             and price_sensor is string and price_sensor.startswith('sensor.')
+             and has_value(price_sensor)
+             and state_attr(price_sensor, 'unit_of_measurement') in ['EUR/kWh', '€/kWh'] }}
+    actions:
+      - action: tibber.get_prices
+        data:
+          start: "{{ today_at().isoformat() }}"
+          end: "{{ (today_at() + timedelta(days=2) - timedelta(seconds=1)).isoformat() }}"
+        response_variable: result
+        continue_on_error: true
+      - variables:
+          prices: >-
+            {%- set homes = result.get('prices', {}) if result is defined and result is mapping else {} -%}
+            {%- if homes is mapping and state_attr(price_sensor, 'unit_of_measurement') in ['EUR/kWh', '€/kWh'] -%}
+              {{ homes.get(home_name, []) }}
+            {%- else -%}
+              {{ [] }}
+            {%- endif -%}
+    sensor:
+      - name: VP Tibber raw
+        default_entity_id: sensor.vp_tibber_raw
+        unique_id: vp_release_tibber_raw_v1
+        state: "{{ prices | count }}"
+        attributes:
+          prices: "{{ prices }}"

@@ -1,0 +1,70 @@
+{# Numeric market prices and timezone-aware interval boundaries only. #}
+{% macro lookup(row, path, returns) -%}
+  {% set lookup = namespace(value=row) %}
+  {% for key in path.split('.') %}
+    {% set lookup.value = lookup.value.get(key) if lookup.value is mapping else none %}
+  {% endfor %}
+  {% do returns(lookup.value) %}
+{%- endmacro %}
+
+{% macro normalize(rows, cfg, first_epoch, stop_epoch, returns) -%}
+  {% set field = lookup | as_function %}
+  {% set units = {'EUR/kWh': 1, 'ct/kWh': 100, 'EUR/MWh': 1000, 'Zonneplan-intern': 10000000} %}
+  {% set ns = namespace(error='', items=[], slots=[], previous=none) %}
+  {% set interval = cfg.get('interval_minutes', 15) %}
+  {% if interval is not integer or interval not in [15, 60] %}
+    {% set ns.error = 'Contractinterval moet 15 of 60 minuten zijn' %}
+  {% elif cfg.start is not string or not cfg.start or cfg.end is not string or cfg.price is not string or not cfg.price %}
+    {% set ns.error = 'Controleer de veldnamen start, end en price in het leveranciersprofiel' %}
+  {% elif cfg.unit is not string or cfg.unit not in units %}
+    {% set ns.error = 'Onbekende prijseenheid' %}
+  {% elif rows is not sequence or rows is mapping or rows is string or not (0 < rows | count <= 768) %}
+    {% set ns.error = 'Verwacht een prijslijst met 1 tot 768 regels' %}
+  {% else %}
+    {% set seconds = interval * 60 %}
+    {% for row in rows %}
+      {% set price = field(row, cfg.price) %}
+      {% set raw_start = field(row, cfg.start) %}
+      {% set raw_end = field(row, cfg.end) if cfg.end else none %}
+      {% set start = as_datetime(raw_start, none) if raw_start is not none else none %}
+      {% set end = as_datetime(raw_end, none) if raw_end is not none else none %}
+      {% if start is none or start.tzinfo is none or raw_start is number %}
+        {% set ns.error = 'Begintijd mist een geldige datum met tijdzone' %}
+        {% break %}
+      {% endif %}
+      {% set t = as_timestamp(start) %}
+      {% if t % seconds != 0 or (cfg.end and (end is none or end.tzinfo is none or raw_end is number or as_timestamp(end) - t != seconds)) %}
+        {% set ns.error = 'Verwacht contractintervallen van ' ~ interval ~ ' minuten op de bijbehorende tijdgrens' %}
+        {% break %}
+      {% endif %}
+      {% if price is boolean or not is_number(price) %}
+        {% set ns.error = 'Prijs ontbreekt of is geen eindig getal' %}
+        {% break %}
+      {% endif %}
+      {% set ns.items = ns.items + [dict(t=t, price=price | float / units[cfg.unit])] %}
+    {% endfor %}
+    {% if not ns.error and not cfg.end and ns.items | count < 2 %}
+      {% set ns.error = 'Te weinig begintijden om de intervalduur te bepalen' %}
+    {% endif %}
+    {% for item in ns.items | sort(attribute='t') if not ns.error %}
+      {% if ns.previous == item.t %}
+        {% set ns.error = 'Dubbel tijdstip in prijsbron' %}
+        {% break %}
+      {% elif not cfg.end and ns.previous is not none and item.t - ns.previous != seconds %}
+        {% set ns.error = 'Zonder eindtijden moet de hele reeks aansluiten op het ingestelde contractinterval' %}
+        {% break %}
+      {% endif %}
+      {% set ns.previous = item.t %}
+      {% for offset in range(0, seconds, 900) %}
+        {% set quarter = item.t + offset %}
+        {% if first_epoch <= quarter < stop_epoch %}
+          {% set ns.slots = ns.slots + [dict(start=as_datetime(quarter).isoformat(), end=as_datetime(quarter + 900).isoformat(), price=item.price)] %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if not ns.error and not ns.slots %}
+      {% set ns.error = 'Geen kwartierprijzen voor vandaag of morgen' %}
+    {% endif %}
+  {% endif %}
+  {% do returns(dict(status=ns.error or 'ok', slots=[] if ns.error else ns.slots)) %}
+{%- endmacro %}

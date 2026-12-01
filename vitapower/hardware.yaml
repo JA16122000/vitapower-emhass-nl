@@ -1,0 +1,20 @@
+# Koppel de werkelijke entiteiten via Instellingen → Apparaten & diensten → Entiteiten.
+# De invul-ID's bestaan standaard niet. Gebruik één en dezelfde lokale batterij/inverter.
+writer_number: number.vervang_vitapower_setpoint        # W, laden +, ontladen -
+writer_select: select.vervang_vitapower_sturing         # native dispatch mode
+remote_option: 'on'
+release_option: 'auto'
+remote_active: binary_sensor.vervang_dispatch_actief   # fysieke terugmelding
+inverter_voltage: sensor.vervang_vitapower_netspanning # AC-spanning op de accu, V
+charge_limit: sensor.vervang_maximaal_laadvermogen     # W, positief
+discharge_limit: sensor.vervang_maximaal_ontlaadvermogen
+# De controller berekent zijn eigen AC-faseplafonds uit W/V/A. Eventuele extra
+# onafhankelijke AC-plafonds in W mogen die berekening verder begrenzen.
+charge_ac_limit: null
+discharge_ac_limit: null
+soc_min: sensor.vervang_ontlaadgrens_soc               # %
+soc_max: sensor.vervang_laadgrens_soc                  # %
+battery_fault: binary_sensor.vervang_batterijfout       # off = in orde
+battery_warning: binary_sensor.vervang_batterijwaarschuwing
+inverter_fault: binary_sensor.vervang_omvormerfout
+system_fault: binary_sensor.vervang_systeemfout

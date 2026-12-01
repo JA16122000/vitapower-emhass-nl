@@ -1,0 +1,421 @@
+"""Kwartierplanning voor één AC-gekoppelde batterij. Geen actuator wordt aangeroepen."""
+from __future__ import annotations
+
+import json
+import math
+import sys
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+from statistics import mean
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+UTC = timezone.utc
+STEP = 900
+ACTION = "naive-mpc-optim"
+
+
+class PlanError(ValueError):
+    pass
+
+
+def number(value, label, lo=-math.inf, hi=math.inf):
+    try:
+        result = float(value)
+    except (ValueError, TypeError):
+        raise PlanError(f"{label}: getal ontbreekt") from None
+    if isinstance(value, bool) or not math.isfinite(result) or not lo <= result <= hi:
+        raise PlanError(f"{label}: ongeldige waarde")
+    return result
+
+
+def timestamp(value):
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            raise PlanError("Ongeldig tijdstip") from None
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise PlanError("Tijdstip zonder tijdzone")
+    return value.timestamp()
+
+
+def stamp(value):
+    seconds = timestamp(value)
+    if seconds % 1:
+        raise PlanError("Kwartier met fractie van een seconde")
+    return int(seconds)
+
+
+def iso(seconds):
+    return datetime.fromtimestamp(seconds, UTC).isoformat()
+
+
+def midnight(day: date, tz):
+    return stamp(datetime.combine(day, time.min, tzinfo=tz))
+
+
+class Client:
+    def __init__(self, url, token, label):
+        self.url, self.token, self.label = url.rstrip("/"), token, label
+
+    def request(self, path, data=None, timeout=10):
+        req = Request(self.url + path, headers={"Content-Type": "application/json"},
+                      data=json.dumps(data, allow_nan=False).encode() if data is not None else None)
+        req.add_unredirected_header("Authorization", f"Bearer {self.token}")
+        try:
+            with urlopen(req, timeout=timeout) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            raise PlanError(f"{self.label}: HTTP {exc.code} bij {path.split('?')[0]}") from None
+        except (URLError, TimeoutError, OSError, ValueError):
+            raise PlanError(f"{self.label}: geen geldig antwoord") from None
+
+    def state(self, entity):
+        return self.request("/api/states/" + quote(entity, safe=""))
+
+    def service(self, service, params):
+        result = self.request("/api/services/" + service + "?return_response", params)
+        return result["service_response"]
+
+
+def ranked_slots(slots, start, tz, interval_minutes=15):
+    """Alleen volledige lokale dagen; gelijke tarieven zijn op tijd geordend."""
+    if interval_minutes not in (15, 60):
+        raise PlanError("Onbekende afrekenperiode")
+    quarters = interval_minutes // 15
+    start_day = datetime.fromtimestamp(start, tz).date()
+    by_time = {}
+    for row in slots:
+        t = stamp(row["start"])
+        if stamp(row["end"]) != t + STEP or t % STEP or t in by_time:
+            raise PlanError("Dubbel of ongeldig prijskwartier")
+        by_time[t] = number(row["price"], "Inkooptarief")
+    result = []
+    for offset in (0, 1):
+        day = start_day + timedelta(days=offset)
+        times = list(range(midnight(day, tz), midnight(day + timedelta(days=1), tz), STEP))
+        if any(t not in by_time for t in times):
+            break
+        periods = times[::quarters]
+        order = sorted(periods, key=lambda t: (by_time[t], t))
+        low_count = (len(periods) * 35 + 50) // 100
+        high_count = (len(periods) * 30 + 50) // 100
+        low, high = set(order[:low_count]), set(order[-high_count:])
+        if quarters > 1 and by_time[order[0]] == by_time[order[-1]]:
+            low, high = set(), set()
+        for first in periods:
+            band = "low" if first in low else "high" if first in high else "middle"
+            for t in range(first, first + quarters * STEP, STEP):
+                if by_time[t] != by_time[first]:
+                    raise PlanError("Meerdere tarieven binnen hetzelfde contractuur")
+                if t >= start:
+                    result.append({"t": t, "price": by_time[t], "band": band})
+    if len(result) < 2:
+        raise PlanError("Minder dan twee beschikbare kwartieren uit complete prijsdagen")
+    return result
+
+
+def series(ha, entity, field, signed=False):
+    raw = ha.state(entity)
+    if raw["state"] in ("unknown", "unavailable"):
+        raise PlanError(f"{entity} is onbeschikbaar")
+    result = {}
+    for item in raw["attributes"]["slots"]:
+        t = stamp(item["start"])
+        if t % STEP or stamp(item["end"]) != t + STEP or t in result:
+            raise PlanError(f"{entity} bevat een ongeldig of dubbel kwartier")
+        result[t] = number(item[field], entity, -math.inf if signed else 0)
+    return result
+
+
+def house_history(ha, entity, start):
+    sensor = ha.state(entity)
+    if sensor["attributes"].get("unit_of_measurement") != "W":
+        raise PlanError("Historische huismeter moet in watt meten")
+    response = ha.service("recorder/get_statistics", {
+        "statistic_ids": [entity], "start_time": iso(start - 9 * 86400),
+        "end_time": iso(start), "period": "5minute", "types": ["mean"]})
+    samples = {}
+    for point in response["statistics"].get(entity, []):
+        if point.get("mean") is not None:
+            at = stamp(point["start"])
+            samples[at] = number(point["mean"], "Historisch huisvermogen", 0)
+    # Eén slecht bemonsterd kwartier mag geen ovenpiek van 5 minuten verbergen.
+    return {t: mean(samples[t + delta] for delta in (0, 300, 600))
+            for t in samples if not t % STEP and t + 300 in samples and t + 600 in samples}
+
+
+def past_quarters(t, tz, history):
+    local = datetime.fromtimestamp(t, tz)
+    workday = local.weekday() < 5
+    same, other = [], []
+    for back in range(1, 9):
+        earlier = local - timedelta(days=back)
+        when = stamp(earlier)
+        if when in history:
+            (same if (earlier.weekday() < 5) == workday else other).append(history[when])
+    if not same and not other:
+        raise PlanError("Onvoldoende gemeten huishoudhistorie voor dit kwartier")
+    return mean((same or other)[:3])
+
+
+def cooking_margin(rows, history, tz, window):
+    """Vergelijk gelijke dure tijdvakken van werkelijke, volledige eerdere avonden."""
+    groups = defaultdict(list)
+    for row in rows:
+        local = datetime.fromtimestamp(row["t"], tz)
+        if row["band"] == "high" and window[0] <= local.hour < window[1]:
+            groups[local.date()].append(row)
+    length = (window[1] - window[0]) * 4
+    for day, targets in groups.items():
+        # Zoek de kloktijd ook op een zomer-/wintertijdwissel op.
+        begin = stamp(datetime.combine(day, time(window[0]), tzinfo=tz))
+        indices = [(r["t"] - begin) // STEP for r in targets]
+        profiles = []
+        for n in range(1, 8):
+            earlier = stamp(datetime.combine(day - timedelta(days=n), time(window[0]), tzinfo=tz))
+            vals = [history.get(earlier + i * STEP) for i in range(length)]
+            if all(v is not None for v in vals):
+                profiles.append([vals[i] for i in indices])
+        if len(profiles) < 2:
+            continue
+        profile = max(profiles, key=sum)
+        budget = max(0, sum(profile) - sum(r["load_w"] for r in targets))
+        gaps = [max(0, p - r["load_w"]) for p, r in zip(profile, targets)]
+        if budget and sum(gaps):
+            for row, gap in zip(targets, gaps):
+                row["cooking_w"] = round(budget * gap / sum(gaps), 1)
+                row["load_w"] += row["cooking_w"]
+
+
+def enrich(ha, cfg, rows, tz, start):
+    load = cfg["load"]
+    kind = load["mode"]
+    hist = house_history(ha, load["history_entity"], start) if kind == "history" else {}
+    load_slots = series(ha, load["entity"], "power_w") if kind == "slots" else {}
+    if kind not in ("history", "slots", "hourly_profile"):
+        raise PlanError("Kies een huisprognose")
+    profile = load.get("hourly_w", [])
+    if kind == "hourly_profile" and len(profile) != 24:
+        raise PlanError("Stel 24 lokale uurvermogens in")
+    pv = cfg["pv"]
+    pv_slots, solar_hours = {}, {}
+    if pv["mode"] == "slots":
+        pv_slots = series(ha, pv["entity"], "power_w")
+    elif pv["mode"] == "forecast_solar":
+        sun = ha.service("forecast_solar/get_forecast",
+                         {"config_entry": pv["config_entry"], "resolution": "hourly"})
+        solar_hours = {stamp(t): number(v, "Zonprognose", 0) for t, v in sun["wh_period"].items()}
+    elif pv["mode"] != "no_pv":
+        raise PlanError("Kies een zonneprognose of no_pv")
+    sun_days = {datetime.fromtimestamp(t, tz).date() for t in solar_hours}
+    export = cfg["export_price"]
+    if export["mode"] == "fixed":
+        fixed = number(export["eur_kwh"], "Vast teruglevertarief")
+    elif export["mode"] == "slots":
+        sale = series(ha, export["entity"], "price", signed=True)
+    else:
+        raise PlanError("Kies een teruglevertarief")
+    extras = [series(ha, e, "power_w") for e in cfg.get("additional_load_entities", [])]
+    good = []
+    for row in rows:
+        t = row["t"]
+        local = datetime.fromtimestamp(t, tz)
+        if kind == "slots" and t not in load_slots or pv["mode"] == "slots" and t not in pv_slots:
+            break
+        if (pv["mode"] == "forecast_solar" and local.date() not in sun_days
+                or export["mode"] == "slots" and t not in sale):
+            break
+        # Forecast.Solar publiceert uitsluitend zonnige uren; binnen een gepubliceerde dag ontbreken nachturen.
+        hour = stamp(local.replace(minute=0))
+        row["pv_w"] = solar_hours.get(hour, 0) if solar_hours else pv_slots.get(t, 0)
+        if kind == "history":
+            row["load_w"] = past_quarters(t, tz, hist)
+        elif kind == "slots":
+            row["load_w"] = load_slots[t]
+        else:
+            row["load_w"] = number(profile[local.hour], "Uurprofiel", 0)
+        row["load_w"] += sum(x.get(t, 0) for x in extras)
+        row["sell"] = fixed if export["mode"] == "fixed" else sale[t]
+        row["cooking_w"] = 0
+        good.append(row)
+    if len(good) < 2:
+        raise PlanError("Prognoses dekken geen twee opeenvolgende actuele kwartieren")
+    window = load.get("cooking_hours")
+    if window and kind == "history":
+        if len(window) != 2 or not all(isinstance(h, int) for h in window) or not 4 <= window[0] < window[1] <= 24:
+            raise PlanError("Ongeldig kookvenster (04:00–24:00)")
+        cooking_margin(good, hist, tz, window)
+    return good
+
+
+def model_config(ha, cfg, control_enabled=False):
+    m = dict(cfg)
+    for key, lower, upper in [
+        ("capacity_wh", 1, 1000000), ("charge_w", 1, 3680), ("discharge_w", 1, 3680),
+        ("grid_w", 1, 1000000), ("soc_min", 0, 99.99), ("soc_max", 0.01, 100),
+        ("charge_efficiency", 0.01, 1), ("discharge_efficiency", 0.01, 1)]:
+        m[key] = number(m[key], key, lower, upper)
+    if m["soc_min"] >= m["soc_max"]:
+        raise PlanError("SOC-ondergrens moet lager zijn dan bovengrens")
+    if not isinstance(m.get("use_control_limits", False), bool):
+        raise PlanError("use_control_limits moet true of false zijn")
+    if control_enabled or m.get("use_control_limits", False):
+        def limit(key):
+            return number(ha.state("input_number.vp_" + key)["state"], key, 0)
+        # Reken met een nominale single-phase aansluiting. De fysieke
+        # regelaar begrenst elke opdracht nogmaals op actuele voltages en last.
+        main_w = min(24.5, limit("main_limit_a") - 0.5) * 230
+        branch_w = min(16, limit("branch_limit_a")) * 230
+        m["grid_w"] = min(m["grid_w"], main_w)
+        m["charge_w"] = min(m["charge_w"], branch_w, limit("charge_limit_w"))
+        m["discharge_w"] = min(m["discharge_w"], branch_w, limit("discharge_limit_w"))
+        if min(m["grid_w"], m["charge_w"], m["discharge_w"]) <= 0:
+            raise PlanError("Vul de vier fysieke limieten in, of kies expliciet simulatiegrenzen")
+    return m
+
+
+def solve_body(rows, m, soc):
+    cap = m["capacity_wh"]
+    minimum, maximum = m["soc_min"] / 100, m["soc_max"] / 100
+    grid, charge, discharge = m["grid_w"], m["charge_w"], m["discharge_w"]
+    ce, de = m["charge_efficiency"], m["discharge_efficiency"]
+    net = [r["load_w"] - r["pv_w"] for r in rows]
+    imports, avail, discharge_avail, weights = [], [], [], []
+    weight = 2 + 3 * max(max(abs(r["price"]), abs(r["sell"])) for r in rows)
+    energy = min(max(soc / 100, minimum), maximum) * cap
+    for r, demand in zip(rows, net):
+        high, low = r["band"] == "high", r["band"] == "low"
+        imports.append(max(grid if low else 0, demand))
+        avail.append(0 if high and demand <= 0 else 1)
+        discharge_avail.append(int(high))
+        weights.append(-weight if high else 0)
+        if high:
+            watts = min(max(0, demand), discharge, max(0, energy - cap * minimum) * 4 * de)
+            energy -= watts / (4 * de)
+        else:
+            watts = min(charge, max(0, (grid if low else 0) - demand))
+            energy = min(cap * maximum, energy + watts * ce / 4)
+    return {
+        "prediction_horizon": len(rows), "optimization_time_step": 15, "method_ts_round": "first",
+        "soc_init": soc / 100, "soc_final": min(maximum, max(minimum, min(soc / 100, energy / cap))),
+        "battery_minimum_state_of_charge": minimum, "battery_maximum_state_of_charge": maximum,
+        "battery_nominal_energy_capacity": cap, "battery_charge_power_max": charge,
+        "battery_discharge_power_max": discharge, "battery_charge_efficiency": ce,
+        "battery_discharge_efficiency": de, "weight_battery_discharge": weights,
+        "number_of_deferrable_loads": 0, "number_of_batteries": 1, "set_use_battery": True,
+        "set_use_pv": True, "set_nocharge_from_grid": False, "set_nodischarge_to_grid": True,
+        "inverter_is_hybrid": False, "inverter_ac_input_max": charge, "inverter_ac_output_max": discharge,
+        "maximum_power_from_grid": imports, "battery_discharge_availability": discharge_avail,
+        "battery_availability": avail, "maximum_power_to_grid": max(grid, max(r["pv_w"] for r in rows)),
+        "entity_save": False, "continual_publish": False, "load_power_forecast": [r["load_w"] for r in rows],
+        "pv_power_forecast": [r["pv_w"] for r in rows], "load_cost_forecast": [r["price"] for r in rows],
+        "prod_price_forecast": [r["sell"] for r in rows]}
+
+
+def validate(result, rows, body, started, finished):
+    if (result.get("dry_run") is not True or result.get("status") != "ok"
+            or result.get("action") != ACTION or len(result.get("plan") or []) != len(rows)):
+        raise PlanError("EMHASS leverde geen volledig optimaal dry-runplan")
+    response_time = datetime.fromisoformat(result["timestamp"].replace("Z", "+00:00"))
+    if response_time.utcoffset() is None or not int(started) <= response_time.timestamp() <= finished + 2:
+        raise PlanError("Tijdstempel EMHASS is niet actueel; controleer de klokken")
+    if not rows[0]["t"] <= started <= finished < rows[0]["t"] + STEP:
+        raise PlanError("Nieuw kwartier begonnen tijdens de berekening")
+    slots = []
+    for i, (source, actual) in enumerate(zip(rows, result["plan"])):
+        t, band = source["t"], source["band"]
+        if stamp(actual["timestamp"]) != t or actual["optim_status"] not in ("Optimal", "Optimal_Inaccurate", "Optimal (Incumbent)"):
+            raise PlanError("Tijden of solverstatus wijken af")
+        for field, original, tolerance in [("unit_load_cost", "price", 0.00001),
+                ("unit_prod_price", "sell", 0.00001), ("P_PV", "pv_w", 1), ("P_Load", "load_w", 1)]:
+            if abs(number(actual[field], field) - source[original]) > tolerance:
+                raise PlanError("EMHASS-prognose of tarief wijkt af van de invoer")
+        power = -number(actual["P_batt"], "Accuvermogen")
+        net = source["load_w"] - source["pv_w"]
+        if (power > body["battery_charge_power_max"] + 1 or -power > body["battery_discharge_power_max"] + 1
+                or band != "high" and power < -1 or band == "middle" and power > max(0, -net) + 1
+                or band == "high" and (power > 1 or -power > max(0, net) + 1)
+                or net + power > body["maximum_power_from_grid"][i] + 1):
+            raise PlanError("Het voorgestelde vermogen overschrijdt een band- of netgrens")
+        soc = number(actual["SOC_opt"], "Geplande SOC", -0.0001, 1.0001)
+        # EMHASS mag een aanvankelijke onderschrijding/overschrijding geleidelijk inlopen.
+        low = min(body["soc_init"], body["battery_minimum_state_of_charge"])
+        high = max(body["soc_init"], body["battery_maximum_state_of_charge"])
+        if not low - 0.001 <= soc <= high + 0.001:
+            raise PlanError("Geplande SOC ligt buiten het toegestane bereik")
+        slots.append({"start": iso(t), "end": iso(t + STEP), "band": band, "power_w": round(power),
+                      "price": source["price"], "export_price": source["sell"], "load_w": round(source["load_w"]),
+                      "pv_w": round(source["pv_w"]), "cooking_w": round(source["cooking_w"]),
+                      "soc_end_pct": round(100 * soc, 2)})
+    return {"state": "ready", "valid": True, "reason": "", "solve_started_at": iso(started),
+            "generated_at": iso(finished), "valid_until": iso(rows[0]["t"] + STEP), "slots": slots}
+
+
+def run(config_path):
+    cfg = json.loads(config_path.read_text())
+    ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
+    emhass = Client(cfg["emhass_url"], cfg["emhass_token"], "EMHASS")
+    tz = ZoneInfo(ha.request("/api/config")["time_zone"])
+    started = datetime.now(UTC).timestamp()
+    start = int(started // STEP) * STEP
+    session = ha.state("input_text.vp_plan_session")
+    session_id = session["state"]
+    if (session_id in ("pending", "stopped", "unknown", "unavailable")
+            or session.get("attributes", {}).get("restored")
+            or not 0 < timestamp(session_id) <= started):
+        raise PlanError("Wachten op de startsessie van Home Assistant")
+    soc_entity = ha.state("sensor.vp_soc")
+    soc = number(soc_entity["state"], "Acculading", 0, 100)
+    source = number(soc_entity["attributes"].get("source_reported_ts"), "SOC-meettijd")
+    observed = datetime.now(UTC).timestamp()
+    if (soc_entity["attributes"].get("restored") or source < timestamp(session_id)
+            or not 0 <= observed - source <= 300):
+        raise PlanError("Wachten op een verse SOC-meting na starten van Home Assistant")
+    prices = ha.state("sensor.vp_prices")
+    source = prices["attributes"].get("source")
+    if (prices["state"] in ("unknown", "unavailable") or prices["attributes"].get("restored")
+            or prices["attributes"].get("status") != "ok" or not source
+            or not 0 < timestamp(prices["last_updated"]) <= started
+            or source != ha.state("input_select.vp_price_source")["state"]):
+        raise PlanError("Prijsbron is niet beschikbaar of wijkt af van de selectie")
+    rows = ranked_slots(prices["attributes"]["slots"], start, tz, prices["attributes"].get("interval_minutes", 15))
+    rows = enrich(ha, cfg, rows, tz, start)
+    enabled = ha.state("input_boolean.vp_control_enabled")["state"] == "on"
+    body = solve_body(rows, model_config(ha, cfg["model"], enabled), soc)
+    response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
+    if ha.state("input_text.vp_plan_session")["state"] != session_id:
+        raise PlanError("De startsessie van Home Assistant is tijdens de berekening veranderd")
+    if (source != ha.state("input_select.vp_price_source")["state"]
+            or ha.state("sensor.vp_prices")["last_updated"] != prices["last_updated"]):
+        raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
+    result = validate(response, rows, body, started, datetime.now(UTC).timestamp())
+    result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"])
+    return result
+
+
+def main():
+    try:
+        result = run(Path(__file__).with_name("config.json"))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
+        if isinstance(exc, PlanError):
+            reason = str(exc)
+        elif isinstance(exc, FileNotFoundError):
+            reason = "Maak planner/config.json op basis van het voorbeeld"
+        elif isinstance(exc, KeyError):
+            reason = f"Ontbrekend veld of tijdzone: {exc}"
+        else:
+            reason = f"Controleer lokale configuratie, invoer en netwerk ({type(exc).__name__})"
+        result = {"state": "invalid", "valid": False, "reason": reason, "price_source": None,
+                  "session_id": None, "solve_started_at": None, "prices_updated_at": None,
+                  "generated_at": datetime.now(UTC).isoformat(),
+                  "valid_until": None, "slots": []}
+    print(json.dumps(result, allow_nan=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,33 @@
+# Gebruik exact de merknaam uit leveranciers.yaml. Elke merknaam heeft een eigen koppeling.
+# Voor andere merken geldt standaard: prices[{start, end, price}], EUR/kWh, contractkwartieren.
+Zonneplan:
+  entity: sensor.zonneplan_current_quarter_hourly_electricity_tariff
+  attribute: forecast
+  start: start_date
+  end: end_date
+  price: price_tax_included.amount
+  unit: Zonneplan-intern
+
+Tibber (EUR):
+  entity: sensor.vp_tibber_raw
+  attribute: prices
+  start: start_time
+  end: ""
+  price: price
+
+# Voeg jouw merk toe als je eigen sensor de daadwerkelijk gefactureerde tarieven bevat.
+# Vervang ook de voorbeeld-entiteit. Plaats meerdere merken als aparte blokken.
+#
+# ANWB Energie:
+#   entity: sensor.mijn_anwb_contracttarieven
+#   attribute: prijzen_vandaag
+#   extra: prijzen_morgen
+#   start: vanaf
+#   end: tot
+#   price: tarief.all_in
+#   unit: ct/kWh
+#   interval_minutes: 60  # voorbeeld voor een werkelijk per uur afgerekend contract
+#
+# Overige leverancier:
+#   entity: sensor.mijn_contractuurprijzen
+#   interval_minutes: 60  # alleen voor werkelijk per uur afgerekende stroom

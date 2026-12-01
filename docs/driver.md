@@ -1,0 +1,54 @@
+# De beveiligde VitaPower-driver installeren
+
+De begeleide VitaPower-installatie kan de lokale Modbus-driver voor de AlphaESS VitaPower 3600 AC plaatsen. Het is een aangepaste kopie van **onsmam 0.4.0** met **opstartbeveiliging 1**. De driver gebruikt de Modbus-verbinding van Home Assistant en bevat de dagtellers van 0.4.0. Je kunt de installatiehulp en het dashboard ook eerst zonder accu verkennen.
+
+## Voordat je de driver plaatst
+
+Sluit de VitaPower aan via haar **LAN-poort**, zoek haar lokale IP-adres op en zet de fabrikant-app op **Eigen gebruik**. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je **Sturing** op `auto`, **Dispatch op afstand** op `off` en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.
+
+De beveiligde driver schrijft bij het starten een stopopdracht naar de omvormer en leest terug of die is beëindigd. Sluit hem daarom alleen aan op een accu waarvoor je de externe bediening aan dit pakket overdraagt. Deze vrijgave vindt ook plaats wanneer de fysieke hoofdschakelaar van het pakket uit staat.
+
+## De driver vanuit Home Assistant toevoegen
+
+1. Geef de accu eerst vrij zoals hierboven beschreven. Open de **VitaPower installatiehulp** via **Instellingen → Apparaten & diensten → ⋮ → Opnieuw configureren**. Gebruik de begeleide route en kies **Beveiligde Modbus-driver bekijken**.
+2. Lees de uitleg en controleer het overzicht. Bevestig het plaatsen van de driver afzonderlijk. Wacht bij een conflict met een andere of lokaal gewijzigde driver. Bewaar dan je bestaande installatie en vergelijk de gemelde bestanden.
+3. Controleer de configuratie onder **Hulpmiddelen → YAML**. Herstart **Home Assistant Core** als deze slaagt. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen → AlphaESS VitaPower**. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.
+4. Zoek **Vermogen setpoint** op bij dit apparaat in **Hulpmiddelen → Statussen**. Het attribuut **opstartbeveiliging** moet **1** zijn. Controleer de meetkoppelingen en volg daarna de instructies voor [de eerste fysieke proef](hardware.md).
+
+## Herstel en geavanceerd beheer vanuit de bronbestanden
+
+Het meegeleverde hulpprogramma draait op een computer met Python 3.10 of hoger die de HA-configuratiemap kan openen. Het werkt lokaal, ook via een gemounte netwerkshare. Het controleert de volledige inhoud van de drivermap en herkent de oorspronkelijke versies 0.3.0 en 0.4.0, de bekende referentievarianten met beveiliging 1 en de meegeleverde uitgave. Bij een onbekende versie of een eigen wijziging vermeldt het programma de map die je moet vergelijken. Houd Home Assistant op Eigen gebruik zoals hierboven beschreven en laat andere installaties of updates eerst afronden.
+
+Voorbeeld met de uitgepakte installatiebestanden in de huidige map en HA-configuratie in `/config`:
+
+```sh
+python3 driver/beheer.py check /config
+python3 driver/beheer.py install /config
+```
+
+Op Windows, als `H:\` de gedeelde map is waarin je `configuration.yaml` ziet:
+
+```powershell
+py -3 .\driver\beheer.py check H:\
+py -3 .\driver\beheer.py install H:\
+```
+
+Noteer het **herstelnummer** uit de uitvoer. De eerdere drivermap en het installatieverslag staan onder `.vitapower-driver` in de HA-configuratiemap. Een herhaalde installatie van dezelfde inhoud doet niets. Na een onderbreking kun je dezelfde opdracht nogmaals uitvoeren. Het programma rondt eerst de eerdere plaatsing af. Herstart Core na de plaatsing en controleer het hierboven genoemde attribuut.
+
+Wil je de vorige versie terugzetten? Geef de fysieke bediening eerst vrij, laat deze uit en voer uit:
+
+```sh
+python3 driver/beheer.py restore /config HERSTELNUMMER
+```
+
+Vervang `HERSTELNUMMER` door het nummer van je eigen installatie. Bij een eerste installatie herstelt het programma de eerdere toestand zonder drivermap. Bij een update zet het de eerdere bestanden terug. Herstart vervolgens Core. Een oorspronkelijke 0.3.0- of 0.4.0-driver heeft geen opstartbeveiliging en kan zijn laatst opgeslagen opdracht bij opstarten opnieuw versturen.
+
+## Opstarten, korte opdrachten en toekomstige updates
+
+De driver begint zonder eerder laad- of ontlaadvermogen. Hij geeft de accu eerst vrij en controleert de fysieke terugmelding. Totdat die controle slaagt kan een nieuwe vermogensopdracht niet worden geaccepteerd. Tijdens normaal regelen bevestigt het pakket een gelijkblijvend vermogen doorgaans om de 5 tot 10 seconden opnieuw. In de laatste vier seconden vóór de kwartiergrens stuurt de regeling geen nieuwe vermogensopdracht. De accu krijgt een looptijd van maximaal 22 seconden gerekend bij het versturen. Kort voor de kwartiergrens wordt die looptijd met een marge voor communicatie verder verkort. Na afloop bepaalt de fabrikantmodus **Eigen gebruik** opnieuw het gedrag. Bij een echte netstoring gelden de eigenschappen van de omvormer zelf.
+
+Deze lokale variant en de oorspronkelijke onsmam-integratie gebruiken dezelfde domeinnaam. Een update vanuit de Marktplaats van de oorspronkelijke driver kan de drie aangepaste bestanden vervangen. Houd automatisch bijwerken voor deze driver uit. Gebruik voor een nieuwe driveruitgave weer de updateprocedure en controleer na het herstarten het attribuut op het setpoint. Alleen het versienummer `0.4.0` vertelt niet welke bediening geladen is.
+
+De twee dagtellers beginnen bij de eerste meting en beginnen op lokale middernacht opnieuw. **Energie geladen van net vandaag** is de opname aan de AC-zijde van de batterij, inclusief eigen zonnestroom en omzettingsverlies. **Energie ontladen vandaag** volgt de ontlaadteller van de accu. De cumulatieve waarden van de accu kunnen enkele minuten achterlopen.
+
+De meegeleverde driver en Modbus-bibliotheek vallen onder Apache-2.0. De oorspronkelijke copyrightvermeldingen en de beschrijving van de lokale wijzigingen staan in de drivermap. [Officiële bronversie 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d5c987135a730438b934509ab3d1)

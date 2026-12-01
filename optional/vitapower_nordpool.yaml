@@ -1,0 +1,73 @@
+# Optioneel. Richt eerst Nord Pool en vitapower/marktcontract.yaml in (docs/marktcontract.md).
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: input_select.vp_price_source
+      - trigger: time_pattern
+        minutes: "/30"
+    actions:
+      - variables:
+          market: !include ../vitapower/marktcontract.yaml
+          provider: "{{ states('input_select.vp_price_source') }}"
+          first: "{{ today_at().isoformat() }}"
+          tomorrow: "{{ (today_at() + timedelta(days=1)).isoformat() }}"
+          after: "{{ (today_at() + timedelta(days=2)).isoformat() }}"
+          today_data: {}
+          next_data: {}
+      - variables:
+          cfg: "{{ market.get('contracts', {}).get(provider, {}) }}"
+      - variables:
+          issue: >-
+            {% from 'vp_market.jinja' import config_error %}
+            {{ (config_error | as_function)(cfg) if market.get('config_entry')
+               else 'Vul de Nord Pool-config_entry in' }}
+      - if:
+          - condition: template
+            value_template: "{{ not issue and cfg.valid_from <= first[:10] <= cfg.valid_through }}"
+        then:
+          - action: nordpool.get_price_indices_for_date
+            continue_on_error: true
+            data:
+              config_entry: "{{ market.config_entry }}"
+              date: "{{ first[:10] }}"
+              areas: ["NL"]
+              currency: EUR
+              resolution: "{{ cfg.resolution_minutes }}"
+            response_variable: today_data
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not issue and cfg.valid_from <= tomorrow[:10] <= cfg.valid_through and now().hour >= 12 }}
+        then:
+          - action: nordpool.get_price_indices_for_date
+            continue_on_error: true
+            data:
+              config_entry: "{{ market.config_entry }}"
+              date: "{{ tomorrow[:10] }}"
+              areas: ["NL"]
+              currency: EUR
+              resolution: "{{ cfg.resolution_minutes }}"
+            response_variable: next_data
+      - variables:
+          today_result: >-
+            {% from 'vp_market.jinja' import price_day %}
+            {{ dict(status=issue,prices=[]) if issue else (price_day|as_function)(today_data, cfg,
+               first[:10], as_timestamp(first), as_timestamp(tomorrow)) }}
+          next_result: >-
+            {% from 'vp_market.jinja' import price_day %}
+            {{ dict(status=issue,prices=[]) if issue else (price_day|as_function)(next_data, cfg,
+               tomorrow[:10], as_timestamp(tomorrow), as_timestamp(after)) }}
+    sensor:
+      - name: VP contracttarief
+        default_entity_id: sensor.vp_contracttarief
+        unique_id: vp_bundle_market_contract
+        state: "{{ (today_result.prices + next_result.prices) | length }}"
+        attributes:
+          supplier: "{{ provider }}"
+          prices: "{{ today_result.prices + next_result.prices }}"
+          unit: EUR/kWh
+          status: "{{ today_result.status }}"
+          status_morgen: "{{ next_result.status }}"
+          interval_minutes: "{{ cfg.get('resolution_minutes') }}"

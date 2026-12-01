@@ -1,0 +1,330 @@
+input_boolean:
+  vp_control_enabled:
+    name: VP fysieke regeling inschakelen
+    icon: mdi:transmission-tower
+    initial: false
+  # Bewaar eigenaarschap over een herstart zodat een eerdere opdracht vrij kan komen.
+  vp_remote_owned:
+    name: VP interne opdracht in beheer
+
+input_select:
+  vp_mode:
+    name: Accubediening
+    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by']
+    initial: 'Automatisch'
+    icon: mdi:battery-sync
+
+input_number:
+  # Zonder initial wordt een ingestelde waarde hersteld. Bij eerste start geldt het minimum.
+  vp_main_limit_a:
+    name: VP hoofdaansluiting op accufase
+    min: 0
+    max: 63
+    step: 0.1
+    mode: box
+    unit_of_measurement: A
+  vp_branch_limit_a:
+    name: VP toegestane stroom op accugroep
+    min: 0
+    max: 16
+    step: 0.1
+    mode: box
+    unit_of_measurement: A
+  vp_charge_limit_w:
+    name: VP lokaal maximaal laadvermogen
+    min: 0
+    max: 3680
+    step: 10
+    mode: box
+    unit_of_measurement: W
+  vp_discharge_limit_w:
+    name: VP lokaal maximaal ontlaadvermogen
+    min: 0
+    max: 3680
+    step: 10
+    mode: box
+    unit_of_measurement: W
+
+input_text:
+  vp_release_session:
+    name: VP bevestigde vrijgave na opstart
+    initial: pending
+    max: 64
+
+input_datetime:
+  vp_control_last_retry:
+    name: VP interne laatste dispatchpoging
+    has_date: true
+    has_time: true
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        seconds: '/2'
+      - trigger: state
+        entity_id:
+          - input_select.vp_mode
+          - input_select.vp_price_source
+        to:
+      - trigger: homeassistant
+        event: start
+    variables:
+      hw: !include ../vitapower/hardware.yaml
+    actions:
+      - variables:
+          sample_ts: '{{ as_timestamp(now()) }}'
+      - variables:
+          advice: >-
+            {% from 'vitapower_control.jinja' import current %}
+            {{ (current|as_function)(hw, sample_ts) }}
+    sensor:
+      - name: VP control advice
+        default_entity_id: sensor.vp_control_advice
+        unique_id: vp_bundle_control_advice
+        unit_of_measurement: W
+        availability: '{{ advice is number }}'
+        state: '{{ advice }}'
+    binary_sensor:
+      - name: VP charge matched
+        default_entity_id: binary_sensor.vp_charge_matched
+        unique_id: vp_bundle_charge_matched
+        state: >-
+          {% from 'vitapower_control.jinja' import charge_matched %}
+          {{ (charge_matched|as_function)(hw, sample_ts) }}
+      - name: VP dispatch confirmed
+        default_entity_id: binary_sensor.vp_dispatch_confirmed
+        unique_id: vp_bundle_dispatch_confirmed
+        state: >-
+          {% from 'vitapower_control.jinja' import sample, flag %}
+          {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',16,sample_ts,true) %}
+          {% set number = states(hw.writer_number) %}
+          {{ (flag|as_function)(hw.remote_active,16,sample_ts) == 'on' and is_number(number)
+              and ack is not none and (ack.value-number|float)|abs <= 1 }}
+
+script:
+  # Seriële uitvoering voorkomt dat een late regelstap een vrijgave kan passeren.
+  vp_apply_control:
+    alias: VP opdracht verwerken
+    mode: queued
+    max: 4
+    max_exceeded: silent
+    fields:
+      force_release:
+        description: Een door deze regeling beheerde opdracht teruggeven
+    sequence:
+      - variables:
+          hw: !include ../vitapower/hardware.yaml
+          now_s: '{{ as_timestamp(now()) }}'
+          enabled: "{{ is_state('input_boolean.vp_control_enabled','on') }}"
+          owned: "{{ is_state('input_boolean.vp_remote_owned','on') }}"
+      - condition: template
+        value_template: '{{ enabled or owned }}'
+      - variables:
+          mode: "{{ states('input_select.vp_mode') }}"
+          plan_id: "{{ state_attr('sensor.vp_plan','solve_started_at') }}"
+          desired: >-
+            {% from 'vitapower_control.jinja' import current %}
+            {{ (current|as_function)(hw,now_s,physical=true) if enabled and not force_release|default(false) else none }}
+          available_to_claim: >-
+            {% from 'vitapower_control.jinja' import neutral %}
+            {{ (neutral|as_function)(hw,now_s) }}
+          retry_age: "{{ now_s - (state_attr('input_datetime.vp_control_last_retry','timestamp')|float(0)) }}"
+          native: '{{ states(hw.writer_select) }}'
+          physical: >-
+            {% from 'vitapower_control.jinja' import flag %}
+            {{ (flag|as_function)(hw.remote_active,16,now_s) }}
+      - if:
+          - condition: template
+            value_template: '{{ desired is not number }}'
+        then:
+          - condition: template
+            value_template: '{{ owned }}'
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ hw.release_option in (state_attr(hw.writer_select,'options') or []) and
+                     ((native != hw.release_option and native not in ['unknown','unavailable'])
+                       or (native == hw.release_option and physical == 'on' and retry_age >= 15)) }}
+            then:
+              - action: input_datetime.set_datetime
+                target: {entity_id: input_datetime.vp_control_last_retry}
+                data: {timestamp: '{{ now_s }}'}
+              - action: select.select_option
+                target: {entity_id: '{{ hw.writer_select }}'}
+                data: {option: '{{ hw.release_option }}'}
+          - condition: template
+            value_template: >-
+              {{ is_state(hw.writer_select,hw.release_option) and physical == 'off'
+                 and is_number(states(hw.writer_number)) }}
+          - if:
+              - condition: template
+                value_template: '{{ states(hw.writer_number)|float != 0 }}'
+            then:
+              - action: number.set_value
+                target: {entity_id: '{{ hw.writer_number }}'}
+                data: {value: 0}
+          - if:
+              - condition: template
+                value_template: '{{ states(hw.writer_number)|float(1) == 0 }}'
+            then:
+              - action: input_boolean.turn_off
+                target: {entity_id: input_boolean.vp_remote_owned}
+          - stop: 'Opdracht vrijgegeven'
+      # Overname uitsluitend vanuit lokale auto, zonder bestaande externe opdracht.
+      - condition: template
+        value_template: >-
+          {{ desired is number and is_state('input_boolean.vp_control_enabled','on') and not force_release|default(false) and
+             (owned or available_to_claim) }}
+      - condition: template
+        value_template: >-
+          {% from 'vitapower_control.jinja' import permitted, neutral %}
+          {% set t = as_timestamp(now()) %}
+          {{ (owned or (neutral|as_function)(hw,t)) and (permitted|as_function)(hw,now_s,mode,plan_id,desired,t) }}
+      - if:
+          - condition: template
+            value_template: '{{ not owned }}'
+        then:
+          - action: input_boolean.turn_on
+            target: {entity_id: input_boolean.vp_remote_owned}
+      - condition: template
+        value_template: >-
+          {% from 'vitapower_control.jinja' import permitted %}
+          {{ (owned or is_state(hw.writer_select,hw.release_option))
+             and (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now())) }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not is_state(hw.writer_select,hw.remote_option) or states(hw.writer_number)|float != desired
+                    or retry_age < 0 or retry_age >= 5 }}
+        then:
+          - action: number.set_value
+            target: {entity_id: '{{ hw.writer_number }}'}
+            data: {value: '{{ desired }}'}
+          - action: input_datetime.set_datetime
+            target: {entity_id: input_datetime.vp_control_last_retry}
+            data: {timestamp: '{{ now_s }}'}
+      - condition: template
+        value_template: >-
+          {{ not is_state(hw.writer_select,hw.remote_option) and states(hw.writer_number)|float(99999) == desired }}
+      - condition: template
+        value_template: >-
+          {% from 'vitapower_control.jinja' import permitted %}
+          {{ (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now())) }}
+      - action: select.select_option
+        target: {entity_id: '{{ hw.writer_select }}'}
+        data: {option: '{{ hw.remote_option }}'}
+
+automation:
+  - id: vp_bundle_regulate
+    alias: VP regulate
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        seconds: '/2'
+        id: nom
+      - trigger: time_pattern
+        seconds: '/5'
+        id: normal
+      - trigger: state
+        entity_id: input_boolean.vp_control_enabled
+        to: 'on'
+      - trigger: state
+        entity_id:
+          - input_select.vp_mode
+          - input_select.vp_price_source
+        to:
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vp_control_enabled
+        state: 'on'
+      - condition: template
+        value_template: >-
+          {% from 'vitapower_control.jinja' import plan_row %}
+          {% set selected = states('input_select.vp_mode') %}
+          {% set row = (plan_row|as_function)(as_timestamp(now())) if selected=='Automatisch' else none %}
+          {% set fast = selected=='Ontladen' or (row is mapping and row.band=='high') %}
+          {% set tick = trigger.id|default('') if trigger is defined else '' %}
+          {{ tick not in ['nom','normal'] or (tick=='nom') == fast }}
+    actions:
+      - action: script.vp_apply_control
+
+  - id: vp_bundle_control_watchdog
+    alias: VP control watchdog
+    mode: queued
+    max: 3
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        seconds: '/10'
+        id: poll
+      - trigger: state
+        entity_id: input_boolean.vp_control_enabled
+        to: 'off'
+        id: disarm
+      - trigger: state
+        entity_id: automation.vp_regulate
+        to: 'off'
+        id: failed
+      - trigger: homeassistant
+        event: shutdown
+        id: shutdown
+      - trigger: homeassistant
+        event: start
+        id: start
+    actions:
+      - variables:
+          hw: !include ../vitapower/hardware.yaml
+          reason: "{{ trigger.id|default('poll') if trigger is defined else 'poll' }}"
+          now_s: '{{ as_timestamp(now()) }}'
+          enabled: "{{ is_state('input_boolean.vp_control_enabled','on') }}"
+          owned: "{{ is_state('input_boolean.vp_remote_owned','on') }}"
+      - if:
+          - condition: template
+            value_template: "{{ reason == 'disarm' and not enabled and states('input_select.vp_mode') in ['Laden','Ontladen','Stand-by'] }}"
+        then:
+          - action: input_select.select_option
+            target: {entity_id: input_select.vp_mode}
+            data: {option: Automatisch}
+      # Native auto plus a fresh physical off/zero ACK is also observable in shadow mode.
+      - if:
+          - condition: template
+            value_template: >-
+              {% from 'vitapower_control.jinja' import neutral, released %}
+              {{ reason != 'shutdown' and not (released|as_function)(hw,now_s) and (neutral|as_function)(hw,now_s) }}
+        then:
+          - action: input_text.set_value
+            target: {entity_id: input_text.vp_release_session}
+            data: {value: "{{ states('input_text.vp_plan_session') }}"}
+      - condition: template
+        value_template: '{{ enabled or owned }}'
+      - variables:
+          failed: >-
+            {% set armed = states['input_boolean.vp_control_enabled'] %}
+            {% set active = states['input_boolean.vp_remote_owned'] %}
+            {% set confirmed = states['binary_sensor.vp_dispatch_confirmed'] %}
+            {% set last = as_timestamp(state_attr('automation.vp_regulate','last_triggered'),0) %}
+            {% set control_dead = not is_state('automation.vp_regulate','on')
+                 or now_s-[last,as_timestamp(armed.last_changed)]|max > 25 %}
+            {% set missing_ack = owned and (confirmed is none or confirmed.state != 'on')
+                 and now_s-[as_timestamp(active.last_changed),as_timestamp(confirmed.last_changed,0)
+                       if confirmed is not none else 0]|max > 30 %}
+            {{ enabled and (control_dead or missing_ack or reason in ['failed','shutdown','start']) }}
+          unsafe: >-
+            {% from 'vitapower_control.jinja' import current, p1 %}
+            {% set desired = (current|as_function)(hw,now_s,physical=true) %}
+            {% set meter = (p1|as_function)(hw,now_s) %}
+            {% set main = states('input_number.vp_main_limit_a')|float(0) %}
+            {% set selected = states(hw.writer_number)|float(0) %}
+            {{ desired is not number or (meter is mapping and meter.grid > 0 and selected > 0
+                 and meter.amps >= [24.5,main-0.5]|min and selected > desired+100) }}
+      - if:
+          - condition: template
+            value_template: '{{ failed }}'
+        then:
+          - action: input_boolean.turn_off
+            target: {entity_id: input_boolean.vp_control_enabled}
+      - condition: template
+        value_template: "{{ owned and (failed or unsafe or not enabled or reason in ['start','shutdown','disarm']) }}"
+      - action: script.vp_apply_control
+        data: {force_release: true}

@@ -1,0 +1,108 @@
+name: Pakket controleren
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  controle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CORE_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'Jinja2>=3.1,<4' 'PyYAML>=6,<7' 'markdown-it-py==3.0.0'
+      - name: Bouw offline uitleg en controleer op verouderde documentatie
+        run: |
+          python tools/maak_handleiding.py
+          git diff --exit-code -- handleiding/index.html
+      - name: Vergelijk het meegeleverde Marktplaatspakket met de geteste bronnen en uitleg
+        run: python tools/maak_marktplaatspakket.py --check
+      - run: python -m unittest discover -s tests -v
+      - run: node --check dashboard/vitapower-plan-card.js
+      - run: node tests/dashboard.mjs
+      - name: Bouw de distributie en controleer de ZIP-bestanden
+        run: |
+          python tools/maak_uitgave.py "$RUNNER_TEMP/vp-uitgave"
+          for bestand in "$RUNNER_TEMP"/vp-uitgave/*.zip; do unzip -tq "$bestand"; done
+      - name: Controleer HA-configuratie in een lege Core-installatie
+        shell: bash
+        run: |
+          set -eu
+          testmap="$(mktemp -d)"
+          python tools/installeren.py "$testmap" --tibber --nordpool
+          cat > "$testmap/configuration.yaml" <<'YAML'
+          homeassistant:
+            time_zone: Europe/Amsterdam
+            packages: !include_dir_named packages
+          lovelace:
+            dashboards:
+              vitapower-accu:
+                mode: yaml
+                title: VitaPower
+                filename: vitapower-dashboard.yaml
+          YAML
+          python "$testmap/driver/beheer.py" install "$testmap"
+          python "$testmap/driver/beheer.py" check "$testmap"
+          docker run --rm --network none -v "$testmap:/config" --entrypoint python \
+            "$CORE_IMAGE" \
+            -m homeassistant --script check_config --config /config
+
+          docker run --rm --network none -v "$testmap:/config" -v "$PWD:/qa:ro" -e PYTHONPATH=/config --entrypoint python \
+            "$CORE_IMAGE" \
+            -m unittest discover -s /qa/tests -p test_setup_flow.py -v
+
+          touch "$testmap/.vp-core-smoke"
+          docker run --rm --network none -v "$testmap:/config" -v "$PWD/tests:/qa:ro" --entrypoint python \
+            "$CORE_IMAGE" /qa/core_smoke.py
+      - name: Installeer beide Marktplaatsroutes vanaf alleen de integratiemap en herstart Core
+        shell: bash
+        run: |
+          set -euo pipefail
+          for route in monitor guided; do
+            testmap="$(mktemp -d)"
+            mkdir "$testmap/custom_components"
+            cp -R custom_components/vitapower_setup "$testmap/custom_components/"
+            cat > "$testmap/configuration.yaml" <<'YAML'
+          default_config:
+          homeassistant:
+            name: Marketplace testhuis
+            time_zone: Europe/Amsterdam
+          YAML
+            touch "$testmap/.vp-marketplace-smoke"
+            docker run --rm --network none -v "$testmap:/config" \
+              -v "$PWD/tests/marketplace_core_smoke.py:/qa/marketplace_core_smoke.py:ro" \
+              --entrypoint python "$CORE_IMAGE" /qa/marketplace_core_smoke.py "$route"
+          done
+  publish-beta:
+    needs: controle
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: vitapower-beta-publicatie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publiceer de geteste bèta met de vrijgegeven versienotities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version custom_components/vitapower_setup/manifest.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]] || exit 0
+          notes="docs/releases/$version.md"
+          [[ -f "$notes" ]] || exit 0
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" >/dev/null 2>&1; then
+            echo "De tag bestaat al. Controleer de bijbehorende release op GitHub."
+            exit 1
+          fi
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "VitaPower met EMHASS $version" --notes-file "$notes"

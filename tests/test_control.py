@@ -1,0 +1,491 @@
+"""Offline regression checks for the actual Home Assistant control templates."""
+
+import math
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import jinja2
+import yaml
+
+
+RELEASE = Path(__file__).resolve().parents[1]
+
+
+class StateMap(dict):
+    def __missing__(self, key):
+        return None
+
+    def __call__(self, key):
+        value = self[key]
+        return value.state if value else "unknown"
+
+    def attr(self, key, attribute):
+        value = self[key]
+        return value.attributes.get(attribute) if value else None
+
+
+def as_function(macro):
+    """Implement Home Assistant's callback convention for native macro results."""
+    def call(*args, **kwargs):
+        result = []
+        macro(*args, **kwargs, returns=result.append)
+        if len(result) != 1:
+            raise AssertionError(f"Expected one result from {macro.name}: {result}")
+        return result[0]
+
+    return call
+
+
+def control_template(**globals_):
+    def is_number(value):
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+
+    def as_timestamp(value, default=None):
+        if isinstance(value, datetime):
+            return value.timestamp()
+        try:
+            return datetime.fromisoformat(value).timestamp()
+        except (TypeError, ValueError):
+            return default
+
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(RELEASE / "custom_templates"),
+        extensions=["jinja2.ext.do", "jinja2.ext.loopcontrols"],
+        undefined=jinja2.StrictUndefined,
+    )
+    env.filters["as_function"] = as_function
+    env.globals.update(is_number=is_number, as_timestamp=as_timestamp, **globals_)
+    return env.get_template("vitapower_control.jinja").module
+
+
+class ControlTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        module = control_template()
+        cls.setpoint = staticmethod(as_function(module.setpoint))
+        cls.discharge = staticmethod(as_function(module.discharge_request))
+
+    def advice(self, band, **overrides):
+        values = dict(
+            plan_w=2000, grid_w=500, ac_w=0, volts=230, amps=3,
+            charge_cap=3000, discharge_cap=3000, charge_setting=3000,
+            branch_amps=16, house_amps=25, soc=50, minimum=10, maximum=95, inverter_volts=230,
+        )
+        values.update(overrides)
+        return self.setpoint(band, **values)
+
+    def feedback(self, **overrides):
+        # Accepted commands use the writable control's sign, opposite AC telemetry.
+        values = dict(previous=-500, accepted=-500, remote=True,
+                      command_at=60, accepted_at=65, ac_at=90, meter_at=97,
+                      now_s=100, charging_since=None)
+        values.update(overrides)
+        return values
+
+    def test_low_band_never_requests_grid_export(self):
+        self.assertEqual(self.advice("low"), 2000)
+        self.assertEqual(self.advice("low", plan_w=-500), 0)
+
+    def test_middle_band_only_uses_measured_surplus(self):
+        self.assertEqual(self.advice("middle"), 0)
+        # Inverter is currently DISCHARGING 400 W, meter reads 900 W export:
+        # just 500 W of surplus would remain with the battery idle.
+        advised = self.advice("middle", grid_w=-900, ac_w=400, amps=4)
+        self.assertGreater(advised, 0)
+        self.assertLessEqual(advised, 500)
+        self.assertEqual(advised % 10, 0)
+
+    def test_high_band_covers_demand_without_scheduling_export(self):
+        self.assertEqual(self.advice("high", grid_w=193, ac_w=302), -490)
+        self.assertEqual(self.advice("high", grid_w=-800, ac_w=200, amps=4), 0)
+
+    def test_soc_cutoffs_apply_to_manual_and_automatic_modes(self):
+        for mode in ["manual_charge", "low", "middle"]:
+            with self.subTest(mode=mode):
+                self.assertEqual(self.advice(mode, soc=95, grid_w=-800, amps=4), 0)
+        self.assertEqual(self.advice("high", soc=10), 0)
+        self.assertEqual(self.advice("standby", grid_w=-800, amps=4), 0)
+
+    def test_charge_direction_respects_bms_and_branch(self):
+        self.assertEqual(self.advice("manual_charge", charge_cap=477), 470)
+        self.assertEqual(self.advice("manual_charge", branch_amps=3), 690)
+        self.assertEqual(self.advice("low", charge_setting=643), 640)
+        self.assertEqual(self.advice("manual_charge", charge_cap=0), 0)
+
+    def test_opt_in_full_power_and_lower_voltage_with_household_load(self):
+        args = dict(plan_w=3680, charge_cap=4000, charge_setting=3680, amps=500/230)
+        self.assertEqual(self.advice("low", **args), 3680)
+        self.assertEqual(self.advice("low", inverter_volts=222, **args), 3550)
+        self.assertEqual(self.advice("low", volts=220, **args), 3520)
+        self.assertEqual(self.advice("low", **(args | {"grid_w":4000,"amps":4000/230})), 1630)
+        self.assertEqual(self.advice("low", **(args | {"grid_w":5800,"amps":5800/230})), 0)
+
+    def test_discharge_direction_respects_bms_and_branch(self):
+        self.assertEqual(self.advice("high", grid_w=2800, amps=13, discharge_cap=499), -490)
+        self.assertEqual(self.advice("high", grid_w=2800, amps=13, branch_amps=3), -690)
+        self.assertEqual(self.advice("high", discharge_cap=0), 0)
+
+    def test_main_current_budget_accounts_for_reactive_current(self):
+        # At 9 A with only 500 W active, less charging current remains than a
+        # real-power-only calculation would suggest on a 10 A main connection.
+        reference = self.advice("manual_charge", house_amps=10)
+        loaded = self.advice("manual_charge", house_amps=10, amps=9)
+        self.assertGreater(loaded, 0)
+        self.assertLess(loaded, reference)
+        self.assertEqual(self.advice("manual_charge", house_amps=10, amps=12), 0)
+        self.assertEqual(self.advice("manual_charge", house_amps=10, amps=12, grid_w=2700), 0)
+
+    def test_remote_inactive_or_old_unconfirmed_request_blocks_discharge(self):
+        self.assertEqual(self.discharge(800, 1000, 300, 500, self.feedback(remote=False)), 0)
+        self.assertEqual(self.discharge(800, 1000, 300, 500, self.feedback(accepted=-200)), 0)
+
+    def test_unsettled_increase_holds_but_export_reduces_immediately(self):
+        fb = self.feedback(ac_at=97, meter_at=97, command_at=94, accepted_at=95)
+        self.assertEqual(self.discharge(800, 1000, 300, 210, fb), 500)
+        self.assertEqual(self.discharge(280, 1000, -220, 500, fb), 280)
+
+    def test_settled_increase_can_use_only_new_import(self):
+        self.assertEqual(self.discharge(1200, 1000, 200, 500, self.feedback()), 700)
+
+    def test_charge_to_discharge_reversal_requires_valid_ac_confirmation(self):
+        fb = self.feedback(previous=1380, accepted=1380, command_at=95,
+                           accepted_at=96, ac_at=98, meter_at=99, charging_since=75)
+        self.assertEqual(self.discharge(480, 3000, 1860, -1380, fb), 480)
+        self.assertEqual(self.discharge(480, 3000, 1860, -1100, fb), 0)
+        fb["charging_since"] = 98
+        self.assertEqual(self.discharge(480, 3000, 1860, -1380, fb), 0)
+
+
+class SampleTest(unittest.TestCase):
+    def setUp(self):
+        self.quarter = 1_700_000_000 // 900 * 900
+        self.now_s = self.quarter + 90
+        to_dt = lambda t: datetime.fromtimestamp(t, timezone.utc)
+        self.session = to_dt(self.quarter-300).isoformat()
+        self.plan = {
+            "valid": True, "session_id": self.session,
+            "solve_started_at": to_dt(self.now_s-20).isoformat(),
+            "generated_at": to_dt(self.now_s-15).isoformat(), "valid_until": to_dt(self.quarter+900).isoformat(),
+            "price_source": "Nord Pool", "prices_updated_at": to_dt(self.now_s-30).isoformat(),
+            "slots": [{"start": self.quarter, "end": self.quarter+900, "band": "low", "power_w": 800}],
+        }
+        def state(value, attrs=None):
+            return SimpleNamespace(state=value, attributes=attrs or {}, last_changed=to_dt(self.now_s-30),
+                                   last_updated=to_dt(self.now_s-30))
+        self.frame = StateMap({
+            "input_text.vp_plan_session": state(self.session),
+            "input_text.vp_release_session": state(self.session),
+            "input_select.vp_price_source": state("Nord Pool"),
+            "input_select.vp_mode": state("Automatisch"),
+            "input_boolean.vp_control_enabled": state("on"),
+            "sensor.vp_prices": state("96", {"source": "Nord Pool"}),
+            "sensor.vp_plan": state("ready", self.plan),
+        })
+        for key, value, unit in [("grid_power", 800, "W"), ("voltage", 230, "V"), ("grid_current", 4, "A")]:
+            self.frame["sensor.vp_" + key] = SimpleNamespace(
+                state=str(value),
+                attributes={"source_reported_ts": self.now_s - 1, "unit_of_measurement": unit},
+            )
+        module = control_template(state_attr=self.frame.attr, states=self.frame)
+        self.row = as_function(module.plan_row)
+        self.p1 = as_function(module.p1)
+
+    def test_stale_future_and_half_open_plan_windows(self):
+        self.assertEqual(self.row(self.now_s)["power_w"], 800)
+        self.assertIsNone(self.row(self.now_s - 16))
+        self.assertIsNone(self.row(self.now_s + 900))
+        self.plan["generated_at"] = datetime.fromtimestamp(self.now_s-1200, timezone.utc).isoformat()
+        self.assertIsNone(self.row(self.now_s))
+        self.plan["generated_at"] = datetime.fromtimestamp(self.now_s+10, timezone.utc).isoformat()
+        self.assertIsNone(self.row(self.now_s))
+
+    def test_overlapping_and_broken_plan_rows(self):
+        self.plan["slots"] *= 2
+        self.assertIsNone(self.row(self.now_s))
+        self.plan["slots"].pop()
+        self.plan["slots"][0]["band"] = "unexpected"
+        self.assertIsNone(self.row(self.now_s))
+        self.plan["slots"][0].update(band="high", power_w="unknown")
+        self.assertIsNone(self.row(self.now_s))
+
+    def test_supplier_change_invalidates_old_plan_and_price_feed(self):
+        self.frame["input_select.vp_price_source"].state = "Tibber"
+        self.assertIsNone(self.row(self.now_s))
+        self.frame["sensor.vp_prices"].attributes["source"] = "Tibber"
+        self.assertIsNone(self.row(self.now_s))
+        self.plan["price_source"] = "Tibber"
+        self.assertEqual(self.row(self.now_s)["band"], "low")
+        self.frame["sensor.vp_prices"].state = "0"
+        self.assertIsNone(self.row(self.now_s))
+
+    def test_same_supplier_requires_the_exact_current_price_revision(self):
+        prices = self.frame["sensor.vp_prices"]
+        self.assertIsNotNone(self.row(self.now_s, physical=True))
+        for offset in [-1, 1]:
+            prices.last_updated = datetime.fromtimestamp(self.now_s-30+offset, timezone.utc)
+            self.assertIsNone(self.row(self.now_s, physical=True))
+        self.plan.pop("prices_updated_at")
+        self.assertIsNone(self.row(self.now_s))
+
+    def test_auto_refuses_different_session_and_pre_quarter_solve(self):
+        self.assertIsNotNone(self.row(self.now_s, physical=True))
+        self.plan["session_id"] = "old-boot"
+        self.assertIsNone(self.row(self.now_s))
+        self.plan["session_id"] = self.session
+        self.plan["solve_started_at"] = datetime.fromtimestamp(self.quarter-1, timezone.utc).isoformat()
+        self.assertIsNone(self.row(self.now_s))
+
+    def test_unavailable_restored_or_replaced_inputs_and_stopping_session(self):
+        for entity in ["sensor.vp_plan", "sensor.vp_prices", "input_text.vp_plan_session"]:
+            with self.subTest(entity=entity):
+                self.frame[entity].attributes["restored"] = True
+                self.assertIsNone(self.row(self.now_s))
+                del self.frame[entity].attributes["restored"]
+        self.frame["sensor.vp_plan"].state = "unavailable"
+        self.assertIsNone(self.row(self.now_s))
+        self.frame["sensor.vp_plan"].state = "ready"
+        self.frame["sensor.vp_prices"].last_updated = datetime.fromtimestamp(self.now_s-10, timezone.utc)
+        self.assertIsNone(self.row(self.now_s))
+        self.frame["input_text.vp_plan_session"].state = "stopped"
+        self.assertIsNone(self.row(self.now_s))
+
+    def test_pre_release_and_pre_enable_plan_permitted_in_shadow_only(self):
+        for entity in ["input_select.vp_mode", "input_boolean.vp_control_enabled", "input_text.vp_release_session"]:
+            with self.subTest(entity=entity):
+                saved = self.frame[entity].last_changed
+                self.frame[entity].last_changed = datetime.fromtimestamp(self.now_s-5, timezone.utc)
+                self.assertIsNotNone(self.row(self.now_s))
+                self.assertIsNone(self.row(self.now_s, physical=True))
+                self.frame[entity].last_changed = saved
+
+    def test_p1_rejects_stale_source_and_skewed_telegrams(self):
+        self.assertEqual(self.p1({}, self.now_s)["grid"], 800)
+        self.assertIsNone(self.p1({}, self.now_s + 20))
+        self.frame["sensor.vp_voltage"].attributes["source_reported_ts"] -= 1
+        self.assertIsNone(self.p1({}, self.now_s))
+
+    def test_p1_rejects_restored_or_inconsistent_data(self):
+        self.frame["sensor.vp_voltage"].attributes["restored"] = True
+        self.assertIsNone(self.p1({}, self.now_s))
+        del self.frame["sensor.vp_voltage"].attributes["restored"]
+        self.frame["sensor.vp_grid_power"].state = "8000"
+        self.assertIsNone(self.p1({}, self.now_s))
+
+
+class CommissioningTest(unittest.TestCase):
+    def setUp(self):
+        self.now_s = 1_700_000_000
+        self.states = StateMap()
+        self.hw = {}
+        stamp = datetime.fromtimestamp(self.now_s - 1, timezone.utc)
+
+        def add(entity_id, value, unit=None, **attrs):
+            self.states[entity_id] = SimpleNamespace(
+                state=str(value), last_reported=stamp, last_changed=stamp,
+                attributes=dict(unit_of_measurement=unit, **attrs),
+            )
+
+        for key, val, unit in [("charge_limit", 3000, "W"), ("charge_ac_limit", 2800, "W"),
+                               ("discharge_limit", 3000, "W"), ("discharge_ac_limit", 2800, "W"),
+                               ("soc_min", 10, "%"), ("soc_max", 95, "%"), ("inverter_voltage", 230, "V")]:
+            self.hw[key] = "sensor.test_" + key
+            add(self.hw[key], val, unit)
+        for key in ["battery_fault", "battery_warning", "inverter_fault", "system_fault", "remote_active"]:
+            self.hw[key] = "binary_sensor.test_" + key
+            add(self.hw[key], "off")
+        self.hw.update(writer_number="number.test_watts", writer_select="select.test_mode",
+                       release_option="auto", remote_option="on")
+        add(self.hw["writer_number"], 0, "W", min=-3000, max=3000, step=1, opstartbeveiliging=1)
+        add(self.hw["writer_select"], "auto", options=["auto", "on"])
+        for key, value, unit in [("grid_power", 800, "W"), ("voltage", 230, "V"), ("grid_current", 4, "A"),
+                                 ("soc", 50, "%"), ("battery_power", 0, "W"), ("confirmed_setpoint", 0, "W")]:
+            add("sensor.vp_" + key, value, unit, source_reported_ts=stamp.timestamp())
+        for key, value in [("charge_limit_w", 1000), ("discharge_limit_w", 1000),
+                           ("branch_limit_a", 6), ("main_limit_a", 25)]:
+            add("input_number.vp_" + key, value)
+        add("input_select.vp_mode", "Laden")
+
+        sid = datetime.fromtimestamp(self.now_s-40, timezone.utc).isoformat()
+        add("input_text.vp_plan_session", sid)
+        add("input_text.vp_release_session", sid)
+        add("input_boolean.vp_control_enabled", "on")
+        module = control_template(states=self.states, state_attr=self.states.attr)
+        self.current = as_function(module.current)
+        self.neutral = as_function(module.neutral)
+        self.permitted = as_function(module.permitted)
+
+    def test_missing_stale_and_restored_inverter_voltage_block_charge(self):
+        state = self.states[self.hw["inverter_voltage"]]
+        saved = state.last_reported
+        state.last_reported = datetime.fromtimestamp(self.now_s-20, timezone.utc)
+        self.assertIsNone(self.current(self.hw, self.now_s))
+        state.last_reported = saved
+        state.attributes["restored"] = True
+        self.assertIsNone(self.current(self.hw, self.now_s))
+        del self.hw["inverter_voltage"]
+        self.assertIsNone(self.current(self.hw, self.now_s))
+
+    def test_unsupported_driver_can_preview_but_never_claim(self):
+        writer = self.states[self.hw["writer_number"]]
+        self.assertTrue(self.neutral(self.hw, self.now_s))
+        for marker in [None, 0, "1", 2, True]:
+            with self.subTest(marker=marker):
+                writer.attributes["opstartbeveiliging"] = marker
+                self.assertEqual(self.current(self.hw, self.now_s), 1000)
+                self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+                self.assertFalse(self.neutral(self.hw, self.now_s))
+
+    def test_actual_current_must_follow_boot_neutral_and_enabled_switch(self):
+        self.assertEqual(self.current(self.hw,self.now_s,physical=True), 1000)
+        self.assertTrue(self.neutral(self.hw,self.now_s))
+        self.states[self.hw["remote_active"]].state = "on"
+        self.assertFalse(self.neutral(self.hw,self.now_s))
+        self.states[self.hw["remote_active"]].state = "off"
+        self.states["sensor.vp_confirmed_setpoint"].attributes["source_reported_ts"] = self.now_s-55
+        self.assertFalse(self.neutral(self.hw,self.now_s))
+        self.states["sensor.vp_confirmed_setpoint"].attributes["source_reported_ts"] = self.now_s-1
+        self.states["input_text.vp_release_session"].state = "pending"
+        self.assertIsNone(self.current(self.hw,self.now_s, physical=True))
+        self.states["input_text.vp_release_session"].state = self.states("input_text.vp_plan_session")
+        self.states["input_boolean.vp_control_enabled"].state = "off"
+        self.assertIsNone(self.current(self.hw,self.now_s, physical=True))
+
+    def test_write_expiry_quarter_changed_mode_or_stale_input_cancels_pending_action(self):
+        self.assertTrue(self.permitted(self.hw,self.now_s-1,"Laden",None,1000,self.now_s))
+        self.assertFalse(self.permitted(self.hw,self.now_s-5,"Laden",None,1000,self.now_s))
+        self.assertFalse(self.permitted(self.hw,self.now_s-1,"Stand-by",None,1000,self.now_s))
+        self.assertFalse(self.permitted(self.hw,self.now_s-1,"Laden",None,1100,self.now_s))
+        edge = (self.now_s//900+1)*900
+        self.assertFalse(self.permitted(self.hw,edge-0.1,"Laden",None,1000,edge+0.1))
+
+    def test_no_remote_takeover_between_evaluation_and_first_write(self):
+        self.states[self.hw["remote_active"]].state = "on"
+        self.assertFalse(self.permitted(self.hw,self.now_s,"Laden",None,1000,self.now_s))
+        self.states[self.hw["remote_active"]].state = "off"
+        self.states[self.hw["writer_select"]].attributes["restored"] = True
+        self.assertFalse(self.permitted(self.hw,self.now_s,"Laden",None,1000,self.now_s))
+
+    def test_no_new_grants_in_final_transport_window(self):
+        quarter_end = (self.now_s//900+1)*900
+        for state in self.states.values():
+            state.last_reported = datetime.fromtimestamp(quarter_end-9, timezone.utc)
+            if "source_reported_ts" in state.attributes:
+                state.attributes["source_reported_ts"] = quarter_end-9
+        self.assertTrue(self.permitted(self.hw,quarter_end-5,"Laden",None,1000,quarter_end-5))
+        self.assertFalse(self.permitted(self.hw,quarter_end-4,"Laden",None,1000,quarter_end-4))
+
+    def test_optional_ac_ceiling_may_be_omitted_but_configured_sensor_must_work(self):
+        self.hw["charge_ac_limit"] = self.hw["discharge_ac_limit"] = None
+        self.assertEqual(self.current(self.hw, self.now_s), 1000)
+        self.hw["charge_ac_limit"] = "sensor.missing_configured_ceiling"
+        self.assertIsNone(self.current(self.hw, self.now_s))
+
+    def test_manual_still_requires_all_physical_interlocks(self):
+        self.assertEqual(self.current(self.hw, self.now_s), 1000)
+        for fault in ["battery_fault", "battery_warning", "inverter_fault", "system_fault"]:
+            with self.subTest(fault=fault):
+                sensor = self.states[self.hw[fault]]
+                sensor.state = "on"
+                self.assertIsNone(self.current(self.hw, self.now_s))
+                sensor.state = "unavailable"
+                self.assertIsNone(self.current(self.hw, self.now_s))
+                sensor.state = "off"
+        self.states["input_number.vp_main_limit_a"].state = "0"
+        self.assertIsNone(self.current(self.hw, self.now_s))
+
+    def test_fresh_normalized_state_cannot_hide_old_soc_or_missing_ack(self):
+        soc = self.states["sensor.vp_soc"]
+        soc.attributes["source_reported_ts"] -= 20
+        self.assertIsNone(self.current(self.hw, self.now_s))
+        soc.attributes["source_reported_ts"] += 20
+        del self.states["sensor.vp_confirmed_setpoint"]
+        self.assertIsNone(self.current(self.hw, self.now_s))
+
+
+class PackageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The package imports its local hardware map. Here we examine the automation
+        # structure; no platform setup, external files or service calls are needed.
+        class Loader(yaml.SafeLoader):
+            pass
+
+        Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
+        path = RELEASE / "packages" / "vitapower_control.yaml"
+        cls.package = yaml.load(path.read_text(encoding="utf-8"), Loader=Loader)
+
+    def test_installation_starts_in_shadow_mode(self):
+        self.assertIs(self.package["input_boolean"]["vp_control_enabled"]["initial"], False)
+        self.assertEqual(self.package["input_text"]["vp_release_session"]["initial"], "pending")
+
+    def test_unarmed_unowned_writer_stops_before_any_device_calls(self):
+        writer = self.package["script"]["vp_apply_control"]
+        first = next(step for step in writer["sequence"] if "variables" not in step)
+        self.assertEqual(first.get("condition"), "template")
+        guard = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(first["value_template"])
+        self.assertEqual(guard.render(enabled=False, owned=False).strip().lower(), "false")
+        self.assertEqual(guard.render(enabled=False, owned=True).strip().lower(), "true")
+        regulate = next(a for a in self.package["automation"] if a["id"] == "vp_bundle_regulate")
+        self.assertIn(
+            {"condition": "state", "entity_id": "input_boolean.vp_control_enabled", "state": "on"},
+            regulate["conditions"],
+        )
+
+    def test_all_physical_writes_share_one_guarded_entry_point(self):
+        def actions(tree):
+            if isinstance(tree, dict):
+                for key, value in tree.items():
+                    if key in ("action", "service") and isinstance(value, str):
+                        yield value
+                    yield from actions(value)
+            elif isinstance(tree, list):
+                for value in tree:
+                    yield from actions(value)
+
+        physical = {"number.set_value", "select.select_option"}
+        scripts = dict(self.package["script"])
+        writer = scripts.pop("vp_apply_control")
+        self.assertEqual(physical.intersection(actions(writer)), physical)
+        other_actions = dict(self.package, script=scripts)
+        self.assertTrue(physical.isdisjoint(actions(other_actions)))
+
+    def test_invalid_or_releasing_job_cannot_claim_the_inverter(self):
+        # HA condition failures inside an if/then stop only that nested sequence.
+        # Even when a release branch exits early, the following normal path must
+        # independently re-check the desired command, ownership and master switch.
+        seq = self.package["script"]["vp_apply_control"]["sequence"]
+        claim = next(i for i, step in enumerate(seq)
+                     if any(action.get("action") == "input_boolean.turn_on" for action in step.get("then", [])))
+        check = seq[claim - 2]
+        self.assertIn("neutral|as_function", seq[claim - 1]["value_template"])
+        self.assertEqual(check.get("condition"), "template")
+        guard = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(check["value_template"])
+        base = dict(hw={"release_option": "auto"}, owned=False, native="auto", physical="off",
+                    desired=0, is_state=lambda entity, value: True, force_release=False, available_to_claim=True)
+        self.assertEqual(guard.render(**base).strip().lower(), "true")
+        for rejected in [{"desired": None}, {"force_release": True}, {"available_to_claim": False}, {"is_state": lambda *args: False}]:
+            with self.subTest(overrides=rejected):
+                self.assertEqual(guard.render(**(base | rejected)).strip().lower(), "false")
+
+    def test_stable_requested_power_is_renewed_even_after_a_delayed_tick(self):
+        seq = self.package["script"]["vp_apply_control"]["sequence"]
+        dispatch = next(step for step in seq if any(
+            action.get("action") == "number.set_value" and action["data"]["value"] == "{{ desired }}"
+            for action in step.get("then", [])
+        ))
+        check = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(dispatch["if"][0]["value_template"])
+        args = dict(hw={"remote_option":"on","writer_select":"select.mode","writer_number":"number.command"},
+                    is_state=lambda *args: True, states=lambda *args: "1000", desired=1000)
+        for age, required in [(0,False),(4.9,False),(5,True),(8.7,True),(16.3,True),(-2,True)]:
+            self.assertEqual(check.render(**args,retry_age=age).strip().lower(), str(required).lower())
+        self.assertEqual(check.render(**(args | {"desired": 600}),retry_age=1).strip().lower(), "true")
+        self.assertEqual(dispatch["then"][1]["target"]["entity_id"], "input_datetime.vp_control_last_retry")
+
+
+if __name__ == "__main__":
+    unittest.main()

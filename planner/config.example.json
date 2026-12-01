@@ -1,0 +1,31 @@
+{
+  "ha_url": "http://127.0.0.1:8123",
+  "ha_token": "VUL_EIGEN_HOME_ASSISTANT_TOKEN_IN",
+  "emhass_url": "http://5b918bf2-emhass:5000",
+  "emhass_token": "VUL_EIGEN_EMHASS_API_TOKEN_IN",
+  "model": {
+    "capacity_wh": 8000,
+    "charge_w": 3680,
+    "discharge_w": 3500,
+    "grid_w": 5400,
+    "soc_min": 10,
+    "soc_max": 95,
+    "charge_efficiency": 0.922,
+    "discharge_efficiency": 0.922,
+    "use_control_limits": false
+  },
+  "load": {
+    "mode": "history",
+    "history_entity": "sensor.vul_hier_huisverbruik_zonder_accu_in",
+    "cooking_hours": [17, 19]
+  },
+  "pv": {
+    "mode": "forecast_solar",
+    "config_entry": "VUL_EIGEN_FORECAST_SOLAR_CONFIG_ENTRY_IN"
+  },
+  "export_price": {
+    "mode": "fixed",
+    "eur_kwh": 0
+  },
+  "additional_load_entities": []
+}

@@ -1,0 +1,68 @@
+# Fysieke VitaPower-regeling instellen
+
+Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Het ondersteunde profiel is één VitaPower 3600 AC op een eigen accugroep in een eenfasewoning. Voor de plaatsing en versie van de lokale Modbus-integratie, zie [Compatibiliteit en herkomst](compatibiliteit.md).
+
+## Meetbronnen koppelen
+
+Kies de meters in de wizard onder **Begeleid instellen**. Deze koppelingen worden lokaal vastgelegd in `vitapower/meters.yaml`. Open **Ontwikkelaarstools → Statussen** om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.
+
+| Genormaliseerde entiteit | Betekenis | Voorbeeld bij stabiel laden |
+|---|---|---|
+| `sensor.vp_grid_power` | P1-actief vermogen in W, import positief | De netafname neemt toe |
+| `sensor.vp_voltage`, `sensor.vp_grid_current` | Spanning in V en effectieve stroom in A van dezelfde netfase | De stroom stijgt bij gelijkblijvend huisverbruik |
+| `sensor.vp_battery_power` | Werkelijk AC-vermogen in W, ontladen positief | Ongeveer −300 W bij een opdracht van +300 W |
+| `sensor.vp_soc` | Laadpercentage van de batterij | 0 tot 100% |
+| `sensor.vp_confirmed_setpoint` | Fysiek teruggelezen doelvermogen in W, laden positief | +300 W. Bij de onsmam-integratie is de tekenfactor van **Dispatch-vermogen** −1 |
+
+Controleer in Statussen dat het attribuut `source_reported_ts` doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Voor de P1-waarden is maximaal 10 seconden ouderdom en maximaal 0,6 seconde spreiding tussen de drie rapportagetijden toegestaan. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.
+
+## Bedieningsentiteiten koppelen
+
+Open in de wizard de stap voor lokale accubediening. De tabel hieronder geeft ook de bijbehorende sleutels in `vitapower/hardware.yaml`. Zoek onder **Instellingen → Apparaten & diensten → AlphaESS VitaPower → Entiteiten** de functies uit de tabel. Controleer op het apparaat ook de standaard uitgeschakelde entiteiten en activeer benodigde sensoren. Kopieer de daadwerkelijke entity-ID per functie.
+
+| Sleutel(s) in hardware.yaml | Functie op de VitaPower |
+|---|---|
+| `writer_number` | Schrijfbaar **Vermogen setpoint**, W, positief laden. Minimaal een negatief en een positief instelbaar doel en stapgrootte 1 of 10 W. |
+| `writer_select`, `remote_option`, `release_option` | **Sturing**. De native opties bij deze driver zijn respectievelijk `on` en `auto`. `off` is bij deze driver een actieve 0 W-opdracht. |
+| `remote_active` | **Dispatch op afstand**, de fysieke terugmelding van het apparaat. |
+| `inverter_voltage` | Actuele **netspanning aan de AC-klemmen van de omvormer** in V. Kies de netspanning van dezelfde gemeten accu. |
+| `charge_limit`, `discharge_limit` | Gemeten **Maximaal laadvermogen** en **Maximaal ontlaadvermogen** van het BMS, beide in W met positieve plafonds. |
+| `soc_min`, `soc_max` | **Ontlaadgrens SOC** en **Laadgrens SOC** van de accu, in %. |
+| `battery_fault`, `battery_warning`, `inverter_fault`, `system_fault` | Afzonderlijke signalen voor batterijfout, batterijwaarschuwing, omvormerfout en systeemfout. Alle vier moeten recent `off` melden. |
+| `charge_ac_limit`, `discharge_ac_limit` | Eventuele extra AC-plafonds uit je eigen installatie, W, positief. Bij `null` berekent de regelaar zijn AC-ruimte uit de P1-meting en je ingestelde grenzen. Bij een ingevulde maar onbeschikbare bron vervalt het advies. |
+
+Controleer de configuratie en herstart Home Assistant volgens de [installatiehandleiding](installatie.md). De hoofdschakelaar start uit en de vier lokale vermogens- en stroomlimieten beginnen op 0. Stel de volgende helpers via hun detailvenster in. Bij een volgende start blijven de vier ingestelde limieten bewaard.
+
+| Helper | Waarde die je invult |
+|---|---|
+| `input_number.vp_main_limit_a` | Toegestane amperes op de hoofdaansluiting volgens de gegevens van je eigen aansluiting. De software houdt 0,5 A marge en hanteert maximaal 24,5 A als bovengrens. |
+| `input_number.vp_branch_limit_a` | Toegestane stroom voor alleen de accu op haar eigen groep, maximaal 16 A. Kies voor de eerste proef een lagere waarde. |
+| `input_number.vp_charge_limit_w` | Gewenst lokaal maximum bij laden, maximaal **3.680 W**. Kies voor de eerste proef bijvoorbeeld 300 W, binnen de vrijgave voor je eigen model en installatie. |
+| `input_number.vp_discharge_limit_w` | Gewenst lokaal maximum bij ontladen, maximaal 3680 W. Vul beide vermogensgrenzen in voor een geldig profiel. |
+
+De regelaar telt het gemeten AC-vermogen bij het P1-netvermogen op om de huisvraag zonder accu te schatten. Hij reserveert ook ruimte voor de niet-actieve stroomcomponent. Het laagste toepasselijke plafond van meetwaarden, BMS, lokale instellingen en schrijfbare entiteit begrenst het doel. Een meet- en regelvertraging kan kortdurend overschrijding of teruglevering geven. De installatiebeveiliging en de opgegeven belastbaarheid van de groep blijven bepalend.
+
+### Wanneer kun je 3.680 W kiezen?
+
+Voor de 8 kWh-uitvoering noemt AlphaESS maximaal **3.680 W en 16 A** na de toepasselijke vaste aansluiting en vermogensvrijgave. Bij de 4 kWh-uitvoering noemt AlphaESS maximaal **2.000 W** na vrijgave. Neem de toegestane waarden uit de installatiegegevens van jouw accu over. Een P1-meter ziet het verbruik van de woning, maar kan de belastbaarheid van een stopcontact, schakelaar of kabel niet beoordelen. [Nederlandse voorwaarden en vermogensvrijgave van AlphaESS](https://www.alphaess.nl/products/alphaess-vitapower-3600-ac) · [Aansluitvoorwaarden van de fabrikant](https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation)
+
+Ook bij een plan van 3.680 W kan de werkelijke opdracht lager zijn. Bij 222 V op de omvormer en een groepslimiet van 16 A is er ruimte voor 3.552 W. De regeling rondt de aanvraag omlaag naar 3.550 W en kan verder terugregelen als de hoofdmeting of de accu daarom vraagt. Dit geldt bij automatisch én handmatig laden.
+
+## De eerste proef
+
+1. Controleer dat de native **Sturing** op `auto` staat en **Dispatch op afstand** uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native `off` houdt de driver actief 0 W vast.
+2. Laat **VP fysieke regeling inschakelen** uit. Kies tijdelijk **Laden** bij **Accubediening**. Kijk naar `sensor.vp_control_advice` en vergelijk dat met je kleine lokale limiet. Het fysieke setpoint blijft op de oude waarde. Bij **Ontladen** kan het fysieke uitvoeradvies tijdens de droge proef op 0 W staan omdat de omvormer nog geen externe opdrachten bevestigt.
+3. Kies **Stand-by**, schakel **VP fysieke regeling inschakelen** bewust in en controleer native stand `on`, fysieke dispatch actief en bevestigd vermogen 0 W. Kies vervolgens **Laden** en vergelijk gewenst, bevestigd en gemeten vermogen. Laat de waarden stabiliseren. Bij **Ontladen** moet de netafname bij voldoende huisvraag richting nul lopen.
+4. Zet de hoofdschakelaar uit. Controleer dat de native stand terugkeert naar `auto`, de fysieke dispatch uitgaat en de schrijfbare aanvraag wordt gewist. Bij een handmatige stand springt **Accubediening** naar **Automatisch**. Je kunt daarna opnieuw beslissen of het pakket het actuele automatisch kwartierplan mag volgen.
+
+Bij **Automatisch** laadt het pakket in een laag kwartier volgens het plan of uit beschikbaar zonneoverschot. Een middenkwartier gebruikt uitsluitend gemeten zonneoverschot, met 25 W marge. In een hoog kwartier volgt de ontlading de gemeten huisvraag richting nul, ook als de kwartierprognose lager uitviel. De SOC-ondergrens is de hoogste van 10% en de ondergrens van de accu. Een koerswijziging van de prijsbron, een verlopen plan of een ontbrekend actueel kwartier onderbreekt de automatische regeling totdat een nieuw geldig plan beschikbaar is.
+
+**Ontladen** en de hoge prijsband volgen P1 elke 2 seconden. De andere standen herberekenen om de 5 seconden. Bij een omschakeling van laden naar ontladen mag de regeling direct de gemeten huisvraag volgen wanneer aanvraag, bevestiging en werkelijk AC-vermogen al voldoende lang stabiel overeenkomen. Bij onduidelijke terugmelding of een onvoltooide omkering houdt de regelaar in of gaat eerst via 0. **Stand-by** houdt actief 0 W zolang de fysieke regeling is ingeschakeld.
+
+## Wat je ziet bij een onderbreking
+
+Een ontbrekend meetpunt, een foutmelding, een niet-bruikbare prijsplanning in Automatisch of een ongeldige grens maakt het uitvoeradvies onbeschikbaar. Bij een eigen lopende opdracht kiest de regeling de native stand `auto`. Na fysieke vrijgave zet ze de lokale vermogensaanvraag op 0. De fabrikant bepaalt het gedrag in `auto` en de accu kan dan zelfstandig laden of ontladen.
+
+De afzonderlijke HA-watchdog controleert om de 10 seconden of de regelautomatisering draait. Bij stilvallen gedurende meer dan 25 seconden of langer dan 30 seconden ontbrekende opdrachtbevestiging schakelt hij de fysieke hoofdschakelaar uit. Een gewijzigde gevraagde waarde kan even op bevestiging wachten. De beveiligde driver accepteert kortlopende opdrachten van de actieve regeling. Een opdracht verloopt binnen circa 22 seconden na verzending. Vlak voor een kwartiergrens wordt de duur verder verkort. Zodra de regeling geen nieuwe geldige opdracht geeft, neemt de VitaPower de eigen bediening weer over.
+
+Zet vóór het verwijderen of vervangen van de regeling de fysieke hoofdschakelaar uit en controleer de vrijgave op de omvormer. Bij een geplande Core-stop geeft de regeling de opdracht vrij. Bij de volgende start begint de hoofdschakelaar uit en staat de pakketkeuze op Automatisch. De driver geeft de oude opdracht vrij en controleert de terugmelding. Na bewust inschakelen en verse meetwaarden kan de regeling hervatten. Automatisch vereist bovendien een geldige berekening voor deze sessie en dit kwartier. Een ontbrekende prijs, meter of EMHASS-verbinding zie je terug in de installatiestatus. [Driver installeren en herstellen](driver.md)

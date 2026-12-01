@@ -1,0 +1,71 @@
+{# Alleen de hier expliciet bevestigde formule voor het variabele inkooptarief. #}
+{% macro config_error(c, returns) -%}
+  {% set err = namespace(text='') %}
+  {% if c is not mapping or c.get('confirmed') is not sameas true %}
+    {% set err.text = 'Geen bevestigd tariefblad voor de geselecteerde leverancier' %}
+  {% elif c.get('resolution_minutes') is boolean or c.get('resolution_minutes') not in [15, 60] %}
+    {% set err.text = 'Kies volgens het tariefblad 15 of 60 minuten' %}
+  {% else %}
+    {% for key in ['purchase_fee_ex_vat_eur_kwh', 'energy_tax_ex_vat_eur_kwh', 'vat_percent'] %}
+      {% if c.get(key) is boolean or not is_number(c.get(key)) %}
+        {% set err.text = 'Vul een numerieke waarde in voor ' ~ key %}
+      {% endif %}
+    {% endfor %}
+    {% if not err.text and not 0 <= c.vat_percent | float <= 100 %}
+      {% set err.text = 'Ongeldig btw-percentage' %}
+    {% endif %}
+    {% for key in ['valid_from', 'valid_through'] %}
+      {% set val = c.get(key) %}
+      {% set parsed = as_datetime(val, none) if val is string else none %}
+      {% if parsed is none or parsed.date().isoformat() != val %}
+        {% set err.text = 'Vul ' ~ key ~ ' in als datum tussen aanhalingstekens: JJJJ-MM-DD' %}
+      {% endif %}
+    {% endfor %}
+    {% if not err.text and c.valid_from > c.valid_through %}
+      {% set err.text = 'De einddatum valt voor de begindatum' %}
+    {% endif %}
+  {% endif %}
+  {% do returns(err.text) %}
+{%- endmacro %}
+
+{% macro price_day(raw, c, day, start_ts, end_ts, returns) -%}
+  {% set result = namespace(prices=[], seen=[], error='') %}
+  {% if not (c.valid_from <= day <= c.valid_through) %}
+    {% set result.error = 'Tariefblad niet geldig op ' ~ day %}
+  {% elif raw is not mapping or raw.get('NL') is not sequence or raw.NL is string or raw.NL is mapping %}
+    {% set result.error = 'Geen Nord Pool NL-prijzen voor ' ~ day %}
+  {% else %}
+    {% set seconds = c.resolution_minutes * 60 %}
+    {% set expected = (end_ts - start_ts) / seconds %}
+    {% if raw.NL | length != expected %}
+      {% set result.error = 'Geen volledige Nord Pool-prijsdag op ' ~ day %}
+    {% else %}
+      {% for row in raw.NL %}
+        {% if row is not mapping or row.get('price') is boolean or not is_number(row.get('price'))
+              or row.get('currency', 'EUR') != 'EUR' or row.get('unit', 'EUR/MWh') != 'EUR/MWh' %}
+          {% set result.error = 'Ongeldige marktprijs of eenheid op ' ~ day %}{% break %}
+        {% endif %}
+        {% set a = as_datetime(row.get('start'), none) %}
+        {% set b = as_datetime(row.get('end'), none) %}
+        {% if a is none or b is none or a.tzinfo is none or b.tzinfo is none %}
+          {% set result.error = 'Tijdzone ontbreekt of ongeldige tijd op ' ~ day %}{% break %}
+        {% endif %}
+        {% set t = as_timestamp(a) %}
+        {% if not start_ts <= t < end_ts or (t-start_ts) % seconds != 0 or as_timestamp(b)-t != seconds or t in result.seen %}
+          {% set result.error = 'Verkeerde duur, dubbele prijs of verkeerd tijdvak op ' ~ day %}{% break %}
+        {% endif %}
+        {% set eur = (row.price | float / 1000 + c.purchase_fee_ex_vat_eur_kwh | float
+                     + c.energy_tax_ex_vat_eur_kwh | float) * (1 + c.vat_percent | float / 100) %}
+        {% set result.prices = result.prices + [dict(t=t, start=a.isoformat(), end=b.isoformat(), price=eur|round(9))] %}
+        {% set result.seen = result.seen + [t] %}
+      {% endfor %}
+    {% endif %}
+  {% endif %}
+  {% set ordered = namespace(rows=[]) %}
+  {% if not result.error %}
+    {% for p in result.prices | sort(attribute='t') %}
+      {% set ordered.rows = ordered.rows + [dict(start=p.start, end=p.end, price=p.price)] %}
+    {% endfor %}
+  {% endif %}
+  {% do returns(dict(status=result.error or 'ok', prices=ordered.rows)) %}
+{%- endmacro %}

@@ -1,0 +1,76 @@
+input_select:
+  vp_price_source:
+    name: "VP energiemaatschappij / prijsbron"
+    icon: mdi:transmission-tower
+    options: !include ../vitapower/leveranciers.yaml
+
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - input_select.vp_price_source
+          - sensor.vp_contracttarief
+          - sensor.vp_tibber_raw
+      - trigger: time_pattern
+        minutes: "/1"
+    actions:
+      - variables:
+          sources: !include ../vitapower/prijsbronnen.yaml
+          provider: "{{ states('input_select.vp_price_source') }}"
+      - variables:
+          cfg: >-
+            {% set defaults = dict(entity='', attribute='prices', extra='', start='start', end='end',
+                                   price='price', unit='EUR/kWh', interval_minutes=15) %}
+            {% set profile = sources.get(provider) if sources is mapping else none %}
+            {% set market = 'sensor.vp_contracttarief' %}
+            {% set interval = state_attr(market, 'interval_minutes') %}
+            {% if profile is mapping %}
+              {{ dict(defaults, **profile) }}
+            {% elif has_value(market) and state_attr(market, 'supplier') == provider
+                  and interval is integer and interval in [15, 60] %}
+              {{ dict(defaults, entity=market, interval_minutes=interval) }}
+            {% else %}
+              {{ defaults }}
+            {% endif %}
+      - variables:
+          normalized: >-
+            {% from 'vp_prices.jinja' import normalize %}
+            {% set parse = normalize | as_function %}
+            {% if not cfg.entity %}
+              {{ dict(status='Koppeling ontbreekt voor ' ~ provider ~ ' in vitapower/prijsbronnen.yaml', slots=[]) }}
+            {% elif cfg.entity is not string or not cfg.entity.startswith('sensor.') or cfg.attribute is not string or not cfg.attribute or cfg.extra is not string %}
+              {{ dict(status='Controleer de sensorentiteit en de veldnamen attribute en extra in het profiel', slots=[]) }}
+            {% elif not has_value(cfg.entity) %}
+              {{ dict(status='Prijsbron niet beschikbaar: ' ~ cfg.entity, slots=[]) }}
+            {% elif cfg.entity == 'sensor.vp_contracttarief' and state_attr(cfg.entity, 'supplier') != provider %}
+              {{ dict(status='Leverancier van de berekende contractprijs komt niet overeen met ' ~ provider, slots=[]) }}
+            {% elif cfg.entity == 'sensor.vp_contracttarief' and
+                  (state_attr(cfg.entity, 'unit') != 'EUR/kWh' or state_attr(cfg.entity, 'interval_minutes') != cfg.interval_minutes) %}
+              {{ dict(status='Eenheid of contractinterval komt niet overeen met de berekende prijs', slots=[]) }}
+            {% elif cfg.entity == 'sensor.vp_contracttarief' and state_attr(cfg.entity, 'status') != 'ok' %}
+              {{ dict(status='Berekend contracttarief: ' ~ state_attr(cfg.entity, 'status'), slots=[]) }}
+            {% else %}
+              {% set base = state_attr(cfg.entity, cfg.attribute) %}
+              {% set extra = (state_attr(cfg.entity, cfg.extra) | default([], true)) if cfg.extra else [] %}
+              {% if base is sequence and base is not string and base is not mapping
+                    and extra is sequence and extra is not string and extra is not mapping %}
+                {{ parse(base | list + extra | list, cfg, as_timestamp(today_at()), as_timestamp(today_at() + timedelta(days=2))) }}
+              {% else %}
+                {{ dict(status='Verwacht een lijst in het ingestelde attribuut', slots=[]) }}
+              {% endif %}
+            {% endif %}
+    sensor:
+      - name: VP prices
+        default_entity_id: sensor.vp_prices
+        unique_id: vp_release_prices_v1
+        icon: mdi:calendar-clock
+        state: "{{ normalized.slots | count }}"
+        attributes:
+          source: "{{ provider }}"
+          source_entity: "{{ cfg.entity }}"
+          interval_minutes: "{{ cfg.interval_minutes }}"
+          status: "{{ normalized.status }}"
+          unit: EUR/kWh
+          slots: "{{ normalized.slots }}"

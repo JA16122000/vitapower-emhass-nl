@@ -1,0 +1,119 @@
+# "initial" voorkomt herstel van de oude sessie na een Core-herstart.
+input_text:
+  vp_plan_session:
+    name: VP startsessie kwartierplanner
+    initial: pending
+    max: 64
+
+command_line:
+  - sensor:
+      name: VP plan
+      unique_id: vp_bundle_quarter_plan
+      command: "python3 /config/planner/emhass_plan.py"
+      command_timeout: 120
+      scan_interval: 86400
+      value_template: "{{ value_json.state }}"
+      json_attributes:
+        - valid
+        - session_id
+        - solve_started_at
+        - generated_at
+        - valid_until
+        - prices_updated_at
+        - reason
+        - price_source
+        - slots
+
+automation:
+  - id: vp_bundle_plan_session
+    alias: VP startsessie kwartierplanner
+    mode: queued
+    triggers:
+      - trigger: homeassistant
+        event: start
+        id: start
+      - trigger: homeassistant
+        event: shutdown
+        id: stop
+      # Herstel ook na het afzonderlijk herladen van de helper.
+      - trigger: time_pattern
+        seconds: 12
+        id: herstel
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.id != 'herstel' or is_state('input_text.vp_plan_session','pending') }}"
+    actions:
+      - action: input_text.set_value
+        target: {entity_id: input_text.vp_plan_session}
+        data:
+          value: "{{ 'stopped' if trigger.id == 'stop' else now().isoformat() }}"
+
+  - id: vp_bundle_refresh_quarter_plan
+    alias: VP vernieuw kwartierplan
+    mode: queued
+    max: 2
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+        seconds: 2
+      - trigger: time_pattern
+        seconds: 22
+        id: inhalen
+      - trigger: time_pattern
+        seconds: 52
+        id: inhalen
+      - trigger: state
+        entity_id: sensor.vp_prices
+        attribute: slots
+      - trigger: state
+        entity_id: sensor.vp_prices
+        attribute: source
+      - trigger: state
+        entity_id:
+          - input_text.vp_plan_session
+          - input_text.vp_release_session
+          - input_number.vp_main_limit_a
+          - input_number.vp_branch_limit_a
+          - input_number.vp_charge_limit_w
+          - input_number.vp_discharge_limit_w
+        to:
+      - trigger: state
+        entity_id: input_boolean.vp_control_enabled
+        to: 'on'
+      - trigger: state
+        entity_id: input_select.vp_mode
+        to: Automatisch
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ as_timestamp(states('input_text.vp_plan_session'), 0) > 0 }}
+      - condition: template
+        value_template: >-
+          {% if trigger is defined and trigger.id | default('') == 'inhalen' %}
+            {% set p = 'sensor.vp_plan' %}
+            {% set now_s = as_timestamp(now()) %}
+            {% set began = as_timestamp(state_attr(p,'solve_started_at'),0) %}
+            {% set needed = namespace(after=(now_s // 900)*900) %}
+            {% for entity in ['input_text.vp_plan_session','sensor.vp_prices','input_select.vp_price_source',
+                             'input_number.vp_main_limit_a','input_number.vp_branch_limit_a',
+                             'input_number.vp_charge_limit_w','input_number.vp_discharge_limit_w'] %}
+              {% set s = states[entity] %}
+              {% if s is not none %}{% set needed.after = [needed.after, as_timestamp(s.last_updated)]|max %}{% endif %}
+            {% endfor %}
+            {% if is_state('input_boolean.vp_control_enabled','on') and is_state('input_select.vp_mode','Automatisch') %}
+              {% for entity in ['input_text.vp_release_session','input_select.vp_mode','input_boolean.vp_control_enabled'] %}
+                {% set s = states[entity] %}
+                {% if s is not none %}{% set needed.after = [needed.after, as_timestamp(s.last_changed)]|max %}{% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ state_attr(this.entity_id,'current')|int(0) == 0 and
+               (not is_state(p,'ready') or state_attr(p,'valid') != true or
+                state_attr(p,'session_id') != states('input_text.vp_plan_session') or
+                state_attr(p,'price_source') != states('input_select.vp_price_source') or
+                not needed.after <= began <= now_s or now_s >= as_timestamp(state_attr(p,'valid_until'),0)) }}
+          {% else %}{{ true }}{% endif %}
+    actions:
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.vp_plan
