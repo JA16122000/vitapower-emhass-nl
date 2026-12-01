@@ -6,6 +6,12 @@ Wil je ook de bètaversies zien? Open **Instellingen → Apparaten & diensten �
 
 Voor een melding op je telefoon kun je in de automatiseringseditor de update-entiteit van dit project kiezen. Gebruik de overgang **Uit → Aan** als trigger en selecteer als actie **Stuur een melding** naar jouw telefoon. [Voorbeeld van een updatemelding](https://www.home-assistant.io/integrations/marketplace/#automation-show-a-notification-when-an-update-is-available)
 
+## Hoe komen verbeteringen van onsmam en EMHASS hier terecht?
+
+Het project controleert dagelijks de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe driver combineert het pakket de verbeteringen met de lokale opstartbeveiliging. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.
+
+De VitaPower-release verschijnt op GitHub. Je kiest zelf wanneer je die thuis installeert. Werk een door VitaPower beheerde driver via de installatiehulp bij. Laat automatisch bijwerken van de oorspronkelijke onsmam-driver uit zolang je deze aangepaste variant gebruikt. EMHASS zelf werk je bij via de app van Home Assistant OS of op je eigen EMHASS-server.
+
 ## Als de Marktplaats VitaPower al beheert
 
 1. Draait de fysieke regeling, zet dan **VP fysieke regeling inschakelen** uit. Wacht tot de accu de vrijgave heeft bevestigd. Bij de ondersteunde driver zie je de onderliggende Modbus-stand **auto** en **Dispatch op afstand** op **uit**. Maak een back-up van Home Assistant.

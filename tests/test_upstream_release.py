@@ -1,0 +1,94 @@
+"""Release transitions in disposable directories with synthetic release subjects and drivers."""
+import hashlib
+from pathlib import Path
+import runpy
+import shutil
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import prepare_upstream_release as release
+
+
+class UpstreamReleaseTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_stays_on_beta_channel(self):
+        self.assertEqual(release.next_beta("0.5.0b9"), "0.5.0b10")
+        self.assertEqual(release.next_beta("1.1.4"), "1.1.5b1")
+        with self.assertRaises(ValueError):
+            release.next_beta("latest")
+
+    def test_distribution_snapshot_uses_deployed_bytes_and_version(self):
+        archive = self.root / release.INSTALLER
+        with ZipFile(archive, "w") as z:
+            z.writestr(release.MANIFEST.as_posix(), b'{"version":"0.5.0b1"}')
+            z.writestr("packages/demo.yaml", b"demo: 1\n")
+        hashes = release.installed_hashes(archive, "0.5.0b1")
+        self.assertEqual(hashes["packages/demo.yaml"], hashlib.sha256(b"demo: 1\n").hexdigest())
+        with self.assertRaises(ValueError):
+            release.installed_hashes(archive, "0.5.0b2")
+
+    def test_release_keeps_all_changes_and_links_full_document_for_long_api_body(self):
+        subjects = [f"Wijziging {i}: " + "bijzonderheden " * 7 for i in range(1300)]
+        row = {"component": "emhass", "old_tag": "v0.19.0", "new_tag": "v0.19.1", "summary": subjects,
+               "url": "https://example.org/release", "compare_url": "https://example.org/compare"}
+        note = release.release_notes("0.5.0b2", [row])
+        self.assertTrue(all(s in note for s in subjects))
+        path = self.root / "0.5.0b2.md"
+        path.write_text(note, encoding="utf-8")
+        body = release.github_notes(path)
+        self.assertIn("v0.19.1", body)
+        self.assertIn("blob/0.5.0b2/docs/releases/0.5.0b2.md", body)
+        self.assertLess(len(body.encode()), 100_000)
+        path.write_text("Een korte handmatige uitgave.\n", encoding="utf-8")
+        self.assertEqual(release.github_notes(path), "Een korte handmatige uitgave.\n")
+
+    def test_stock_and_guarded_upgrade_keep_exact_old_backup_and_reject_modified_staging(self):
+        packaged = self.root / "driver" / release.DOMAIN
+        packaged.mkdir(parents=True)
+        manager_path = packaged.parent / "beheer.py"
+        shutil.copyfile(ROOT / "driver/beheer.py", manager_path)
+        manifest = {"domain": release.DOMAIN, "version": "0.4.0"}
+        release.save_json(packaged / "manifest.json", manifest)
+        (packaged / "retired.py").write_bytes(b"# old\n")
+        (packaged / "control.py").write_bytes(b"# patched\n")
+        (packaged / "WIJZIGINGEN.txt").write_bytes(b"Lokale wijzigingen\n")
+        old_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in packaged.iterdir()}
+        catalogue = self.root / release.CATALOGUE
+        release.save_json(catalogue, {"guarded": old_hashes, "stock_04": {}, "stock_03": {}, "reference_guard": {}})
+        cfg = self.root / "config"
+        cfg.mkdir()
+        (cfg / "configuration.yaml").touch()
+        original = runpy.run_path(str(manager_path))
+        old_label = original["GUARDED"]
+        self.assertEqual(original["apply"](cfg, "install")[0], old_label)
+
+        stock_root = self.root / "new"
+        stock = stock_root / "custom_components" / release.DOMAIN
+        stock.mkdir(parents=True)
+        manifest["version"] = "0.4.1"
+        release.save_json(stock / "manifest.json", manifest)
+        release.save_json(packaged / "manifest.json", manifest)
+        (stock / "control.py").write_bytes(b"# stock 041\n")
+        (packaged / "control.py").write_bytes(b"# patched 041\n")
+        (packaged / "retired.py").unlink()
+        release.update_driver_catalogue(self.root, stock_root, {"tag": "0.4.0"}, {"tag": "0.4.1"})
+        new = runpy.run_path(str(manager_path))
+        self.assertEqual(new["fingerprints"]()[old_label], old_hashes)
+        self.assertEqual(new["identify"](stock, new["fingerprints"]()), "0.4.1 standaard")
+        # An exact retired file can remain in the staged CLI folder after an in-place update.
+        (packaged / "retired.py").write_bytes(b"# old\n")
+        state, backup, _ = new["apply"](cfg, "install")
+        self.assertEqual(state, new["GUARDED"])
+        self.assertFalse((cfg / "custom_components" / release.DOMAIN / "retired.py").exists())
+        self.assertEqual(new["apply"](cfg, "restore", backup)[0], old_label)
+        (packaged / "retired.py").write_bytes(b"# locally modified\n")
+        with self.assertRaisesRegex(ValueError, "onvolledig of gewijzigd"):
+            new["apply"](cfg, "install")
