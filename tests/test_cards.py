@@ -44,10 +44,27 @@ class DashboardCards(unittest.TestCase):
             self.assertEqual(action["action"], "perform-action")
             self.assertEqual(action["target"], {"entity_id": "input_select.vp_mode"})
         rows = read_card("prijs-en-status")["entities"]
-        master, = [r for r in rows if r["entity"] == "input_boolean.vp_control_enabled"]
+        master, = [r for r in rows if r.get("entity") == "input_boolean.vp_control_enabled"]
         self.assertEqual(master["type"], "simple-entity")
         for key in ("tap_action", "hold_action", "double_tap_action"):
             self.assertEqual(master[key], {"action": "none"})
+
+    def test_requested_power_row_tracks_the_measurement(self):
+        rows = read_card("prijs-en-status")["entities"]
+        advice = "sensor.vp_control_advice"
+        row, = [r for r in rows if r.get("row", {}).get("entity") == advice]
+        self.assertEqual(row["type"], "conditional")
+        condition, = row["conditions"]
+        self.assertEqual(condition["condition"], "state")
+        self.assertEqual(condition["entity"], advice)
+        states = {}
+        for value, visible in [(None, False), ("unknown", False), ("unavailable", False),
+                               ("0", True), ("-300", True), ("300", True), ("unavailable", False)]:
+            with self.subTest(value=value):
+                if value is not None:
+                    states[advice] = value
+                self.assertEqual(states.get(condition["entity"], "unknown") not in condition["state_not"], visible)
+        self.assertTrue(any(r.get("entity") == "sensor.vp_confirmed_setpoint" for r in rows))
 
     def test_status_without_and_with_setup_integration(self):
         template = Environment(undefined=StrictUndefined).from_string(read_card("installatiestatus")["content"])
