@@ -390,6 +390,9 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
         state = "ontbreekt" if armed else "optioneel"
         action = ("Deze opstelling is ingesteld op meekijken. Zet de fysieke hoofdschakelaar uit."
                   if armed else "Deze opstelling is ingesteld op meekijken en plannen.")
+    elif settings.get("phase_channels_missing"):
+        state = "ontbreekt"
+        action = "Kies de originele kanalen voor vermogen, spanning en stroom van dezelfde HomeWizard P1 en accufase."
     elif confirmed_profile is None:
         state = "ontbreekt"
         action = ("Open de installatiehulp en bevestig het installatieprofiel voor je accu en aansluiting. "

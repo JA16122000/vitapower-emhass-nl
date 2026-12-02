@@ -106,7 +106,7 @@
       },
       "forecasts": {
         "title": "Prognoses koppelen",
-        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots. Kies bij Solcast de totale prognose voor vandaag en morgen. Zet halfuurdetails en de centrale schatting aan in Solcast PV Forecast.",
+        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots. Kies bij Solcast de totale prognose voor vandaag en morgen. Zet halfuurdetails en de centrale schatting aan in Solcast PV Forecast. [Open Solcast in de Marktplaats](https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration) · [Mijn Solcast API Key](https://toolkit.solcast.com.au/account)",
         "data": {
           "load_entity": "Huismeter of gekozen verbruiksprognose",
           "hourly_w": "24 eigen uurwaarden in watt",

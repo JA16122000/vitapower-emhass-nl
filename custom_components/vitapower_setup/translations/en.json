@@ -106,7 +106,7 @@
       },
       "forecasts": {
         "title": "Connect forecasts",
-        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.For Solcast, enable half-hour detail and the central estimate, then select the aggregate daily forecasts.",
+        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.For Solcast, enable half-hour detail and the central estimate, then select the aggregate daily forecasts. [Open Solcast in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration) · [My Solcast API key](https://toolkit.solcast.com.au/account)",
         "data": {
           "load_entity": "Household meter or load forecast entity",
           "hourly_w": "Your 24 hourly watt values",
