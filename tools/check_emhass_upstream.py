@@ -35,6 +35,10 @@ def test_states(now, planner):
         band = ((t - start) // (4 * planner.STEP)) % len(tariffs)
         prices.append({"start": planner.iso(t), "end": planner.iso(t + planner.STEP), "price": tariffs[band]})
     return {
+        "/api/states/sensor.solcast_proef": {
+            "state": "1", "attributes": {"detailedForecast": [
+                {"period_start": planner.iso(t), "pv_estimate": 0.15 if 9 <= (t // 3600) % 24 < 15 else 0}
+                for t in range(start, end, 1800)]}},
         "/api/config": {"time_zone": "UTC", "currency": "EUR"},
         "/api/states/input_text.vp_plan_session": {"state": planner.iso(now - 10)},
         "/api/states/input_boolean.vp_control_enabled": {"state": "off"},
@@ -101,7 +105,7 @@ def check_service(expected):
                 "discharge_w": 800, "grid_w": 4000, "soc_min": 10, "soc_max": 95,
                 "charge_efficiency": 0.95, "discharge_efficiency": 0.95},
             "load": {"mode": "hourly_profile", "hourly_w": [400] * 24},
-            "pv": {"mode": "no_pv"}, "export_price": {"mode": "fixed", "eur_kwh": 0.04},
+            "pv": {"mode": "solcast", "entities": ["sensor.solcast_proef"]}, "export_price": {"mode": "fixed", "eur_kwh": 0.04},
         }))
         thread = threading.Thread(target=ha.serve_forever, daemon=True)
         thread.start()

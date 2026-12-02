@@ -4,6 +4,17 @@ Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren 
 
 **Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
 
+## Net een accu gekocht?
+
+**[Begin vanaf nul: wat heb ik thuis nodig en waar haal ik mijn API-sleutels?](docs/start.md)** Deze gids begint bij de accu en een telefoon. Je kiest eerst waarop Home Assistant gaat draaien. Daarna kun je het statusdashboard openen. Een P1-lezer en EMHASS voeg je toe wanneer je wilt plannen en sturen.
+
+| Je wilt… | Wat heb je daarvoor nodig? |
+|---|---|
+| Het pakket verkennen | Home Assistant OS, je eigen beheerdersaccount en de installatiehulp. Het statusdashboard toont ook wat nog ontbreekt. |
+| Je accu zien | Een VitaPower 3600 AC op je LAN en de lokale driver. Je kunt deze stap zonder prijsaccount, Solcast of EMHASS voorbereiden. |
+| Een kwartierplan | Accumetingen, contractprijzen, een huisprognose en EMHASS. Kies zonder panelen **Geen PV**. Met panelen kun je Forecast.Solar, Solcast of eigen kwartieren kiezen. |
+| De accu laten regelen | Eén hoofdunit, een ondersteund meetprofiel, bevestigde limieten en een geslaagde installatiecontrole. De bediening begint uit. |
+
 ## Installeren via de Marktplaats
 
 1. Open de **Marktplaats** van je eigen Home Assistant via de knop hieronder. Kies je eigen Home Assistant-adres als daarom wordt gevraagd. Voeg deze repository toe. Bij de eerste keer koppelt de Marktplaats je eigen GitHub-account.
@@ -18,9 +29,15 @@ Je vindt de Marktplaats sinds Home Assistant 2026.11 onder **Instellingen → Ma
 
 ## Past mijn opstelling?
 
-In een **eenfasewoning met één VitaPower 3600 AC** kies je het aantal VitaMate-uitbreidingen en de manier van aansluiten. Bij een stekker begrenst dit pakket zowel laden als ontladen op maximaal **800 W**. Met een geschikte vaste aansluiting en een door AlphaESS vrijgegeven hoger vermogen is het softwareplafond **2.000 W voor 4 kWh**, of **3.680 W voor 8, 12 en 16 kWh**. Een lagere eigen limiet blijft gelden.
+Bij **één VitaPower 3600 AC op een bekende, bemeten fase** kies je het aantal VitaMate-uitbreidingen en de manier van aansluiten. Bij een stekker begrenst dit pakket zowel laden als ontladen op maximaal **800 W**. Met een geschikte vaste aansluiting en een door AlphaESS vrijgegeven hoger vermogen is het softwareplafond **2.000 W voor 4 kWh**, of **3.680 W voor 8, 12 en 16 kWh**. Een lagere eigen limiet blijft gelden.
 
-Heb je **meerdere netfasen, meerdere complete VitaPower-torens of twijfel je over de aansluiting**? Kies dan voor **Meekijken met een statusdashboard**. Een VitaMate onder de hoofdunit breidt alleen de opslag uit. Een tweede VitaPower heeft een eigen omvormer. [Profielen en metingen](docs/compatibiliteit.md)
+| Netaansluiting | Wat kan de regeling? |
+|---|---|
+| 1×25, 1×35 of 1×40 A | Regelen op de bemeten fase met respectievelijk maximaal 24,5, 34,5 of 39,5 A voor huis en accu samen. Kies je eigen hoofdzekering en lokale limiet. |
+| 3×25, 3×35, 3×40 A of een andere ondersteunde waarde | Eén VitaPower op de bevestigde L1, L2 of L3. Vereist de drie fasekanalen van één HomeWizard P1. Regelt richting nul op de accufase. |
+| Onbekende fase, alleen een driefasentotaal of meerdere hoofdunits | Statusdashboard en proefplanning. |
+
+Bij een bestaande installatie geldt het oude plafond totdat je het profiel opnieuw bevestigt. [Profielen, uitbreidingsmodules en meetvoorwaarden](docs/compatibiliteit.md)
 
 Ontbreekt er iets? De installatiecontrole opent de volgende stap voor jouw meter of prijsbron. Op Home Assistant OS kan de wizard na jouw bevestiging ook EMHASS installeren. Je koppelt zelf je meter en accounts en start de app na het instellen. [Onderdelen koppelen](docs/onderdelen.md)
 
@@ -42,7 +59,7 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 ## Bereik van deze uitgave
 
-De fysieke referentie voor bèta **0.5.0b7** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
+De fysieke referentie voor bèta **0.5.0b8** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
 
 De [MIT-licentie](LICENSE) geldt voor de eigen pakketcode. De gebundelde, aangepaste Modbus-driver en de daarin opgenomen bronnen hebben afzonderlijke licenties en naamsvermeldingen. Zie [driver en licenties](docs/driver.md). Home Assistant, EMHASS en je prijsintegratie installeer je apart. [Home Assistant-pakketten](https://www.home-assistant.io/docs/configuration/packages/) · [EMHASS](https://emhass.readthedocs.io/en/latest/) · [Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower)
 

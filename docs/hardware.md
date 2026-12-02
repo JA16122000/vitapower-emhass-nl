@@ -1,6 +1,6 @@
 # Fysieke VitaPower-regeling instellen
 
-Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC in een eenfasewoning, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. Voor de plaatsing en versie van de lokale Modbus-integratie, zie [Compatibiliteit en herkomst](compatibiliteit.md).
+Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC op één bemeten accufase, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. Voor de plaatsing en versie van de lokale Modbus-integratie, zie [Compatibiliteit en herkomst](compatibiliteit.md).
 
 ## Meetbronnen koppelen
 
@@ -35,7 +35,7 @@ Controleer de configuratie en herstart Home Assistant volgens de [installatiehan
 
 | Helper | Waarde die je invult |
 |---|---|
-| `input_number.vp_main_limit_a` | Toegestane amperes op de hoofdaansluiting volgens de gegevens van je eigen aansluiting. De software houdt 0,5 A marge en hanteert maximaal 24,5 A als bovengrens. |
+| `input_number.vp_main_limit_a` | Toegestane amperes op de hoofdaansluiting volgens de gegevens van je eigen aansluiting. De software houdt 0,5 A marge op de laagste van de bevestigde hoofdzekering per fase en de lokale instelling. Bij een eerder profiel geldt maximaal 24,5 A totdat je de aansluiting opnieuw bevestigt. |
 | `input_number.vp_branch_limit_a` | Toegestane stroom voor de accu op deze groep, maximaal 16 A. Houd bij een gedeelde stekkergroep rekening met gelijktijdig verbruik van andere apparaten. Kies voor de eerste proef een lagere waarde. |
 | `input_number.vp_charge_limit_w` | Gewenst lokaal maximum bij laden. Het aansluitprofiel begrenst het resultaat verder. Kies voor de eerste proef bijvoorbeeld 300 W als de groep en accu die ruimte hebben. |
 | `input_number.vp_discharge_limit_w` | Gewenst lokaal maximum bij ontladen. Vul beide vermogensgrenzen in en controleer ze tegen het bevestigde profiel. |

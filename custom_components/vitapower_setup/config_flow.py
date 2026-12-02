@@ -15,10 +15,11 @@ from homeassistant.helpers import entity_registry as er, selector as sel
 from . import async_invalidate_profile
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
 from .diagnose import check_installation, daily_energy_entities
+from .phase_meter import phase_sources
 from .emhass_app import APP_SLUG, async_emhass_status, async_install_emhass
 from .marketplace_bundle import check_guarded_driver, install_bundle, install_guarded_driver, preview_bundle
 from .marketplace_config import ConfigConflict as MarketplaceConfigError, apply_config, prepare_config
-from .setup_files import INSTALLATION_PROFILES, ConfigConflict, apply_settings, preview_settings, read_settings
+from .setup_files import FUSE_RATINGS, INSTALLATION_PROFILES, ConfigConflict, apply_settings, preview_settings, read_settings
 
 
 def choice(options):
@@ -378,24 +379,30 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 and profile == latest.get("confirmed_profile") and not latest.get("profile_change_pending")
                 and not (entry and entry.data.get("profile_change_pending"))
                 and profile == latest.get("planner", {}).get("model", {}).get("installation_profile")
-                and not self._extra_phase(latest.get("meters", {})))
+                and not self._phase_conflict(profile, latest.get("meters", {})))
 
     async def async_step_installation_profile(self, user_input=None):
         stored = self._stored_profile()
         connection, modules = "unknown", "unknown"
         if stored in INSTALLATION_PROFILES:
-            connection, capacity = stored.split("_")
+            connection, capacity = stored.split("@")[0].split("_")
             modules = str(int(capacity) // 4 - 1)
         # The number of phases and the electrical connection cannot be deduced from P1 totals.
         known = stored in INSTALLATION_PROFILES
+        circuit = stored.split("@")[1] if known and "@" in stored else "single-25"
+        phase, fuse = circuit.split("-")
         questions = (
-            ("phases", ["unknown", "1", "2", "3"], "1" if known else "unknown"),
+            ("phases", ["unknown", "1", "2", "3"], ("1" if phase == "single" else "3") if known else "unknown"),
             ("inverters", ["unknown", "1", "multiple"], "1" if known else "unknown"),
             ("modules", ["unknown", "0", "1", "2", "3"], modules),
             ("connection", ["unknown", "plug", "fixed"], connection),
         )
         fields = {vol.Required(key, default=default): translated_choice(key, options)
                   for key, options, default in questions}
+        fields[vol.Required("battery_phase", default=phase if phase.startswith("L") else "unknown")] = choice(
+            ["unknown", "L1", "L2", "L3"])
+        fields[vol.Required("fuse_rating", default=fuse if known else "unknown")] = choice(
+            ["unknown", *(str(a) for a in FUSE_RATINGS)])
         fields[vol.Required("plug_checked", default=known and connection == "plug")] = sel.BooleanSelector()
         fields[vol.Required("plan_monitor", default=False)] = sel.BooleanSelector()
         if self._driver_busy():
@@ -403,12 +410,18 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return self._form("installation_profile", fields)
         profile = "monitor_only"
-        if (user_input.get("phases") == "1" and user_input.get("inverters") == "1" and not self._multiple_driver_towers()
+        phase = user_input.get("battery_phase", "unknown") if user_input.get("phases") == "3" else "single"
+        rating = user_input.get("fuse_rating", "25")
+        single = user_input.get("phases") == "1"
+        multi = user_input.get("phases") == "3" and phase in ("L1", "L2", "L3")
+        if (not user_input.get("plan_monitor") and (single or multi) and rating in {str(a) for a in FUSE_RATINGS} and user_input.get("inverters") == "1" and not self._multiple_driver_towers()
                 and user_input.get("modules") in ("0", "1", "2", "3")
                 and (user_input.get("connection") == "fixed" or (
                     user_input.get("connection") == "plug" and user_input.get("plug_checked") is True))):
             capacity = 4 * (1 + int(user_input["modules"]))
             profile = f"{user_input['connection']}_{capacity}"
+            if multi or rating != "25":
+                profile += f"@{phase}-{rating}"
         self.edits["installation_profile"] = profile
         self.review = None
         if profile == "monitor_only":
@@ -426,6 +439,11 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                    if matches_source(item, domain, key)
                    and self.hass.states.get(item.entity_id) is not None]
         return matches[0] if len(matches) == 1 else None
+
+    def _phase_conflict(self, profile, meters):
+        if "@L" in (profile or ""):
+            return None if phase_sources(self.hass, profile, meters) else profile.split("@")[1]
+        return self._extra_phase(meters)
 
     def _extra_phase(self, meters):
         """Look only at live secondary-phase voltage from a selected meter's own device."""
@@ -518,7 +536,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 if mappings:
                     self.edits["meters"] = mappings
                 selected = {**self.before.get("meters", {}), **mappings}
-                self.phase_conflict_meter = self._extra_phase(selected)
+                self.phase_conflict_meter = self._phase_conflict(self.edits.get("installation_profile"), selected)
                 if self.phase_conflict_meter and not monitoring:
                     return await self.async_step_phase_mismatch()
                 return await self.async_step_price()
@@ -526,7 +544,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         for key in keys:
             # Shadow planning accepts the user's signed whole-house grid meter.
             # Never pair that total with one phase's voltage or current.
-            suggested = None if monitoring and key == "grid" else self._meter_suggestion(key)
+            profile = self.edits.get("installation_profile", "")
+            if "@L" in profile and key in ("grid", "voltage", "current"):
+                # Explicit selection by the owner, checked against HA's device registry on submit.
+                suggested = None
+            else:
+                suggested = None if monitoring and key == "grid" else self._meter_suggestion(key)
             fields[opt(key, suggested)] = entity()
             if key in ("grid", "battery", "confirmed"):
                 old = self.before.get("meters", {}).get(key, {})
@@ -752,7 +775,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             "history": "Gemeten huisverbruik uit historie", "slots": "Bestaande kwartierprognose",
             "hourly_profile": "Mijn dagprofiel (24 uurwaarden)"})
         fields[vol.Required("pv_mode", default="keep")] = choice({"keep": "Behouden / later",
-            "forecast_solar": "Forecast.Solar", "slots": "Bestaande kwartierprognose",
+            "solcast": "Solcast PV Forecast", "forecast_solar": "Forecast.Solar", "slots": "Bestaande kwartierprognose",
             "no_pv": "Geen PV meenemen"})
         authorized = bool(self.before.get("has_ha_token")), bool(self.before.get("has_emhass_token"))
         notes = {"tokens": "Home Assistant: " + ("ingevuld" if authorized[0] else "ontbreekt") +
@@ -794,7 +817,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             self.edits["planner"] = patch
             self.load_mode = user_input.get("load_mode", "keep")
             self.pv_mode = user_input.get("pv_mode", "keep")
-            if self.load_mode != "keep" or self.pv_mode in ("forecast_solar", "slots"):
+            if self.load_mode != "keep" or self.pv_mode in ("forecast_solar", "solcast", "slots"):
                 return await self.async_step_forecasts()
             if self.pv_mode == "no_pv":
                 patch["pv"] = {"mode": "no_pv"}
@@ -816,6 +839,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             fields[vol.Required("hourly_w")] = sel.TextSelector({"multiline": True})
         if self.pv_mode == "forecast_solar":
             fields[vol.Required("solar_entry")] = sel.ConfigEntrySelector({"integration": "forecast_solar"})
+        if self.pv_mode == "solcast":
+            prior = old.get("pv", {}).get("entities", [])
+            fields[vol.Required("solcast_entities", default=prior)] = sel.EntitySelector({
+                "filter": {"domain": "sensor", "integration": "solcast_solar"}, "multiple": True})
         if self.pv_mode == "slots":
             fields[vol.Required("pv_entity")] = entity()
         errors = {}
@@ -844,6 +871,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 if src.startswith("sensor.vp_"):
                     errors["pv_entity"] = "source_invalid"
                 pv = {"mode": "slots", "entity": src}
+            elif self.pv_mode == "solcast":
+                sources = user_input.get("solcast_entities", [])
+                details = [getattr(self.hass.states.get(e), "attributes", {}).get("detailedForecast") for e in sources]
+                if not details or not all(isinstance(rows, list) and rows for rows in details):
+                    errors["solcast_entities"] = "solcast_details"
+                pv = {"mode": "solcast", "entities": list(dict.fromkeys(sources))}
             elif self.pv_mode == "forecast_solar":
                 pv = {"mode": "forecast_solar", "config_entry": user_input["solar_entry"]}
             elif self.pv_mode == "no_pv":
@@ -947,7 +980,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         file_problem = ""
         if self.edits.get("installation_profile") in INSTALLATION_PROFILES:
             meters = {**self.before.get("meters", {}), **self.edits.get("meters", {})}
-            self.phase_conflict_meter = self._extra_phase(meters)
+            self.phase_conflict_meter = self._phase_conflict(self.edits["installation_profile"], meters)
             if self.phase_conflict_meter:
                 return await self.async_step_phase_mismatch()
         busy = self._driver_busy() if "installation_profile" in self.edits else self._installation_busy()
@@ -1002,6 +1035,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         choices = []
         if profile in INSTALLATION_PROFILES:
             capacity, ceiling = INSTALLATION_PROFILES[profile]
+            if "@" in profile:
+                choices.append(profile.split("@")[1] + " A")
             choices.append(f"{capacity // 1000} kWh · ≤ {ceiling} W")
         elif profile == "monitor_only":
             choices.append("Alleen meekijken / monitoring only · 0 W")

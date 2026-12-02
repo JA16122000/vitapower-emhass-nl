@@ -54,5 +54,14 @@ class SetupStatus(SensorEntity):
         report = check_installation(self.hass, config=config, daily_energy=counters,
                                     installation_mode=self._entry.data.get("installation_mode"),
                                     supported_profiles=INSTALLATION_PROFILES)
+        profile = report.get("confirmed_profile")
+        if profile and "@L" in profile:
+            from .phase_meter import phase_sources
+
+            sources = phase_sources(self.hass, profile, config.get("meters", {}))
+            if sources:
+                report["phase_sources"] = sources
+            else:
+                report["confirmed_profile"] = None
         self._attr_native_value = report.pop("status")
         self._attr_extra_state_attributes = report

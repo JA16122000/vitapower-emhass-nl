@@ -1,5 +1,7 @@
 # Je VitaPower toevoegen aan Home Assistant
 
+Heb je alleen de accu en nog geen Home Assistant? [Start hier vanaf nul](start.md).
+
 Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core **2026.11.3 of hoger** nodig. Je vindt je versie onder **Instellingen → Systeem → Over**. Je kunt kiezen tussen een dashboard om mee te kijken en de volledige voorbereiding voor EMHASS. Voor beide routes gebruik je de ingebouwde **Marktplaats** en de VitaPower-installatiehulp. Gebruik je al een oudere VitaPower-installatie, lees dan eerst [Bijwerken](bijwerken.md).
 
 ## 1. Open het project in de Marktplaats
@@ -25,7 +27,7 @@ Je kunt later terug via **Instellingen → Apparaten & diensten → VitaPower in
 
 ## 3. Koppel je eigen meters, tarieven en planner
 
-In een woning met twee of drie fasen kun je het statusdashboard gebruiken. Wil je ook een voorbeeldplan zien, vink dan bij het installatieprofiel de optie voor simulatie aan. Kies het nettovermogen van de hele woning en de metingen van één gekozen VitaPower. De simulatie geeft een indicatie voor die accu. Ook bij meerdere hoofdunits blijft de fysieke bediening uit.
+Bij drie fasen kan één VitaPower regelen op de bekende accufase met de drie bijbehorende HomeWizard P1-kanalen. Voor meekijken of een proefplan mag je ook het woningtotaal gebruiken. Wil je ook een voorbeeldplan zien, vink dan bij het installatieprofiel de optie voor simulatie aan. Kies het nettovermogen van de hele woning en de metingen van één gekozen VitaPower. De simulatie geeft een indicatie voor die accu. Ook bij meerdere hoofdunits blijft de fysieke bediening uit.
 
 Open de installatiehulp opnieuw en kies **Mijn opstelling, meters en planner instellen** zodra de pakketbestanden zijn geplaatst. Bij **Hoe is je VitaPower aangesloten?** geef je de gegevens van je eigen installatie op. Bij de installatiecheck vind je hulp voor ontbrekende koppelingen. Voeg bijvoorbeeld de koppeling voor jouw P1-lezer of leverancier toe, doorloop de aanmelding en kom daarna terug in de wizard. Voor de planning is een werkende EMHASS-app op Home Assistant OS of een eigen bereikbare EMHASS-server nodig.
 

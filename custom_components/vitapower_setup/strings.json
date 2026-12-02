@@ -3,8 +3,8 @@
   "config": {
     "step": {
       "phase_mismatch": {
-        "title": "Your selected meter reports more than one phase",
-        "description": "The selected meter reports live L2 or L3 voltage on **{meter}**. Check your meter choice. For a multiphase installation, save monitoring only, check the configuration and restart Core to keep physical control off.",
+        "title": "Check the meter phase",
+        "description": "The measurements do not match the profile ({meter}). Select power, voltage and current for the same battery phase from a single HomeWizard P1, keeping their original signs, or continue with monitoring.",
         "data": {
           "next": "Next step"
         }
@@ -84,7 +84,7 @@
       },
       "planner": {
         "title": "3 · EMHASS and forecasts",
-        "description": "Use the direct EMHASS server address and enter your tokens, if available. Leave token fields empty to keep the existing credentials. The chosen installation determines capacity and maximum power. Smaller model limits are retained. Physical limits follow in the last step. [Setup guide](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}.",
+        "description": "Use the direct EMHASS server address and enter your tokens, if available. Leave token fields empty to keep the existing credentials. The chosen installation determines capacity and maximum power. Smaller model limits are retained. Physical limits follow in the last step. [Setup guide](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}. [Find your API tokens](/local/vitapower-hulp/index.html#start)",
         "data": {
           "ha_url": "Home Assistant URL reachable from Core",
           "ha_token": "New Home Assistant access token",
@@ -106,13 +106,14 @@
       },
       "forecasts": {
         "title": "Connect forecasts",
-        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.",
+        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.For Solcast, enable half-hour detail and the central estimate, then select the aggregate daily forecasts.",
         "data": {
           "load_entity": "Household meter or load forecast entity",
           "hourly_w": "Your 24 hourly watt values",
           "solar_entry": "Forecast.Solar configuration entry",
           "pv_entity": "Quarter-hour solar forecast",
-          "history_method": "Historical days for the household forecast"
+          "history_method": "Historical days for the household forecast",
+          "solcast_entities": "Solcast forecast today and tomorrow sensors (half-hour detail)"
         }
       },
       "power": {
@@ -176,14 +177,16 @@
       },
       "installation_profile": {
         "title": "How is the VitaPower connected?",
-        "description": "Select the arrangement at your home. Count complete VitaPower 3600 AC inverters separately from VitaMate battery modules underneath them. Select fixed wiring only after professional installation and power unlock in Energy Life. Two or three supply phases, multiple inverters or unknown details lead to monitoring. Save that choice to block active control after the configuration check and Core restart. A P1 meter measures the main connection. Verify the available capacity of a shared socket circuit separately.",
+        "description": "Count complete inverter towers. Select fixed wiring only for a suitable dedicated circuit with the higher output unlocked. Three phases require one inverter, its verified phase and phase channels from one HomeWizard P1. Choose unknown or preview planning while checking your installation. Verify any shared socket circuit separately.",
         "data": {
           "phases": "Phases at the main connection",
           "inverters": "Complete VitaPower 3600 AC inverters",
           "modules": "VitaMate battery modules on this inverter",
           "connection": "Battery connection",
           "plug_checked": "For a plug connection I have checked the circuit limit including simultaneous use of its other appliances",
-          "plan_monitor": "If only monitoring is available, also configure a trial plan with my meters, tariffs and EMHASS"
+          "plan_monitor": "If only monitoring is available, also configure a trial plan with my meters, tariffs and EMHASS",
+          "battery_phase": "Battery phase on three-phase supply, as verified on site",
+          "fuse_rating": "Verified main fuse per phase (A)"
         }
       },
       "emhass_source": {
@@ -299,7 +302,8 @@
       "invalid_soc_bounds": "The upper charge limit must exceed the lower limit.",
       "invalid_annual_additions": "Use one line per year with year=amount in €/kWh, for example 2030=0.02.",
       "observation_loop": "Select an independent source. An observation from this installation would create a loop.",
-      "observation_percentages": "The two price bands cannot exceed 100% in total."
+      "observation_percentages": "The two price bands cannot exceed 100% in total.",
+      "solcast_details": "Select daily sensors containing half-hour details."
     },
     "abort": {
       "already_configured": "Already installed. Use Reconfigure to continue.",

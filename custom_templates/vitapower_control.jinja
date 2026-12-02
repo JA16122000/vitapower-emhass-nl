@@ -85,7 +85,7 @@
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
   {% set house = [0, base] | max %}
-  {% set limit_a = [24.5, house_amps - 0.5] | min %}
+  {% set limit_a = house_amps - 0.5 %}
   {% set va = [amps | abs * volts, grid_w | abs] | max %}
   {% set nonactive_sq = [0, va * va - grid_w * grid_w] | max %}
   {% set budget_sq = (limit_a * volts) ** 2 - nonactive_sq %}
@@ -212,7 +212,17 @@
   {% set status = states[eid] if entry else none %}
   {% set at = (sample_time|as_function)(status,false) %}
   {% set start = (session_start|as_function)(now_s) %}
-  {% do returns(entry is string and config_entry_attr(entry,'domain') == 'vitapower_setup'
+  {% set wiring = namespace(ok=true) %}
+  {% if '@L' in profile %}
+    {% set expected = status.attributes.get('phase_sources') if status else none %}
+    {% for key, entity in [('grid','sensor.vp_grid_power'),('voltage','sensor.vp_voltage'),('current','sensor.vp_grid_current')] %}
+      {% if expected is not mapping or not expected.get(key) or state_attr(entity,'source_entity') != expected[key]
+            or state_attr(entity,'source_polarity')|int(0) != 1 %}
+        {% set wiring.ok = false %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  {% do returns(wiring.ok and entry is string and config_entry_attr(entry,'domain') == 'vitapower_setup'
       and config_entry_attr(entry,'state') == 'loaded' and status is not none
       and status.state not in ['unknown','unavailable',''] and status.attributes.get('confirmed_profile') == profile
       and 0 < start <= at and 0 <= now_s-at <= 35) %}
@@ -221,11 +231,12 @@
 {% macro current(hw, now_s, returns, physical=false) -%}
   {# These are limits on both directions for one confirmed inverter on one measured phase. #}
   {% set profile = hw.get('installation_profile') %}
-  {% if profile in ['plug_4','plug_8','plug_12','plug_16'] %}
+  {% set base = profile.split('@')[0] if profile is string else none %}
+  {% if base in ['plug_4','plug_8','plug_12','plug_16'] %}
     {% set limit = 800 %}
-  {% elif profile == 'fixed_4' %}
+  {% elif base == 'fixed_4' %}
     {% set limit = 2000 %}
-  {% elif profile in ['fixed_8','fixed_12','fixed_16'] %}
+  {% elif base in ['fixed_8','fixed_12','fixed_16'] %}
     {% set limit = 3680 %}
   {% elif not physical and profile is none %}
     {% set limit = 3680 %}
@@ -240,6 +251,12 @@
   {% else %}
     {% do returns((measured_setpoint|as_function)(hw,now_s,limit,physical)) %}
   {% endif %}
+{%- endmacro %}
+
+{% macro fuse_rating(hw, returns) -%}
+  {% set profile = hw.get('installation_profile', '') %}
+  {% set fuse = profile.split('-')[-1]|int(0) if profile is string and '@' in profile else 25 %}
+  {% do returns(fuse if fuse in [16,20,25,32,35,40,50,63] else 0) %}
 {%- endmacro %}
 
 {% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
@@ -279,7 +296,7 @@
   {% set charge = states('input_number.vp_charge_limit_w')|float(0) %}
   {% set discharge = states('input_number.vp_discharge_limit_w')|float(0) %}
   {% set branch = states('input_number.vp_branch_limit_a')|float(0) %}
-  {% set main = states('input_number.vp_main_limit_a')|float(0) %}
+  {% set main = [(fuse_rating|as_function)(hw), states('input_number.vp_main_limit_a')|float(0)]|min %}
   {% set active_ok = hw.remote_option != hw.release_option and native_mode in [hw.release_option,hw.remote_option]
       and hw.remote_option in (state_attr(hw.writer_select,'options') or [])
       and hw.release_option in (state_attr(hw.writer_select,'options') or []) %}

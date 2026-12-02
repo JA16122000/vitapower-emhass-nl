@@ -29,6 +29,19 @@ def day_prices(day):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_solcast_half_hours_keep_power_across_dst_and_reject_overlap(self):
+        rows = [{"period_start": "2026-10-25T02:30:00+02:00", "pv_estimate": 1.25},
+                {"period_start": "2026-10-25T02:00:00+01:00", "pv_estimate": 0}]
+        ha = SimpleNamespace(state=lambda _: {"state": "2", "attributes": {"detailedForecast": rows}})
+        first = plan.stamp(rows[0]["period_start"])
+        self.assertEqual(plan.solcast_quarters(ha, ["sensor.today"]),
+                         {first: 1250, first+900: 1250, first+1800: 0, first+2700: 0})
+        with self.assertRaises(plan.PlanError):
+            plan.solcast_quarters(ha, ["sensor.today", "sensor.duplicate"])
+        rows.clear()
+        with self.assertRaises(plan.PlanError):
+            plan.solcast_quarters(ha, ["sensor.today"])
+
     def test_recovery_policy_retries_late_releases_and_stale_plans(self):
         pkg = yaml.safe_load((Path(__file__).parents[1] / "packages/vitapower_planner.yaml").read_text())
         self.assertEqual(pkg["input_text"]["vp_plan_session"]["initial"], "pending")
@@ -256,6 +269,9 @@ class PlannerTests(unittest.TestCase):
                      charge_w=3680, discharge_w=3680, use_control_limits=False)
         physical = plan.model_config(ha, model, control_enabled=True)
         self.assertEqual((physical["grid_w"], physical["charge_w"], physical["discharge_w"]), (5635, 3680, 2400))
+        ha.values["main_limit_a"] = 63
+        for profile, budget in (("fixed_8", 5635), ("fixed_8@single-35", 7935), ("fixed_8@L3-40", 9085)):
+            self.assertEqual(plan.model_config(ha, dict(model, installation_profile=profile), True)["grid_w"], budget)
         ha.values["branch_limit_a"] = 15.5
         self.assertEqual(plan.model_config(ha, model, True)["charge_w"], 3565)
         ha.values["charge_limit_w"] = 800

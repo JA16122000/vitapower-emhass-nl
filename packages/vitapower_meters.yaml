@@ -16,6 +16,7 @@ template:
           {{ (reading | as_function)(grid, 'power') }}
         attributes:
           source_entity: "{{ grid.entity }}"
+          source_polarity: "{{ grid.polarity }}"
           source_reported_ts: >-
             {% from 'vp_meter.jinja' import source_time %}
             {{ source_time(grid) }}
@@ -52,6 +53,7 @@ template:
           {{ (reading | as_function)(voltage, 'voltage') }}
         attributes:
           source_entity: "{{ voltage.entity }}"
+          source_polarity: "{{ voltage.polarity }}"
           source_reported_ts: >-
             {% from 'vp_meter.jinja' import source_time %}
             {{ source_time(voltage) }}
@@ -64,6 +66,7 @@ template:
           {{ (reading | as_function)(current, 'current') }}
         attributes:
           source_entity: "{{ current.entity }}"
+          source_polarity: "{{ current.polarity }}"
           source_reported_ts: >-
             {% from 'vp_meter.jinja' import source_time %}
             {{ source_time(current) }}

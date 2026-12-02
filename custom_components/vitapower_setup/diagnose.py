@@ -263,6 +263,13 @@ def _forecast_check(hass, planner, plan_ok):
                 "Voeg Forecast.Solar toe voor de gekozen zonneprognose, of kies in de wizard een andere bron.",
                 SETUP_FLOW + "forecast_solar", "Selecteer je bestaande Forecast.Solar-installatie in de wizard.")
             return check("forecasts", "Verbruik en zon", "ontbreekt", action, url)
+    elif pv.get("mode") == "solcast":
+        sources = pv.get("entities", [])
+        if not sources or any(not alive(state := hass.states.get(e)) or not state.attributes.get("detailedForecast")
+                              for e in sources):
+            return check("forecasts", "Verbruik en zon", "ontbreekt",
+                         "Koppel Solcast PV Forecast, zet de halfuurdetails aan en kies de dagsensoren.",
+                         "https://github.com/BJReplay/ha-solcast-solar")
     elif pv.get("mode") == "slots":
         state = hass.states.get(pv.get("entity")) if isinstance(pv.get("entity"), str) else None
         if not alive(state) or not state.attributes.get("slots"):

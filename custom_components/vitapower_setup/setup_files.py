@@ -34,6 +34,14 @@ INSTALLATION_PROFILES = {
     for connection in ("plug", "fixed") for kwh in (4, 8, 12, 16)
 }
 
+FUSE_RATINGS = (16, 20, 25, 32, 35, 40, 50, 63)
+INSTALLATION_PROFILES.update({
+    f"{base}@{phase}-{amps}": spec
+    for base, spec in INSTALLATION_PROFILES.items()
+    for phase in ("single", "L1", "L2", "L3") for amps in FUSE_RATINGS
+})
+
+
 
 class ConfigConflict(ValueError):
     """A local change or unsupported file needs the owner's attention."""
@@ -274,7 +282,7 @@ def read_settings(config_dir):
             ("model", ("installation_profile", "capacity_wh", "charge_w", "discharge_w", "grid_w", "soc_min", "soc_max",
                        "charge_efficiency", "discharge_efficiency", "use_control_limits")),
             ("load", ("mode", "history_entity", "entity", "hourly_w", "cooking_hours", "history_method")),
-            ("pv", ("mode", "entity", "config_entry")),
+            ("pv", ("mode", "entity", "config_entry", "entities")),
             ("export_price", ("mode", "entity", "eur_kwh", "attribute", "start_field", "end_field", "price_field",
                               "scale_to_eur_kwh", "daylight_positive_fraction", "add_eur_kwh_by_year")),
         ):

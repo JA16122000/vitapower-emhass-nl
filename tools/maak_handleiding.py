@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAPTERS = {
-    "installatie": "Begin hier", "onderdelen": "Onderdelen koppelen", "vereisten": "Wat heb je nodig?", "dashboard": "Dashboardkaarten",
+    "start": "Net een accu gekocht", "installatie": "Installatie", "onderdelen": "Onderdelen koppelen", "vereisten": "Wat heb je nodig?", "dashboard": "Dashboardkaarten",
     "bijwerken": "Bijwerken", "prijzen": "Stroomprijzen", "leveranciers": "Leveranciers",
     "marktcontract": "Eigen tariefblad", "planner": "EMHASS", "driver": "Modbus-driver", "hardware": "Accu in bedrijf nemen",
     "compatibiliteit": "Geschikte hardware", "testen": "Testresultaten",
