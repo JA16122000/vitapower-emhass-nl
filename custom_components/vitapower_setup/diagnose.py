@@ -180,7 +180,7 @@ def _integration_step(hass, domain, label, setup, target, configured):
     """Use an existing entry, including disabled or failed setups, before suggesting a new one."""
     entries = [entry for entry in hass.config_entries.async_entries(domain)
                if getattr(entry, "source", None) != "ignore"]
-    if any(entry.state == "loaded" for entry in entries):
+    if any(entry.state.value == "loaded" for entry in entries):
         return configured, SETTINGS
     if entries:
         return (f"Open de bestaande koppeling {label} en controleer de status.",
@@ -257,7 +257,7 @@ def _forecast_check(hass, planner, plan_ok):
     if pv.get("mode") == "forecast_solar":
         entry_id = pv.get("config_entry")
         entry = hass.config_entries.async_get_entry(entry_id) if isinstance(entry_id, str) else None
-        if not entry or entry.domain != "forecast_solar" or entry.state != "loaded":
+        if not entry or entry.domain != "forecast_solar" or entry.state.value != "loaded":
             action, url = _integration_step(
                 hass, "forecast_solar", "Forecast.Solar",
                 "Voeg Forecast.Solar toe voor de gekozen zonneprognose, of kies in de wizard een andere bron.",
@@ -275,7 +275,7 @@ def _forecast_check(hass, planner, plan_ok):
 def _monitor_report(hass, daily_energy):
     entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
                if getattr(entry, "source", None) != "ignore"]
-    loaded = any(entry.state == "loaded" for entry in entries)
+    loaded = any(entry.state.value == "loaded" for entry in entries)
     if entries and not loaded:
         item = check("driver", "Bestaande VitaPower-koppeling", "wachten",
                      "Open je bestaande VitaPower-koppeling en controleer de verbindingsstatus.",
@@ -397,7 +397,7 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
 
     entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
                if getattr(entry, "source", None) != "ignore"]
-    driver_ok = any(e.state == "loaded" for e in entries)
+    driver_ok = any(e.state.value == "loaded" for e in entries)
     checks.append(check("driver", "AlphaESS VitaPower (Modbus)", "ok" if driver_ok else "ontbreekt",
                         "De lokale Modbus-integratie is geladen." if driver_ok else
                         ("Controleer de bestaande VitaPower-koppeling bij Apparaten & diensten."
