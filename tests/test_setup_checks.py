@@ -3,6 +3,7 @@ import importlib.util
 import json
 import unittest
 from datetime import datetime, time, timedelta
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -19,6 +20,12 @@ def state(value, **attrs):
     # Values without an explicit change timestamp predate the simulated quarter.
     old = datetime(2026, 1, 1, tzinfo=NL)
     return SimpleNamespace(state=str(value), attributes=attrs, last_changed=old, last_updated=old, last_reported=old)
+
+
+class EntryState(Enum):
+    LOADED = "loaded"
+    SETUP_RETRY = "setup_retry"
+    NOT_LOADED = "not_loaded"
 
 
 class Diagnostics(unittest.TestCase):
@@ -68,7 +75,7 @@ class Diagnostics(unittest.TestCase):
         for _, (eid, _, unit, _) in checks.METER_FIELDS.items():
             states[eid] = state(16, unit_of_measurement=unit, source_reported_ts=self.now)
         states["sensor.vp_voltage"] = state(228, unit_of_measurement="V", source_reported_ts=self.now)
-        self.entries["drv"] = SimpleNamespace(domain="alphaess_modbus_vitapower", state="loaded")
+        self.entries["drv"] = SimpleNamespace(domain="alphaess_modbus_vitapower", state=EntryState.LOADED)
         states["sensor.vp_control_advice"] = state(0, unit_of_measurement="W")
         for key in checks.LIMITS:
             states[key] = state(10)
@@ -110,7 +117,7 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(self.item("driver")["status"], "ok")
         self.hass.states[self.settings["hardware"]["battery_fault"]] = state("on")
         self.assertIn("alarm", self.item("hardware")["action"])
-        self.entries["drv"].state = "setup_retry"
+        self.entries["drv"].state = EntryState.SETUP_RETRY
         self.assertEqual(self.item("driver")["status"], "ontbreekt")
 
     def test_plan_expiry_auth_and_secret_redaction(self):

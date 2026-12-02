@@ -1,6 +1,7 @@
 """Dependency handoffs for optional pricing, forecasting and planning services."""
 import importlib.util
 import unittest
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,6 +10,12 @@ module = Path(__file__).resolve().parents[1] / "custom_components/vitapower_setu
 spec = importlib.util.spec_from_file_location("vp_onboarding", module)
 diagnose = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnose)
+
+
+class EntryState(Enum):
+    LOADED = "loaded"
+    SETUP_RETRY = "setup_retry"
+    NOT_LOADED = "not_loaded"
 
 
 class DependencyHandoffs(unittest.TestCase):
@@ -28,12 +35,12 @@ class DependencyHandoffs(unittest.TestCase):
 
     def test_existing_entries_offer_configuration_or_repair(self):
         self.assertEqual(self.price("Tibber (EUR)")[1], diagnose.TIBBER)
-        entry = SimpleNamespace(domain="tibber", source="ignore", state="not_loaded")
+        entry = SimpleNamespace(domain="tibber", source="ignore", state=EntryState.NOT_LOADED)
         self.entries.append(entry)
         self.assertEqual(self.price("Tibber (EUR)")[1], diagnose.TIBBER)
         entry.source = "user"
         self.assertEqual(self.price("Tibber (EUR)")[1], "/config/integrations/integration/tibber")
-        entry.state = "loaded"
+        entry.state = EntryState.LOADED
         self.assertEqual(self.price("Tibber (EUR)")[1], diagnose.SETTINGS)
 
     def test_price_selection_is_respected_before_data_arrives(self):
@@ -49,7 +56,7 @@ class DependencyHandoffs(unittest.TestCase):
         self.assertEqual(diagnose._forecast_check(self.hass, planner, False)["status"], "ok")
         planner["pv"] = {"mode": "forecast_solar"}
         self.assertEqual(diagnose._forecast_check(self.hass, planner, False)["url"], diagnose.SETUP_FLOW + "forecast_solar")
-        self.entries.append(SimpleNamespace(domain="forecast_solar", state="loaded"))
+        self.entries.append(SimpleNamespace(domain="forecast_solar", state=EntryState.LOADED))
         self.assertEqual(diagnose._forecast_check(self.hass, planner, False)["url"], diagnose.SETTINGS)
 
     def test_existing_server_and_different_ha_installations(self):
@@ -67,9 +74,9 @@ class DependencyHandoffs(unittest.TestCase):
         self.assertEqual([item["id"] for item in report["checks"]], ["driver"])
         self.assertIsNone(report["next_url"])
         self.assertIsNone(report["next_title"])
-        self.entries.append(SimpleNamespace(domain="alphaess_modbus_vitapower", state="setup_retry"))
+        self.entries.append(SimpleNamespace(domain="alphaess_modbus_vitapower", state=EntryState.SETUP_RETRY))
         report = diagnose.check_installation(self.hass, installation_mode="monitor")
         self.assertEqual(report["next_title"], report["checks"][0]["label"])
         self.assertEqual(report["next_url"], "/config/integrations/integration/alphaess_modbus_vitapower")
-        self.entries[0].state = "loaded"
+        self.entries[0].state = EntryState.LOADED
         self.assertIsNone(diagnose.check_installation(self.hass, installation_mode="monitor")["next_url"])
