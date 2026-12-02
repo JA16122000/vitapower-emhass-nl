@@ -584,10 +584,27 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             install.assert_not_called()
         self.hass.services.async_call.assert_not_awaited()
 
+    async def test_solcast_forecasts_require_enabled_detail_sensors(self):
+        await self.wiz.async_step_user()
+        self.wiz.edits["planner"] = {}
+        self.wiz.load_mode = "keep"
+        self.wiz.pv_mode = "solcast"
+        self.wiz.export_mode = "keep"
+        state = types.SimpleNamespace(attributes={})
+        self.hass.states.get.return_value = state
+        sources = {"solcast_entities": ["sensor.forecast_today"]}
+        form = await self.wiz.async_step_forecasts(sources)
+        self.assertEqual(form["errors"], {"solcast_entities": "solcast_details"})
+        state.attributes["detailedForecast"] = [{"pv_estimate": 0.5}]
+        with patch.object(self.wiz, "async_step_export", new=AsyncMock(return_value={})) as step:
+            await self.wiz.async_step_forecasts(sources)
+            step.assert_awaited_once()
+        self.assertEqual(self.wiz.edits["planner"]["pv"], {"mode": "solcast", "entities": sources["solcast_entities"]})
+
     async def test_three_phase_requires_original_phase_channels_from_one_p1(self):
         from types import SimpleNamespace as Row
         from unittest.mock import Mock
-        phase_module = importlib.import_module(self.flow.phase_sources.__module__)
+        phase_module = self.package.phase_meter
         entities = {}
         meter = {}
         for key, channel in (("grid", "power_l2_w"), ("current", "current_l2_a"), ("voltage", "voltage_l2_v")):
