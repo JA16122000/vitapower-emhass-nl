@@ -311,13 +311,13 @@ automation:
                        if confirmed is not none else 0]|max > 30 %}
             {{ enabled and (control_dead or missing_ack or reason in ['failed','shutdown','start']) }}
           unsafe: >-
-            {% from 'vitapower_control.jinja' import current, p1 %}
+            {% from 'vitapower_control.jinja' import current, p1, fuse_rating %}
             {% set desired = (current|as_function)(hw,now_s,physical=true) %}
             {% set meter = (p1|as_function)(hw,now_s) %}
             {% set main = states('input_number.vp_main_limit_a')|float(0) %}
             {% set selected = states(hw.writer_number)|float(0) %}
             {{ desired is not number or (meter is mapping and meter.grid > 0 and selected > 0
-                 and meter.amps >= [24.5,main-0.5]|min and selected > desired+100) }}
+                 and meter.amps >= ([(fuse_rating|as_function)(hw),main]|min - 0.5) and selected > desired+100) }}
       - if:
           - condition: template
             value_template: '{{ failed }}'

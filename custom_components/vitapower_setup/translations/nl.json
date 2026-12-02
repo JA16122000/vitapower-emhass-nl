@@ -3,8 +3,8 @@
   "config": {
     "step": {
       "phase_mismatch": {
-        "title": "Je P1-meter meet meerdere netfasen",
-        "description": "De gekozen meter meldt een actuele fasespanning op L2 of L3 via **{meter}**. Controleer of je de juiste meter hebt geselecteerd. Je kunt met deze aansluiting meekijken. Kies opslaan en herstart Core na de configuratiecontrole om de fysieke regeling uit te houden.",
+        "title": "Controleer de fase van de metingen",
+        "description": "De meting past niet bij het profiel ({meter}). Kies bij drie fasen vermogen, spanning en stroom van dezelfde HomeWizard P1 en de gekozen accufase, met de oorspronkelijke tekenrichting. Je kunt ook doorgaan met meekijken.",
         "data": {
           "next": "Volgende stap"
         }
@@ -84,7 +84,7 @@
       },
       "planner": {
         "title": "3 · EMHASS en je huisprofiel",
-        "description": "Vul het rechtstreekse EMHASS-adres en eventueel je tokens in. Laat tokenvelden leeg om je bestaande gegevens te behouden. Je opstelling bepaalt de capaciteit en het maximale vermogen. Kleinere plannerlimieten blijven behouden. De fysieke grenzen volgen in de laatste stap. [Handleiding](/local/vitapower-hulp/index.html#installatie)\n\nTokenstatus: {tokens}.",
+        "description": "Vul het rechtstreekse EMHASS-adres en eventueel je tokens in. Laat tokenvelden leeg om je bestaande gegevens te behouden. Je opstelling bepaalt de capaciteit en het maximale vermogen. Kleinere plannerlimieten blijven behouden. De fysieke grenzen volgen in de laatste stap. [Handleiding](/local/vitapower-hulp/index.html#installatie)\n\nTokenstatus: {tokens}. [Waar vind ik mijn tokens?](/local/vitapower-hulp/index.html#start)",
         "data": {
           "ha_url": "Home Assistant-URL bereikbaar vanuit Core",
           "ha_token": "Nieuw Home Assistant-toegangstoken",
@@ -106,13 +106,14 @@
       },
       "forecasts": {
         "title": "Prognoses koppelen",
-        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots.",
+        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots. Kies bij Solcast de totale prognose voor vandaag en morgen. Zet halfuurdetails en de centrale schatting aan in Solcast PV Forecast. [Open Solcast in de Marktplaats](https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration) · [Mijn Solcast API Key](https://toolkit.solcast.com.au/account)",
         "data": {
           "load_entity": "Huismeter of gekozen verbruiksprognose",
           "hourly_w": "24 eigen uurwaarden in watt",
           "solar_entry": "Forecast.Solar-installatie",
           "pv_entity": "Kwartierprognose zonneproductie",
-          "history_method": "Historische dagen voor de huisprognose"
+          "history_method": "Historische dagen voor de huisprognose",
+          "solcast_entities": "Solcast-dagsensoren voor vandaag en morgen (halfuurdetails)"
         }
       },
       "power": {
@@ -176,14 +177,16 @@
       },
       "installation_profile": {
         "title": "Hoe is je VitaPower aangesloten?",
-        "description": "Kies je eigen opstelling. Tel complete VitaPower 3600 AC-hoofdunits los van de VitaMate-batterijmodules eronder. Kies de vaste aansluiting alleen als deze door een installateur is aangelegd én het hogere vermogen in Energy Life is vrijgegeven. Met twee of drie netfasen, meerdere hoofdunits of een onbekende aansluiting kun je meekijken. Sla die keuze op en herstart Core na de configuratiecontrole om de fysieke regeling te blokkeren. De P1-meter ziet alleen de netaansluiting. De ruimte op een gedeelde stopcontactgroep moet je apart controleren.",
+        "description": "Tel alleen volledige hoofdunits. Kies vaste aansluiting uitsluitend bij een geschikte vaste groep en vrijgegeven hoger vermogen. Voor drie fasen heb je één hoofdunit, de bekende accufase en de fasekanalen van één HomeWizard P1 nodig. Kies onbekend of de proefplanning als je dit nog uitzoekt. Controleer een gedeelde stopcontactgroep apart.",
         "data": {
           "phases": "Aantal netfasen van de woning",
           "inverters": "Aantal VitaPower 3600 AC-hoofdunits",
           "modules": "Aantal VitaMate-modules onder de hoofdunit",
           "connection": "Aansluiting van de accu",
           "plug_checked": "Bij een stekker heb ik gecontroleerd welk vermogen de groep aankan bij gelijktijdig gebruik van de andere apparaten",
-          "plan_monitor": "Bij alleen meekijken ook een proefplanning instellen met mijn meters, tarieven en EMHASS"
+          "plan_monitor": "Bij alleen meekijken ook een proefplanning instellen met mijn meters, tarieven en EMHASS",
+          "battery_phase": "Accufase bij drie fasen, volgens je installatiegegevens",
+          "fuse_rating": "Hoofdzekering per fase (A), volgens je aansluitgegevens"
         }
       },
       "emhass_source": {
@@ -299,7 +302,8 @@
       "invalid_soc_bounds": "De bovengrens moet hoger zijn dan de ondergrens.",
       "invalid_annual_additions": "Gebruik één regel per jaar met jaar=bedrag in €/kWh, bijvoorbeeld 2030=0,02.",
       "observation_loop": "Kies een afzonderlijke bron. Een adviesentiteit van deze installatie zou een lus vormen.",
-      "observation_percentages": "De twee prijsbanden mogen samen hooguit 100% beslaan."
+      "observation_percentages": "De twee prijsbanden mogen samen hooguit 100% beslaan.",
+      "solcast_details": "Kies dagsensoren met gevulde halfuurdetails."
     },
     "abort": {
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",

@@ -369,6 +369,25 @@ class CommissioningTest(unittest.TestCase):
                         self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
                         self.assertTrue(self.permitted(self.hw, self.now_s, mode, None, expected, self.now_s))
 
+    def test_selected_phase_limits_and_legacy_cap(self):
+        self.states["sensor.vp_grid_power"].state = "5750"
+        self.states["sensor.vp_grid_current"].state = "25"
+        self.states["input_number.vp_main_limit_a"].state = "40"
+        status = self.states[self.status_id].attributes
+        for profile, expected in (("fixed_8", 0), ("fixed_8@single-35", 1000), ("fixed_8@single-40", 1000)):
+            self.hw["installation_profile"] = status["confirmed_profile"] = profile
+            self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
+        self.hw["installation_profile"] = status["confirmed_profile"] = "fixed_8@L3-35"
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        sources = {}
+        for key, entity in (("grid","grid_power"), ("current","grid_current"), ("voltage","voltage")):
+            sources[key] = "sensor.p1_" + key + "_l3"
+            self.states["sensor.vp_" + entity].attributes.update(source_entity=sources[key], source_polarity=1)
+        status["phase_sources"] = sources
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 1000)
+        self.states["sensor.vp_grid_power"].attributes["source_entity"] = "sensor.total"
+        self.assertFalse(self.permitted(self.hw, self.now_s, "Laden", None, 1000, self.now_s))
+
     def test_automatic_mode_requires_a_plan_for_the_current_profile(self):
         self.hw["installation_profile"] = "plug_4"
         self.states[self.status_id].attributes["confirmed_profile"] = "plug_4"

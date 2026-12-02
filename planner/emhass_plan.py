@@ -30,6 +30,14 @@ INSTALLATION_PROFILES = {
     "fixed_12": (12000, 3680), "fixed_16": (16000, 3680),
 }
 
+FUSE_RATINGS = (16, 20, 25, 32, 35, 40, 50, 63)
+INSTALLATION_PROFILES.update({
+    f"{base}@{phase}-{amps}": spec
+    for base, spec in INSTALLATION_PROFILES.items()
+    for phase in ("single", "L1", "L2", "L3") for amps in FUSE_RATINGS
+})
+
+
 
 class PlanError(ValueError):
     pass
@@ -145,6 +153,25 @@ def series(ha, entity, field, signed=False, *, attribute="slots", start_field="s
         for part in field.split("."):
             value = value[part]
         result[t] = number(value, entity, -math.inf if signed else 0) * scale
+    return result
+
+
+def solcast_quarters(ha, entities):
+    """Expand Solcast's half-hour average kW into two quarter-hour powers in W."""
+    if not isinstance(entities, list) or not entities or len(set(entities)) != len(entities):
+        raise PlanError("Selecteer afzonderlijke Solcast-dagsensoren")
+    result = {}
+    for entity in entities:
+        sensor = ha.state(entity)
+        rows = sensor.get("attributes", {}).get("detailedForecast")
+        if sensor.get("state") in ("unknown", "unavailable") or not isinstance(rows, list) or not rows:
+            raise PlanError(f"{entity}: zet de halfuurdetails van Solcast aan")
+        for row in rows:
+            t = stamp(row["period_start"])
+            watts = number(row["pv_estimate"], "Solcast kW", 0) * 1000
+            if t % 1800 or t in result:
+                raise PlanError("Dubbel of ongeldig Solcast-halfuur")
+            result[t] = result[t + STEP] = watts
     return result
 
 
@@ -300,6 +327,8 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
     pv_slots, solar_hours = {}, {}
     if pv["mode"] == "slots":
         pv_slots = series(ha, pv["entity"], "power_w")
+    elif pv["mode"] == "solcast":
+        pv_slots = solcast_quarters(ha, pv["entities"])
     elif pv["mode"] == "forecast_solar":
         sun = ha.service("forecast_solar/get_forecast",
                          {"config_entry": pv["config_entry"], "resolution": "hourly"})
@@ -321,7 +350,7 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
     for row in rows:
         t = row["t"]
         local = datetime.fromtimestamp(t, tz)
-        if kind == "slots" and t not in load_slots or pv["mode"] == "slots" and t not in pv_slots:
+        if kind == "slots" and t not in load_slots or pv["mode"] in ("slots", "solcast") and t not in pv_slots:
             break
         if (pv["mode"] == "forecast_solar" and local.date() not in sun_days
                 or export["mode"] != "fixed" and t not in sale):
@@ -383,7 +412,8 @@ def model_config(ha, cfg, control_enabled=False):
             return number(ha.state("input_number.vp_" + key)["state"], key, 0)
         # Reken met een nominale single-phase aansluiting. De fysieke
         # regelaar begrenst elke opdracht nogmaals op actuele voltages en last.
-        main_w = min(24.5, limit("main_limit_a") - 0.5) * 230
+        rating = int(name.rsplit("-", 1)[1]) if profile and "@" in name else 25
+        main_w = (min(rating, limit("main_limit_a")) - 0.5) * 230
         branch_w = min(16, limit("branch_limit_a")) * 230
         m["grid_w"] = min(m["grid_w"], main_w)
         m["charge_w"] = min(m["charge_w"], branch_w, limit("charge_limit_w"))

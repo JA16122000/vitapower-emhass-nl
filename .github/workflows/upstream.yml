@@ -1,7 +1,7 @@
 name: Nieuwe afhankelijkheden voorbereiden
 on:
   schedule:
-    - cron: '41 5 * * *'
+    - cron: '3-58/5 * * * *'
   workflow_dispatch:
   push:
     branches: [main]

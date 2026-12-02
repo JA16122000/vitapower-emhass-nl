@@ -263,6 +263,13 @@ def _forecast_check(hass, planner, plan_ok):
                 "Voeg Forecast.Solar toe voor de gekozen zonneprognose, of kies in de wizard een andere bron.",
                 SETUP_FLOW + "forecast_solar", "Selecteer je bestaande Forecast.Solar-installatie in de wizard.")
             return check("forecasts", "Verbruik en zon", "ontbreekt", action, url)
+    elif pv.get("mode") == "solcast":
+        sources = pv.get("entities", [])
+        if not sources or any(not alive(state := hass.states.get(e)) or not state.attributes.get("detailedForecast")
+                              for e in sources):
+            return check("forecasts", "Verbruik en zon", "ontbreekt",
+                         "Koppel Solcast PV Forecast, zet de halfuurdetails aan en kies de dagsensoren.",
+                         "https://github.com/BJReplay/ha-solcast-solar")
     elif pv.get("mode") == "slots":
         state = hass.states.get(pv.get("entity")) if isinstance(pv.get("entity"), str) else None
         if not alive(state) or not state.attributes.get("slots"):
@@ -383,6 +390,9 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
         state = "ontbreekt" if armed else "optioneel"
         action = ("Deze opstelling is ingesteld op meekijken. Zet de fysieke hoofdschakelaar uit."
                   if armed else "Deze opstelling is ingesteld op meekijken en plannen.")
+    elif settings.get("phase_channels_missing"):
+        state = "ontbreekt"
+        action = "Kies de originele kanalen voor vermogen, spanning en stroom van dezelfde HomeWizard P1 en accufase."
     elif confirmed_profile is None:
         state = "ontbreekt"
         action = ("Open de installatiehulp en bevestig het installatieprofiel voor je accu en aansluiting. "

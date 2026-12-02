@@ -75,10 +75,11 @@ def _local_modules():
     events = _module("homeassistant.helpers.event", async_track_state_change_event=Mock())
     core = _module("homeassistant.core", callback=lambda method: method, HomeAssistant=object)
     entries = _module("homeassistant.config_entries", ConfigFlow=_FlowAPI, ConfigEntry=object, SOURCE_RECONFIGURE="reconfigure")
-    helpers = _module("homeassistant.helpers", selector=selectors, entity_registry=registry, event=events)
+    devices = _module("homeassistant.helpers.device_registry", async_get=lambda hass: hass.devices)
+    helpers = _module("homeassistant.helpers", device_registry=devices, selector=selectors, entity_registry=registry, event=events)
     constants = _module("homeassistant.const", Platform=types.SimpleNamespace(SENSOR="sensor"),
                         EVENT_HOMEASSISTANT_STARTED="homeassistant_started")
-    modules = [selectors, registry, events, core, entries, helpers, constants,
+    modules = [devices, selectors, registry, events, core, entries, helpers, constants,
                _module("homeassistant", config_entries=entries, helpers=helpers),
                _module("homeassistant.exceptions", HomeAssistantError=RuntimeError),
                _module("probatio", Schema=lambda schema: types.SimpleNamespace(schema=schema),
@@ -582,6 +583,52 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.wiz.async_step_driver({"confirm": True}))["errors"]["base"], "profile_required")
             install.assert_not_called()
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_solcast_forecasts_require_enabled_detail_sensors(self):
+        await self.wiz.async_step_user()
+        self.wiz.edits["planner"] = {}
+        self.wiz.load_mode = "keep"
+        self.wiz.pv_mode = "solcast"
+        self.wiz.export_mode = "keep"
+        state = types.SimpleNamespace(attributes={})
+        self.hass.states.get.return_value = state
+        sources = {"solcast_entities": ["sensor.forecast_today"]}
+        form = await self.wiz.async_step_forecasts(sources)
+        self.assertEqual(form["errors"], {"solcast_entities": "solcast_details"})
+        state.attributes["detailedForecast"] = [{"pv_estimate": 0.5}]
+        with patch.object(self.wiz, "async_step_export", new=AsyncMock(return_value={})) as step:
+            await self.wiz.async_step_forecasts(sources)
+            step.assert_awaited_once()
+        self.assertEqual(self.wiz.edits["planner"]["pv"], {"mode": "solcast", "entities": sources["solcast_entities"]})
+
+    async def test_three_phase_requires_original_phase_channels_from_one_p1(self):
+        from types import SimpleNamespace as Row
+        from unittest.mock import Mock
+        phase_module = self.package.phase_meter
+        entities = {}
+        meter = {}
+        for key, channel in (("grid", "power_l2_w"), ("current", "current_l2_a"), ("voltage", "voltage_l2_v")):
+            eid = "sensor.renamed_" + key
+            entities[eid] = Row(disabled_by=None, platform="homewizard", config_entry_id="entry", device_id="p1",
+                                unique_id="123_active_" + channel)
+            meter[key] = {"entity": eid, "polarity": 1}
+        with patch.object(phase_module.er, "async_get", return_value=Mock(async_get=entities.get)), patch.object(
+                phase_module.dr, "async_get", return_value=Mock(async_get=lambda _: Row(model_id="HWE-P1", config_entries={"entry"}))):
+            self.assertEqual(self.wiz._phase_conflict("fixed_8@L2-35", meter), None)
+            self.assertTrue(self.wiz._phase_conflict("fixed_8@L1-35", meter))
+            grid = entities[meter["grid"]["entity"]]
+            for field, bad in (("unique_id","123_active_power_w"), ("device_id","other"), ("platform","template")):
+                old = getattr(grid, field)
+                setattr(grid, field, bad)
+                self.assertTrue(self.wiz._phase_conflict("fixed_8@L2-35", meter))
+                setattr(grid, field, old)
+            meter["grid"]["polarity"] = -1
+            self.assertTrue(self.wiz._phase_conflict("fixed_8@L2-35", meter))
+        form = await self.wiz.async_step_installation_profile({
+            "phases": "3", "inverters": "1", "modules": "1", "connection": "fixed",
+            "battery_phase": "L2", "fuse_rating": "35"})
+        self.assertEqual(form["step_id"], "meters")
+        self.assertEqual(self.wiz.edits["installation_profile"], "fixed_8@L2-35")
 
     async def test_valid_topologies_and_plug_limit(self):
         for site, modules, expected in (("plug", "3", "plug_16"), ("fixed", "0", "fixed_4"), ("fixed", "2", "fixed_12")):
