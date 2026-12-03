@@ -25,7 +25,7 @@ Dezelfde blokken staan als losse bestanden in `dashboard/kaarten/`, bijvoorbeeld
 
 ## Vier bedieningsknoppen
 
-De knoppen kiezen een stand op `input_select.vp_mode`. **Automatisch** hervat het plan. **Geforceerd laden** vraagt direct laadvermogen binnen je ingestelde limieten. **Ontladen (nul op de meter)** volgt de actuele netafname. **Stand-by** vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart *Prijsbron en actieve stand*. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.
+De knoppen kiezen een stand op `input_select.vp_mode`. **Automatisch** hervat het plan. **Geforceerd laden** vraagt direct laadvermogen binnen je ingestelde limieten. **Ontladen** volgt de actuele netafname. **Stand-by** vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart *Prijsbron en actieve stand*. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.
 
 ```yaml
 type: grid
@@ -42,7 +42,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
-    name: Geforceerd laden
+    name: Laden
     icon: mdi:battery-charging
     tap_action:
       action: perform-action
@@ -50,7 +50,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
-    name: Ontladen (nul op de meter)
+    name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
       action: perform-action
@@ -58,13 +58,21 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
-    name: Stand-by
+    name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
       action: perform-action
       perform_action: input_select.select_option
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
+  - type: button
+    name: Verkopen
+    icon: mdi:transmission-tower-export
+    tap_action:
+      action: perform-action
+      perform_action: script.vp_netexport_kwartier
+      confirmation:
+        text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
 ```
 
 ## Installatiecontrole
@@ -153,6 +161,16 @@ show_header_toggle: false
 entities:
   - entity: input_select.vp_mode
     name: Gekozen accustand
+  - entity: input_select.vp_strategy
+    name: Planningsstrategie
+  - entity: input_select.vp_netverkoop
+    name: Netverkoop met bevestigd accutarief
+  - entity: input_button.vp_koken_klaar
+    name: Koken klaar voor vandaag
+  - entity: input_text.vp_kookstatus
+    name: Kooksensor (optioneel, binary_sensor)
+  - entity: input_number.vp_avondbuffer_kwh
+    name: Extra reserve boven verwacht verbruik
   - entity: input_select.vp_price_source
     name: Energiemaatschappij / prijsbron
   - type: simple-entity

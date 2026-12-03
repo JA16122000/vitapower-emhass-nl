@@ -220,6 +220,12 @@ class VitaPowerPlanCard extends HTMLElement {
       const action = slot.power_w > 0 ? "laden" : "ontladen";
       detail.push(slot.power_w ? WATTS.format(Math.abs(slot.power_w)) + " W " + action + " gepland" : "0 W gepland");
       if (bands[slot.band]) detail.push(bands[slot.band]);
+      if (slot.lookahead) {
+        if (slot.sale && slot.power_w <= 0) {
+          detail.push("verkoopgrens " + Math.ceil(slot.sale.floor_pct) + "% SOC",
+            slot.sale.automatic ? "gunstig verkoopkwartier" : "later gunstiger verkoopkwartier");
+        } else detail.push("geen verkoopruimte gepland");
+      }
     } else detail.push("geen actueel plan voor dit kwartier");
     const summary = detail.join(" · ");
     this.$(".detail").textContent = summary;

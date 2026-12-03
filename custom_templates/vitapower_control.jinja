@@ -80,7 +80,7 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none) -%}
+{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
@@ -97,19 +97,22 @@
   {% set discharge = [3680, discharge_cap, branch_w, budget + base] | min %}
   {% if budget_sq <= 0 %}
     {% do returns(0) %}
-  {% elif band == 'high' and soc > minimum %}
+  {% elif band in ['high','economic_house','sale'] and soc > minimum %}
     {# Match live net household demand, rounding down so the command does not request export. #}
     {% set ceiling = [0,discharge]|max %}
-    {% set target = [house,ceiling]|min %}
+    {% set extra = export_w if band == 'sale' else 0 %}
+    {% set target = [[0, base + extra]|max, ceiling]|min %}
+    {% if band == 'economic_house' %}{% set target = [target, [0,-plan_w]|max]|min %}{% endif %}
+    {% if band != 'high' %}{% set ceiling = target %}{% endif %}
     {% if feedback is not none %}
-      {% set target = (discharge_request|as_function)(target, ceiling, grid_w, ac_w, feedback) %}
+      {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback) %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
-  {% elif band in ['low','middle','manual_charge'] and soc < maximum %}
+  {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}
     {% if band == 'manual_charge' %}
       {% set wanted = charge %}
     {% else %}
-      {% set wanted = [solar, plan_w] | max if band == 'low' else solar %}
+      {% set wanted = plan_w if band == 'economic_charge' else ([solar, plan_w] | max if band == 'low' else solar) %}
     {% endif %}
     {% do returns((([0, [wanted,charge] | min] | max / 10) | round(0,'floor') | int) * 10) %}
   {% else %}
@@ -164,9 +167,14 @@
   {% set armed = states['input_boolean.vp_control_enabled'] %}
   {% set mode = states['input_select.vp_mode'] %}
   {% set permitted = not physical or (marker is not none and armed is not none and mode is not none
-      and marker.state == states('input_text.vp_plan_session') and armed.state=='on' and mode.state=='Automatisch'
-      and [as_timestamp(marker.last_changed,0),as_timestamp(armed.last_changed,0),as_timestamp(mode.last_changed,0)]|max <= started) %}
-  {% set valid = permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
+      and marker.state == states('input_text.vp_plan_session') and armed.state=='on' and mode.state in ['Automatisch','Verkopen']
+      and [as_timestamp(marker.last_changed,0),as_timestamp(armed.last_changed,0),as_timestamp(mode.last_changed,0) if mode.state=='Automatisch' else 0]|max <= started) %}
+  {% set settings = namespace(at=0) %}
+  {% for id in ['input_select.vp_strategy','input_number.vp_avondbuffer_kwh'] %}
+    {% set s = states[id] %}
+    {% if s is not none %}{% set settings.at = [settings.at,as_timestamp(s.last_changed,0)]|max %}{% endif %}
+  {% endfor %}
+  {% set valid = settings.at <= started and permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
       and plan.attributes.get('valid') == true and session > 0 and plan.attributes.get('session_id') == states('input_text.vp_plan_session')
       and q <= started <= generated <= now_s < until and until == q+900 and session <= started
       and prices is not none and not prices.attributes.get('restored',false) and prices.state|float(0)>0
@@ -244,7 +252,7 @@
     {% set limit = none %}
   {% endif %}
   {% if limit is none or (physical and not (profile_confirmed|as_function)(profile,now_s))
-                      or (physical and states('input_select.vp_mode') == 'Automatisch'
+                      or (physical and states('input_select.vp_mode') in ['Automatisch','Verkopen']
                           and state_attr('sensor.vp_plan','installation_profile') != profile) %}
     {# No setpoint, even for standby. The writer releases any dispatch it owns. #}
     {% do returns(none) %}
@@ -259,11 +267,54 @@
   {% do returns(fuse if fuse in [16,20,25,32,35,40,50,63] else 0) %}
 {%- endmacro %}
 
+{% macro sale_watts(row, soc, minimum, now_s, returns, preview=false) -%}
+  {% set sale = row.get('sale') if row is mapping else none %}
+  {% set policy = states['input_select.vp_netverkoop'] %}
+  {% if sale is not mapping or policy is none or policy.state not in ['Alleen met knop','Automatisch na koken']
+        or not row.get('lookahead') or row.power_w > 0 or not is_number(sale.get('floor_pct'))
+        or not is_number(sale.get('house_reserve_pct')) or not is_number(sale.get('ac_wh_per_pct'))
+        or sale.ac_wh_per_pct <= 0 or sale.house_reserve_pct < 0 or not 0 <= sale.floor_pct < 100 %}
+    {% do returns(0) %}
+  {% else %}
+    {% set start = (session_start|as_function)(now_s) %}
+    {% set armed = states['input_boolean.vp_control_enabled'] %}
+    {% set mode = states['input_select.vp_mode'] %}
+    {% set since = [start, as_timestamp(policy.last_changed,0), as_timestamp(mode.last_changed,0),
+                     as_timestamp(armed.last_changed,0)]|max if mode is not none and armed is not none else now_s %}
+    {% set pressed = as_timestamp(states('input_button.vp_netexport_kwartier'),0) %}
+    {% set cooked = as_timestamp(states('input_button.vp_koken_klaar'),0) %}
+    {% set cooker = states('input_text.vp_kookstatus')|trim %}
+    {% set configured = cooker != '' %}
+    {% set off = states[cooker] if configured and cooker.startswith('binary_sensor.') else none %}
+    {% set idle = not configured or (off is not none and off.state == 'off'
+              and not off.attributes.get('restored',false) and now_s - as_timestamp(off.last_changed,0) >= 300) %}
+    {% set manual = mode is not none and mode.state == 'Verkopen' and since <= pressed <= now_s and pressed//900 == now_s//900 %}
+    {% set automatic = mode is not none and mode.state == 'Automatisch' and policy.state == 'Automatisch na koken' and sale.get('automatic') == true
+        and start <= cooked <= now_s and cooked > 0 and as_local(as_datetime(cooked)).date() == as_local(as_datetime(now_s)).date() %}
+    {% set floor = [sale.floor_pct, minimum + sale.house_reserve_pct]|max %}
+    {# A full quarter of headroom also bounds delivery during telemetry/dispatch lag. #}
+    {% do returns([0,(soc - floor) * sale.ac_wh_per_pct * 4]|max if start > 0 and idle and (preview or
+        (manual and (not configured or pressed >= as_timestamp(off.last_changed,0))) or
+        (automatic and (not configured or cooked >= as_timestamp(off.last_changed,0)))) else 0) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
   {% set mode = states('input_select.vp_mode') %}
   {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby'} %}
-  {% set row = (plan_row|as_function)(now_s, physical=physical) if mode == 'Automatisch' else none %}
+  {% set row = (plan_row|as_function)(now_s, physical=physical) if mode in ['Automatisch','Verkopen'] else none %}
+  {% set strategy = states('input_select.vp_strategy') %}
+  {% set economic = row is mapping and row.get('lookahead',false) %}
   {% set band = manual.get(mode) if row is none else row.band %}
+  {% if mode in ['Automatisch','Verkopen'] and row is mapping %}
+    {% if economic != (strategy == 'Vooruit plannen') %}
+      {% set band = none %}
+    {% elif mode == 'Verkopen' %}
+      {% set band = 'standby' if economic else none %}
+    {% elif economic %}
+      {% set band = 'economic_house' if row.power_w < 0 else ('economic_charge' if row.power_w > 0 else 'standby') %}
+    {% endif %}
+  {% endif %}
   {% set planned = row.power_w|float if row is not none else 0 %}
   {# Unknown tariff allows only net solar when a valid row is provided. #}
   {% if band == 'unknown' %}{% set band = 'middle' %}{% endif %}
@@ -305,7 +356,7 @@
       and remote is not none and as_timestamp(states[hw.remote_active].last_reported,0) >= start
       and not state_attr(hw.writer_select,'restored')
       and [meter.at,soc.at,ac.at,ack.at]|min >= start) %}
-  {% set charging = band in ['low','middle','manual_charge'] %}
+  {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% if not gate or not band or (charging and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
         or meter is none or not val.healthy or none in [soc,ac,ack,remote,requested]
         or not active_ok or not is_number(requested.state) or requested.attributes.get('restored',false)
@@ -328,8 +379,10 @@
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since) %}
     {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
     {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
-    {% do returns((setpoint|as_function)(band,planned,meter.grid,ac.value,meter.volts,meter.amps,
-        charge_cap,discharge_cap,charge,branch,main,soc.value,[10,val.caps[4]]|max,val.caps[5],feedback=fb,inverter_volts=inverter_v.value if inverter_v is mapping else none)) %}
+    {% set minimum = [10,val.caps[4]]|max %}
+    {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}
+    {% do returns((setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
+        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,val.caps[5],feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none)) %}
   {% endif %}
 {%- endmacro %}
 
@@ -340,6 +393,6 @@
        and 0 <= now_s-assessed < 5 and now_s//900 == assessed//900 and now_s % 900 < 896
        and (states(hw.writer_select) != hw.release_option or (flag|as_function)(hw.remote_active,16,now_s)=='off')
        and (released|as_function)(hw,now_s)
-       and (mode != 'Automatisch' or state_attr('sensor.vp_plan','solve_started_at') == plan_id) %}
+       and (mode not in ['Automatisch','Verkopen'] or state_attr('sensor.vp_plan','solve_started_at') == plan_id) %}
   {% do returns(active and desired is number and (current|as_function)(hw,now_s,physical=true) == desired) %}
 {%- endmacro %}

@@ -423,7 +423,7 @@ def model_config(ha, cfg, control_enabled=False):
     return m
 
 
-def solve_body(rows, m, soc):
+def solve_body(rows, m, soc, lookahead=False):
     cap = m["capacity_wh"]
     minimum, maximum = m["soc_min"] / 100, m["soc_max"] / 100
     grid, charge, discharge = m["grid_w"], m["charge_w"], m["discharge_w"]
@@ -434,10 +434,10 @@ def solve_body(rows, m, soc):
     energy = min(max(soc / 100, minimum), maximum) * cap
     for r, demand in zip(rows, net):
         high, low = r["band"] == "high", r["band"] == "low"
-        imports.append(max(grid if low else 0, demand))
-        avail.append(0 if high and demand <= 0 else 1)
-        discharge_avail.append(int(high))
-        weights.append(-weight if high else 0)
+        imports.append(max(grid if low or lookahead else 0, demand))
+        avail.append(0 if not lookahead and high and demand <= 0 else 1)
+        discharge_avail.append(int(high or lookahead))
+        weights.append(-weight if high and not lookahead else 0)
         if high:
             watts = min(max(0, demand), discharge, max(0, energy - cap * minimum) * 4 * de)
             energy -= watts / (4 * de)
@@ -446,7 +446,7 @@ def solve_body(rows, m, soc):
             energy = min(cap * maximum, energy + watts * ce / 4)
     return {
         "prediction_horizon": len(rows), "optimization_time_step": 15, "method_ts_round": "first",
-        "soc_init": soc / 100, "soc_final": min(maximum, max(minimum, min(soc / 100, energy / cap))),
+        "soc_init": soc / 100, "soc_final": minimum if lookahead else min(maximum, max(minimum, min(soc / 100, energy / cap))),
         "battery_minimum_state_of_charge": minimum, "battery_maximum_state_of_charge": maximum,
         "battery_nominal_energy_capacity": cap, "battery_charge_power_max": charge,
         "battery_discharge_power_max": discharge, "battery_charge_efficiency": ce,
@@ -461,7 +461,63 @@ def solve_body(rows, m, soc):
         "prod_price_forecast": [r["sell"] for r in rows]}
 
 
-def validate(result, rows, body, started, finished):
+def sale_opportunities(rows, model, tz, buffer_wh, slots):
+    """Protect the house through midnight and the next usable low-price charging window.
+
+    A separate export allowance supplements the solver's household-only schedule.
+    Replacement headroom is an SOC floor so repeated solves cannot reuse the same energy.
+    """
+    capacity = model["capacity_wh"]
+    charge_eff = model["charge_efficiency"]
+    discharge_eff = model["discharge_efficiency"]
+    roundtrip = charge_eff * discharge_eff
+    choices = [{} for _ in rows]
+    for i, current in enumerate(rows):
+        if slots[i]["power_w"] > 0:
+            continue
+        day = datetime.fromtimestamp(current["t"], tz).date()
+        tomorrow = midnight(day + timedelta(days=1), tz)
+        demand_wh = 0.0
+        refill_wh = 0.0
+        refill_at = None
+        for future in rows[i:]:
+            net = future["load_w"] - future["pv_w"]
+            charge_w = min(model["charge_w"], max(0, model["grid_w"] - max(0, net)))
+            # Use the all-in purchase tariff and the actual battery export compensation.
+            # A positive sale and enough spread to replace losses are both required.
+            affordable = (future["t"] >= tomorrow and future["band"] == "low" and charge_w > 0
+                          and current["sell"] > max(0, future["price"] / roundtrip) + 0.00001)
+            if affordable:
+                if refill_at is None:
+                    refill_at = future["t"]
+                refill_wh += charge_w * charge_eff / 4
+            elif refill_at is not None:
+                break
+            else:
+                # No solar credit for the evening reserve. Include the entire current quarter.
+                demand_wh += future["load_w"] / 4
+        if refill_at is None:
+            continue
+        house_wh = (demand_wh + buffer_wh) / discharge_eff
+        refill_floor = max(0, model["soc_max"] - 100 * refill_wh / capacity)
+        reserve = max(model["soc_min"] + 100 * house_wh / capacity, refill_floor)
+        if reserve >= model["soc_max"]:
+            continue
+        choices[i] = {"house_reserve_pct": 100 * house_wh / capacity, "floor_pct": reserve,
+                      "ac_wh_per_pct": capacity * discharge_eff / 100,
+                      "refill_at": iso(refill_at), "sell": current["sell"]}
+    # An automatic sale waits for the best remaining eligible price that evening.
+    best = {}
+    for i in reversed(range(len(rows))):
+        option = choices[i]
+        if option:
+            day = datetime.fromtimestamp(rows[i]["t"], tz).date()
+            best[day] = max(option["sell"], best.get(day, option["sell"]))
+            option["automatic"] = option["sell"] >= best[day]
+    return choices
+
+
+def validate(result, rows, body, started, finished, lookahead=False):
     if (result.get("dry_run") is not True or result.get("status") != "ok"
             or result.get("action") != ACTION or len(result.get("plan") or []) != len(rows)):
         raise PlanError("EMHASS leverde geen volledig optimaal dry-runplan")
@@ -482,8 +538,10 @@ def validate(result, rows, body, started, finished):
         power = -number(actual["P_batt"], "Accuvermogen")
         net = source["load_w"] - source["pv_w"]
         if (power > body["battery_charge_power_max"] + 1 or -power > body["battery_discharge_power_max"] + 1
-                or band != "high" and power < -1 or band == "middle" and power > max(0, -net) + 1
-                or band == "high" and (power > 1 or -power > max(0, net) + 1)
+                or -power > max(0, net) + 1
+                or not lookahead and (band != "high" and power < -1
+                                      or band == "middle" and power > max(0, -net) + 1
+                                      or band == "high" and power > 1)
                 or net + power > body["maximum_power_from_grid"][i] + 1):
             raise PlanError("Het voorgestelde vermogen overschrijdt een band- of netgrens")
         soc = number(actual["SOC_opt"], "Geplande SOC", -0.0001, 1.0001)
@@ -531,14 +589,21 @@ def run(config_path):
     rows = enrich(ha, cfg, rows, tz, start, config_path.parent)
     enabled = ha.state("input_boolean.vp_control_enabled")["state"] == "on"
     model = model_config(ha, cfg["model"], enabled)
-    body = solve_body(rows, model, soc)
+    lookahead = ha.state("input_select.vp_strategy")["state"] == "Vooruit plannen"
+    body = solve_body(rows, model, soc, lookahead)
     response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
     if ha.state("input_text.vp_plan_session")["state"] != session_id:
         raise PlanError("De startsessie van Home Assistant is tijdens de berekening veranderd")
     if (source != ha.state("input_select.vp_price_source")["state"]
             or ha.state("sensor.vp_prices")["last_updated"] != prices["last_updated"]):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
-    result = validate(response, rows, body, started, datetime.now(UTC).timestamp())
+    result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead)
+    if lookahead:
+        buffer_wh = 1000 * number(ha.state("input_number.vp_avondbuffer_kwh")["state"], "Avondbuffer", 0, 20)
+        for slot, offer in zip(result["slots"], sale_opportunities(rows, model, tz, buffer_wh, result["slots"])):
+            slot["lookahead"] = True
+            if offer:
+                slot["sale"] = offer
     result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"],
                   installation_profile=model.get("installation_profile"))
     return result

@@ -4,6 +4,16 @@ show_header_toggle: false
 entities:
   - entity: input_select.vp_mode
     name: Gekozen accustand
+  - entity: input_select.vp_strategy
+    name: Planningsstrategie
+  - entity: input_select.vp_netverkoop
+    name: Netverkoop met bevestigd accutarief
+  - entity: input_button.vp_koken_klaar
+    name: Koken klaar voor vandaag
+  - entity: input_text.vp_kookstatus
+    name: Kooksensor (optioneel, binary_sensor)
+  - entity: input_number.vp_avondbuffer_kwh
+    name: Extra reserve boven verwacht verbruik
   - entity: input_select.vp_price_source
     name: Energiemaatschappij / prijsbron
   - type: simple-entity

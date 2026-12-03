@@ -78,6 +78,8 @@ automation:
           - input_number.vp_branch_limit_a
           - input_number.vp_charge_limit_w
           - input_number.vp_discharge_limit_w
+          - input_select.vp_strategy
+          - input_number.vp_avondbuffer_kwh
         to:
       - trigger: state
         entity_id: input_boolean.vp_control_enabled
@@ -98,7 +100,8 @@ automation:
             {% set needed = namespace(after=(now_s // 900)*900) %}
             {% for entity in ['input_text.vp_plan_session','sensor.vp_prices','input_select.vp_price_source',
                              'input_number.vp_main_limit_a','input_number.vp_branch_limit_a',
-                             'input_number.vp_charge_limit_w','input_number.vp_discharge_limit_w'] %}
+                             'input_number.vp_charge_limit_w','input_number.vp_discharge_limit_w',
+                             'input_select.vp_strategy','input_number.vp_avondbuffer_kwh'] %}
               {% set s = states[entity] %}
               {% if s is not none %}{% set needed.after = [needed.after, as_timestamp(s.last_updated)]|max %}{% endif %}
             {% endfor %}

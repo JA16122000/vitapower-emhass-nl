@@ -7,14 +7,35 @@ input_boolean:
   vp_remote_owned:
     name: VP interne opdracht in beheer
 
+input_button:
+  vp_netexport_kwartier:
+    name: Ontladen naar net tot einde kwartier
+    icon: mdi:transmission-tower-export
+  vp_koken_klaar:
+    name: Koken klaar voor vandaag
+    icon: mdi:pot-steam-outline
+
 input_select:
+  vp_strategy:
+    name: VP planningsstrategie
+    options: ['Prijsbanden', 'Vooruit plannen']
+  vp_netverkoop:
+    name: VP verkoop tegen bevestigd accuteruglevertarief
+    options: ['Uit', 'Alleen met knop', 'Automatisch na koken']
   vp_mode:
     name: Accubediening
-    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by']
+    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'Verkopen']
     initial: 'Automatisch'
     icon: mdi:battery-sync
 
 input_number:
+  vp_avondbuffer_kwh:
+    name: VP extra avondreserve
+    min: 0.5
+    max: 20
+    step: 0.1
+    mode: box
+    unit_of_measurement: kWh
   # Zonder initial wordt een ingestelde waarde hersteld. Bij eerste start geldt het minimum.
   vp_main_limit_a:
     name: VP hoofdaansluiting op accufase
@@ -46,6 +67,9 @@ input_number:
     unit_of_measurement: W
 
 input_text:
+  vp_kookstatus:
+    name: VP optionele binary_sensor voor actief kookprogramma
+    max: 255
   vp_release_session:
     name: VP bevestigde vrijgave na opstart
     initial: pending
@@ -65,6 +89,9 @@ template:
         entity_id:
           - input_select.vp_mode
           - input_select.vp_price_source
+          - input_select.vp_netverkoop
+          - input_button.vp_netexport_kwartier
+          - input_button.vp_koken_klaar
         to:
       - trigger: homeassistant
         event: start
@@ -102,6 +129,34 @@ template:
               and ack is not none and (ack.value-number|float)|abs <= 1 }}
 
 script:
+  vp_netexport_kwartier:
+    alias: VP ontladen naar net tot einde kwartier
+    sequence:
+      - variables:
+          hw: !include ../vitapower/hardware.yaml
+          t: '{{ as_timestamp(now()) }}'
+      - variables:
+          toegelaten: >-
+            {% from 'vitapower_control.jinja' import current, plan_row, sale_watts %}
+            {% set row = (plan_row|as_function)(t) %}
+            {% set soc = states('sensor.vp_soc') %}
+            {% set minimum = states(hw.soc_min) %}
+            {{ (current|as_function)(hw,t,physical=true) is number and row is mapping
+               and states('input_select.vp_strategy') == 'Vooruit plannen'
+               and state_attr('sensor.vp_plan','installation_profile') == hw.get('installation_profile')
+               and is_number(soc) and is_number(minimum)
+               and (sale_watts|as_function)(row,soc|float,[10,minimum|float]|max,t,preview=true) >= 10 }}
+      - if: "{{ not toegelaten }}"
+        then:
+          - stop: 'Geen netverkoop mogelijk. Controleer de accustand, verkoopinstelling, tarieven en avondreserve.'
+            error: true
+      - condition: template
+        value_template: '{{ as_timestamp(now())//900 == t//900 and t % 900 < 896 }}'
+      - action: input_select.select_option
+        target: {entity_id: input_select.vp_mode}
+        data: {option: Verkopen}
+      - action: input_button.press
+        target: {entity_id: input_button.vp_netexport_kwartier}
   # Seriële uitvoering voorkomt dat een late regelstap een vrijgave kan passeren.
   vp_apply_control:
     alias: VP opdracht verwerken
@@ -215,6 +270,56 @@ script:
         data: {option: '{{ hw.remote_option }}'}
 
 automation:
+  - id: vp_bundle_verkoop_einde
+    alias: VP hervat planning na eenmalige verkoop
+    triggers:
+      - trigger: time_pattern
+        seconds: '/2'
+      - trigger: state
+        entity_id: input_select.vp_netverkoop
+        to: 'Uit'
+    conditions:
+      - condition: state
+        entity_id: input_select.vp_mode
+        state: Verkopen
+      - condition: template
+        value_template: >-
+          {% set t = as_timestamp(now()) %}
+          {% set mode_at = as_timestamp(states['input_select.vp_mode'].last_changed) %}
+          {% set press = as_timestamp(states('input_button.vp_netexport_kwartier'),0) %}
+          {{ is_state('input_select.vp_netverkoop','Uit') or
+             (t-mode_at > 2 and (press < mode_at or press//900 != t//900)) }}
+    actions:
+      - action: input_select.select_option
+        target: {entity_id: input_select.vp_mode}
+        data: {option: Automatisch}
+
+  - id: vp_bundle_einde_koken
+    alias: VP registreer einde kookprogramma
+    mode: restart
+    triggers:
+      - trigger: template
+        value_template: >-
+          {% set id = states('input_text.vp_kookstatus')|trim %}
+          {{ id.startswith('binary_sensor.') and is_state(id,'on') }}
+    actions:
+      - variables:
+          cooker: "{{ states('input_text.vp_kookstatus')|trim }}"
+          started: '{{ now().isoformat() }}'
+      - wait_template: "{{ not is_state(cooker,'on') or states('input_text.vp_kookstatus')|trim != cooker }}"
+        timeout: '12:00:00'
+        continue_on_timeout: false
+      - condition: template
+        value_template: "{{ is_state(cooker,'off') and states('input_text.vp_kookstatus')|trim == cooker }}"
+      - delay: '00:05:00'
+      - condition: template
+        value_template: >-
+          {{ is_state(cooker,'off') and states('input_text.vp_kookstatus')|trim == cooker
+             and as_local(as_datetime(started)).date() == now().date()
+             and as_timestamp(now()) - as_timestamp(states[cooker].last_changed) >= 300 }}
+      - action: input_button.press
+        target: {entity_id: input_button.vp_koken_klaar}
+
   - id: vp_bundle_regulate
     alias: VP regulate
     mode: single
@@ -233,6 +338,9 @@ automation:
         entity_id:
           - input_select.vp_mode
           - input_select.vp_price_source
+          - input_select.vp_netverkoop
+          - input_button.vp_netexport_kwartier
+          - input_button.vp_koken_klaar
         to:
     conditions:
       - condition: state
@@ -243,7 +351,7 @@ automation:
           {% from 'vitapower_control.jinja' import plan_row %}
           {% set selected = states('input_select.vp_mode') %}
           {% set row = (plan_row|as_function)(as_timestamp(now())) if selected=='Automatisch' else none %}
-          {% set fast = selected=='Ontladen' or (row is mapping and row.band=='high') %}
+          {% set fast = selected in ['Ontladen','Verkopen'] or (row is mapping and (row.band=='high' or row.get('lookahead',false))) %}
           {% set tick = trigger.id|default('') if trigger is defined else '' %}
           {{ tick not in ['nom','normal'] or (tick=='nom') == fast }}
     actions:
@@ -281,7 +389,7 @@ automation:
           owned: "{{ is_state('input_boolean.vp_remote_owned','on') }}"
       - if:
           - condition: template
-            value_template: "{{ reason == 'disarm' and not enabled and states('input_select.vp_mode') in ['Laden','Ontladen','Stand-by'] }}"
+            value_template: "{{ reason == 'disarm' and not enabled and states('input_select.vp_mode') in ['Laden','Ontladen','Stand-by','Verkopen'] }}"
         then:
           - action: input_select.select_option
             target: {entity_id: input_select.vp_mode}

@@ -12,7 +12,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
-    name: Geforceerd laden
+    name: Laden
     icon: mdi:battery-charging
     tap_action:
       action: perform-action
@@ -20,7 +20,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
-    name: Ontladen (nul op de meter)
+    name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
       action: perform-action
@@ -28,10 +28,18 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
-    name: Stand-by
+    name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
       action: perform-action
       perform_action: input_select.select_option
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
+  - type: button
+    name: Verkopen
+    icon: mdi:transmission-tower-export
+    tap_action:
+      action: perform-action
+      perform_action: script.vp_netexport_kwartier
+      confirmation:
+        text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.

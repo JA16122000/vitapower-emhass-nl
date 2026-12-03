@@ -364,7 +364,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </ol>
 <p>Dezelfde blokken staan als losse bestanden in <code>dashboard/kaarten/</code>, bijvoorbeeld <a href="#dashboard">bediening.yaml</a>. In een zelfgeschreven YAML-dashboard plaats je een blok als lijstitem onder <code>cards:</code> van het gekozen tabblad of de gekozen sectie. <a href="https://www.home-assistant.io/dashboards/cards/">Kaarten</a> · <a href="https://www.home-assistant.io/dashboards/sections/">Secties en slepen</a> · <a href="https://www.home-assistant.io/dashboards/masonry/">Masonry en kolommen</a></p>
 <h2 id="vier-bedieningsknoppen">Vier bedieningsknoppen</h2>
-<p>De knoppen kiezen een stand op <code>input_select.vp_mode</code>. <strong>Automatisch</strong> hervat het plan. <strong>Geforceerd laden</strong> vraagt direct laadvermogen binnen je ingestelde limieten. <strong>Ontladen (nul op de meter)</strong> volgt de actuele netafname. <strong>Stand-by</strong> vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart <em>Prijsbron en actieve stand</em>. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.</p>
+<p>De knoppen kiezen een stand op <code>input_select.vp_mode</code>. <strong>Automatisch</strong> hervat het plan. <strong>Geforceerd laden</strong> vraagt direct laadvermogen binnen je ingestelde limieten. <strong>Ontladen</strong> volgt de actuele netafname. <strong>Stand-by</strong> vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart <em>Prijsbron en actieve stand</em>. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.</p>
 <pre><code class="language-yaml">type: grid
 title: Accubediening
 columns: 2
@@ -379,7 +379,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
-    name: Geforceerd laden
+    name: Laden
     icon: mdi:battery-charging
     tap_action:
       action: perform-action
@@ -387,7 +387,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
-    name: Ontladen (nul op de meter)
+    name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
       action: perform-action
@@ -395,13 +395,21 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
-    name: Stand-by
+    name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
       action: perform-action
       perform_action: input_select.select_option
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
+  - type: button
+    name: Verkopen
+    icon: mdi:transmission-tower-export
+    tap_action:
+      action: perform-action
+      perform_action: script.vp_netexport_kwartier
+      confirmation:
+        text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
 </code></pre>
 <h2 id="installatiecontrole">Installatiecontrole</h2>
 <p>Bij een nieuwe installatie is dit een handige eerste kaart. Ze toont de uitkomst van de installatiehulp en de eerstvolgende stap, bijvoorbeeld een ontbrekende integratie koppelen.</p>
@@ -474,6 +482,16 @@ show_header_toggle: false
 entities:
   - entity: input_select.vp_mode
     name: Gekozen accustand
+  - entity: input_select.vp_strategy
+    name: Planningsstrategie
+  - entity: input_select.vp_netverkoop
+    name: Netverkoop met bevestigd accutarief
+  - entity: input_button.vp_koken_klaar
+    name: Koken klaar voor vandaag
+  - entity: input_text.vp_kookstatus
+    name: Kooksensor (optioneel, binary_sensor)
+  - entity: input_number.vp_avondbuffer_kwh
+    name: Extra reserve boven verwacht verbruik
   - entity: input_select.vp_price_source
     name: Energiemaatschappij / prijsbron
   - type: simple-entity
@@ -775,6 +793,16 @@ tarief:
 </section><section id="planner"><h1>EMHASS en de kwartierplanning</h1>
 <p>De planner maakt voor één AC-gekoppelde accu een schema vanaf het huidige kwartier tot uiterlijk het einde van morgen. Home Assistant vraagt iedere vijf minuten een berekening aan. Ook bij een nieuw kwartier, gewijzigde prijzen of vermogensgrenzen en de overgang van een handmatige stand naar <strong>Automatisch</strong> rekent EMHASS opnieuw. De fysieke nul-op-de-meterregeling heeft haar eigen snellere meetcyclus.</p>
 <p>Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.</p>
+<h2>Vooruit plannen en een avondoverschot verkopen</h2>
+<p>Kies op het volledige dashboard <strong>Automatisch</strong> en onder <strong>Planningsstrategie</strong> de optie <strong>Vooruit plannen</strong>. EMHASS vergelijkt de bekende kwartieren van vandaag en, zodra de volledige tarieven en prognoses beschikbaar zijn, morgen. Hierdoor kan de accu voor een dure ochtend laden, het huis tijdens die ochtend voeden en tussen twee dure perioden opnieuw uit het net laden. De kosten, het verwachte verbruik, de rendementen en de beschikbare capaciteit bepalen het laadniveau. Iedere berekening begint met de gemeten acculading. Een handmatige laadbeurt verandert die beginstand. De planner leert daar geen persoonlijke prijsgrens uit. <strong>Prijsbanden</strong> blijft de standaard bij een bestaande of nieuwe installatie.</p>
+<ol>
+<li>Controleer in de installatiehulp het <strong>teruglevertarief</strong>. Gebruik voor deze optie uitsluitend de vergoeding die je daadwerkelijk krijgt voor levering <strong>uit de accu</strong>, ook 's avonds. Neem alleen toeslagen mee waarop die levering recht geeft. Staat er een schatting, een PV-bonus die alleen voor zonnestroom geldt of je volledige inkoopprijs terwijl je die niet vergoed krijgt, laat <strong>Netverkoop</strong> dan op <strong>Uit</strong>.</li>
+<li>Vul op het dashboard je <strong>extra reserve</strong> in kWh in. De standaard is 0,5 kWh boven het voorspelde bruto huisverbruik, inclusief geplande apparaten. Voor verkoop reserveert de regeling dit verbruik vanaf het huidige kwartier tot ten minste middernacht en vervolgens tot het eerstvolgende bruikbare goedkope laadvenster. Ze telt verwachte zon in deze reserve als nul en respecteert zowel de ingestelde als de gemeten SOC-ondergrens. Een prognose blijft een schatting.</li>
+<li>Kies <strong>Alleen met knop</strong> voor een eenmalige verkoop. Druk na het koken op <strong>Verkopen</strong> en bevestig. Dit kan ook vanuit Laden, Ontladen of Rust. Bij de eerstvolgende kwartiergrens keert de regeling terug naar Automatisch. Een andere bedieningsknop beëindigt de eenmalige opdracht meteen. <strong>Netverkoop → Uit</strong> stopt de verkoop eerder. De knop <strong>Ontladen</strong> blijft bedoeld om het huis te voeden. Het volledige dashboard toont een foutmelding als de verkoopknop geen geldig actueel plan of geen verkoopruimte heeft.</li>
+<li>Kies <strong>Automatisch na koken</strong> om de gunstigste nog beschikbare verkoopkwartieren van de avond te gebruiken. Vul bij <strong>Kooksensor</strong> optioneel de entiteit van een binary_sensor in die gedurende de hele kooksessie aan blijft. Na een waargenomen kooksessie en vijf minuten onafgebroken uit registreert Home Assistant het einde. Een nieuwe kooksessie blokkeert verkoop onmiddellijk. Zonder sensor kun je <strong>Koken klaar voor vandaag</strong> indrukken of die knop aan een eigen einde-kokenautomatisering koppelen. De kookbevestiging vervalt bij middernacht en bij herstart.</li>
+</ol>
+<p>De kwartiergrafiek toont bij een geschikt kwartier de berekende SOC-verkoopgrens. De actuele SOC en de fysieke vermogensgrenzen bepalen hoeveel extra naar de gemeten accufase mag. Bij drie fasen kan een deel hiervan elders in de woning worden verbruikt. Zonneproductie die al terugloopt naar het net, telt mee bij het bereiken van het doelvermogen.</p>
+<p>De vergelijking gebruikt de volgende bekende goedkope inkoopprijs en beide omzettingsrendementen. Zonder voldoende laadruimte en prijsgegevens voor morgen, bij een niet-positieve vergoeding of bij onvoldoende marge is er geen verkoop. De toets schat de vervangingskosten van de energie. Historische aanschafkosten van de verkochte kWh en slijtagekosten worden niet bijgehouden. De gewone EMHASS-reeks in de grafiek toont het huishoudplan. De extra verkoop wordt tijdens het kwartier begrensd met de actuele meting.</p>
 <h2>1. EMHASS verbinden</h2>
 <ol>
 <li>Installeer EMHASS als Home Assistant-app of gebruik een bestaande EMHASS-server. Gebruik voor deze uitgave <strong>EMHASS 0.19.0</strong>. De parser is gecontroleerd met het antwoord van een echte berekening op deze versie. Een werkende EMHASS-basisconfiguratie met Home Assistant-verbinding is vereist. Configureer één AC-gekoppelde batterij en kies de tijdzone van Home Assistant.</li>
@@ -876,7 +904,7 @@ tarief:
 </code></pre>
 <p>Gebruik UNIX-seconden voor <code>last_wash</code>, <code>last_dry</code> en <code>free_at</code>. Elke open wasbeurt in <code>pending</code> heeft een unieke <code>id</code> (werkelijke wasstart) en <code>ready</code> (bekend of verwacht waseinde), van oudste naar nieuwste. Geef de bewaarde database een andere naam voordat je de nieuwe beginstand gebruikt. Hervat eerst de planning met fysieke bediening uit en controleer de open beurten en eerstvolgende kwartieren.</p>
 <h2>4. Het resultaat controleren</h2>
-<p>Open <code>sensor.vp_plan</code> in <strong>Ontwikkelaarstools → Toestanden</strong>. Verwacht <code>ready</code>, <code>valid: true</code>, de gekozen <code>price_source</code> en bij <code>slots</code> ten minste het huidige en volgende kwartier. Controleer <strong>prijs</strong>, <strong>load_w</strong>, <strong>pv_w</strong>, <strong>soc_end_pct</strong> en <strong>power_w</strong>. Positief vermogen is gepland laden en negatief is gepland ontladen. In midden geeft een positief vermogen verwacht zonneoverschot aan. In hoog is het vermogen een verwachting van de huisvraag. De fysieke nul-op-de-meterregelaar volgt in dat tijdvak het werkelijk gemeten huisverbruik binnen zijn grenzen.</p>
+<p>Open <code>sensor.vp_plan</code> in <strong>Ontwikkelaarstools → Toestanden</strong>. Verwacht <code>ready</code>, <code>valid: true</code>, de gekozen <code>price_source</code> en bij <code>slots</code> ten minste het huidige en volgende kwartier. Controleer <strong>prijs</strong>, <strong>load_w</strong>, <strong>pv_w</strong>, <strong>soc_end_pct</strong> en <strong>power_w</strong>. Positief vermogen is gepland laden en negatief is gepland ontladen. Bij de strategie <strong>Prijsbanden</strong> geeft in midden een positief vermogen verwacht zonneoverschot aan. In hoog is het vermogen een verwachting van de huisvraag. De fysieke nul-op-de-meterregelaar volgt in dat tijdvak het werkelijk gemeten huisverbruik binnen zijn grenzen.</p>
 <p>Vergelijk <code>session_id</code> met <code>input_text.vp_plan_session</code>. De attributen <code>solve_started_at</code> en <code>generated_at</code> tonen het begin en einde van de berekening in UTC. <code>prices_updated_at</code> vermeldt welke versie van de prijsgegevens is gebruikt. <code>valid_until</code> is het einde van het huidige kwartier. De overige rijen tonen de vooruitblik. Vanaf de volgende kwartiergrens is voor automatische sturing een nieuwe berekening nodig. Bij een mislukte berekening publiceert de planner <code>invalid</code>, een reden en een lege planning. De planner verwerpt ook antwoorden waarbij het kwartier, de sessie of de prijsgegevens tijdens de berekening veranderen.</p>
 <table>
 <thead>

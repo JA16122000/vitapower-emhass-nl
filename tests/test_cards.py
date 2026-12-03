@@ -36,7 +36,12 @@ class DashboardCards(unittest.TestCase):
         config = yaml.load((ROOT / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
         modes = config["input_select"]["vp_mode"]["options"]
         buttons = read_card("bediening")["cards"]
-        self.assertEqual([b["tap_action"]["data"]["option"] for b in buttons], modes)
+        sale = buttons[-1]
+        self.assertEqual([b["name"] for b in buttons], ["Automatisch", "Laden", "Ontladen", "Rust", "Verkopen"])
+        self.assertEqual(sale["tap_action"]["perform_action"], "script.vp_netexport_kwartier")
+        self.assertIn("confirmation", sale["tap_action"])
+        buttons = buttons[:-1]
+        self.assertEqual([b["tap_action"]["data"]["option"] for b in buttons] + ["Verkopen"], modes)
         for button in buttons:
             action = button["tap_action"]
             self.assertEqual(button["type"], "button")
