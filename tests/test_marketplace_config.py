@@ -99,16 +99,32 @@ class MarketplaceConfigTest(unittest.TestCase):
                 self.assertNotIn(b"\n", current.replace(b"\r\n", b""))
                 node = mc._lookup(current.decode(), ("frontend", "extra_module_url"))[1]
                 self.assertIsInstance(node, yaml.SequenceNode)
-                self.assertEqual([item.value for item in node.value], [yaml.safe_load(value), mc.MODULE])
+                self.assertEqual([item.value for item in node.value], [yaml.safe_load(value), mc.MODULE + "?vp_rev=" + mc._module_revision()])
                 self.assertEqual(self.install()["changed"], [])
 
-    def test_existing_single_module_with_query_keeps_original_scalar(self):
+    def test_existing_single_module_keeps_owner_query_and_comment(self):
         line = "  extra_module_url: '" + mc.MODULE + "?v=2' # bewaar"
         self.config.write_text("frontend:\n" + line + "\n")
         self.install()
         current = self.config.read_text()
-        self.assertIn(line, current)
+        self.assertIn("# bewaar", current)
+        self.assertIn(mc.MODULE + "?v=2&vp_rev=" + mc._module_revision(), current)
         self.assertEqual(current.count(mc.MODULE), 1)
+        self.assertEqual(self.install()["changed"], [])
+
+    def test_update_replaces_only_the_revision_and_preserves_other_urls(self):
+        from unittest.mock import patch
+        source = 'frontend:\n  extra_module_url: ["/local/unrelated.js", "' + mc.MODULE + '?mode=a,b#info"] # lokaal\n'
+        self.config.write_text(source)
+        for revision in ("1234", "5678"):
+            with patch.object(mc, "_module_revision", return_value=revision):
+                self.install()
+                current = self.config.read_text()
+                self.assertIn(mc.MODULE + "?mode=a,b&vp_rev=" + revision + "#info", current)
+                self.assertEqual(current.count("vp_rev="), 1)
+                self.assertIn('"/local/unrelated.js"', current)
+                self.assertIn("# lokaal", current)
+                self.assertEqual(self.install()["changed"], [])
 
     def test_existing_packages_folder_initially_not_installed(self):
         self.config.write_text("homeassistant:\n  packages: !include_dir_named packages\n")
