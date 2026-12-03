@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+from zipfile import ZipFile
 
 import yaml
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
@@ -148,23 +149,52 @@ def _register_dashboard(text, mode):
     return text
 
 
+def _module_revision():
+    # Preview the bytes the wizard will install, even when an older copy is still live.
+    with ZipFile(Path(__file__).with_name("bundle.zip")) as archive:
+        return sha256(archive.read("payload/www/vitapower-plan-card.js")).hexdigest()[:16]
+
+
+def _versioned_module(url, revision):
+    base, fragment_mark, fragment = url.partition("#")
+    path, _, query = base.partition("?")
+    if path != MODULE:
+        return None
+    params = [p for p in query.split("&") if p and p.partition("=")[0] != "vp_rev"]
+    params.append("vp_rev=" + revision)
+    return path + "?" + "&".join(params) + fragment_mark + fragment
+
+
 def _register_module(text):
     key, node = _lookup(text, ("frontend", "extra_module_url"))
+    revision = _module_revision()
+    url = _versioned_module(MODULE, revision)
     if node is None:
-        return _add(text, ("frontend",), "extra_module_url:\n  - " + MODULE)
-    if isinstance(node, ScalarNode) and node.tag == YAML + "str" and node.start_mark.line == node.end_mark.line:
-        if node.value.split("?")[0] == MODULE:
-            return text
-        # A single URL is also valid in HA. JSON quoting keeps characters such
-        # as commas in the URL literal when changing it to a flow sequence.
-        modules = json.dumps([node.value, MODULE], ensure_ascii=False)
+        return _add(text, ("frontend",), "extra_module_url:\n  - " + url)
+    scalar = isinstance(node, ScalarNode) and node.tag == YAML + "str" and node.start_mark.line == node.end_mark.line
+    if not scalar and node.tag != YAML + "null" and not (isinstance(node, SequenceNode) and node.tag == YAML + "seq"):
+        raise ConfigConflict("frontend.extra_module_url gebruikt een andere indeling. Voeg de VitaPower-module toe aan de bestaande lijst.")
+    found = False
+    items = node.value if isinstance(node, SequenceNode) else [node]
+    for item in reversed(items):
+        if not isinstance(item, ScalarNode) or item.tag != YAML + "str":
+            continue
+        updated = _versioned_module(item.value, revision)
+        if updated is None:
+            continue
+        found = True
+        if updated != item.value:
+            if item.start_mark.line != item.end_mark.line:
+                raise ConfigConflict("De VitaPower-module in frontend.extra_module_url moet op één regel staan.")
+            # Quote only this scalar; leave other modules, YAML comments and line endings intact.
+            quoted = json.dumps(updated, ensure_ascii=False)
+            text = text[:item.start_mark.index] + quoted + text[item.end_mark.index:]
+    if found:
+        return text
+    if scalar:
+        modules = json.dumps([node.value, url], ensure_ascii=False)
         return text[:node.start_mark.index] + modules + text[node.end_mark.index:]
-    if node.tag != YAML + "null":
-        if not isinstance(node, SequenceNode) or node.tag != YAML + "seq":
-            raise ConfigConflict("frontend.extra_module_url gebruikt een andere indeling. Voeg de VitaPower-module toe aan de bestaande lijst.")
-        if any(isinstance(n, ScalarNode) and n.tag == YAML + "str" and n.value.split("?")[0] == MODULE for n in node.value):
-            return text
-    return _insert(text, key, node, "- " + MODULE, sequence=True)
+    return _insert(text, key, node, "- " + url, sequence=True)
 
 
 def _relative_include(source, parent):

@@ -1,6 +1,7 @@
 """Exercise the Marketplace install on a fresh, offline, disposable HA Core."""
 import asyncio
 from datetime import UTC, datetime
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -156,11 +157,15 @@ async def frontend(hass, guided):
         # Verify Core registered the module and its HTTP handler can actually serve it.
         from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 
-        assert (CARD_URL in hass.data[DATA_EXTRA_MODULE_URL].urls) == guided
+        modules = [url for url in hass.data[DATA_EXTRA_MODULE_URL].urls if url.split("?")[0] == CARD_URL]
         if guided:
-            async with client.get(HTTP + CARD_URL) as response:
+            revision = sha256((CONFIG / "www/vitapower-plan-card.js").read_bytes()).hexdigest()[:16]
+            assert modules == [f"{CARD_URL}?vp_rev={revision}"]
+            async with client.get(HTTP + modules[0]) as response:
                 assert response.status == 200 and "javascript" in response.content_type, response
                 assert 'customElements.define("vitapower-plan-card"' in await response.text()
+        else:
+            assert not modules
 
 
 async def exercise(route, restart):

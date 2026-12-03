@@ -276,7 +276,7 @@ plan: sensor.vp_plan
 
 ### Als de grafiek ontbreekt
 
-Het uitgebreide dashboard gebruikt `/local/vitapower-plan-card.js`. De begeleide installatie plaatst de module en registreert haar bij `frontend.extra_module_url`. Na de configuratiecontrole en een Core-herstart kun je dezelfde kaart ook op je eigen dashboard plaatsen.
+Het uitgebreide dashboard gebruikt `/local/vitapower-plan-card.js`. De begeleide installatie registreert de module bij `frontend.extra_module_url`. Verandert de grafiek bij een update, dan krijgt het bestand een nieuwe URL. Heropen het dashboard na de Core-herstart om de nieuwe kaart te laden. Na de configuratiecontrole en een Core-herstart kun je dezelfde kaart ook op je eigen dashboard plaatsen.
 
 Verschijnt *Custom element doesn't exist: vitapower-plan-card*? Herlaad het dashboard in de browser of companion-app. Open vervolgens het modulepad op je eigen Home Assistant-adres. Bij een 404 open je **Opnieuw configureren** in de VitaPower-installatiehulp en controleer je de plaatsing van de begeleide installatie. Gebruik je alleen het statusdashboard, dan kun je via diezelfde wizard overstappen op de volledige installatie.
 
