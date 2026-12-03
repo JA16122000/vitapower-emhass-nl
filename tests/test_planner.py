@@ -143,6 +143,29 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual([r["cooking_w"] for r in rows], [2400, 0])
         self.assertEqual(sum(r["load_w"] for r in rows), 3200)
 
+    def test_sale_reserves_home_demand_and_values_replacement_after_losses(self):
+        start = plan.stamp(datetime(2026, 12, 3, 23, 0, tzinfo=TZ))
+        rows = [dict(t=start+i*900, band="high" if i < 4 else "low", price=0.25, sell=0.4,
+                     load_w=800, pv_w=0) for i in range(12)]
+        rows[2]["sell"] = 0.55
+        slots = [{"power_w": 0} for _ in rows]
+        def offers():
+            return plan.sale_opportunities(rows, MODEL, TZ, 500, slots)
+        first = offers()[0]
+        self.assertAlmostEqual(first["house_reserve_pct"], 100*(800+500)/(8000*0.92))
+        self.assertEqual(first["refill_at"], plan.iso(start+3600))
+        self.assertFalse(first["automatic"])
+        self.assertTrue(offers()[2]["automatic"])
+        self.assertGreaterEqual(first["floor_pct"], 95 - 100*4000*0.92/8000)
+        slots[2]["power_w"] = 300
+        self.assertTrue(offers()[0]["automatic"])
+        self.assertFalse(offers()[2])
+        rows[0]["sell"] = 0.28  # The gross price difference cannot pay conversion losses.
+        self.assertFalse(offers()[0])
+        rows[1]["load_w"] = 40000
+        self.assertFalse(offers()[1])
+        self.assertFalse(plan.sale_opportunities(rows[:4], MODEL, TZ, 500, slots[:4])[2])
+
     def test_last_three_calendar_days_with_incomplete_quarters(self):
         start = plan.stamp(datetime(2026, 11, 16, 17, tzinfo=TZ))  # Monday
         points = [(4, 0, 900), (4, 300, 900), (4, 600, 900), (3, 0, 300),
@@ -205,6 +228,7 @@ class PlannerTests(unittest.TestCase):
                           "/api/states/input_text.vp_plan_session": {
                               "state": "stopped" if switched and scenario["solve"] == "shutdown" else session},
                           "/api/states/input_boolean.vp_control_enabled": {"state": "off"},
+                          "/api/states/input_select.vp_strategy": {"state": "Prijsbanden"},
                           "/api/states/sensor.vp_soc": {"state":"50","attributes":{"source_reported_ts":now}},
                           "/api/states/sensor.vp_prices": {"state":str(len(prices)),
                               "last_updated": (plan.iso(now) if switched and scenario["solve"] == "tariff" else price_revision),

@@ -2,6 +2,8 @@
 
 Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren kan de accu het gemeten huisverbruik volgen. Het dashboard laat zien wat EMHASS plant, wat de accu werkelijk doet en hoeveel vermogen er nog door je P1-meter gaat.
 
+Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
+
 **Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
 
 ## Net een accu gekocht?
@@ -59,7 +61,7 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 ## Bereik van deze uitgave
 
-De fysieke referentie voor bèta **0.5.0b8** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
+De fysieke referentie voor bèta **0.5.0b9** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
 
 De [MIT-licentie](LICENSE) geldt voor de eigen pakketcode. De gebundelde, aangepaste Modbus-driver en de daarin opgenomen bronnen hebben afzonderlijke licenties en naamsvermeldingen. Zie [driver en licenties](docs/driver.md). Home Assistant, EMHASS en je prijsintegratie installeer je apart. [Home Assistant-pakketten](https://www.home-assistant.io/docs/configuration/packages/) · [EMHASS](https://emhass.readthedocs.io/en/latest/) · [Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower)
 
@@ -89,7 +91,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
-    name: Geforceerd laden
+    name: Laden
     icon: mdi:battery-charging
     tap_action:
       action: perform-action
@@ -97,7 +99,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
-    name: Ontladen (nul op de meter)
+    name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
       action: perform-action
@@ -105,13 +107,21 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
-    name: Stand-by
+    name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
       action: perform-action
       perform_action: input_select.select_option
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
+  - type: button
+    name: Verkopen
+    icon: mdi:transmission-tower-export
+    tap_action:
+      action: perform-action
+      perform_action: script.vp_netexport_kwartier
+      confirmation:
+        text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
 ```
 
 </details>

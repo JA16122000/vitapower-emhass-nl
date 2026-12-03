@@ -42,6 +42,8 @@ def test_states(now, planner):
         "/api/config": {"time_zone": "UTC", "currency": "EUR"},
         "/api/states/input_text.vp_plan_session": {"state": planner.iso(now - 10)},
         "/api/states/input_boolean.vp_control_enabled": {"state": "off"},
+        "/api/states/input_select.vp_strategy": {"state": "Prijsbanden"},
+        "/api/states/input_number.vp_avondbuffer_kwh": {"state": "0.5"},
         "/api/states/input_select.vp_price_source": {"state": "Proef"},
         "/api/states/sensor.vp_soc": {"state": "50", "attributes": {"source_reported_ts": now}},
         "/api/states/sensor.vp_prices": {
@@ -128,6 +130,20 @@ def check_service(expected):
                     if not (any(s["band"] == "low" and s["power_w"] > 1 for s in slots)
                             and any(s["band"] == "high" and s["power_w"] < -1 for s in slots)):
                         raise RuntimeError("De voordelige en dure testuren leverden geen laad- en ontlaadplan op")
+                    # Deliberately label the valley "middle" between two peaks. The old band controller cannot refill here.
+                    started = time.time()
+                    first = int(started // planner.STEP) * planner.STEP
+                    rates = [1.2] * 2 + [0.18] * 4 + [0.85] * 8
+                    rows = [dict(t=first + i * planner.STEP, price=rate, sell=0.04, load_w=800, pv_w=0,
+                                 cooking_w=0, band="middle" if rate == 0.18 else "high") for i, rate in enumerate(rates)]
+                    config = json.loads(local.read_text())
+                    body = planner.solve_body(rows, config["model"], 25, lookahead=True)
+                    service = planner.Client(config["emhass_url"], token, "EMHASS")
+                    result = service.request("/api/v1/dry-run/" + planner.ACTION, body, timeout=45)
+                    profile = planner.validate(result, rows, body, started, time.time(), lookahead=True)["slots"]
+                    if not (any(s["power_w"] < 0 for s in profile[:2]) and any(s["power_w"] > 0 for s in profile[2:6])
+                            and any(s["power_w"] < 0 for s in profile[6:])):
+                        raise RuntimeError("Het tussenkwartier leverde geen herlading tussen twee ontlaadpieken op")
                     print(f"EMHASS {installed}: {len(answer['slots'])} kwartieren door de VitaPower-planner goedgekeurd.")
                 finally:
                     process.terminate()

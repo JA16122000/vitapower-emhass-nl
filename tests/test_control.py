@@ -130,6 +130,17 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.advice("high", grid_w=2800, amps=13, branch_amps=3), -690)
         self.assertEqual(self.advice("high", discharge_cap=0), 0)
 
+    def test_export_targets_total_meter_flow_and_respects_hardware_limits(self):
+        self.assertEqual(self.advice("sale", export_w=600, grid_w=400), -1000)
+        self.assertEqual(self.advice("sale", export_w=600, grid_w=-350), -250)
+        self.assertEqual(self.advice("sale", export_w=600, grid_w=-800), 0)
+        self.assertEqual(self.advice("sale", export_w=3000, branch_amps=3), -690)
+        self.assertEqual(self.advice("sale", export_w=3000, discharge_cap=220), -220)
+        self.assertEqual(self.advice("sale", export_w=3000, soc=10), 0)
+        self.assertEqual(self.advice("economic_house", plan_w=-300, grid_w=800), -300)
+        self.assertEqual(self.advice("economic_house", plan_w=-300, grid_w=-500), 0)
+        self.assertEqual(self.advice("economic_charge", plan_w=600), 600)
+
     def test_main_current_budget_accounts_for_reactive_current(self):
         # At 9 A with only 500 W active, less charging current remains than a
         # real-power-only calculation would suggest on a 10 A main connection.
@@ -194,6 +205,43 @@ class SampleTest(unittest.TestCase):
         module = control_template(state_attr=self.frame.attr, states=self.frame)
         self.row = as_function(module.plan_row)
         self.p1 = as_function(module.p1)
+
+    def test_manual_export_expires_at_quarter_and_respects_buffer_and_real_soc_minimum(self):
+        at = self.now_s
+        dt = lambda t: datetime.fromtimestamp(t, timezone.utc)
+        module = control_template(state_attr=self.frame.attr, states=self.frame, as_local=lambda d:d, as_datetime=dt)
+        watts = as_function(module.sale_watts)
+        row = {"lookahead":True, "power_w":0, "sale":{"floor_pct":50, "house_reserve_pct":30,
+               "ac_wh_per_pct":72, "automatic":True}}
+        def set_state(key, value, changed=at-20):
+            self.frame[key] = SimpleNamespace(state=value, last_changed=dt(changed), attributes={})
+        set_state("input_select.vp_mode", "Verkopen")
+        set_state("input_text.vp_kookstatus", "")
+        set_state("input_select.vp_netverkoop", "Alleen met knop")
+        set_state("input_button.vp_netexport_kwartier", dt(at-1).isoformat())
+        self.assertEqual(watts(row,55,10,at), 5*72*4)
+        self.assertEqual(watts(row,55,25,at), 0)
+        self.assertEqual(watts(row,49,10,at), 0)
+        self.assertEqual(watts(row,55,10,self.quarter+900), 0)
+        set_state("input_select.vp_netverkoop", "Uit")
+        self.assertEqual(watts(row,80,10,at), 0)
+        set_state("input_select.vp_mode", "Automatisch")
+        set_state("input_select.vp_netverkoop", "Automatisch na koken")
+        set_state("input_button.vp_netexport_kwartier", dt(at-3600).isoformat())
+        self.assertEqual(watts(row,55,10,at), 0)
+        set_state("input_button.vp_koken_klaar", dt(at-2).isoformat())
+        self.assertGreater(watts(row,55,10,at), 0)
+        row["sale"]["automatic"] = False
+        self.assertEqual(watts(row,55,10,at), 0)
+        row["sale"]["automatic"] = True
+        set_state("input_text.vp_kookstatus", "binary_sensor.koken")
+        set_state("binary_sensor.koken", "on")
+        self.assertEqual(watts(row,55,10,at), 0)
+        set_state("binary_sensor.koken", "unavailable")
+        self.assertEqual(watts(row,55,10,at), 0)
+        set_state("binary_sensor.koken", "off", at-400)
+        self.assertGreater(watts(row,55,10,at), 0)
+        self.assertEqual(watts(row,55,10,at+86400), 0)
 
     def test_stale_future_and_half_open_plan_windows(self):
         self.assertEqual(self.row(self.now_s)["power_w"], 800)
