@@ -70,3 +70,20 @@ jobs:
           path: ${{ runner.temp }}/upstream-kandidaat
       - name: Plaats het voorstel op een eigen werkbranch
         run: python3 tools/upstream_candidate.py publish "$RUNNER_TEMP/upstream-kandidaat"
+  volgende-controle:
+    needs: [voorbereiden, publiceer-kandidaat]
+    if: always() && !cancelled() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Houd de broncontrole gaande bij een vertraagde GitHub-timer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/upstream_followup.py
