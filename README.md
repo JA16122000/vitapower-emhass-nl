@@ -48,10 +48,12 @@ Ontbreekt er iets? De installatiecontrole opent de volgende stap voor jouw meter
 | Onderdeel | Waar dient het voor? |
 |---|---|
 | Installatiecontrole | Laat zien welke koppeling of meting je nog moet invullen. |
-| [Prijsgrafiek en planning](docs/dashboard.md) | De blauwe lijn toont je inkoopprijs. Groen is gepland laden en geel is gepland ontladen. |
+| [Prijsgrafiek en planning](docs/dashboard.md) | De gekleurde prijslijn toont vandaag en morgen. Onder de lijn zie je laden, ontladen, rust en eventuele verkoopkansen. |
 | [P1, accuvermogen en dagtellers](docs/hardware.md) | Vergelijk het plan met netafname, lading en de werkelijk verplaatste energie. |
 | [Leverancier of eigen prijsbron](docs/prijzen.md) | Koppel Zonneplan, Tibber, een eigen all-in-prijsreeks of je Nederlandse [tariefblad](docs/marktcontract.md). |
 | [Kwartierplanning](docs/planner.md) | Laat EMHASS rekenen met je verbruik, zon, capaciteit en het verloop van de tarieven. |
+
+Het uitgebreide dashboard wordt door de installatiehulp geplaatst met vier naaldmeters en de prijsgrafiek. Een extra dashboardplugin installeren is hiervoor niet nodig. Kies een lokale PV-vermogensmeter in de wizard als je ook live zonneproductie wilt zien.
 
 ## Wanneer doet de accu wat?
 
@@ -61,7 +63,7 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 ## Bereik van deze uitgave
 
-De fysieke referentie voor bèta **0.5.0b9** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
+De fysieke referentie voor bèta **0.5.0b10** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
 
 De [MIT-licentie](LICENSE) geldt voor de eigen pakketcode. De gebundelde, aangepaste Modbus-driver en de daarin opgenomen bronnen hebben afzonderlijke licenties en naamsvermeldingen. Zie [driver en licenties](docs/driver.md). Home Assistant, EMHASS en je prijsintegratie installeer je apart. [Home Assistant-pakketten](https://www.home-assistant.io/docs/configuration/packages/) · [EMHASS](https://emhass.readthedocs.io/en/latest/) · [Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower)
 

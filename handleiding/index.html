@@ -318,8 +318,8 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p><strong>Wat installeert het pakket?</strong> De Marktplaats installeert de installatiehulp. Na jouw bevestiging plaatst die de benodigde eigen dashboard- of pakketbestanden. Voor de beveiligde Modbus-driver vraagt de hulp afzonderlijk toestemming. Bij een ontbrekende meter, prijsbron of planner verwijst de installatiecheck naar de passende instel- of installatiepagina. Je koppelt je eigen apparaat, dienst en account. Zo meld je je voor Tibber aan bij Tibber en vul je de verbinding met EMHASS in op je eigen Home Assistant. <a href="https://www.home-assistant.io/integrations/marketplace/">Marktplaats</a></p>
 <p><strong>Waar controleer ik mijn voortgang?</strong> Open de installatiehulp of voeg de kaart <strong>Installatiestatus</strong> toe. Volg de aangegeven eerstvolgende stap. Eén geldige planning, een bevestigd setpoint en daadwerkelijk gemeten accuvermogen zijn drie verschillende controles.</p>
 </section><section id="dashboard"><h1>Het VitaPower-dashboard</h1>
-<p>Kies tijdens het instellen <strong>Meekijken met een statusdashboard</strong> voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. <strong>Planning en lokale sturing voorbereiden</strong> levert het uitgebreide dashboard met prijs- en plangrafiek, vier bedieningsknoppen, drie meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je <strong>VitaPower</strong> in de zijbalk. Beide routes gebruiken <code>/vitapower-accu</code> op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. <a href="#installatie">Installatiehandleiding</a></p>
-<p>Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vier knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.</p>
+<p>Kies tijdens het instellen <strong>Meekijken met een statusdashboard</strong> voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. <strong>Planning en lokale sturing voorbereiden</strong> levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je <strong>VitaPower</strong> in de zijbalk. Beide routes gebruiken <code>/vitapower-accu</code> op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. <a href="#installatie">Installatiehandleiding</a></p>
+<p>Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.</p>
 <table>
 <thead>
 <tr>
@@ -338,7 +338,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 <tr>
 <td>Accupercentage, netvermogen en accuvermogen</td>
-<td><a href="#drie-meters">Drie meters</a></td>
+<td><a href="#vier-meters">Vier meters</a></td>
 </tr>
 <tr>
 <td>Hoeveel energie de accu vandaag opnam en afgaf</td>
@@ -430,33 +430,72 @@ content: |-
   Open **Instellingen → Apparaten &amp; diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
   {% endif %}
 </code></pre>
-<h2 id="drie-meters">Drie meters</h2>
+<h2 id="vier-meters">Vier meters</h2>
+<p>Je ziet netvermogen, accuvermogen en acculading. Kies in de meterstap van de installatiehulp optioneel je gemeten zonneproductie in W of kW voor de vierde meter. Zonder beschikbare PV-meting toont die plek de gemeten stroom op de accufase. De gekleurde schalen dienen voor aflezen. De fysieke regeling gebruikt de bevestigde installatiegrenzen.</p>
 <p>De accu toont zijn lading in procenten. Bij netvermogen betekent positief afname en bij het gemeten AC-vermogen van de accu betekent positief ontladen. De voorbeeldschalen kun je voor je eigen aansluiting aanpassen.</p>
-<pre><code class="language-yaml">type: vertical-stack
+<pre><code class="language-yaml">type: grid
+columns: 2
+square: false
 cards:
   - type: gauge
-    entity: sensor.vp_soc
+    name: Netvermogen (+ afname)
+    entity: sensor.vp_grid_power
+    min: -6000
+    max: 6000
+    needle: true
+    segments:
+      - {from: -6000, color: '#43a878'}
+      - {from: 0, color: '#e4aa39'}
+      - {from: 500, color: '#d95453'}
+  - type: vertical-stack
+    cards:
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.vp_solar_power
+            state_not: [unknown, unavailable]
+        card:
+          type: gauge
+          name: Zonnevermogen
+          entity: sensor.vp_solar_power
+          min: 0
+          max: 6000
+          needle: true
+          segments:
+            - {from: 0, color: '#d95453'}
+            - {from: 100, color: '#e4aa39'}
+            - {from: 350, color: '#43a878'}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.vp_solar_power
+            state: [unknown, unavailable]
+        card:
+          type: gauge
+          name: Stroom op accufase
+          entity: sensor.vp_grid_current
+          min: 0
+          max: 63
+          needle: true
+  - type: gauge
+    name: Accuvermogen (+ ontladen)
+    entity: sensor.vp_battery_power
+    min: -3680
+    max: 3680
+    needle: true
+    segments:
+      - {from: -3680, color: '#568bd2'}
+      - {from: 0, color: '#28a69a'}
+  - type: gauge
     name: Acculading
+    entity: sensor.vp_soc
     min: 0
     max: 100
     needle: true
-    severity: {red: 0, yellow: 15, green: 40}
-  - type: grid
-    columns: 2
-    square: false
-    cards:
-      - type: gauge
-        entity: sensor.vp_grid_power
-        name: Net (+ afname)
-        min: -6000
-        max: 6000
-        needle: true
-      - type: gauge
-        entity: sensor.vp_battery_power
-        name: Accu (+ ontladen)
-        min: -3680
-        max: 3680
-        needle: true
+    segments:
+      - {from: 0, color: '#d95453'}
+      - {from: 15, color: '#e4aa39'}
+      - {from: 35, color: '#43a878'}
 </code></pre>
 <h2 id="dagtellers">Dagtellers</h2>
 <p>Met de driver op basis van 0.4.0 verschijnt de dagenergie van de in de wizard gekozen accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.</p>
@@ -521,7 +560,8 @@ plan: sensor.vp_plan
 <p>Het uitgebreide dashboard gebruikt <code>/local/vitapower-plan-card.js</code>. De begeleide installatie plaatst de module en registreert haar bij <code>frontend.extra_module_url</code>. Na de configuratiecontrole en een Core-herstart kun je dezelfde kaart ook op je eigen dashboard plaatsen.</p>
 <p>Verschijnt <em>Custom element doesn't exist: vitapower-plan-card</em>? Herlaad het dashboard in de browser of companion-app. Open vervolgens het modulepad op je eigen Home Assistant-adres. Bij een 404 open je <strong>Opnieuw configureren</strong> in de VitaPower-installatiehulp en controleer je de plaatsing van de begeleide installatie. Gebruik je alleen het statusdashboard, dan kun je via diezelfde wizard overstappen op de volledige installatie.</p>
 <h3 id="wat-betekenen-de-stroken?">Wat betekenen de stroken?</h3>
-<p>De blauwe traplijn toont de inkoopprijs. <strong>Groen</strong> geeft gepland laden aan en <strong>geel</strong> gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.</p>
+<p>De traplijn toont de inkoopprijs. Groen, oranje en rood lopen van het laagste naar het hoogste prijsniveau binnen de getoonde periode. <strong>Groen</strong> geeft gepland laden aan en <strong>geel</strong> gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.</p>
+<p>Met <strong>Samen</strong> zie je vandaag en morgen zodra de prijzen er zijn. Een lichtpaarse markering betekent <strong>Verkoopkans</strong>. Het tarief komt in aanmerking en de verwachte acculading aan het begin van dat kwartier ligt voldoende boven de berekende avondreserve. Elke kans gebruikt het huishoudplan als uitgangspunt. Meerdere kansen kun je daarom niet zonder herberekening bij elkaar optellen. Ook bij netverkoop uit kun je kansen bekijken. De volle paarse markering <strong>Verkopen (vrijgegeven)</strong> verschijnt uitsluitend in het huidige kwartier bij een door de regeling vrijgegeven en bevestigde ontlaadopdracht. Werkelijk netto teruggeleverd vermogen lees je op de netmeter. Bij de grafiek staat welke verkoopstand geldt en of je in proefbedrijf kijkt.</p>
 <p><strong>Vandaag</strong> en <strong>Morgen</strong> volgen de ingestelde tijdzone, inclusief de overgang tussen zomer- en wintertijd. Bij een verlopen plan of wijziging van leverancier wacht de kaart op een geldig plan. De stroken blijven de planning weergeven als je handmatig een stand kiest. Het werkelijke laad- of ontlaadvermogen lees je af op de accumeter. In de dure band kan het vermogen schommelen als de huisvraag verandert.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
 <p>Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder <strong>Instellingen → Updates</strong>. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.</p>

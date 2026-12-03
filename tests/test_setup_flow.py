@@ -645,7 +645,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         form = await self.wiz.async_step_installation_profile({
             "phases": "3", "inverters": "1", "modules": "0", "connection": "plug", "plan_monitor": True})
         self.assertEqual(form["step_id"], "monitor_meters")
-        self.assertEqual(set(form["data_schema"].schema), {"grid", "reverse_grid", "battery", "reverse_battery", "soc"})
+        self.assertEqual(set(form["data_schema"].schema), {"grid", "reverse_grid", "battery", "reverse_battery", "soc", "solar"})
         with patch.object(self.wiz, "_extra_phase", return_value="sensor.live_l3"):
             form = await self.wiz.async_step_monitor_meters({})
             self.assertEqual(form["step_id"], "price")

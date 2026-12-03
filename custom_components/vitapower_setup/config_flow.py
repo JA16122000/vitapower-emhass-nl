@@ -491,6 +491,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         old = self.before.get("meters", {}).get(key, {}).get("entity")
         if old and not old.startswith("sensor.vp_") and state_value(self.hass, old, METER_UNITS[key]):
             return None if self._extra_phase({key: {"entity": old}}) else old
+        if key == "solar":
+            return None  # Only the owner can identify a total live PV meter across inverter layouts.
         if key in METER_DRIVER_KEYS:
             return self._driver_source(METER_DRIVER_KEYS[key])
         # Only suggest recognised signed meter channels, never an export/import-only sensor.
@@ -517,7 +519,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_meters(self, user_input=None):
         errors = {}
         monitoring = self.planning_only or self.edits.get("installation_profile") == "monitor_only"
-        keys = ("grid", "battery", "soc") if monitoring else tuple(METER_UNITS)
+        keys = ("grid", "battery", "soc", "solar") if monitoring else tuple(METER_UNITS)
         if user_input is not None:
             mappings = {}
             for key in keys:

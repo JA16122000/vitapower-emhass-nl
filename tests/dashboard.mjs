@@ -15,8 +15,8 @@ function el() { return { setAttribute() {} }; }
 class Element {
   attachShadow() {
     const elements = { canvas: {...el(),clientWidth:500,clientHeight:185,getContext:() => ctx}, input:el(),
-      ".meta":el(), ".detail":el() };
-    this.shadowRoot = { querySelector:s => elements[s], querySelectorAll:() => [el(),el()] };
+      ".meta":el(), ".detail":el(), ".export":el(), ".current strong":el(), ".current span":el() };
+    this.shadowRoot = { querySelector:s => elements[s], querySelectorAll:() => [el(),el(),el()] };
   }
 }
 let Card;
@@ -71,3 +71,36 @@ states["input_select.vp_price_source"] = {state:"Tibber (EUR)"};
 card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
 assert.match(card.$(".meta").textContent, /Wachten op een plan voor deze prijsbron/);
 assert.match(card.$(".detail").textContent, /geen actueel plan/);
+
+// Tariff eligibility alone is insufficient. The projected charge has to cover the reserve.
+const opportunity = vm.runInContext("saleOpportunity", world);
+const offer = {lookahead:true, power_w:-200, sale:{floor_pct:60, ac_wh_per_pct:70, automatic:true}};
+assert.equal(opportunity(offer, 59), false);
+assert.equal(opportunity(offer, 60), false);
+assert.equal(opportunity(offer, NaN), false);
+assert.equal(opportunity(offer, 65), true);
+assert.equal(opportunity({...offer,power_w:100}, 90), false);
+states["input_select.vp_price_source"] = {state:"Zonneplan"};
+states["input_select.vp_strategy"] = {state:"Vooruit plannen"};
+states["input_select.vp_netverkoop"] = {state:"Uit"};
+states["input_boolean.vp_control_enabled"] = {state:"off"};
+states["sensor.vp_soc"] = {state:"75"};
+states["sensor.vp_prices"] = {...prices,attributes:{...prices.attributes,slots:[...prices.attributes.slots,slot(96,{price:.22})]}};
+states["sensor.vp_plan"] = {...plan,attributes:{...plan.attributes,slots:[slot(0,{...offer,soc_end_pct:58}),slot(1,offer)]}};
+card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
+assert.equal(card.starts.length,192);
+assert.match(card.$(".export").textContent,/Netverkoop staat uit.*1 mogelijk verkoopkwartier/);
+card.select(1);
+assert.match(card.$(".detail").textContent,/acculading te laag/);
+states["binary_sensor.vp_netverkoop_vrijgegeven"] = {state:"on"};
+card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
+assert.equal(card.granted,false);
+states["input_boolean.vp_control_enabled"] = {state:"on"};
+states["input_select.vp_netverkoop"] = {state:"Alleen met knop"};
+card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
+assert.equal(card.granted,true);
+assert.ok(paint.includes("#ac65dc"));
+card.dayMode=2;
+card.render();
+assert.equal(card.starts.length,96);
+assert.equal(card.starts[0],start+86400000);

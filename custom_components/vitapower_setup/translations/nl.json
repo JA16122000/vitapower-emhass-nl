@@ -20,6 +20,7 @@
         "title": "1 · Netmeter en accu herkennen",
         "description": "Kies de werkelijke bronentiteiten onder Apparaten & diensten. Controleer elk voorstel bij jouw eigen meter en accutoren. Laat ontbrekende bronnen leeg en vul ze later aan. P1-netvermogen, spanning en stroom moeten van dezelfde netfase komen. De bevestiging is een meting uit de accu zelf. Voor de onsmam-driver is omkeren van de bevestiging normaal. [Meetbronnen](/local/vitapower-hulp/index.html)",
         "data": {
+          "solar": "Zonneproductie voor het dashboard (optioneel, W of kW)",
           "grid": "Netvermogen P1 (afname positief)",
           "reverse_grid": "Mijn P1 toont afname negatief",
           "battery": "Gemeten AC-vermogen accu (ontladen positief)",
@@ -222,6 +223,7 @@
         "title": "Metingen voor een proefplanning",
         "description": "Kies het nettovermogen van de hele woning en het gemeten AC-vermogen en laadpercentage van één hoofdunit. De proefplanning geeft geen accuopdrachten. Je kunt ontbrekende meters overslaan.",
         "data": {
+          "solar": "Zonneproductie voor het dashboard (optioneel, W of kW)",
           "grid": "Netvermogen P1 (afname positief)",
           "reverse_grid": "Mijn P1 toont afname negatief",
           "battery": "Gemeten AC-vermogen accu (ontladen positief)",

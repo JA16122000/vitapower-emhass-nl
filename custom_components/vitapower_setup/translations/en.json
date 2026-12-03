@@ -20,6 +20,7 @@
         "title": "1 · Meters and battery",
         "description": "Choose actual source entities from one grid phase and one battery. Check every suggestion. Leave missing inputs empty and return later. Select the battery’s physically read-back command separately from its measured AC power.",
         "data": {
+          "solar": "Live solar production for the dashboard (optional, W or kW)",
           "grid": "Grid power (import positive)",
           "reverse_grid": "My grid meter reports import as negative",
           "battery": "Battery AC power (discharge positive)",
@@ -222,6 +223,7 @@
         "title": "Measurements for a trial plan",
         "description": "Select the signed grid power for the entire home. Choose the measured AC power and charge level of one inverter. A trial plan never commands a battery. You can skip unavailable meters.",
         "data": {
+          "solar": "Live solar production for the dashboard (optional, W or kW)",
           "grid": "Grid power (import positive)",
           "reverse_grid": "My grid meter reports import as negative",
           "battery": "Battery AC power (discharge positive)",
