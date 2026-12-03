@@ -3,74 +3,11 @@ views:
   - title: Thuisaccu
     path: thuisaccu
     icon: mdi:home-battery
-    type: masonry
-    cards:
-      - type: vertical-stack
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
         cards:
-          - type: markdown
-            title: Installatiecontrole
-            entity_id: sensor.vp_installatiestatus
-            content: |-
-              {% set sensor = 'sensor.vp_installatiestatus' %}
-              {% if has_value(sensor) %}
-              **{{ states(sensor) | capitalize }}**  
-              {{ state_attr(sensor, 'summary') or '' }}
-
-              {{ state_attr(sensor, 'next_step') or '' }}
-              {% if state_attr(sensor, 'next_url') %}
-              [Verder met {{ state_attr(sensor, 'next_title') }}]({{ state_attr(sensor, 'next_url') }})
-              {% endif %}
-              {% else %}
-              Open **Instellingen → Apparaten & diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
-              {% endif %}
-          - type: custom:vitapower-plan-card
-            prices: sensor.vp_prices
-            plan: sensor.vp_plan
-          - type: grid
-            title: Accubediening
-            columns: 2
-            square: false
-            cards:
-              - type: button
-                name: Automatisch
-                icon: mdi:calendar-clock
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Automatisch}
-              - type: button
-                name: Laden
-                icon: mdi:battery-charging
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Laden}
-              - type: button
-                name: Ontladen
-                icon: mdi:home-lightning-bolt
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Ontladen}
-              - type: button
-                name: Rust
-                icon: mdi:pause-circle-outline
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Stand-by}
-              - type: button
-                name: Verkopen
-                icon: mdi:transmission-tower-export
-                tap_action:
-                  action: perform-action
-                  perform_action: script.vp_netexport_kwartier
-                  confirmation:
-                    text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
           - type: grid
             columns: 2
             square: false
@@ -134,6 +71,63 @@ views:
                   - {from: 0, color: '#d95453'}
                   - {from: 15, color: '#e4aa39'}
                   - {from: 35, color: '#43a878'}
+      - type: grid
+        cards:
+          - type: custom:vitapower-plan-card
+            prices: sensor.vp_prices
+            plan: sensor.vp_plan
+      - type: grid
+        cards:
+          - type: grid
+            title: Accubediening
+            columns: 3
+            square: false
+            cards:
+              - type: button
+                icon_height: 30px
+                name: Automatisch
+                icon: mdi:calendar-clock
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Automatisch}
+              - type: button
+                icon_height: 30px
+                name: Laden
+                icon: mdi:battery-charging
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Laden}
+              - type: button
+                icon_height: 30px
+                name: Ontladen
+                icon: mdi:home-lightning-bolt
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Ontladen}
+              - type: button
+                icon_height: 30px
+                name: Rust
+                icon: mdi:pause-circle-outline
+                tap_action:
+                  action: perform-action
+                  perform_action: input_select.select_option
+                  target: {entity_id: input_select.vp_mode}
+                  data: {option: Stand-by}
+              - type: button
+                icon_height: 30px
+                name: Verkopen
+                icon: mdi:transmission-tower-export
+                tap_action:
+                  action: perform-action
+                  perform_action: script.vp_netexport_kwartier
+                  confirmation:
+                    text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
           - type: markdown
             title: Accu vandaag
             content: |-
@@ -147,6 +141,24 @@ views:
               {% endif %}
 
               {% endfor %}
+      - type: grid
+        cards:
+          - type: markdown
+            title: Installatiecontrole
+            entity_id: sensor.vp_installatiestatus
+            content: |-
+              {% set sensor = 'sensor.vp_installatiestatus' %}
+              {% if has_value(sensor) %}
+              **{{ states(sensor) | capitalize }}**  
+              {{ state_attr(sensor, 'summary') or '' }}
+
+              {{ state_attr(sensor, 'next_step') or '' }}
+              {% if state_attr(sensor, 'next_url') %}
+              [Verder met {{ state_attr(sensor, 'next_title') }}]({{ state_attr(sensor, 'next_url') }})
+              {% endif %}
+              {% else %}
+              Open **Instellingen → Apparaten & diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
+              {% endif %}
           - type: entities
             title: Prijsbron en regeling
             show_header_toggle: false
@@ -159,8 +171,34 @@ views:
                 name: Netverkoop met bevestigd accutarief
               - entity: input_button.vp_koken_klaar
                 name: Koken klaar voor vandaag
-              - entity: input_text.vp_kookstatus
-                name: Kooksensor (optioneel, binary_sensor)
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state: [unknown, '']
+                row:
+                  type: button
+                  entity: input_text.vp_kookstatus
+                  name: Geen kooksensor gekoppeld
+                  icon: mdi:stove
+                  action_name: Instellen
+                  tap_action: {action: more-info}
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state: unavailable
+                row:
+                  type: section
+                  label: Kooksensorinstelling tijdelijk niet beschikbaar
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state_not: [unknown, unavailable, '']
+                row:
+                  entity: input_text.vp_kookstatus
+                  name: Gekoppelde kooksensor (binary_sensor)
               - entity: input_number.vp_avondbuffer_kwh
                 name: Extra reserve boven verwacht verbruik
               - entity: input_select.vp_price_source

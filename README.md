@@ -63,7 +63,7 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 ## Bereik van deze uitgave
 
-De fysieke referentie voor bèta **0.5.0b10** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
+De fysieke referentie voor bèta **0.5.0b11** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
 
 De [MIT-licentie](LICENSE) geldt voor de eigen pakketcode. De gebundelde, aangepaste Modbus-driver en de daarin opgenomen bronnen hebben afzonderlijke licenties en naamsvermeldingen. Zie [driver en licenties](docs/driver.md). Home Assistant, EMHASS en je prijsintegratie installeer je apart. [Home Assistant-pakketten](https://www.home-assistant.io/docs/configuration/packages/) · [EMHASS](https://emhass.readthedocs.io/en/latest/) · [Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower)
 
@@ -81,10 +81,11 @@ Het volledige VitaPower-dashboard bevat deze knoppen al. Wil je ze ook op een be
 ```yaml
 type: grid
 title: Accubediening
-columns: 2
+columns: 3
 square: false
 cards:
   - type: button
+    icon_height: 30px
     name: Automatisch
     icon: mdi:calendar-clock
     tap_action:
@@ -93,6 +94,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
+    icon_height: 30px
     name: Laden
     icon: mdi:battery-charging
     tap_action:
@@ -101,6 +103,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
+    icon_height: 30px
     name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
@@ -109,6 +112,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
+    icon_height: 30px
     name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
@@ -117,6 +121,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
   - type: button
+    icon_height: 30px
     name: Verkopen
     icon: mdi:transmission-tower-export
     tap_action:

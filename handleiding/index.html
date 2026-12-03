@@ -319,6 +319,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p><strong>Waar controleer ik mijn voortgang?</strong> Open de installatiehulp of voeg de kaart <strong>Installatiestatus</strong> toe. Volg de aangegeven eerstvolgende stap. Eén geldige planning, een bevestigd setpoint en daadwerkelijk gemeten accuvermogen zijn drie verschillende controles.</p>
 </section><section id="dashboard"><h1>Het VitaPower-dashboard</h1>
 <p>Kies tijdens het instellen <strong>Meekijken met een statusdashboard</strong> voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. <strong>Planning en lokale sturing voorbereiden</strong> levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je <strong>VitaPower</strong> in de zijbalk. Beide routes gebruiken <code>/vitapower-accu</code> op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. <a href="#installatie">Installatiehandleiding</a></p>
+<p>Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je <strong>Instellen</strong> om een binary_sensor te koppelen, of gebruik je <strong>Koken klaar voor vandaag</strong>.</p>
 <p>Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.</p>
 <table>
 <thead>
@@ -330,14 +331,14 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <tbody>
 <tr>
 <td>Met één druk een stand kiezen</td>
-<td><a href="#vier-bedieningsknoppen">Vier bedieningsknoppen</a></td>
+<td><a href="#vijf-bedieningsknoppen">Vijf bedieningsknoppen</a></td>
 </tr>
 <tr>
 <td>Hulp bij een ontbrekend onderdeel</td>
 <td><a href="#installatiecontrole">Installatiecontrole</a></td>
 </tr>
 <tr>
-<td>Accupercentage, netvermogen en accuvermogen</td>
+<td>Acculading, netvermogen, accuvermogen en zonneproductie of fasestroom</td>
 <td><a href="#vier-meters">Vier meters</a></td>
 </tr>
 <tr>
@@ -363,14 +364,15 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <li>Herhaal dit voor andere kaarten en sluit af met <strong>Gereed</strong>. Voor de knoppen, de status en de meters volstaan de ingebouwde Home Assistant-kaarten. Alleen de planningsgrafiek heeft een extra lokale JavaScript-module nodig.</li>
 </ol>
 <p>Dezelfde blokken staan als losse bestanden in <code>dashboard/kaarten/</code>, bijvoorbeeld <a href="#dashboard">bediening.yaml</a>. In een zelfgeschreven YAML-dashboard plaats je een blok als lijstitem onder <code>cards:</code> van het gekozen tabblad of de gekozen sectie. <a href="https://www.home-assistant.io/dashboards/cards/">Kaarten</a> · <a href="https://www.home-assistant.io/dashboards/sections/">Secties en slepen</a> · <a href="https://www.home-assistant.io/dashboards/masonry/">Masonry en kolommen</a></p>
-<h2 id="vier-bedieningsknoppen">Vier bedieningsknoppen</h2>
+<h2 id="vijf-bedieningsknoppen">Vijf bedieningsknoppen</h2>
 <p>De knoppen kiezen een stand op <code>input_select.vp_mode</code>. <strong>Automatisch</strong> hervat het plan. <strong>Geforceerd laden</strong> vraagt direct laadvermogen binnen je ingestelde limieten. <strong>Ontladen</strong> volgt de actuele netafname. <strong>Stand-by</strong> vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart <em>Prijsbron en actieve stand</em>. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.</p>
 <pre><code class="language-yaml">type: grid
 title: Accubediening
-columns: 2
+columns: 3
 square: false
 cards:
   - type: button
+    icon_height: 30px
     name: Automatisch
     icon: mdi:calendar-clock
     tap_action:
@@ -379,6 +381,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
+    icon_height: 30px
     name: Laden
     icon: mdi:battery-charging
     tap_action:
@@ -387,6 +390,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
+    icon_height: 30px
     name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
@@ -395,6 +399,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
+    icon_height: 30px
     name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
@@ -403,6 +408,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
   - type: button
+    icon_height: 30px
     name: Verkopen
     icon: mdi:transmission-tower-export
     tap_action:
@@ -527,8 +533,34 @@ entities:
     name: Netverkoop met bevestigd accutarief
   - entity: input_button.vp_koken_klaar
     name: Koken klaar voor vandaag
-  - entity: input_text.vp_kookstatus
-    name: Kooksensor (optioneel, binary_sensor)
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: [unknown, '']
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Geen kooksensor gekoppeld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: unavailable
+    row:
+      type: section
+      label: Kooksensorinstelling tijdelijk niet beschikbaar
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state_not: [unknown, unavailable, '']
+    row:
+      entity: input_text.vp_kookstatus
+      name: Gekoppelde kooksensor (binary_sensor)
   - entity: input_number.vp_avondbuffer_kwh
     name: Extra reserve boven verwacht verbruik
   - entity: input_select.vp_price_source
