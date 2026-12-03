@@ -378,6 +378,38 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.wiz.async_step_installed({"next": "finish"}))["data"]["installation_mode"], "monitor")
         self.hass.services.async_call.assert_not_awaited()
 
+    async def test_confirmed_full_install_gets_official_card_once(self):
+        form = await self._fresh_marketplace("guided")
+        self.assertIn("ApexCharts", form["description_placeholders"]["scope"])
+        self.hass.config.components = {"marketplace"}
+        self.hass.data = {}
+        repo = types.SimpleNamespace(data=types.SimpleNamespace(
+            full_name="RomRider/apexcharts-card", installed=False), can_install=True)
+
+        async def complete_install():
+            repo.data.installed = True
+
+        repo.async_install_repository = AsyncMock(side_effect=complete_install)
+        manager = types.SimpleNamespace(repositories=types.SimpleNamespace(get_by_id=Mock(return_value=repo)),
+                                        warning_acceptances={})
+        self.hass.config_entries.async_entries.return_value = [types.SimpleNamespace(runtime_data=manager)]
+        dispatch = Mock()
+        modules = {
+            "homeassistant.components.marketplace.const": types.SimpleNamespace(SIGNAL_REPOSITORY_INSTALLED="installed"),
+            "homeassistant.components.marketplace.exceptions": types.SimpleNamespace(MarketplaceError=RuntimeError),
+            "homeassistant.helpers.dispatcher": types.SimpleNamespace(async_dispatcher_send=dispatch),
+        }
+        with patch.dict(sys.modules, modules):
+            self.assertFalse(await self.flow.async_prepare_apexcharts(self.hass))
+            repo.async_install_repository.assert_not_awaited()
+            manager.warning_acceptances = {"owner": True}
+            step = await self.wiz.async_step_install({"confirm": True})
+            self.assertEqual(step["step_id"], "installed")
+            self.assertTrue(await self.flow.async_prepare_apexcharts(self.hass))
+            repo.async_install_repository.assert_awaited_once()
+            dispatch.assert_called_once_with(self.hass, "installed", repo)
+            manager.repositories.get_by_id.assert_called_with("331701152")
+
     async def test_registration_conflict_leaves_fresh_configuration_and_assets_untouched(self):
         form = await self._fresh_marketplace("guided")
         self.assertEqual(form["errors"], {})

@@ -39,7 +39,7 @@ def files(root, tibber=False, nordpool=False):
         "vitapower": ("hardware.yaml", "leveranciers.yaml", "marktcontract.yaml", "meters.yaml", "prijsbronnen.yaml", "tibber.yaml"),
         "planner": ("emhass_plan.py", "appliance_forecast.py", "apparaten.example.json", "config.example.json"),
         "blueprints/automation/vitapower": ("cyclusstart.yaml",),
-        COMPONENT: ("__init__.py", "config_flow.py", "const.py", "diagnose.py", "emhass_app.py", "sensor.py", "setup_files.py",
+        COMPONENT: ("__init__.py", "config_flow.py", "const.py", "diagnose.py", "emhass_app.py", "apexcharts_resource.py", "sensor.py", "setup_files.py",
                     "observations.py", "observation_entities.py", "phase_meter.py",
                     "marketplace_bundle.py", "marketplace_config.py", "bundle.zip", "brand/icon.png",
                     "manifest.json", "strings.json", "translations/en.json", "translations/nl.json"),

@@ -65,6 +65,112 @@ function saleOpportunity(slot, startSoc) {
   return (startSoc - offer.floor_pct) * offer.ac_wh_per_pct * 4 >= 10;
 }
 
+
+const APEX_REPOSITORY_ID = "331701152";
+const APEX_PATH = "/local/community/apexcharts-card/apexcharts-card.js";
+let apexLoading;
+
+// The wizard provisions the resource. A full YAML install can also be opened before running the wizard.
+async function loadApexResource(hass) {
+  if (customElements.get("apexcharts-card")) return;
+  let resources;
+  try { resources = await hass.callWS({type:"lovelace/resources"}); } catch { resources = []; }
+  const existing = (resources || []).find(r => {
+    const url = new URL(r.url, location.origin);
+    return url.origin === location.origin && [APEX_PATH,"/hacsfiles/apexcharts-card/apexcharts-card.js"].includes(url.pathname);
+  });
+  if (customElements.get("apexcharts-card")) return;
+  if (existing) { await import(existing.url); return; }
+  if (!hass.user?.is_admin) { await import(APEX_PATH); return; }
+  const info = await hass.callWS({type:"marketplace/repository/info",repository_id:APEX_REPOSITORY_ID});
+  if (info.full_name?.toLowerCase() !== "romrider/apexcharts-card") throw Error("ApexCharts ontbreekt in de catalogus");
+  if (!info.installed) {
+    await hass.callWS({type:"marketplace/repository/install",repository:APEX_REPOSITORY_ID});
+    // Marketplace registered its versioned URL on storage dashboards. Reuse that exact module URL.
+    try { resources = await hass.callWS({type:"lovelace/resources"}); } catch { resources = []; }
+    const saved = (resources || []).find(r => {
+      const url = new URL(r.url,location.origin);
+      return url.origin === location.origin && url.pathname === APEX_PATH;
+    });
+    if (saved) { await import(saved.url); return; }
+  }
+  if (!customElements.get("apexcharts-card")) await import(APEX_PATH);
+}
+
+function ensureApex(hass) {
+  if (!apexLoading) {
+    apexLoading = loadApexResource(hass).finally(() => { apexLoading = null; });
+  }
+  return apexLoading;
+}
+
+// Matched to the price bands on the Home dashboard (EUR/kWh).
+const PRICE_BANDS = [[0.20, "#36CF83"], [0.27, "#9AD65B"], [0.34, "#F2D35C"],
+  [0.41, "#F49A4E"], [0.48, "#EC5B64"]];
+
+function apexPlanConfig(entity, duration, offset, title) {
+  const price = (type, width, opacity) => ({
+    entity, name: "Huidig kwartier", type, color: "#46C7B2", yaxis_id: "prijs",
+    attribute: "vp_current_price", unit: "€/kWh", float_precision: 4,
+    curve: "stepline", stroke_width: width, extend_to: false,
+    show: {in_header: type === "line" ? "raw" : false, legend_value: false, header_color_threshold: true},
+    color_threshold: PRICE_BANDS.map(([value, color]) => ({value, color, opacity})),
+    data_generator: "return entity.attributes.vp_chart.price;",
+  });
+  const strip = (key, name, color, width) => ({
+    entity, name, color, type: "line", yaxis_id: "plan", curve: "straight",
+    stroke_width: width, extend_to: false, show: {in_header:false, legend_value:false},
+    data_generator: "return entity.attributes.vp_chart." + key + ";",
+  });
+  return {
+    type: "custom:apexcharts-card", graph_span: duration + "min",
+    span: offset ? {start:"day", offset:"+" + offset + "min"} : {start:"day"},
+    cache: false, update_delay: "0s",
+    header: {show:true, title, show_states:true, colorize_states:true},
+    now: {show:true, label:"Nu", color:"#A6B4BC"}, experimental: {color_threshold:true},
+    series: [price("area",0,.22), price("line",2.5,1),
+      strip("idle","Rust","#657883",3), strip("charge","Laden","#36CF83",7),
+      strip("discharge","Ontladen","#F4CF48",7), strip("offer","Verkoopkans","#B18ADE",3),
+      strip("sale","Verkoop vrijgegeven","#B45FFF",7)],
+    yaxis: [
+      {id:"prijs",min:"~0",decimals:2,apex_config:{tickAmount:4,forceNiceScale:true,
+        labels:{style:{fontSize:"10px",colors:["#9EAEB6"]},
+          formatter:"EVAL:function(v){ return '€ ' + Number(v).toFixed(2).replace('.', ','); }"}}},
+      {id:"plan",min:0,max:100,show:false,decimals:0,apex_config:{forceNiceScale:false}},
+    ],
+    apex_config: {
+      chart:{height:285,fontFamily:"inherit",toolbar:{show:false},zoom:{enabled:false},animations:{enabled:false}},
+      legend:{show:false}, markers:{size:0,hover:{size:4}},
+      grid:{borderColor:"rgba(150,170,185,.13)",strokeDashArray:4,padding:{top:6,right:8,bottom:0,left:2}},
+      xaxis:{type:"datetime",tickAmount:4,axisBorder:{show:false},axisTicks:{show:false},
+        labels:{datetimeUTC:false,format:"dd/MM HH:mm",hideOverlappingLabels:true,
+          style:{fontSize:"10px",colors:"#9EAEB6"}},
+        title:{text:"Kwartierprijzen · €/kWh",style:{fontSize:"10px",fontWeight:400,color:"#94A5AE"}},
+        crosshairs:{show:true,width:1,stroke:{color:"#9EAEB6",width:1,dashArray:3}},tooltip:{enabled:false}},
+      tooltip:{enabled:true,shared:true,intersect:false,enabledOnSeries:[1],marker:{show:false},
+        x:{format:"dd/MM HH:mm"},
+        y:{title:{formatter:"EVAL:function(){return 'Prijs';}"},
+          formatter:"EVAL:function(value, o){ const host=o.w.globals.dom.baseEl?.getRootNode()?.host; return host?.vpPriceDetail?.(o.dataPointIndex) ?? (Number.isFinite(value) ? '€ '+value.toFixed(4).replace('.',',')+'/kWh' : '—'); }"}},
+    },
+  };
+}
+
+function apexPoints(starts, prices, plan, currentPlan, canSell, granted, quarter) {
+  const points = {price:[], idle:[], charge:[], discharge:[], offer:[], sale:[]};
+  function pair(key, t, v) { points[key].push([t,v], [t + QUARTER - 1,v]); }
+  for (const t of starts) {
+    const slot = currentPlan ? plan.get(t) : undefined;
+    const power = slot?.power_w;
+    pair("price",t,prices.get(t)?.price ?? null);
+    pair("idle",t,power === 0 ? 4.7 : null);
+    pair("charge",t,power > 0 ? 4.7 : null);
+    pair("discharge",t,power < 0 ? 4.7 : null);
+    pair("offer",t,slot && canSell(t) ? 8.9 : null);
+    pair("sale",t,slot && granted && t === quarter ? 8.9 : null);
+  }
+  return points;
+}
+
 class VitaPowerPlanCard extends HTMLElement {
   constructor() {
     super();
@@ -75,6 +181,19 @@ class VitaPowerPlanCard extends HTMLElement {
         ha-card { display: block; padding: 16px; color: var(--primary-text-color);
           background: linear-gradient(145deg,rgba(37,99,91,.10),transparent 72%),var(--ha-card-background,var(--card-background-color));
           border-radius: var(--ha-card-border-radius,16px); }
+        .chart-retry[hidden] { display:none; }
+        .apex:empty { display: none; }
+        ha-card.with-apex { padding: 0 0 12px; border: 1px solid rgba(117,181,176,.22); border-radius:18px;
+          background:linear-gradient(145deg,rgba(37,99,91,.14),rgba(43,66,91,.075)),var(--card-background-color);
+          box-shadow:none; overflow:hidden; }
+        .with-apex .apex { --ha-card-border-width:0; --ha-card-box-shadow:none;
+          --ha-card-background:transparent; --ha-card-border-color:transparent; }
+        .with-apex header h2, .with-apex .current, .with-apex canvas { display:none; }
+        .with-apex header, .with-apex .meta, .with-apex .legend, .with-apex .export,
+        .with-apex .detail { margin-inline:16px; }
+        .with-apex header { justify-content:flex-end; }
+        .with-apex input { width:calc(100% - 32px); margin-inline:16px; }
+        .with-apex .legend { margin-top:8px; }
         .current { margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
         .current strong { font-size: 1.65rem; margin-inline-end: 5px; }
         .export { margin: 6px 0; color: var(--secondary-text-color); font-size: .88rem; }
@@ -98,6 +217,7 @@ class VitaPowerPlanCard extends HTMLElement {
         input { width: 100%; margin: 4px 0; accent-color: var(--primary-color); }
       </style>
       <ha-card>
+        <div class="apex"></div>
         <header>
           <h2>Stroomprijs en accuplanning</h2>
           <div class="days"><button type="button" aria-pressed="true">Samen</button>
@@ -113,16 +233,18 @@ class VitaPowerPlanCard extends HTMLElement {
           <span><i class="offer"></i>Verkoopkans</span><span><i class="sale"></i>Verkopen (vrijgegeven)</span>
         </div>
         <p class="export"></p>
+        <button class="chart-retry" type="button" hidden>ApexCharts opnieuw laden</button>
         <input type="range" min="0" step="1" aria-label="Kies een kwartier">
         <p class="detail" aria-live="polite"></p>
       </ha-card>`;
     this.$ = (selector) => this.shadowRoot.querySelector(selector);
+    this.$(".chart-retry").onclick = () => { this.triedApex = false; this.render(); };
     this.dayMode = 0;
     this.selected = null;
     this.zone = "";
     this.dayKey = "";
     this.now = Date.now();
-    this.shadowRoot.querySelectorAll("button").forEach((button, index) => {
+    this.shadowRoot.querySelectorAll(".days button").forEach((button, index) => {
       button.onclick = () => {
         this.dayMode = index;
         this.selected = null;
@@ -147,7 +269,8 @@ class VitaPowerPlanCard extends HTMLElement {
 
   connectedCallback() {
     this.resize = new ResizeObserver(() => this.render());
-    this.resize.observe(this.$("canvas"));
+    this.resize.observe(this);
+    // Marketplace resources may register after this card. The next render upgrades in place.
     const tick = () => {
       this.render();
       this.timer = setTimeout(tick, 30_000 - Date.now() % 30_000 + 30);
@@ -174,6 +297,7 @@ class VitaPowerPlanCard extends HTMLElement {
     const extra = status.join("|");
     if (this.zone === zone && this.priceEntity === prices && this.planEntity === plan &&
         this.provider === provider && this.session === session && this.extra === extra) return;
+    this.revision = (this.revision || 0) + 1;
     this.extra = extra;
     this.policy = status[0];
     this.lookahead = status[1] === "Vooruit plannen";
@@ -242,7 +366,7 @@ class VitaPowerPlanCard extends HTMLElement {
     else if (!planExists) statuses.push("Nog geen plan voor deze dag");
     else if (Number.isFinite(generatedAt)) statuses.push("Plan berekend om " + this.clock.time.format(generatedAt));
     this.$(".meta").textContent = statuses.join(" · ");
-    this.shadowRoot.querySelectorAll("button").forEach((button, i) => {
+    this.shadowRoot.querySelectorAll(".days button").forEach((button, i) => {
       button.setAttribute("aria-pressed", String(this.dayMode === i));
     });
     const canSell = t => {
@@ -284,7 +408,69 @@ class VitaPowerPlanCard extends HTMLElement {
     range.max = this.starts.length - 1;
     range.value = index;
     range.setAttribute("aria-valuetext", summary);
-    this.draw(index, currentPlan, canSell);
+    const apex = this.renderApex(currentPlan, canSell, firstDay, both, today);
+    this.$("ha-card").classList.toggle("with-apex", apex);
+    if (!apex) this.draw(index, currentPlan, canSell);
+  }
+
+  renderApex(currentPlan, canSell, firstDay, both, today) {
+    if (!customElements.get("apexcharts-card")) {
+      if (this.isConnected && !this.triedApex && this.state.callWS) {
+        this.triedApex = true;
+        this.$(".chart-retry").hidden = true;
+        ensureApex(this.state).then(() => {
+          if (!customElements.get("apexcharts-card")) throw Error("ApexCharts is nog niet geladen");
+          if (this.isConnected) this.render();
+        }).catch(() => { this.$(".chart-retry").hidden = false; });
+      }
+      return false;
+    }
+    this.$(".chart-retry").hidden = true;
+    if (!this.priceEntity) return false;
+    const quarter = Math.floor(this.now / QUARTER) * QUARTER;
+    const configKey = [this.zone, this.dayKey, this.config.prices].join("|");
+    const dataKey = [this.revision, quarter, currentPlan].join("|");
+    if (this.apex && this.apexKey === configKey && this.apexDataKey === dataKey) return true;
+    const container = this.$(".apex");
+    try {
+      if (!this.apex || this.apexKey !== configKey) {
+        const chart = document.createElement("apexcharts-card");
+        const offset = firstDay === today ? 0 : (this.starts[0] - this.clock.quarters(today)[0]) / 60000;
+        const period = both ? "vandaag & morgen" : firstDay === today ? "vandaag" : "morgen";
+        chart.setConfig(apexPlanConfig(this.config.prices, this.starts.length * 15, offset,
+          "Stroomprijs · " + period + " · accuplan"));
+        chart.vpPriceDetail = point => {
+          const t = this.starts[Math.floor(point / 2)];
+          const price = this.prices.get(t);
+          if (!price) return "—";
+          const slot = this.apexPlanValid && this.plan.get(t);
+          const action = !slot ? "Geen actueel plan" : !slot.power_w ? "Rust"
+            : WATTS.format(Math.abs(slot.power_w)) + (slot.power_w > 0 ? " W laden" : " W ontladen");
+          const floor = slot?.sale?.floor_pct;
+          return "€ " + EURO.format(price.price) + "/kWh · " + action +
+            (Number.isFinite(floor) ? " · verkoopgrens " + Math.ceil(floor) + "%" : "");
+        };
+        container.replaceChildren(chart);
+        this.apex = chart;
+        this.apexKey = configKey;
+      }
+      this.apexPlanValid = currentPlan;
+      const data = apexPoints(this.starts,this.prices,this.plan,currentPlan,canSell,
+        this.lookahead && this.granted,quarter);
+      // Only this child card sees the derived series. Keep its data generators independent of supplier schemas.
+      const entity = {...this.priceEntity, attributes:{...this.priceEntity.attributes, vp_chart:data,
+        vp_current_price:this.priceEntity.attributes.status === "ok" ? this.prices.get(quarter)?.price : null}};
+      const states = Object.create(this.state.states, {[this.config.prices]:{value:entity, enumerable:true}});
+      this.apex.hass = Object.create(this.state, {states:{value:states},
+        locale:{value:{...this.state.locale, time_zone:"server"}}});
+      this.apexDataKey = dataKey;
+      return true;
+    } catch (error) {
+      console.warn("VitaPower: ApexCharts kon de grafiek niet opbouwen.", error);
+      container.replaceChildren();
+      this.apex = null;
+      return false;
+    }
   }
 
   draw(index, currentPlan, canSell) {

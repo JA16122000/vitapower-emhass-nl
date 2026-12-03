@@ -266,7 +266,7 @@ entities:
 
 ## Planningsgrafiek
 
-De begeleide installatie laadt de meegeleverde grafiekmodule. De kaart toont de inkoopprijs en daaronder de laad- en ontlaadstroken voor vandaag en morgen.
+De volledige installatiewizard installeert **ApexCharts Card van RomRider** via de Home Assistant-Marktplaats en hergebruikt de kaart als die al aanwezig is. De Marktplaats verzorgt de versiecontrole. Bij een losse YAML-installatie rondt de eerste beheerder die het VitaPower-dashboard opent deze stap automatisch af. De kaart toont de kwartierprijs met een gekleurde lijn en vlakvulling, de Nu-markering en afzonderlijke stroken voor het huishoudplan en verkoop. Met de muis of een tik zie je de prijs en het geplande vermogen. Bij een onbereikbare Marktplaats blijft de lokale grafiek beschikbaar. Accepteer zo nodig de eerste Marktplaatsmelding en kies **ApexCharts opnieuw laden**.
 
 ```yaml
 type: custom:vitapower-plan-card
