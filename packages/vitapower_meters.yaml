@@ -32,6 +32,14 @@ template:
           source_reported_ts: >-
             {% from 'vp_meter.jinja' import source_time %}
             {{ source_time(battery) }}
+      - name: "VP solar power"
+        default_entity_id: sensor.vp_solar_power
+        unique_id: vp_bundle_meter_solar_power
+        unit_of_measurement: "W"
+        state: >-
+          {% from 'vp_meter.jinja' import reading %}
+          {% set w = (reading | as_function)(solar,'power') if solar is defined and solar is mapping and solar.get('entity') else none %}
+          {{ w if w is number and w >= 0 else none }}
       - name: "VP soc"
         default_entity_id: sensor.vp_soc
         unique_id: vp_bundle_meter_soc

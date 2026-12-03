@@ -1,14 +1,14 @@
 # Het VitaPower-dashboard
 
-Kies tijdens het instellen **Meekijken met een statusdashboard** voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. **Planning en lokale sturing voorbereiden** levert het uitgebreide dashboard met prijs- en plangrafiek, vier bedieningsknoppen, drie meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je **VitaPower** in de zijbalk. Beide routes gebruiken `/vitapower-accu` op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. [Installatiehandleiding](installatie.md)
+Kies tijdens het instellen **Meekijken met een statusdashboard** voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. **Planning en lokale sturing voorbereiden** levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je **VitaPower** in de zijbalk. Beide routes gebruiken `/vitapower-accu` op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. [Installatiehandleiding](installatie.md)
 
-Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vier knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.
+Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.
 
 | Wat wil je zien? | Wat voeg je toe? |
 |---|---|
 | Met één druk een stand kiezen | [Vier bedieningsknoppen](#vier-bedieningsknoppen) |
 | Hulp bij een ontbrekend onderdeel | [Installatiecontrole](#installatiecontrole) |
-| Accupercentage, netvermogen en accuvermogen | [Drie meters](#drie-meters) |
+| Accupercentage, netvermogen en accuvermogen | [Vier meters](#vier-meters) |
 | Hoeveel energie de accu vandaag opnam en afgaf | [Dagtellers](#dagtellers) |
 | Gekozen stand, leverancier, advies en terugmelding | [Prijsbron en actieve stand](#prijsbron-en-actieve-stand) |
 | De prijs met de geplande laad- en ontlaadkwartieren | [Planningsgrafiek](#planningsgrafiek) |
@@ -98,36 +98,76 @@ content: |-
   {% endif %}
 ```
 
-## Drie meters
+## Vier meters
+
+Je ziet netvermogen, accuvermogen en acculading. Kies in de meterstap van de installatiehulp optioneel je gemeten zonneproductie in W of kW voor de vierde meter. Zonder beschikbare PV-meting toont die plek de gemeten stroom op de accufase. De gekleurde schalen dienen voor aflezen. De fysieke regeling gebruikt de bevestigde installatiegrenzen.
 
 De accu toont zijn lading in procenten. Bij netvermogen betekent positief afname en bij het gemeten AC-vermogen van de accu betekent positief ontladen. De voorbeeldschalen kun je voor je eigen aansluiting aanpassen.
 
 ```yaml
-type: vertical-stack
+type: grid
+columns: 2
+square: false
 cards:
   - type: gauge
-    entity: sensor.vp_soc
+    name: Netvermogen (+ afname)
+    entity: sensor.vp_grid_power
+    min: -6000
+    max: 6000
+    needle: true
+    segments:
+      - {from: -6000, color: '#43a878'}
+      - {from: 0, color: '#e4aa39'}
+      - {from: 500, color: '#d95453'}
+  - type: vertical-stack
+    cards:
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.vp_solar_power
+            state_not: [unknown, unavailable]
+        card:
+          type: gauge
+          name: Zonnevermogen
+          entity: sensor.vp_solar_power
+          min: 0
+          max: 6000
+          needle: true
+          segments:
+            - {from: 0, color: '#d95453'}
+            - {from: 100, color: '#e4aa39'}
+            - {from: 350, color: '#43a878'}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.vp_solar_power
+            state: [unknown, unavailable]
+        card:
+          type: gauge
+          name: Stroom op accufase
+          entity: sensor.vp_grid_current
+          min: 0
+          max: 63
+          needle: true
+  - type: gauge
+    name: Accuvermogen (+ ontladen)
+    entity: sensor.vp_battery_power
+    min: -3680
+    max: 3680
+    needle: true
+    segments:
+      - {from: -3680, color: '#568bd2'}
+      - {from: 0, color: '#28a69a'}
+  - type: gauge
     name: Acculading
+    entity: sensor.vp_soc
     min: 0
     max: 100
     needle: true
-    severity: {red: 0, yellow: 15, green: 40}
-  - type: grid
-    columns: 2
-    square: false
-    cards:
-      - type: gauge
-        entity: sensor.vp_grid_power
-        name: Net (+ afname)
-        min: -6000
-        max: 6000
-        needle: true
-      - type: gauge
-        entity: sensor.vp_battery_power
-        name: Accu (+ ontladen)
-        min: -3680
-        max: 3680
-        needle: true
+    segments:
+      - {from: 0, color: '#d95453'}
+      - {from: 15, color: '#e4aa39'}
+      - {from: 35, color: '#43a878'}
 ```
 
 ## Dagtellers
@@ -209,6 +249,8 @@ Verschijnt *Custom element doesn't exist: vitapower-plan-card*? Herlaad het dash
 
 ### Wat betekenen de stroken?
 
-De blauwe traplijn toont de inkoopprijs. **Groen** geeft gepland laden aan en **geel** gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.
+De traplijn toont de inkoopprijs. Groen, oranje en rood lopen van het laagste naar het hoogste prijsniveau binnen de getoonde periode. **Groen** geeft gepland laden aan en **geel** gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.
+
+Met **Samen** zie je vandaag en morgen zodra de prijzen er zijn. Een lichtpaarse markering betekent **Verkoopkans**. Het tarief komt in aanmerking en de verwachte acculading aan het begin van dat kwartier ligt voldoende boven de berekende avondreserve. Elke kans gebruikt het huishoudplan als uitgangspunt. Meerdere kansen kun je daarom niet zonder herberekening bij elkaar optellen. Ook bij netverkoop uit kun je kansen bekijken. De volle paarse markering **Verkopen (vrijgegeven)** verschijnt uitsluitend in het huidige kwartier bij een door de regeling vrijgegeven en bevestigde ontlaadopdracht. Werkelijk netto teruggeleverd vermogen lees je op de netmeter. Bij de grafiek staat welke verkoopstand geldt en of je in proefbedrijf kijkt.
 
 **Vandaag** en **Morgen** volgen de ingestelde tijdzone, inclusief de overgang tussen zomer- en wintertijd. Bij een verlopen plan of wijziging van leverancier wacht de kaart op een geldig plan. De stroken blijven de planning weergeven als je handmatig een stand kiest. Het werkelijke laad- of ontlaadvermogen lees je af op de accumeter. In de dure band kan het vermogen schommelen als de huisvraag verandert.

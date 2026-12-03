@@ -112,6 +112,24 @@ template:
         availability: '{{ advice is number }}'
         state: '{{ advice }}'
     binary_sensor:
+      - name: VP netverkoop vrijgegeven
+        default_entity_id: binary_sensor.vp_netverkoop_vrijgegeven
+        unique_id: vp_bundle_netverkoop_vrijgegeven
+        state: >-
+          {% from 'vitapower_control.jinja' import current, plan_row, sale_watts, sample %}
+          {% set ok = is_state('input_boolean.vp_control_enabled','on') and is_state('input_boolean.vp_remote_owned','on')
+             and is_state('binary_sensor.vp_dispatch_confirmed','on') and states('input_select.vp_netverkoop') in ['Alleen met knop','Automatisch na koken']
+             and states('input_select.vp_mode') in ['Automatisch','Verkopen'] %}
+          {% if ok %}
+            {% set row = (plan_row|as_function)(sample_ts,physical=true) %}
+            {% set target = (current|as_function)(hw,sample_ts,physical=true) %}
+            {% set confirmed = (sample|as_function)('sensor.vp_confirmed_setpoint','W',16,sample_ts,true) %}
+            {% set soc = states('sensor.vp_soc') %}
+            {% set minimum = states(hw.soc_min) %}
+            {{ target is number and target < 0 and confirmed is mapping and (target-confirmed.value)|abs <= 1
+               and is_number(soc) and is_number(minimum) and row is mapping
+               and (sale_watts|as_function)(row,soc|float,[10,minimum|float]|max,sample_ts) >= 10 }}
+          {% else %}false{% endif %}
       - name: VP charge matched
         default_entity_id: binary_sensor.vp_charge_matched
         unique_id: vp_bundle_charge_matched

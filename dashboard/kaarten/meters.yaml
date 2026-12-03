@@ -1,25 +1,63 @@
-type: vertical-stack
+type: grid
+columns: 2
+square: false
 cards:
   - type: gauge
-    entity: sensor.vp_soc
+    name: Netvermogen (+ afname)
+    entity: sensor.vp_grid_power
+    min: -6000
+    max: 6000
+    needle: true
+    segments:
+      - {from: -6000, color: '#43a878'}
+      - {from: 0, color: '#e4aa39'}
+      - {from: 500, color: '#d95453'}
+  - type: vertical-stack
+    cards:
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.vp_solar_power
+            state_not: [unknown, unavailable]
+        card:
+          type: gauge
+          name: Zonnevermogen
+          entity: sensor.vp_solar_power
+          min: 0
+          max: 6000
+          needle: true
+          segments:
+            - {from: 0, color: '#d95453'}
+            - {from: 100, color: '#e4aa39'}
+            - {from: 350, color: '#43a878'}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.vp_solar_power
+            state: [unknown, unavailable]
+        card:
+          type: gauge
+          name: Stroom op accufase
+          entity: sensor.vp_grid_current
+          min: 0
+          max: 63
+          needle: true
+  - type: gauge
+    name: Accuvermogen (+ ontladen)
+    entity: sensor.vp_battery_power
+    min: -3680
+    max: 3680
+    needle: true
+    segments:
+      - {from: -3680, color: '#568bd2'}
+      - {from: 0, color: '#28a69a'}
+  - type: gauge
     name: Acculading
+    entity: sensor.vp_soc
     min: 0
     max: 100
     needle: true
-    severity: {red: 0, yellow: 15, green: 40}
-  - type: grid
-    columns: 2
-    square: false
-    cards:
-      - type: gauge
-        entity: sensor.vp_grid_power
-        name: Net (+ afname)
-        min: -6000
-        max: 6000
-        needle: true
-      - type: gauge
-        entity: sensor.vp_battery_power
-        name: Accu (+ ontladen)
-        min: -3680
-        max: 3680
-        needle: true
+    segments:
+      - {from: 0, color: '#d95453'}
+      - {from: 15, color: '#e4aa39'}
+      - {from: 35, color: '#43a878'}

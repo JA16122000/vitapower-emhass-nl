@@ -4,7 +4,7 @@ TITLE = "VitaPower installatiehulp"
 DRIVER = "alphaess_modbus_vitapower"
 GUARDS = ("input_boolean.vp_control_enabled", "input_boolean.vp_remote_owned")
 METER_UNITS = {"grid": ("W", "kW"), "battery": ("W", "kW"), "soc": ("%",),
-               "voltage": ("V",), "current": ("A",), "confirmed": ("W", "kW")}
+               "voltage": ("V",), "current": ("A",), "confirmed": ("W", "kW"), "solar": ("W", "kW")}
 METER_DRIVER_KEYS = {"battery": "ac_power", "soc": "state_of_charge", "confirmed": "dispatch_power"}
 HARDWARE = {
     "writer_number": ("number", "power_setpoint"), "writer_select": ("select", "control_mode"),
