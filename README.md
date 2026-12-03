@@ -81,10 +81,11 @@ Het volledige VitaPower-dashboard bevat deze knoppen al. Wil je ze ook op een be
 ```yaml
 type: grid
 title: Accubediening
-columns: 2
+columns: 3
 square: false
 cards:
   - type: button
+    icon_height: 30px
     name: Automatisch
     icon: mdi:calendar-clock
     tap_action:
@@ -93,6 +94,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
+    icon_height: 30px
     name: Laden
     icon: mdi:battery-charging
     tap_action:
@@ -101,6 +103,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
+    icon_height: 30px
     name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
@@ -109,6 +112,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
+    icon_height: 30px
     name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
@@ -117,6 +121,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
   - type: button
+    icon_height: 30px
     name: Verkopen
     icon: mdi:transmission-tower-export
     tap_action:
