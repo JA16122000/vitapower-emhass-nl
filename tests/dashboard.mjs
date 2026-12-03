@@ -15,6 +15,7 @@ function el() { return { setAttribute() {} }; }
 class Element {
   attachShadow() {
     const elements = { canvas: {...el(),clientWidth:500,clientHeight:185,getContext:() => ctx}, input:el(),
+      ".chart-retry":el(), "ha-card":{classList:{toggle(){}}}, ".apex":{replaceChildren(){}},
       ".meta":el(), ".detail":el(), ".export":el(), ".current strong":el(), ".current span":el() };
     this.shadowRoot = { querySelector:s => elements[s], querySelectorAll:() => [el(),el(),el()] };
   }
@@ -104,3 +105,36 @@ card.dayMode=2;
 card.render();
 assert.equal(card.starts.length,96);
 assert.equal(card.starts[0],start+86400000);
+
+// Exercise the real card interface with user-local price data and independently gated plan strips.
+class Apex {
+  setConfig(config) { this.config = config; }
+}
+world.customElements.get = name => name === "apexcharts-card" ? Apex : undefined;
+world.document = {createElement(name) { assert.equal(name,"apexcharts-card"); return new Apex(); }};
+card.dayMode = 0;
+card.render();
+const apex = card.apex;
+assert.equal(apex.config.type,"custom:apexcharts-card");
+assert.equal(apex.config.graph_span,"2880min");
+assert.equal(apex.config.now.label,"Nu");
+assert.equal(apex.config.series.length,7);
+const shown = apex.hass.states["sensor.vp_prices"].attributes;
+assert.equal(shown.vp_current_price,-0.04);
+assert.equal(shown.vp_chart.price.length,384);
+assert.equal(shown.vp_chart.price[0][1],-0.04);
+assert.equal(shown.vp_chart.price[1][0],start+899999);
+assert.equal(shown.vp_chart.price[4][1],null);
+assert.equal(shown.vp_chart.offer[0][1],8.9);
+assert.equal(shown.vp_chart.offer[2][1],null);
+assert.equal(shown.vp_chart.sale[0][1],8.9);
+assert.equal(states["sensor.vp_prices"].attributes.vp_chart,undefined);
+states["input_text.vp_plan_session"] = {state:"pending"};
+card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
+assert.equal(card.apex,apex);
+assert.ok(apex.hass.states["sensor.vp_prices"].attributes.vp_chart.discharge.every(([,v])=>v===null));
+assert.ok(apex.hass.states["sensor.vp_prices"].attributes.vp_chart.sale.every(([,v])=>v===null));
+card.dayMode = 2;
+card.render();
+assert.equal(card.apex.config.span.offset,"+1440min");
+assert.equal(card.apex.config.graph_span,"1440min");

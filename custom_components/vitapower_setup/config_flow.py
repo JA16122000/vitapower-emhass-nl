@@ -13,6 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector as sel
 
 from . import async_invalidate_profile
+from .apexcharts_resource import async_prepare_apexcharts
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
 from .diagnose import check_installation, daily_energy_entities
 from .phase_meter import phase_sources
@@ -251,6 +252,9 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             except (OSError, ValueError):
                 errors["base"] = "install_failed"
             else:
+                if self.install_mode == "guided" and not await async_prepare_apexcharts(self.hass):
+                    self.install_result.setdefault("warnings", []).append(
+                        "ApexCharts is nog niet beschikbaar. Controleer de Marktplaats en open het VitaPower-dashboard.")
                 return await self.async_step_installed()
             self.install_preview = None
         if self.install_preview is None:
@@ -271,7 +275,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         return self._form("install", {vol.Required("confirm", default=False): sel.BooleanSelector()},
                           errors, files=", ".join(names) or "—", details=problem or "—",
                           scope="VitaPower statusdashboard" if self.install_mode == "monitor"
-                                else "VitaPower dashboard + EMHASS + packages")
+                                else "VitaPower dashboard + ApexCharts (Marktplaats) + EMHASS + packages")
 
     def _driver_backup(self):
         entry = self._editing()
