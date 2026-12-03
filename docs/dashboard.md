@@ -2,13 +2,15 @@
 
 Kies tijdens het instellen **Meekijken met een statusdashboard** voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. **Planning en lokale sturing voorbereiden** levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je **VitaPower** in de zijbalk. Beide routes gebruiken `/vitapower-accu` op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. [Installatiehandleiding](installatie.md)
 
+Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je **Instellen** om een binary_sensor te koppelen, of gebruik je **Koken klaar voor vandaag**.
+
 Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.
 
 | Wat wil je zien? | Wat voeg je toe? |
 |---|---|
-| Met één druk een stand kiezen | [Vier bedieningsknoppen](#vier-bedieningsknoppen) |
+| Met één druk een stand kiezen | [Vijf bedieningsknoppen](#vijf-bedieningsknoppen) |
 | Hulp bij een ontbrekend onderdeel | [Installatiecontrole](#installatiecontrole) |
-| Accupercentage, netvermogen en accuvermogen | [Vier meters](#vier-meters) |
+| Acculading, netvermogen, accuvermogen en zonneproductie of fasestroom | [Vier meters](#vier-meters) |
 | Hoeveel energie de accu vandaag opnam en afgaf | [Dagtellers](#dagtellers) |
 | Gekozen stand, leverancier, advies en terugmelding | [Prijsbron en actieve stand](#prijsbron-en-actieve-stand) |
 | De prijs met de geplande laad- en ontlaadkwartieren | [Planningsgrafiek](#planningsgrafiek) |
@@ -23,17 +25,18 @@ Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder j
 
 Dezelfde blokken staan als losse bestanden in `dashboard/kaarten/`, bijvoorbeeld [bediening.yaml](../dashboard/kaarten/bediening.yaml). In een zelfgeschreven YAML-dashboard plaats je een blok als lijstitem onder `cards:` van het gekozen tabblad of de gekozen sectie. [Kaarten](https://www.home-assistant.io/dashboards/cards/) · [Secties en slepen](https://www.home-assistant.io/dashboards/sections/) · [Masonry en kolommen](https://www.home-assistant.io/dashboards/masonry/)
 
-## Vier bedieningsknoppen
+## Vijf bedieningsknoppen
 
 De knoppen kiezen een stand op `input_select.vp_mode`. **Automatisch** hervat het plan. **Geforceerd laden** vraagt direct laadvermogen binnen je ingestelde limieten. **Ontladen** volgt de actuele netafname. **Stand-by** vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart *Prijsbron en actieve stand*. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.
 
 ```yaml
 type: grid
 title: Accubediening
-columns: 2
+columns: 3
 square: false
 cards:
   - type: button
+    icon_height: 30px
     name: Automatisch
     icon: mdi:calendar-clock
     tap_action:
@@ -42,6 +45,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Automatisch}
   - type: button
+    icon_height: 30px
     name: Laden
     icon: mdi:battery-charging
     tap_action:
@@ -50,6 +54,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Laden}
   - type: button
+    icon_height: 30px
     name: Ontladen
     icon: mdi:home-lightning-bolt
     tap_action:
@@ -58,6 +63,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Ontladen}
   - type: button
+    icon_height: 30px
     name: Rust
     icon: mdi:pause-circle-outline
     tap_action:
@@ -66,6 +72,7 @@ cards:
       target: {entity_id: input_select.vp_mode}
       data: {option: Stand-by}
   - type: button
+    icon_height: 30px
     name: Verkopen
     icon: mdi:transmission-tower-export
     tap_action:
@@ -207,8 +214,34 @@ entities:
     name: Netverkoop met bevestigd accutarief
   - entity: input_button.vp_koken_klaar
     name: Koken klaar voor vandaag
-  - entity: input_text.vp_kookstatus
-    name: Kooksensor (optioneel, binary_sensor)
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: [unknown, '']
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Geen kooksensor gekoppeld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: unavailable
+    row:
+      type: section
+      label: Kooksensorinstelling tijdelijk niet beschikbaar
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state_not: [unknown, unavailable, '']
+    row:
+      entity: input_text.vp_kookstatus
+      name: Gekoppelde kooksensor (binary_sensor)
   - entity: input_number.vp_avondbuffer_kwh
     name: Extra reserve boven verwacht verbruik
   - entity: input_select.vp_price_source

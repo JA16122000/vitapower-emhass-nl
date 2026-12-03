@@ -9,7 +9,7 @@ from jinja2 import Environment, StrictUndefined
 
 ROOT = Path(__file__).resolve().parents[1]
 CARD_DIR = ROOT / "dashboard" / "kaarten"
-ORDER = ("installatiestatus", "planning", "bediening", "meters", "dagtellers", "prijs-en-status")
+ORDER = ("meters", "planning", "bediening", "dagtellers", "installatiestatus", "prijs-en-status")
 
 
 def read_card(name):
@@ -21,10 +21,11 @@ class DashboardCards(unittest.TestCase):
         guide = (ROOT / "docs/dashboard.md").read_text()
         snippets = [yaml.safe_load(block) for block in re.findall(r"^```yaml\n(.*?)^```", guide, re.S | re.M)]
         dashboard = yaml.safe_load((ROOT / "dashboard/vitapower-dashboard.yaml").read_text())
-        stack, = dashboard["views"][0]["cards"]
-        self.assertEqual(stack["type"], "vertical-stack")
-        self.assertEqual(stack["cards"], [read_card(name) for name in ORDER])
-        for card in stack["cards"]:
+        view = dashboard["views"][0]
+        self.assertEqual((view["type"], view["max_columns"]), ("sections", 2))
+        cards = [card for section in view["sections"] for card in section["cards"]]
+        self.assertEqual(cards, [read_card(name) for name in ORDER])
+        for card in cards:
             self.assertIn(card, snippets)
             self.assertIn("type", card)
             self.assertNotIn("views", card)
@@ -70,6 +71,25 @@ class DashboardCards(unittest.TestCase):
                     states[advice] = value
                 self.assertEqual(states.get(condition["entity"], "unknown") not in condition["state_not"], visible)
         self.assertTrue(any(r.get("entity") == "sensor.vp_confirmed_setpoint" for r in rows))
+
+    def test_kooksensor_empty_unavailable_and_configured(self):
+        rows = [r for r in read_card("prijs-en-status")["entities"]
+                if r.get("conditions", [{}])[0].get("entity") == "input_text.vp_kookstatus"]
+        for state, label in [("", "Geen kooksensor gekoppeld"), ("unknown", "Geen kooksensor gekoppeld"),
+                             ("unavailable", "Kooksensorinstelling tijdelijk niet beschikbaar"),
+                             ("binary_sensor.fornuis", "Gekoppelde kooksensor (binary_sensor)")]:
+            visible = []
+            for row in rows:
+                condition, = row["conditions"]
+                matches = condition.get("state")
+                if isinstance(matches, str):
+                    matches = [matches]
+                if (state in matches if matches is not None else state not in condition["state_not"]):
+                    visible.append(row["row"])
+            active, = visible
+            self.assertEqual(active.get("name") or active["label"], label)
+            if state in ("", "unknown"):
+                self.assertEqual(active["tap_action"]["action"], "more-info")
 
     def test_status_without_and_with_setup_integration(self):
         template = Environment(undefined=StrictUndefined).from_string(read_card("installatiestatus")["content"])

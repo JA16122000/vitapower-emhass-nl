@@ -10,8 +10,34 @@ entities:
     name: Netverkoop met bevestigd accutarief
   - entity: input_button.vp_koken_klaar
     name: Koken klaar voor vandaag
-  - entity: input_text.vp_kookstatus
-    name: Kooksensor (optioneel, binary_sensor)
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: [unknown, '']
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Geen kooksensor gekoppeld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: unavailable
+    row:
+      type: section
+      label: Kooksensorinstelling tijdelijk niet beschikbaar
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state_not: [unknown, unavailable, '']
+    row:
+      entity: input_text.vp_kookstatus
+      name: Gekoppelde kooksensor (binary_sensor)
   - entity: input_number.vp_avondbuffer_kwh
     name: Extra reserve boven verwacht verbruik
   - entity: input_select.vp_price_source
