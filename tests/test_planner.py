@@ -52,6 +52,24 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan.solar_charge_ceiling([idle, {"power_w": 100}, later], MODEL, 50), 50)
         self.assertEqual(plan.solar_charge_ceiling([idle, later], MODEL, 94.9), 95)
 
+    def test_peak_reserve_uses_discounted_refills_and_respects_limits(self):
+        def row(band, price, upside=0):
+            return dict(band=band, price=price, load_w=300, pv_w=0, sell=0.1, upside_w=upside)
+        cheap, peak = row("low", 0.39), row("high", 0.55)
+        rows = [cheap]*4 + [peak]*8
+        body = plan.solve_body(rows, MODEL, 10, True)
+        target = 0.10 + 500 / (8000 * 0.92)
+        self.assertEqual(body["soc_floor"][:4], [None]*4)
+        self.assertAlmostEqual(body["soc_floor"][-1], target)
+        self.assertAlmostEqual(body["soc_final"], target)
+        self.assertEqual(body["battery_minimum_state_of_charge"], 0.1)
+        self.assertNotIn("soc_floor", plan.solve_body(rows, MODEL, 10, False))
+        self.assertEqual(plan.peak_reserve([peak, peak], MODEL, 10), ([0.1,0.1], 0.1))
+        self.assertEqual(plan.peak_reserve([row("low",0.50), peak], MODEL, 10)[1], 0.1)
+        variable = [cheap]*4 + [row("high",0.55,1200)]*8
+        self.assertGreater(plan.peak_reserve(variable, MODEL, 10)[1], target)
+        self.assertEqual(plan.peak_reserve(variable, dict(MODEL,soc_max=14),10)[1], 0.14)
+
     def test_solcast_half_hours_keep_power_across_dst_and_reject_overlap(self):
         rows = [{"period_start": "2026-10-25T02:30:00+02:00", "pv_estimate": 1.25},
                 {"period_start": "2026-10-25T02:00:00+01:00", "pv_estimate": 0}]
