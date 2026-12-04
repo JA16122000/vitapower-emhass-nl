@@ -7,7 +7,7 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -242,6 +242,27 @@ def past_quarters(t, tz, history, method="day_type", *, allow_missing=False):
     return mean((same or other)[:3])
 
 
+def provisional_house_profile(ha, entity, available, start, tz):
+    """Estimate missing slots from the same clock hour, recent demand, or a fresh live meter."""
+    by_hour = defaultdict(list)
+    for t, watts in available.items():
+        by_hour[datetime.fromtimestamp(t, tz).hour].append(watts)
+    hourly = {hour: median(values) for hour, values in by_hour.items()}
+    recent = [watts for t, watts in available.items() if start - 86400 <= t < start]
+    if recent:
+        baseline = median(recent), "recente huismetingen"
+    elif available:
+        baseline = median(available.values()), "beschikbare huismetingen"
+    else:
+        sensor = ha.state(entity)
+        reported = sensor.get("last_reported") or sensor.get("last_updated")
+        if (not reported or not 0 <= datetime.now(UTC).timestamp() - timestamp(reported) <= 300
+                or sensor.get("attributes", {}).get("restored")):
+            raise PlanError("Wachten op een actuele huismeting in watt of een ingesteld dagprofiel")
+        baseline = number(sensor["state"], "Actuele huismeting", 0), "actuele huismeting"
+    return hourly, baseline
+
+
 def cooking_margin(rows, history, tz, window):
     """Vergelijk gelijke dure tijdvakken van werkelijke, volledige eerdere avonden."""
     groups = defaultdict(list)
@@ -319,8 +340,7 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
             raise PlanError("Een historieovergang vereist de drie voorgaande kalenderdagen")
         complete, available = house_history(ha, load["history_entity"], start, transition)
         hist = available if method == "previous_three_days" else complete
-        if not any(t < midnight(datetime.fromtimestamp(start, tz).date(), tz) for t in hist):
-            raise PlanError("Nog geen bruikbare huishoudhistorie van eerdere dagen. Kies in de wizard een huismeter met historie, Mijn dagprofiel (24 uurwaarden) of Bestaande kwartierprognose.")
+        provisional = None
     load_slots = series(ha, load["entity"], "power_w") if kind == "slots" else {}
     if kind not in ("history", "slots", "hourly_profile"):
         raise PlanError("Kies een huisprognose")
@@ -363,9 +383,17 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
         hour = stamp(local.replace(minute=0))
         row["pv_w"] = solar_hours.get(hour, 0) if solar_hours else pv_slots.get(t, 0)
         if kind == "history":
-            value = past_quarters(t, tz, hist, method, allow_missing=transition is not None or len(good) >= 2)
+            value = past_quarters(t, tz, hist, method, allow_missing=True)
+            if value is None and method == "previous_three_days":
+                value = past_quarters(t, tz, complete, "day_type", allow_missing=True)
+                if value is not None:
+                    row["load_estimate"] = "oudere metingen op hetzelfde kwartier"
             if value is None:
-                break
+                if provisional is None:
+                    provisional = provisional_house_profile(ha, load["history_entity"], available, start, tz)
+                hourly, baseline = provisional
+                value, row["load_estimate"] = ((hourly[local.hour], "metingen op hetzelfde uur")
+                                               if local.hour in hourly else baseline)
             row["load_w"] = round(value, 1) if transition is not None else value
         elif kind == "slots":
             row["load_w"] = load_slots[t]
@@ -558,6 +586,8 @@ def validate(result, rows, body, started, finished, lookahead=False):
                       "price": source["price"], "export_price": source["sell"], "load_w": round(source["load_w"]),
                       "pv_w": round(source["pv_w"]), "cooking_w": round(source["cooking_w"]),
                       "soc_end_pct": round(100 * soc, 2)})
+        if "load_estimate" in source:
+            slots[-1]["load_estimate"] = source["load_estimate"]
     return {"state": "ready", "valid": True, "reason": "", "solve_started_at": iso(started),
             "generated_at": iso(finished), "valid_until": iso(rows[0]["t"] + STEP), "slots": slots}
 
@@ -580,6 +610,32 @@ def solar_charge_ceiling(slots, model, soc):
             useful_wh += min(demand, spare) * STEP / 3600
     extra = 100 * useful_wh / (capacity * model["discharge_efficiency"])
     return soc + min(room, extra)
+
+
+def update_current_net_load(row, grid, battery, now):
+    """Correct only this quarter with coherent AC readings; future loads retain their forecasts."""
+    readings = []
+    times = []
+    for sensor in (grid, battery):
+        attrs = sensor.get("attributes", {})
+        if attrs.get("restored") or attrs.get("unit_of_measurement") != "W":
+            return
+        try:
+            watts = number(sensor.get("state"), "AC-vermogen")
+            at = number(attrs.get("source_reported_ts"), "AC-meettijd")
+        except PlanError:
+            return
+        if not 0 <= now - at <= 16:
+            return
+        readings.append(watts)
+        times.append(at)
+    net = sum(readings)  # grid import and battery discharge both have positive polarity.
+    if abs(times[0] - times[1]) > 5 or abs(net - (row["load_w"] - row["pv_w"])) < 500:
+        return
+    # The meter pair measures net house demand. Preserve forecast PV where compatible.
+    row["pv_w"] = max(row["pv_w"], -net)
+    row["load_w"] = net + row["pv_w"]
+    row["load_estimate"] = "actueel netto huisvermogen"
 
 
 def run(config_path):
@@ -614,6 +670,10 @@ def run(config_path):
     enabled = ha.state("input_boolean.vp_control_enabled")["state"] == "on"
     model = model_config(ha, cfg["model"], enabled)
     lookahead = ha.state("input_select.vp_strategy")["state"] == "Vooruit plannen"
+    if lookahead and enabled:
+        grid = ha.state("sensor.vp_grid_power")
+        battery = ha.state("sensor.vp_battery_power")
+        update_current_net_load(rows[0], grid, battery, datetime.now(UTC).timestamp())
     body = solve_body(rows, model, soc, lookahead)
     response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
     if ha.state("input_text.vp_plan_session")["state"] != session_id:
@@ -623,6 +683,7 @@ def run(config_path):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
     result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead)
     if lookahead:
+        result["slots"][0]["soc_start_pct"] = soc
         result["slots"][0]["solar_charge_soc_limit"] = solar_charge_ceiling(result["slots"], model, soc)
         buffer_wh = 1000 * number(ha.state("input_number.vp_avondbuffer_kwh")["state"], "Avondbuffer", 0, 20)
         for slot, offer in zip(result["slots"], sale_opportunities(rows, model, tz, buffer_wh, result["slots"])):

@@ -64,6 +64,30 @@ automation:
       - trigger: time_pattern
         seconds: 52
         id: inhalen
+      - trigger: template
+        id: gewijzigde_vraag
+        for: "00:00:20"
+        value_template: >-
+          {% set p = 'sensor.vp_plan' %}
+          {% set slots = state_attr(p,'slots') or [] %}
+          {% set t = as_timestamp(now()) %}
+          {% set began = as_timestamp(state_attr(p,'solve_started_at'),0) %}
+          {% set end = as_timestamp(state_attr(p,'valid_until'),0) %}
+          {% if slots and is_state(p,'ready') and state_attr(p,'valid') == true
+                and is_state('input_boolean.vp_control_enabled','on') and is_state('input_select.vp_mode','Automatisch')
+                and slots[0].get('lookahead') and began + 45 <= t < end %}
+            {% set r = slots[0] %}
+            {% set g = states('sensor.vp_grid_power')|float(none) %}
+            {% set b = states('sensor.vp_battery_power')|float(none) %}
+            {% set gt = state_attr('sensor.vp_grid_power','source_reported_ts')|float(0) %}
+            {% set bt = state_attr('sensor.vp_battery_power','source_reported_ts')|float(0) %}
+            {% set soc = states('sensor.vp_soc')|float(none) %}
+            {% set initial = r.get('soc_start_pct') %}
+            {{ (g is number and b is number and 0 <= t-gt <= 16 and 0 <= t-bt <= 16 and (gt-bt)|abs <= 5
+                and (g+b-r.load_w+r.pv_w)|abs >= 500)
+               or (initial is number and soc is number and 0 <= t-(state_attr('sensor.vp_soc','source_reported_ts')|float(0)) <= 300
+                   and (soc-initial-(r.soc_end_pct-initial)*(t-began)/(end-began))|abs >= 2) }}
+          {% else %}false{% endif %}
       - trigger: state
         entity_id: sensor.vp_prices
         attribute: slots
