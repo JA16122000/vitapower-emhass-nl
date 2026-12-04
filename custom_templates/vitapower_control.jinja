@@ -80,7 +80,19 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0) -%}
+{% macro peak_watts(row, grid, ac, active, returns) -%}
+  {% if row is not mapping or not row.get('lookahead') or row.get('forecast_net_w') is not number
+        or grid is not mapping or ac is not mapping or (grid.at-ac.at)|abs > 5
+        or (row.power_w > 0 and not active) %}
+    {% do returns(0) %}
+  {% else %}
+    {% set net = grid.value + ac.value %}
+    {% set excess = net - row.forecast_net_w %}
+    {% do returns([net,excess]|min if net > 0 and (excess >= 500 or (active and excess > 100)) else 0) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
@@ -97,14 +109,19 @@
   {% set discharge = [3680, discharge_cap, branch_w, budget + base] | min %}
   {% if budget_sq <= 0 %}
     {% do returns(0) %}
-  {% elif band in ['high','economic_house','sale'] and soc > minimum %}
+  {% elif band in ['high','economic_house','sale','peak'] and soc > minimum %}
     {# Match live net household demand, rounding down so the command does not request export. #}
     {% set ceiling = [0,discharge]|max %}
     {% set extra = export_w if band == 'sale' else 0 %}
     {% set target = [[0, base + extra]|max, ceiling]|min %}
+    {% if band == 'peak' %}
+      {% set target = [target,peak_w]|min %}
+      {% set ceiling = target %}
+    {% endif %}
     {% if band == 'sale' %}{% set ceiling = target %}{% endif %}
     {% if feedback is not none %}
-      {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback) %}
+      {% set error = peak_w - ac_w if band == 'peak' else grid_w + extra %}
+      {% set target = (discharge_request|as_function)(target, ceiling, error, ac_w, feedback) %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
   {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}
@@ -363,6 +380,12 @@
         and soc.value < row.solar_charge_soc_limit and meter.grid + ac.value < -25 %}
     {% set band = 'middle' %}
   {% endif %}
+  {% set peak = 0 %}
+  {% if mode == 'Automatisch' and economic and band in ['standby','economic_charge'] and meter is mapping %}
+    {% set active = states('binary_sensor.vp_huispiek') == 'on' %}
+    {% set peak = (peak_watts|as_function)(row, dict(value=meter.grid, at=meter.at), ac, active) %}
+    {% if peak > 0 %}{% set band = 'peak' %}{% endif %}
+  {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% if not gate or not band or (charging and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
         or meter is none or not val.healthy or none in [soc,ac,ack,remote,requested]
@@ -387,9 +410,10 @@
     {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
     {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
     {% set minimum = [10,val.caps[4]]|max %}
+    {% if band == 'peak' %}{% set minimum = [minimum,row.get('peak_min_soc_pct',minimum)]|max %}{% endif %}
     {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}
     {% do returns((setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
-        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,val.caps[5],feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none)) %}
+        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,val.caps[5],feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak)) %}
   {% endif %}
 {%- endmacro %}
 

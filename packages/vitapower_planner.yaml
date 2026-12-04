@@ -64,6 +64,12 @@ automation:
       - trigger: time_pattern
         seconds: 52
         id: inhalen
+      - trigger: state
+        entity_id: binary_sensor.vp_huispiek
+        from: 'on'
+        to: 'off'
+        for: '00:00:04'
+        id: einde_huispiek
       - trigger: template
         id: gewijzigde_vraag
         for: "00:00:20"

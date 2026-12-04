@@ -395,6 +395,10 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
                 value, row["load_estimate"] = ((hourly[local.hour], "metingen op hetzelfde uur")
                                                if local.hour in hourly else baseline)
             row["load_w"] = round(value, 1) if transition is not None else value
+            previous = [complete.get(stamp(local - timedelta(days=days))) for days in range(1, 8)]
+            observed = sorted(w for w in previous if w is not None)
+            if len(observed) >= 3:
+                row["upside_w"] = max(0, observed[math.ceil(0.8 * len(observed)) - 1] - value)
         elif kind == "slots":
             row["load_w"] = load_slots[t]
         else:
@@ -455,6 +459,36 @@ def model_config(ha, cfg, control_enabled=False):
     return m
 
 
+def peak_reserve(rows, model, soc):
+    """Reserve AC energy for unexpected demand until an economical refill is possible."""
+    efficiency = model["charge_efficiency"] * model["discharge_efficiency"]
+    cap = model["capacity_wh"]
+    low, high = model["soc_min"] / 100, model["soc_max"] / 100
+    # A 500 Wh starting allowance also works with a new meter. Four quarters
+    # with the largest positive forecast errors cover a more variable household.
+    errors = sorted((r.get("upside_w", 0) for r in rows if r["band"] != "low"), reverse=True)
+    reserve_wh = min(0.20 * cap, (500 + sum(errors[:4]) / 4) / model["discharge_efficiency"])
+    target = min(high, low + reserve_wh / cap)
+    floor, reachable = [], min(target, soc / 100)
+    for i, r in enumerate(rows):
+        net = r["load_w"] - r["pv_w"]
+        later = rows[i + 1:i + 97]
+        peak_price = max((f["price"] for f in later if f["load_w"] > f["pv_w"]), default=r["price"])
+        grid_refill = r["band"] == "low" and r["price"] < peak_price * efficiency
+        solar_refill = net < 0 and r["sell"] < peak_price * efficiency
+        room_w = 0
+        if grid_refill:
+            room_w = max(0, model["grid_w"] - net)
+        elif solar_refill:
+            room_w = -net
+        if room_w > 0:
+            reachable = min(target, reachable + min(room_w, model["charge_w"]) * model["charge_efficiency"] / (4 * cap))
+            floor.append(None)
+        else:
+            floor.append(reachable)
+    return floor, max(low, reachable)
+
+
 def solve_body(rows, m, soc, lookahead=False):
     cap = m["capacity_wh"]
     minimum, maximum = m["soc_min"] / 100, m["soc_max"] / 100
@@ -476,7 +510,7 @@ def solve_body(rows, m, soc, lookahead=False):
         else:
             watts = min(charge, max(0, (grid if low else 0) - demand))
             energy = min(cap * maximum, energy + watts * ce / 4)
-    return {
+    body = {
         "prediction_horizon": len(rows), "optimization_time_step": 15, "method_ts_round": "first",
         "soc_init": soc / 100, "soc_final": minimum if lookahead else min(maximum, max(minimum, min(soc / 100, energy / cap))),
         "battery_minimum_state_of_charge": minimum, "battery_maximum_state_of_charge": maximum,
@@ -491,6 +525,9 @@ def solve_body(rows, m, soc, lookahead=False):
         "entity_save": False, "continual_publish": False, "load_power_forecast": [r["load_w"] for r in rows],
         "pv_power_forecast": [r["pv_w"] for r in rows], "load_cost_forecast": [r["price"] for r in rows],
         "prod_price_forecast": [r["sell"] for r in rows]}
+    if lookahead:
+        body["soc_floor"], body["soc_final"] = peak_reserve(rows, m, soc)
+    return body
 
 
 def sale_opportunities(rows, model, tz, buffer_wh, slots):
@@ -670,6 +707,7 @@ def run(config_path):
     enabled = ha.state("input_boolean.vp_control_enabled")["state"] == "on"
     model = model_config(ha, cfg["model"], enabled)
     lookahead = ha.state("input_select.vp_strategy")["state"] == "Vooruit plannen"
+    forecast_net = rows[0]["load_w"] - rows[0]["pv_w"]
     if lookahead and enabled:
         grid = ha.state("sensor.vp_grid_power")
         battery = ha.state("sensor.vp_battery_power")
@@ -683,12 +721,18 @@ def run(config_path):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
     result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead)
     if lookahead:
+        result["slots"][0]["forecast_net_w"] = round(forecast_net)
+        result["slots"][0]["peak_min_soc_pct"] = model["soc_min"]
         result["slots"][0]["soc_start_pct"] = soc
         result["slots"][0]["solar_charge_soc_limit"] = solar_charge_ceiling(result["slots"], model, soc)
         buffer_wh = 1000 * number(ha.state("input_number.vp_avondbuffer_kwh")["state"], "Avondbuffer", 0, 20)
-        for slot, offer in zip(result["slots"], sale_opportunities(rows, model, tz, buffer_wh, result["slots"])):
+        offers = sale_opportunities(rows, model, tz, buffer_wh, result["slots"])
+        for slot, offer, floor in zip(result["slots"], offers, body["soc_floor"]):
             slot["lookahead"] = True
+            slot["peak_reserve_soc_pct"] = round(100 * floor, 2) if floor is not None else None
             if offer:
+                # Never sell the energy reserved for an unexpected house peak.
+                offer["floor_pct"] = max(offer["floor_pct"], 100 * (floor or model["soc_min"] / 100))
                 slot["sale"] = offer
     result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"],
                   installation_profile=model.get("installation_profile"))

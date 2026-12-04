@@ -69,6 +69,25 @@ class ControlTest(unittest.TestCase):
         module = control_template()
         cls.setpoint = staticmethod(as_function(module.setpoint))
         cls.discharge = staticmethod(as_function(module.discharge_request))
+        cls.peak = staticmethod(as_function(module.peak_watts))
+
+    def test_idle_peak_follows_only_the_extra_demand(self):
+        row = dict(power_w=0, lookahead=True, forecast_net_w=300)
+        def watts(grid, ac, active=False, offset=0, slot=row):
+            return self.peak(slot, dict(value=grid, at=100), dict(value=ac, at=100-offset), active)
+        self.assertEqual(watts(799, 0), 0)
+        self.assertEqual(watts(800, 0), 500)
+        self.assertEqual(watts(2100, 0), 1800)
+        self.assertEqual(watts(300, 1800, True), 1800)
+        self.assertEqual(watts(300, 250, True), 250)
+        self.assertEqual(watts(-1500, 1800, True), 0)
+        self.assertEqual(watts(2100, 0, offset=6), 0)
+        self.assertEqual(watts(2100, 0, slot=dict(row, power_w=1000)), 0)
+        self.assertEqual(watts(2100, 0, slot=None), 0)
+        self.assertEqual(self.advice("peak", grid_w=2100, peak_w=1800), -1800)
+        self.assertEqual(self.advice("peak", grid_w=2100, peak_w=1800, discharge_cap=600), -600)
+        self.assertEqual(self.advice("peak", grid_w=2100, peak_w=1800, soc=10), 0)
+        self.assertEqual(self.advice("standby", grid_w=2100, peak_w=1800), 0)
 
     def advice(self, band, **overrides):
         values = dict(

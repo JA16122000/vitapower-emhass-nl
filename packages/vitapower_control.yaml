@@ -112,6 +112,18 @@ template:
         availability: '{{ advice is number }}'
         state: '{{ advice }}'
     binary_sensor:
+      - name: VP huispiek
+        default_entity_id: binary_sensor.vp_huispiek
+        unique_id: vp_bundle_huispiek
+        state: >-
+          {% from 'vitapower_control.jinja' import plan_row, sample, peak_watts %}
+          {% if is_state('input_select.vp_mode','Automatisch') and is_state('input_boolean.vp_control_enabled','on')
+                and is_state('input_select.vp_strategy','Vooruit plannen') %}
+            {% set row = (plan_row|as_function)(sample_ts, physical=true) %}
+            {% set get = sample|as_function %}
+            {{ (peak_watts|as_function)(row,get('sensor.vp_grid_power','W',10,sample_ts,true),
+                 get('sensor.vp_battery_power','W',16,sample_ts,true),this.state=='on') > 0 }}
+          {% else %}false{% endif %}
       - name: VP netverkoop vrijgegeven
         default_entity_id: binary_sensor.vp_netverkoop_vrijgegeven
         unique_id: vp_bundle_netverkoop_vrijgegeven
