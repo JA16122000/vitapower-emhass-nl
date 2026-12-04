@@ -102,8 +102,7 @@
     {% set ceiling = [0,discharge]|max %}
     {% set extra = export_w if band == 'sale' else 0 %}
     {% set target = [[0, base + extra]|max, ceiling]|min %}
-    {% if band == 'economic_house' %}{% set target = [target, [0,-plan_w]|max]|min %}{% endif %}
-    {% if band != 'high' %}{% set ceiling = target %}{% endif %}
+    {% if band == 'sale' %}{% set ceiling = target %}{% endif %}
     {% if feedback is not none %}
       {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback) %}
     {% endif %}

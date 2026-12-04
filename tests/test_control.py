@@ -137,7 +137,8 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.advice("sale", export_w=3000, branch_amps=3), -690)
         self.assertEqual(self.advice("sale", export_w=3000, discharge_cap=220), -220)
         self.assertEqual(self.advice("sale", export_w=3000, soc=10), 0)
-        self.assertEqual(self.advice("economic_house", plan_w=-300, grid_w=800), -300)
+        self.assertEqual(self.advice("economic_house", plan_w=-300, grid_w=800), -800)
+        self.assertEqual(self.advice("economic_house", plan_w=-213, grid_w=82, ac_w=209), -290)
         self.assertEqual(self.advice("economic_house", plan_w=-300, grid_w=-500), 0)
         self.assertEqual(self.advice("economic_charge", plan_w=600), 600)
 

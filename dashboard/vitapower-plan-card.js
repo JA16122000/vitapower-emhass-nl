@@ -108,11 +108,84 @@ function ensureApex(hass) {
 const PRICE_BANDS = [[0.20, "#36CF83"], [0.27, "#9AD65B"], [0.34, "#F2D35C"],
   [0.41, "#F49A4E"], [0.48, "#EC5B64"]];
 
+function mountHover(chart, owner) {
+  const root = chart.el;
+  if (!root) return;
+  if (root.vpHoverBox) { if (!root.contains(root.vpHoverBox)) root.appendChild(root.vpHoverBox); return; }
+
+  root.style.position = 'relative';
+  const box = document.createElement('div');
+  box.setAttribute('role','tooltip');
+  box.style.cssText = 'display:none;position:absolute;z-index:12;pointer-events:none;white-space:pre-line;max-width:calc(100% - 12px);padding:8px 11px;border:1px solid var(--divider-color,#555);border-radius:7px;background:var(--card-background-color,#222);color:var(--primary-text-color,#fff);font:13px/1.55 var(--primary-font-family,sans-serif);box-shadow:0 2px 8px #0004;';
+  const cursorLine = document.createElement('div');
+  cursorLine.setAttribute('aria-hidden','true');
+  cursorLine.style.cssText = 'display:none;position:absolute;width:0;z-index:11;pointer-events:none;border-left:1px dashed var(--primary-text-color,#ddd);opacity:.60;';
+  root.vpHoverBox=box;
+  root.appendChild(box);
+  const clock = new Intl.DateTimeFormat('nl-NL',{timeZone:owner.zone,hour:'2-digit',minute:'2-digit'});
+  const date = new Intl.DateTimeFormat('nl-NL',{timeZone:owner.zone,day:'2-digit',month:'2-digit'});
+  let pointer, history=[], historyFrom=Infinity, historyTo=-Infinity, pending=false, retry=0;
+  function hide() { pointer=null; box.style.display='none'; cursorLine.style.display='none'; }
+  function draw() {
+    if (!pointer) return;
+    if (!root.contains(box)) root.appendChild(box);
+    const grid=root.querySelector('.apexcharts-grid')?.getBoundingClientRect();
+    if (!grid || grid.width<=0 || pointer.x<grid.left || pointer.x>grid.right || pointer.y<grid.top || pointer.y>grid.bottom) return hide();
+    const g=chart.w.globals, from=g.minX, to=g.maxX;
+    if (!Number.isFinite(from)||!(to>from)) return hide();
+    const t=Math.min(to-1,from+(to-from)*(pointer.x-grid.left)/grid.width);
+    const hass=owner.state;
+    if (!hass) return hide();
+    const states=hass.states, now=Date.now();
+    const quarter=Math.floor(t/QUARTER)*QUARTER;
+    const price=owner.prices.get(quarter)?.price;
+    const valid=planForQuarter(owner.planEntity,owner.priceEntity,owner.provider,owner.session,now);
+    const q=valid && owner.plan.get(quarter);
+    const formatter=(v,d)=>v.toLocaleString('nl-NL',{minimumFractionDigits:d,maximumFractionDigits:d});
+    let label=t<now?'Acculading gemeten':'Acculading verwacht', soc=null;
+    if (t<now) {
+      const expired=t<historyFrom || (t>historyTo && now-historyTo>60000);
+      if (expired && !pending && now>retry) {
+        pending=true;
+        const begin=Math.min(from,t)-900000;
+        hass.callApi('GET','history/period/'+encodeURIComponent(new Date(begin).toISOString())+'?filter_entity_id=sensor.vp_soc&end_time='+encodeURIComponent(new Date(now).toISOString())+'&minimal_response&no_attributes').then(data=>{
+          history=(data[0]||[]).map(s=>[Date.parse(s.last_changed||s.last_updated),s.state==null||s.state===''?NaN:Number(s.state)]);
+          historyFrom=begin; historyTo=now;
+        }).catch(()=>{retry=Date.now()+60000;}).finally(()=>{pending=false;if(root.isConnected)draw();});
+      }
+      for(let i=history.length-1;i>=0;i--) if(history[i][0]<=t) {soc=history[i][1];break;}
+    } else if(q && Number.isFinite(q.soc_end_pct)) {
+      const previous=owner.plan.get(quarter-QUARTER), begin=Date.parse(q.start), finish=Date.parse(q.end);
+      const current=begin<=now && now<finish;
+      const startSoc=current?parseFloat(states['sensor.vp_soc']?.state):(previous?.end===q.start?previous.soc_end_pct:null);
+      if(Number.isFinite(startSoc)) {
+        const anchor=current?now:begin;
+        soc=startSoc+(q.soc_end_pct-startSoc)*(t-anchor)/(finish-anchor);
+      } else {soc=q.soc_end_pct;label+=' om '+clock.format(finish);}
+    }
+    box.textContent=date.format(t)+' · '+clock.format(t)+'\nStroomprijs   '+(Number.isFinite(price)?'€ '+formatter(price,4)+'/kWh':'—')+'\n'+label+'   '+(Number.isFinite(soc)?formatter(soc,1)+'%':pending?'laden…':'—');
+    box.style.display='block';
+    const bounds=root.getBoundingClientRect(), x=pointer.x-bounds.left,y=pointer.y-bounds.top;
+    if (!root.contains(cursorLine)) root.appendChild(cursorLine);
+    cursorLine.style.left=x+'px';
+    cursorLine.style.top=(grid.top-bounds.top)+'px';
+    cursorLine.style.height=grid.height+'px';
+    cursorLine.style.display='block';
+    box.style.left=Math.max(3,Math.min(bounds.width-box.offsetWidth-3,x+14+box.offsetWidth>bounds.width?x-box.offsetWidth-14:x+14))+'px';
+    box.style.top=Math.max(3,Math.min(bounds.height-box.offsetHeight-3,y-box.offsetHeight-8))+'px';
+  }
+  const move=e=>{pointer={x:e.clientX,y:e.clientY};draw();};
+  root.addEventListener('pointermove',move,{passive:true});
+  root.addEventListener('pointerdown',move,{passive:true});
+  root.addEventListener('pointerleave',hide);
+  root.addEventListener('pointercancel',hide);
+}
+
 function apexPlanConfig(entity, duration, offset, title) {
   const price = (type, width, opacity) => ({
     entity, name: "Huidig kwartier", type, color: "#46C7B2", yaxis_id: "prijs",
     attribute: "vp_current_price", unit: "€/kWh", float_precision: 4,
-    curve: "stepline", stroke_width: width, extend_to: false,
+    curve: "smooth", stroke_width: width, extend_to: false,
     show: {in_header: type === "line" ? "raw" : false, legend_value: false, header_color_threshold: true},
     color_threshold: PRICE_BANDS.map(([value, color]) => ({value, color, opacity})),
     data_generator: "return entity.attributes.vp_chart.price;",
@@ -131,15 +204,20 @@ function apexPlanConfig(entity, duration, offset, title) {
     series: [price("area",0,.22), price("line",2.5,1),
       strip("idle","Rust","#657883",3), strip("charge","Laden","#36CF83",7),
       strip("discharge","Ontladen","#F4CF48",7), strip("offer","Verkoopkans","#B18ADE",3),
-      strip("sale","Verkoop vrijgegeven","#B45FFF",7)],
+      strip("sale","Verkoop vrijgegeven","#B45FFF",7),
+      {...strip("soc","Verwachte acculading","#93B8CC",1.75), yaxis_id:"soc",
+        curve:"smooth", unit:"%", float_precision:1}],
     yaxis: [
       {id:"prijs",min:"~0",decimals:2,apex_config:{tickAmount:4,forceNiceScale:true,
         labels:{style:{fontSize:"10px",colors:["#9EAEB6"]},
           formatter:"EVAL:function(v){ return '€ ' + Number(v).toFixed(2).replace('.', ','); }"}}},
+      {"id":"soc","min":0,"max":100,"opposite":true,"decimals":0,"apex_config":{"tickAmount":4,"labels":{"style":{"colors":["#89ABBE"],"fontSize":"10px"},"formatter":"EVAL:function(v){return Math.round(v)+'%';}"}}},
       {id:"plan",min:0,max:100,show:false,decimals:0,apex_config:{forceNiceScale:false}},
     ],
     apex_config: {
-      chart:{height:285,fontFamily:"inherit",toolbar:{show:false},zoom:{enabled:false},animations:{enabled:false}},
+      stroke:{dashArray:[0,0,0,0,0,3,0,4]},
+      chart:{events:{mounted:"EVAL:function(c){c.el.getRootNode().host?.vpMountHover?.(c);}",
+        updated:"EVAL:function(c){c.el.getRootNode().host?.vpMountHover?.(c);}"},height:285,fontFamily:"inherit",toolbar:{show:false},zoom:{enabled:false},animations:{enabled:false}},
       legend:{show:false}, markers:{size:0,hover:{size:4}},
       grid:{borderColor:"rgba(150,170,185,.13)",strokeDashArray:4,padding:{top:6,right:8,bottom:0,left:2}},
       xaxis:{type:"datetime",tickAmount:4,axisBorder:{show:false},axisTicks:{show:false},
@@ -147,21 +225,24 @@ function apexPlanConfig(entity, duration, offset, title) {
           style:{fontSize:"10px",colors:"#9EAEB6"}},
         title:{text:"Kwartierprijzen · €/kWh",style:{fontSize:"10px",fontWeight:400,color:"#94A5AE"}},
         crosshairs:{show:true,width:1,stroke:{color:"#9EAEB6",width:1,dashArray:3}},tooltip:{enabled:false}},
-      tooltip:{enabled:true,shared:true,intersect:false,enabledOnSeries:[1],marker:{show:false},
-        x:{format:"dd/MM HH:mm"},
-        y:{title:{formatter:"EVAL:function(){return 'Prijs';}"},
-          formatter:"EVAL:function(value, o){ const host=o.w.globals.dom.baseEl?.getRootNode()?.host; return host?.vpPriceDetail?.(o.dataPointIndex) ?? (Number.isFinite(value) ? '€ '+value.toFixed(4).replace('.',',')+'/kWh' : '—'); }"}},
+      tooltip:{enabled:false},
     },
   };
 }
 
 function apexPoints(starts, prices, plan, currentPlan, canSell, granted, quarter) {
-  const points = {price:[], idle:[], charge:[], discharge:[], offer:[], sale:[]};
+  const points = {price:[], idle:[], charge:[], discharge:[], offer:[], sale:[], soc:[]};
   function pair(key, t, v) { points[key].push([t,v], [t + QUARTER - 1,v]); }
   for (const t of starts) {
     const slot = currentPlan ? plan.get(t) : undefined;
     const power = slot?.power_w;
-    pair("price",t,prices.get(t)?.price ?? null);
+    const price = prices.get(t)?.price ?? null;
+    points.price.push([t,price]);
+    if (price !== null && (t === starts.at(-1) || !prices.has(t+QUARTER))) {
+      points.price.push([t+QUARTER-1,price]);
+    }
+    const soc = slot?.soc_end_pct;
+    points.soc.push([t+QUARTER,Number.isFinite(soc) && soc >= 0 && soc <= 100 ? soc : null]);
     pair("idle",t,power === 0 ? 4.7 : null);
     pair("charge",t,power > 0 ? 4.7 : null);
     pair("discharge",t,power < 0 ? 4.7 : null);
@@ -213,6 +294,7 @@ class VitaPowerPlanCard extends HTMLElement {
         .price { background: linear-gradient(90deg,#43a878,#e4aa39,#d95453); height: 3px; }
         .idle { background: #82919b; } .offer { border: 1px dashed #aa83cd; height: 4px; }
         .sale { background: #ac65dc; }
+        .soc-line { height: 0; border-top: 2px dashed #93b8cc; }
         .detail { margin: 4px 0 0; min-height: 2.5em; font-variant-numeric: tabular-nums; }
         input { width: 100%; margin: 4px 0; accent-color: var(--primary-color); }
       </style>
@@ -231,6 +313,7 @@ class VitaPowerPlanCard extends HTMLElement {
           <span><i class="price"></i>Inkoopprijs</span><span><i class="charge"></i>Laden</span>
           <span><i class="discharge"></i>Ontladen</span><span><i class="idle"></i>Rust</span>
           <span><i class="offer"></i>Verkoopkans</span><span><i class="sale"></i>Verkopen (vrijgegeven)</span>
+          <span><i class="soc-line"></i>Verwachte acculading</span>
         </div>
         <p class="export"></p>
         <button class="chart-retry" type="button" hidden>ApexCharts opnieuw laden</button>
@@ -365,6 +448,13 @@ class VitaPowerPlanCard extends HTMLElement {
     else if (!currentPlan) statuses.push(ready ? "Wachten op een vers kwartierplan" : (attributes.reason || "Nog geen geldig plan"));
     else if (!planExists) statuses.push("Nog geen plan voor deze dag");
     else if (Number.isFinite(generatedAt)) statuses.push("Plan berekend om " + this.clock.time.format(generatedAt));
+    if (planExists) {
+      const full = this.starts.find(t => t + QUARTER > this.now && this.plan.get(t)?.soc_end_pct === 100);
+      if (full !== undefined) {
+        const end = full + QUARTER;
+        statuses.push("100% verwacht op " + this.clock.date.format(end) + " om " + this.clock.time.format(end));
+      }
+    }
     this.$(".meta").textContent = statuses.join(" · ");
     this.shadowRoot.querySelectorAll(".days button").forEach((button, i) => {
       button.setAttribute("aria-pressed", String(this.dayMode === i));
@@ -394,6 +484,7 @@ class VitaPowerPlanCard extends HTMLElement {
       const bands = { low: "lage band", middle: "middenband", high: "hoge band" };
       const action = slot.power_w > 0 ? "laden" : "ontladen";
       detail.push(slot.power_w ? WATTS.format(Math.abs(slot.power_w)) + " W " + action + " gepland" : "0 W gepland");
+      if (Number.isFinite(slot.soc_end_pct)) detail.push("Verwachte acculading om " + end + " · " + slot.soc_end_pct.toLocaleString("nl-NL") + "%");
       if (bands[slot.band]) detail.push(bands[slot.band]);
       if (slot.lookahead) {
         if (slot.sale && slot.power_w <= 0) {
@@ -439,17 +530,7 @@ class VitaPowerPlanCard extends HTMLElement {
         const period = both ? "vandaag & morgen" : firstDay === today ? "vandaag" : "morgen";
         chart.setConfig(apexPlanConfig(this.config.prices, this.starts.length * 15, offset,
           "Stroomprijs · " + period + " · accuplan"));
-        chart.vpPriceDetail = point => {
-          const t = this.starts[Math.floor(point / 2)];
-          const price = this.prices.get(t);
-          if (!price) return "—";
-          const slot = this.apexPlanValid && this.plan.get(t);
-          const action = !slot ? "Geen actueel plan" : !slot.power_w ? "Rust"
-            : WATTS.format(Math.abs(slot.power_w)) + (slot.power_w > 0 ? " W laden" : " W ontladen");
-          const floor = slot?.sale?.floor_pct;
-          return "€ " + EURO.format(price.price) + "/kWh · " + action +
-            (Number.isFinite(floor) ? " · verkoopgrens " + Math.ceil(floor) + "%" : "");
-        };
+        chart.vpMountHover = c => mountHover(c, this);
         container.replaceChildren(chart);
         this.apex = chart;
         this.apexKey = configKey;
