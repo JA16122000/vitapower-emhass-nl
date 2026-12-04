@@ -29,6 +29,19 @@ def day_prices(day):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_current_net_demand_rejects_stale_or_misaligned_measurements(self):
+        def sensor(w, at):
+            return {"state": str(w), "attributes": {"unit_of_measurement": "W", "source_reported_ts": at}}
+        row = {"load_w": 500, "pv_w": 100}
+        for at in (970, 990):
+            plan.update_current_net_load(row, sensor(1800, 999), sensor(200, at), 1000)
+            self.assertEqual(row["load_w"], 500)
+        plan.update_current_net_load(row, sensor(1800, 999), sensor(200, 997), 1000)
+        self.assertEqual(row["load_w"] - row["pv_w"], 2000)
+        plan.update_current_net_load(row, sensor(-2800, 999), sensor(800, 997), 1000)
+        self.assertEqual(row["load_w"], 0)
+        self.assertEqual(row["pv_w"], 2000)
+
     def test_unexpected_solar_values_only_avoidable_house_import(self):
         idle = {"power_w": 0, "export_price": 0.8925}
         later = {"power_w": -200, "load_w": 1000, "pv_w": 200, "price": 1.0113}

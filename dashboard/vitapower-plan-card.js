@@ -508,6 +508,7 @@ class VitaPowerPlanCard extends HTMLElement {
       detail.push(slot.power_w ? WATTS.format(Math.abs(slot.power_w)) + " W " + action + " gepland" : "0 W gepland");
       if (Number.isFinite(slot.soc_end_pct)) detail.push("Verwachte acculading om " + end + " · " + slot.soc_end_pct.toLocaleString("nl-NL") + "%");
       if (bands[slot.band]) detail.push(bands[slot.band]);
+      if (slot.load_estimate) detail.push("Huisvraag geschat uit " + slot.load_estimate);
       if (slot.lookahead) {
         if (slot.sale && slot.power_w <= 0) {
           detail.push("verkoopgrens " + Math.ceil(slot.sale.floor_pct) + "% SOC",

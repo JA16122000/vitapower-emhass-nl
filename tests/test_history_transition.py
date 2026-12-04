@@ -60,27 +60,35 @@ class HistoryTransitionTests(unittest.TestCase):
         self.assertEqual(available[t], 1500)
         self.assertFalse(complete)
 
-    def test_forecast_stops_before_first_missing_quarter(self):
-        t = BASE - DAY
-        old = [(t, 300), (t + 300, 300.12), (t + 900, 420), (t + 2700, 750)]
-        new = [(t - DAY, 500), (t - DAY + 900, 620)]  # Before the new source is valid.
-        forecast = enrich(Recorder(old, new), [BASE + i * 900 for i in range(4)],
-                          transition(t + 3600, t + 7200))
-        self.assertEqual([r["load_w"] for r in forecast], [300.1, 420])
-        with self.assertRaisesRegex(plan.PlanError, "twee opeenvolgende"):
-            enrich(Recorder([(t, 42)], []), [BASE, BASE + 900], transition(t + 3600, t + 7200))
-
-    def test_gap_beyond_current_quarters_without_transition(self):
+    def test_forecast_continues_after_a_sparse_hour(self):
         t = BASE - DAY
         recorder = Recorder([], [(t, 300), (t + 900, 420), (t + 2700, 750)])
-        forecast = enrich(recorder, [BASE + i * 900 for i in range(4)], None)
-        self.assertEqual([row["load_w"] for row in forecast], [300, 420])
-        with self.assertRaises(plan.PlanError):
-            enrich(Recorder([], [(t, 300)]), [BASE, BASE + 900], None)
+        for window in (None, transition(t - 900, t)):
+            rows = enrich(recorder, [BASE + i * 900 for i in range(4)], window)
+            self.assertEqual([r["load_w"] for r in rows], [300, 420, 420, 750])
+            self.assertEqual(rows[2]["load_estimate"], "metingen op hetzelfde uur")
+            self.assertNotIn("load_estimate", rows[1])
 
-    def test_new_meter_reports_wizard_choices(self):
-        with self.assertRaisesRegex(plan.PlanError, "Mijn dagprofiel"):
-            enrich(Recorder(), [BASE, BASE + 900], None)
+    def test_older_exact_quarter_before_hourly_estimate(self):
+        older = BASE - 4 * DAY
+        points = [(older + i * 300, 600) for i in range(3)]
+        rows = enrich(Recorder([], points + [(BASE - DAY + 900, 200)]), [BASE, BASE + 900], None)
+        self.assertEqual([r["load_w"] for r in rows], [600, 200])
+        self.assertIn("oudere", rows[0]["load_estimate"])
+
+    def test_first_install_uses_fresh_house_meter_across_tomorrow(self):
+        from unittest.mock import Mock
+        recorder = Recorder()
+        sensor = {"attributes": {"unit_of_measurement": "W"}, "state": "420",
+                  "last_updated": datetime.now(UTC).isoformat()}
+        recorder.state = Mock(return_value=sensor)
+        times = [BASE + i * 900 for i in range(144)]
+        rows = enrich(recorder, times, None)
+        self.assertEqual(len(rows), 144)
+        self.assertTrue(all(r["load_w"] == 420 and r["load_estimate"] == "actuele huismeting" for r in rows))
+        sensor["last_updated"] = plan.iso(BASE)
+        with self.assertRaisesRegex(plan.PlanError, "actuele huismeting"):
+            enrich(recorder, times, None)
 
     def test_day_type_gap_can_stop_a_partial_forecast(self):
         self.assertIsNone(plan.past_quarters(BASE, UTC, {}, "day_type", allow_missing=True))
