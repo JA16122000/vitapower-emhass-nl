@@ -29,6 +29,16 @@ def day_prices(day):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_unexpected_solar_values_only_avoidable_house_import(self):
+        idle = {"power_w": 0, "export_price": 0.8925}
+        later = {"power_w": -200, "load_w": 1000, "pv_w": 200, "price": 1.0113}
+        self.assertEqual(plan.solar_charge_ceiling([idle, later], MODEL, 50), 50)
+        idle["export_price"] = 0.10
+        expected = 50 + 100 * 150 / (8000 * 0.92)
+        self.assertAlmostEqual(plan.solar_charge_ceiling([idle, later], MODEL, 50), expected)
+        self.assertEqual(plan.solar_charge_ceiling([idle, {"power_w": 100}, later], MODEL, 50), 50)
+        self.assertEqual(plan.solar_charge_ceiling([idle, later], MODEL, 94.9), 95)
+
     def test_solcast_half_hours_keep_power_across_dst_and_reject_overlap(self):
         rows = [{"period_start": "2026-10-25T02:30:00+02:00", "pv_estimate": 1.25},
                 {"period_start": "2026-10-25T02:00:00+01:00", "pv_estimate": 0}]

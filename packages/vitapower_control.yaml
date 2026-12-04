@@ -369,7 +369,7 @@ automation:
           {% from 'vitapower_control.jinja' import plan_row %}
           {% set selected = states('input_select.vp_mode') %}
           {% set row = (plan_row|as_function)(as_timestamp(now())) if selected=='Automatisch' else none %}
-          {% set fast = selected in ['Ontladen','Verkopen'] or (row is mapping and (row.band=='high' or row.get('lookahead',false))) %}
+          {% set fast = selected in ['Ontladen','Verkopen'] or row is mapping %}
           {% set tick = trigger.id|default('') if trigger is defined else '' %}
           {{ tick not in ['nom','normal'] or (tick=='nom') == fast }}
     actions:

@@ -129,3 +129,4 @@ Vergelijk `session_id` met `input_text.vp_plan_session`. De attributen `solve_st
 | Ontbrekende historie | Controleer de statistiek en eenheid van de huismeter of kies expliciet een externe prognose |
 | Wachten op een verse SOC-meting | Controleer op `sensor.vp_soc` dat de bron na de start van Home Assistant gerapporteerd heeft en de meting hooguit vijf minuten oud is |
 | Geen optimaal plan | Bekijk de EMHASS-log rond de berekening en controleer capaciteit, grenzen, tijdzone en prognoses |
+Bij **Vooruit plannen** kan de accu in een gepland rustkwartier onverwacht zonoverschot opslaan. Elke twee seconden bepaalt de regeling het overschot uit de netmeter en het gemeten accuvermogen. Ze houdt 25 W marge. De planner vergelijkt de ingestelde terugleververgoeding met de vermeden inkoop voor de verwachte huisvraag vóór de volgende geplande laadperiode, inclusief laad- en ontlaadverlies. Bij gelijke waarde gaat het overschot naar het net.

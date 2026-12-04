@@ -558,6 +558,26 @@ def validate(result, rows, body, started, finished, lookahead=False):
             "generated_at": iso(finished), "valid_until": iso(rows[0]["t"] + STEP), "slots": slots}
 
 
+def solar_charge_ceiling(slots, model, soc):
+    """Room for unexpected PV in the idle quarter, valued against later grid purchases."""
+    current = slots[0]
+    if current["power_w"] != 0:
+        return soc
+    capacity = model["capacity_wh"]
+    efficiency = model["charge_efficiency"] * model["discharge_efficiency"]
+    room = max(0, model["soc_max"] - soc)
+    useful_wh = 0.0
+    for future in slots[1:]:
+        if future["power_w"] > 0:
+            break  # The next scheduled refill can replace today's surplus.
+        if future["price"] * efficiency > current["export_price"]:
+            demand = max(0, future["load_w"] - future["pv_w"] + future["power_w"])
+            spare = max(0, model["discharge_w"] + future["power_w"])
+            useful_wh += min(demand, spare) * STEP / 3600
+    extra = 100 * useful_wh / (capacity * model["discharge_efficiency"])
+    return soc + min(room, extra)
+
+
 def run(config_path):
     cfg = json.loads(config_path.read_text())
     ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
@@ -599,6 +619,7 @@ def run(config_path):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
     result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead)
     if lookahead:
+        result["slots"][0]["solar_charge_soc_limit"] = solar_charge_ceiling(result["slots"], model, soc)
         buffer_wh = 1000 * number(ha.state("input_number.vp_avondbuffer_kwh")["state"], "Avondbuffer", 0, 20)
         for slot, offer in zip(result["slots"], sale_opportunities(rows, model, tz, buffer_wh, result["slots"])):
             slot["lookahead"] = True

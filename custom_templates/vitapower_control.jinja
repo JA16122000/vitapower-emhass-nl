@@ -355,6 +355,14 @@
       and remote is not none and as_timestamp(states[hw.remote_active].last_reported,0) >= start
       and not state_attr(hw.writer_select,'restored')
       and [meter.at,soc.at,ac.at,ack.at]|min >= start) %}
+  {# Only a planned idle quarter in automatic mode may absorb unexpected PV.
+     Subtract the battery contribution from measured export to avoid treating
+     a discharge as solar. Hold/increase charging only with measured headroom. #}
+  {% if mode == 'Automatisch' and economic and band == 'standby' and meter is mapping
+        and ac is mapping and soc is mapping and row.get('solar_charge_soc_limit') is number
+        and soc.value < row.solar_charge_soc_limit and meter.grid + ac.value < -25 %}
+    {% set band = 'middle' %}
+  {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% if not gate or not band or (charging and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
         or meter is none or not val.healthy or none in [soc,ac,ack,remote,requested]
