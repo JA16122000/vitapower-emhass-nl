@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 import sys
 from collections import defaultdict
+from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from statistics import mean, median
@@ -459,34 +461,105 @@ def model_config(ha, cfg, control_enabled=False):
     return m
 
 
-def peak_reserve(rows, model, soc):
-    """Reserve AC energy for unexpected demand until an economical refill is possible."""
-    efficiency = model["charge_efficiency"] * model["discharge_efficiency"]
+def reserve_credit(previous, model, soc, at, automatic_since):
+    """Credit measured extra charging and spend it on demand beyond the last ordinary plan."""
+    if not previous or previous["profile"] != model.get("installation_profile") or previous["cap"] != model["capacity_wh"]:
+        return 0.0
     cap = model["capacity_wh"]
-    low, high = model["soc_min"] / 100, model["soc_max"] / 100
-    # A 500 Wh starting allowance also works with a new meter. Four quarters
-    # with the largest positive forecast errors cover a more variable household.
-    errors = sorted((r.get("upside_w", 0) for r in rows if r["band"] != "low"), reverse=True)
-    reserve_wh = min(0.20 * cap, (500 + sum(errors[:4]) / 4) / model["discharge_efficiency"])
-    target = min(high, low + reserve_wh / cap)
-    floor, reachable = [], min(target, soc / 100)
-    for i, r in enumerate(rows):
+    delta = (soc - previous["soc"]) * cap / 100
+    balance = previous["credit"]
+    # A gap or manual operation can consume the reserve but can never earn it.
+    hours = (min(at, previous["until"]) - max(previous["at"], previous["started"])) / 3600
+    if automatic_since is None or automatic_since > previous["at"] or hours <= 0 or at > previous["until"] + 20:
+        balance += min(0, delta)
+    elif delta > 0:
+        ordinary = max(0, previous["base_w"]) * hours * model["charge_efficiency"]
+        extra = previous["extra_w"] * hours * model["charge_efficiency"]
+        balance += min(extra, max(0, delta - ordinary))
+    else:
+        ordinary = max(0, -previous["base_w"]) * hours / model["discharge_efficiency"]
+        balance += min(0, delta + ordinary)
+    return max(0, min(balance, (soc - model["soc_min"]) * cap / 100, 0.20 * cap))
+
+
+def reserve_record(path, record=None):
+    """One local checkpoint, independent of cloud access and restart. Newest solve wins."""
+    with closing(sqlite3.connect(path, timeout=3)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS reserve (id INTEGER PRIMARY KEY, started REAL, data TEXT)")
+        if record is not None:
+            db.execute("INSERT INTO reserve VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                       "started=excluded.started, data=excluded.data WHERE excluded.started > reserve.started",
+                       (record["started"], json.dumps(record, allow_nan=False)))
+        row = db.execute("SELECT data FROM reserve WHERE id=1").fetchone()
+        return json.loads(row[0]) if row else None
+
+
+def add_reserve_charge(rows, slots, model, credit, started):
+    """Augment only spare charge headroom in an already validated ordinary schedule."""
+    cap = model["capacity_wh"]
+    ce, de = model["charge_efficiency"], model["discharge_efficiency"]
+    levels = [s["soc_end_pct"] * cap / 100 for s in slots]
+    extra = [0] * len(rows)
+    candidates = []
+    i = 0
+    while i < len(rows):
+        r, slot = rows[i], slots[i]
         net = r["load_w"] - r["pv_w"]
-        later = rows[i + 1:i + 97]
-        peak_price = max((f["price"] for f in later if f["load_w"] > f["pv_w"]), default=r["price"])
-        grid_refill = r["band"] == "low" and r["price"] < peak_price * efficiency
-        solar_refill = net < 0 and r["sell"] < peak_price * efficiency
-        room_w = 0
-        if grid_refill:
-            room_w = max(0, model["grid_w"] - net)
-        elif solar_refill:
-            room_w = -net
-        if room_w > 0:
-            reachable = min(target, reachable + min(room_w, model["charge_w"]) * model["charge_efficiency"] / (4 * cap))
-            floor.append(None)
-        else:
-            floor.append(reachable)
-    return floor, max(low, reachable)
+        solar = max(0, -net - max(0, slot["power_w"]))
+        if slot["power_w"] >= 0 and (r["band"] == "low" or solar > 0):
+            headroom = max(0, min(model["charge_w"], model["grid_w"] - net) - slot["power_w"])
+            pv = min(solar, headroom)
+            if pv >= 1:
+                candidates.append((0, r["sell"], i, pv))
+            if r["band"] == "low" and headroom - pv >= 1:
+                candidates.append((1, r["price"], i, headroom))
+            i += 1
+            continue
+        # Size this buffer for the stretch until the next low-price or solar quarter.
+        end = i + 1
+        while end < len(rows):
+            f = rows[end]
+            if slots[end]["power_w"] >= 0 and (f["band"] == "low" or f["pv_w"] > f["load_w"] + slots[end]["power_w"]):
+                break
+            end += 1
+        demand = [f for f in rows[i:end] if f["load_w"] > f["pv_w"]]
+        if demand and candidates:
+            errors = sorted((f.get("upside_w", 0) for f in demand), reverse=True)[:4]
+            target_wh = min(0.20 * cap, (500 + sum(errors)/4) / de)
+            need = target_wh + model["soc_min"] * cap / 100 - min(levels[i:end])
+            avoided = max(f["price"] for f in demand)
+            for kind, price, j, limit in sorted(candidates, key=lambda c: (c[0], c[1], -c[2])):
+                if need <= 0:
+                    break
+                if price >= avoided * ce * de:
+                    continue
+                if kind and rows[j]["pv_w"] > rows[j]["load_w"] + slots[j]["power_w"] + extra[j] + 1:
+                    continue
+                hours = (rows[j]["t"] + STEP - max(started, rows[j]["t"])) / 3600
+                if hours <= 0:
+                    continue
+                # Leave room for every subsequent ordinary charge, including forecast solar.
+                room = cap * model["soc_max"]/100 - max(levels[j:])
+                watts = math.floor(min(limit - extra[j], min(need, room) / (hours * ce)))
+                if watts <= 0:
+                    continue
+                extra[j] += watts
+                added = watts * hours * ce
+                need -= added
+                for k in range(j, len(levels)):
+                    levels[k] += added
+        i = end
+    for i, slot in enumerate(slots):
+        slot["ordinary_power_w"] = slot["power_w"]
+        slot["ordinary_soc_end_pct"] = slot["soc_end_pct"]
+        slot["reserve_charge_w"] = extra[i]
+        free_solar = max(0, rows[i]["pv_w"] - rows[i]["load_w"] - max(0, slot["power_w"]))
+        slot["reserve_grid_w"] = max(0, extra[i] - math.floor(free_solar))
+        slot["power_w"] += extra[i]
+        hours = (rows[i]["t"] + STEP - max(started, rows[i]["t"])) / 3600
+        credit += extra[i] * ce * hours
+        slot["soc_end_pct"] = round(100 * levels[i] / cap, 2)
+        slot["peak_reserve_soc_pct"] = round(model["soc_min"] + 100 * credit / cap, 2)
 
 
 def solve_body(rows, m, soc, lookahead=False):
@@ -525,8 +598,6 @@ def solve_body(rows, m, soc, lookahead=False):
         "entity_save": False, "continual_publish": False, "load_power_forecast": [r["load_w"] for r in rows],
         "pv_power_forecast": [r["pv_w"] for r in rows], "load_cost_forecast": [r["price"] for r in rows],
         "prod_price_forecast": [r["sell"] for r in rows]}
-    if lookahead:
-        body["soc_floor"], body["soc_final"] = peak_reserve(rows, m, soc)
     return body
 
 
@@ -690,10 +761,10 @@ def run(config_path):
         raise PlanError("Wachten op de startsessie van Home Assistant")
     soc_entity = ha.state("sensor.vp_soc")
     soc = number(soc_entity["state"], "Acculading", 0, 100)
-    source = number(soc_entity["attributes"].get("source_reported_ts"), "SOC-meettijd")
+    soc_at = number(soc_entity["attributes"].get("source_reported_ts"), "SOC-meettijd")
     observed = datetime.now(UTC).timestamp()
-    if (soc_entity["attributes"].get("restored") or source < timestamp(session_id)
-            or not 0 <= observed - source <= 300):
+    if (soc_entity["attributes"].get("restored") or soc_at < timestamp(session_id)
+            or not 0 <= observed - soc_at <= 300):
         raise PlanError("Wachten op een verse SOC-meting na starten van Home Assistant")
     prices = ha.state("sensor.vp_prices")
     source = prices["attributes"].get("source")
@@ -704,7 +775,8 @@ def run(config_path):
         raise PlanError("Prijsbron is niet beschikbaar of wijkt af van de selectie")
     rows = ranked_slots(prices["attributes"]["slots"], start, tz, prices["attributes"].get("interval_minutes", 15))
     rows = enrich(ha, cfg, rows, tz, start, config_path.parent)
-    enabled = ha.state("input_boolean.vp_control_enabled")["state"] == "on"
+    control = ha.state("input_boolean.vp_control_enabled")
+    enabled = control["state"] == "on"
     model = model_config(ha, cfg["model"], enabled)
     lookahead = ha.state("input_select.vp_strategy")["state"] == "Vooruit plannen"
     forecast_net = rows[0]["load_w"] - rows[0]["pv_w"]
@@ -712,7 +784,26 @@ def run(config_path):
         grid = ha.state("sensor.vp_grid_power")
         battery = ha.state("sensor.vp_battery_power")
         update_current_net_load(rows[0], grid, battery, datetime.now(UTC).timestamp())
-    body = solve_body(rows, model, soc, lookahead)
+    credit = 0
+    automatic_since = None
+    reserve_available = True
+    checkpoint = config_path.with_name("piekreserve.sqlite3")
+    if lookahead and enabled:
+        mode = ha.state("input_select.vp_mode")
+        if mode["state"] == "Automatisch":
+            automatic_since = max(timestamp(session_id), timestamp(control["last_changed"]), timestamp(mode["last_changed"]))
+        try:
+            previous = reserve_record(checkpoint)
+        except (OSError, sqlite3.Error, ValueError):
+            previous = None
+            reserve_available = False
+        owned = ha.state("input_boolean.vp_remote_owned")
+        since = max(automatic_since, timestamp(owned["last_changed"])) if automatic_since and owned["state"] == "on" else None
+        credit = reserve_credit(previous, model, soc, soc_at, since)
+    # Only measured, separately charged energy can sit outside the ordinary budget.
+    solver_model = dict(model, soc_min=min(model["soc_max"] - 0.00001,
+                                           model["soc_min"] + credit * 100 / model["capacity_wh"]))
+    body = solve_body(rows, solver_model, soc, lookahead)
     response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
     if ha.state("input_text.vp_plan_session")["state"] != session_id:
         raise PlanError("De startsessie van Home Assistant is tijdens de berekening veranderd")
@@ -721,19 +812,33 @@ def run(config_path):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
     result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead)
     if lookahead:
+        slots = result["slots"]
+        if reserve_available:
+            add_reserve_charge(rows, slots, model, credit, started)
+        else:
+            for slot in slots:
+                slot.update(ordinary_power_w=slot["power_w"], ordinary_soc_end_pct=slot["soc_end_pct"],
+                            reserve_charge_w=0, reserve_grid_w=0, peak_reserve_soc_pct=model["soc_min"])
+            slots[0]["reserve_status"] = "reserveboekhouding niet beschikbaar"
         result["slots"][0]["forecast_net_w"] = round(forecast_net)
         result["slots"][0]["peak_min_soc_pct"] = model["soc_min"]
         result["slots"][0]["soc_start_pct"] = soc
         result["slots"][0]["solar_charge_soc_limit"] = solar_charge_ceiling(result["slots"], model, soc)
         buffer_wh = 1000 * number(ha.state("input_number.vp_avondbuffer_kwh")["state"], "Avondbuffer", 0, 20)
         offers = sale_opportunities(rows, model, tz, buffer_wh, result["slots"])
-        for slot, offer, floor in zip(result["slots"], offers, body["soc_floor"]):
+        for slot, offer in zip(result["slots"], offers):
             slot["lookahead"] = True
-            slot["peak_reserve_soc_pct"] = round(100 * floor, 2) if floor is not None else None
             if offer:
-                # Never sell the energy reserved for an unexpected house peak.
-                offer["floor_pct"] = max(offer["floor_pct"], 100 * (floor or model["soc_min"] / 100))
+                offer["floor_pct"] = max(offer["floor_pct"], slot["peak_reserve_soc_pct"])
                 slot["sale"] = offer
+        if enabled and reserve_available:
+            first = result["slots"][0]
+            try:
+                reserve_record(checkpoint, dict(profile=model.get("installation_profile"), cap=model["capacity_wh"],
+                               credit=credit, started=started, at=soc_at, soc=soc, until=start+STEP,
+                               base_w=first["ordinary_power_w"], extra_w=first["reserve_charge_w"] if automatic_since else 0))
+            except (OSError, sqlite3.Error):
+                first["reserve_status"] = "reservemeting niet opgeslagen"
     result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"],
                   installation_profile=model.get("installation_profile"))
     return result

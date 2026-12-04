@@ -52,23 +52,63 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan.solar_charge_ceiling([idle, {"power_w": 100}, later], MODEL, 50), 50)
         self.assertEqual(plan.solar_charge_ceiling([idle, later], MODEL, 94.9), 95)
 
-    def test_peak_reserve_uses_discounted_refills_and_respects_limits(self):
-        def row(band, price, upside=0):
-            return dict(band=band, price=price, load_w=300, pv_w=0, sell=0.1, upside_w=upside)
-        cheap, peak = row("low", 0.39), row("high", 0.55)
-        rows = [cheap]*4 + [peak]*8
-        body = plan.solve_body(rows, MODEL, 10, True)
-        target = 0.10 + 500 / (8000 * 0.92)
-        self.assertEqual(body["soc_floor"][:4], [None]*4)
-        self.assertAlmostEqual(body["soc_floor"][-1], target)
-        self.assertAlmostEqual(body["soc_final"], target)
-        self.assertEqual(body["battery_minimum_state_of_charge"], 0.1)
-        self.assertNotIn("soc_floor", plan.solve_body(rows, MODEL, 10, False))
-        self.assertEqual(plan.peak_reserve([peak, peak], MODEL, 10), ([0.1,0.1], 0.1))
-        self.assertEqual(plan.peak_reserve([row("low",0.50), peak], MODEL, 10)[1], 0.1)
-        variable = [cheap]*4 + [row("high",0.55,1200)]*8
-        self.assertGreater(plan.peak_reserve(variable, MODEL, 10)[1], target)
-        self.assertEqual(plan.peak_reserve(variable, dict(MODEL,soc_max=14),10)[1], 0.14)
+    def test_extra_charge_preserves_every_ordinary_discharge(self):
+        # Evening demand first uses the original budget down to 10%. The last
+        # night slot has spare import capacity to charge for tomorrow's peak.
+        prices = [0.95, 0.90, 0.39, 0.395, 0.40, 0.55]
+        bands = ["high", "high", "low", "low", "low", "high"]
+        rows = [dict(t=900*i, band=b, price=p, sell=0.10, load_w=500, pv_w=0)
+                for i, (p,b) in enumerate(zip(prices,bands))]
+        levels = [16,10,15.75,21.5,21.5,10]
+        ordinary = [-460,-460,2000,2000,0,-1000]
+        slots = [dict(power_w=w,soc_end_pct=s) for w,s in zip(ordinary,levels)]
+        plan.add_reserve_charge(rows, slots, MODEL, 0, 0)
+        self.assertEqual([s["ordinary_power_w"] for s in slots], ordinary)
+        self.assertEqual([s["power_w"] for s in slots], [-460,-460,2000,2000,2000,-1000])
+        self.assertEqual(slots[1]["peak_reserve_soc_pct"], 10)
+        self.assertEqual(slots[1]["soc_end_pct"], 10)
+        self.assertGreater(slots[-1]["soc_end_pct"], 15)
+        self.assertNotIn("soc_floor", plan.solve_body(rows, MODEL, 23, True))
+        self.assertEqual(plan.solve_body(rows, MODEL, 23, True)["soc_final"], 0.10)
+
+    def test_reserve_prefers_usable_solar_and_respects_future_headroom(self):
+        rows = [dict(t=900*i, band=b, price=p, sell=sell, load_w=300, pv_w=pv)
+                for i,(b,p,sell,pv) in enumerate([("low",0.2,0.10,0),
+                    ("middle",0.3,0.10,2300), ("high",0.6,0.10,0)])]
+        def simulate(levels, model=MODEL, start=0):
+            slots=[dict(power_w=0,soc_end_pct=v) for v in levels]
+            plan.add_reserve_charge(rows,slots,model,0,start)
+            return slots
+        slots=simulate([10,10,10])
+        self.assertEqual(slots[1]["reserve_charge_w"],2000)
+        self.assertGreater(slots[0]["reserve_charge_w"],0)
+        self.assertLessEqual(simulate([10,94,10])[1]["soc_end_pct"],95)
+        self.assertFalse(any(s["reserve_charge_w"] for s in simulate([10,95,10])))
+        rows[1]["sell"]=0.7
+        rows[0]["price"]=0.59
+        self.assertFalse(any(s["reserve_charge_w"] for s in simulate([10,10,10])))
+        rows[0]["price"]=0.2
+        slots=simulate([10,10,10],dict(MODEL,grid_w=600),450)
+        self.assertEqual(slots[0]["reserve_charge_w"],300)
+        self.assertAlmostEqual(slots[0]["soc_end_pct"],10.43,places=2)
+
+    def test_only_measured_extra_charge_earns_a_reserve(self):
+        old=dict(profile=None,cap=8000,at=900,started=900,soc=50,until=1800,
+                 credit=0,base_w=1000,extra_w=1000)
+        self.assertEqual(plan.reserve_credit(None,MODEL,60,1800,800),0)
+        self.assertEqual(plan.reserve_credit(old,MODEL,52,1800,800),0)
+        self.assertAlmostEqual(plan.reserve_credit(old,MODEL,55,1800,800),170)
+        self.assertEqual(plan.reserve_credit(old,MODEL,55,1800,1500),0)
+        self.assertEqual(plan.reserve_credit(old,MODEL,55,2700,800),0)
+        held=dict(old,credit=170,base_w=0,extra_w=0)
+        self.assertAlmostEqual(plan.reserve_credit(held,MODEL,49,1800,800),90)
+        self.assertEqual(plan.reserve_credit(held,MODEL,47,1800,800),0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"reserve.sqlite3"
+            self.assertIsNone(plan.reserve_record(path))
+            plan.reserve_record(path,dict(old,started=1000,credit=75))
+            plan.reserve_record(path,old)
+            self.assertEqual(plan.reserve_record(path)["credit"],75)
 
     def test_solcast_half_hours_keep_power_across_dst_and_reject_overlap(self):
         rows = [{"period_start": "2026-10-25T02:30:00+02:00", "pv_estimate": 1.25},
