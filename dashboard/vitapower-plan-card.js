@@ -111,7 +111,11 @@ const PRICE_BANDS = [[0.20, "#36CF83"], [0.27, "#9AD65B"], [0.34, "#F2D35C"],
 function mountHover(chart, owner) {
   const root = chart.el;
   if (!root) return;
-  if (root.vpHoverBox) { if (!root.contains(root.vpHoverBox)) root.appendChild(root.vpHoverBox); return; }
+  if (root.vpHoverBox) {
+    if (!root.contains(root.vpHoverBox)) root.appendChild(root.vpHoverBox);
+    root.vpDrawSelection();
+    return root.vpDrawSelection;
+  }
 
   root.style.position = 'relative';
   const box = document.createElement('div');
@@ -125,7 +129,26 @@ function mountHover(chart, owner) {
   const clock = new Intl.DateTimeFormat('nl-NL',{timeZone:owner.zone,hour:'2-digit',minute:'2-digit'});
   const date = new Intl.DateTimeFormat('nl-NL',{timeZone:owner.zone,day:'2-digit',month:'2-digit'});
   let pointer, history=[], historyFrom=Infinity, historyTo=-Infinity, pending=false, retry=0;
-  function hide() { pointer=null; box.style.display='none'; cursorLine.style.display='none'; }
+  function placeLine(x, grid, bounds) {
+    if (!root.contains(cursorLine)) root.appendChild(cursorLine);
+    cursorLine.style.left=x+'px';
+    cursorLine.style.top=(grid.top-bounds.top)+'px';
+    cursorLine.style.height=grid.height+'px';
+    cursorLine.style.display='block';
+  }
+  function drawSelection() {
+    if (pointer) return;
+    const grid = root.querySelector('.apexcharts-grid')?.getBoundingClientRect();
+    const {minX, maxX} = chart.w.globals;
+    const t = owner.selected == null ? NaN : owner.starts[owner.selected] + QUARTER / 2;
+    if (!grid?.width || !(maxX > minX && t >= minX && t < maxX)) {
+      cursorLine.style.display='none';
+      return;
+    }
+    const bounds = root.getBoundingClientRect();
+    placeLine(grid.left - bounds.left + grid.width * (t - minX) / (maxX - minX), grid, bounds);
+  }
+  function hide() { pointer=null; box.style.display='none'; drawSelection(); }
   function draw() {
     if (!pointer) return;
     if (!root.contains(box)) root.appendChild(box);
@@ -166,11 +189,7 @@ function mountHover(chart, owner) {
     box.textContent=date.format(t)+' · '+clock.format(t)+'\nStroomprijs   '+(Number.isFinite(price)?'€ '+formatter(price,4)+'/kWh':'—')+'\n'+label+'   '+(Number.isFinite(soc)?formatter(soc,1)+'%':pending?'laden…':'—');
     box.style.display='block';
     const bounds=root.getBoundingClientRect(), x=pointer.x-bounds.left,y=pointer.y-bounds.top;
-    if (!root.contains(cursorLine)) root.appendChild(cursorLine);
-    cursorLine.style.left=x+'px';
-    cursorLine.style.top=(grid.top-bounds.top)+'px';
-    cursorLine.style.height=grid.height+'px';
-    cursorLine.style.display='block';
+    placeLine(x, grid, bounds);
     box.style.left=Math.max(3,Math.min(bounds.width-box.offsetWidth-3,x+14+box.offsetWidth>bounds.width?x-box.offsetWidth-14:x+14))+'px';
     box.style.top=Math.max(3,Math.min(bounds.height-box.offsetHeight-3,y-box.offsetHeight-8))+'px';
   }
@@ -179,6 +198,9 @@ function mountHover(chart, owner) {
   root.addEventListener('pointerdown',move,{passive:true});
   root.addEventListener('pointerleave',hide);
   root.addEventListener('pointercancel',hide);
+  root.vpDrawSelection = drawSelection;
+  drawSelection();
+  return drawSelection;
 }
 
 function apexPlanConfig(entity, duration, offset, title) {
@@ -501,7 +523,8 @@ class VitaPowerPlanCard extends HTMLElement {
     range.setAttribute("aria-valuetext", summary);
     const apex = this.renderApex(currentPlan, canSell, firstDay, both, today);
     this.$("ha-card").classList.toggle("with-apex", apex);
-    if (!apex) this.draw(index, currentPlan, canSell);
+    if (apex) this.apex.vpDrawSelection?.();
+    else this.draw(index, currentPlan, canSell);
   }
 
   renderApex(currentPlan, canSell, firstDay, both, today) {
@@ -530,7 +553,7 @@ class VitaPowerPlanCard extends HTMLElement {
         const period = both ? "vandaag & morgen" : firstDay === today ? "vandaag" : "morgen";
         chart.setConfig(apexPlanConfig(this.config.prices, this.starts.length * 15, offset,
           "Stroomprijs · " + period + " · accuplan"));
-        chart.vpMountHover = c => mountHover(c, this);
+        chart.vpMountHover = c => { chart.vpDrawSelection = mountHover(c, this); };
         container.replaceChildren(chart);
         this.apex = chart;
         this.apexKey = configKey;
