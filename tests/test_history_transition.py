@@ -78,6 +78,13 @@ class HistoryTransitionTests(unittest.TestCase):
         with self.assertRaises(plan.PlanError):
             enrich(Recorder([], [(t, 300)]), [BASE, BASE + 900], None)
 
+    def test_new_meter_reports_wizard_choices(self):
+        with self.assertRaisesRegex(plan.PlanError, "Mijn dagprofiel"):
+            enrich(Recorder(), [BASE, BASE + 900], None)
+
+    def test_day_type_gap_can_stop_a_partial_forecast(self):
+        self.assertIsNone(plan.past_quarters(BASE, UTC, {}, "day_type", allow_missing=True))
+
     def test_bad_bounds_and_missing_source_are_rejected(self):
         for value in (transition(BASE + 300, BASE), {"previous_until": plan.iso(BASE)},
                       dict(transition(BASE, BASE), current_from="2024-01-20T12:00:00")):

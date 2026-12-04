@@ -236,6 +236,8 @@ def past_quarters(t, tz, history, method="day_type", *, allow_missing=False):
         if when in history:
             (same if (earlier.weekday() < 5) == workday else other).append(history[when])
     if not same and not other:
+        if allow_missing:
+            return None
         raise PlanError("Onvoldoende gemeten huishoudhistorie voor dit kwartier")
     return mean((same or other)[:3])
 
@@ -317,6 +319,8 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
             raise PlanError("Een historieovergang vereist de drie voorgaande kalenderdagen")
         complete, available = house_history(ha, load["history_entity"], start, transition)
         hist = available if method == "previous_three_days" else complete
+        if not any(t < midnight(datetime.fromtimestamp(start, tz).date(), tz) for t in hist):
+            raise PlanError("Nog geen bruikbare huishoudhistorie van eerdere dagen. Kies in de wizard een huismeter met historie, Mijn dagprofiel (24 uurwaarden) of Bestaande kwartierprognose.")
     load_slots = series(ha, load["entity"], "power_w") if kind == "slots" else {}
     if kind not in ("history", "slots", "hourly_profile"):
         raise PlanError("Kies een huisprognose")
