@@ -359,7 +359,7 @@ def enrich(ha, cfg, rows, tz, start, config_dir=None):
         hour = stamp(local.replace(minute=0))
         row["pv_w"] = solar_hours.get(hour, 0) if solar_hours else pv_slots.get(t, 0)
         if kind == "history":
-            value = past_quarters(t, tz, hist, method, allow_missing=transition is not None)
+            value = past_quarters(t, tz, hist, method, allow_missing=transition is not None or len(good) >= 2)
             if value is None:
                 break
             row["load_w"] = round(value, 1) if transition is not None else value

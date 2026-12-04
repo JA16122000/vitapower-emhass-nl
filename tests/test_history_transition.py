@@ -70,6 +70,14 @@ class HistoryTransitionTests(unittest.TestCase):
         with self.assertRaisesRegex(plan.PlanError, "twee opeenvolgende"):
             enrich(Recorder([(t, 42)], []), [BASE, BASE + 900], transition(t + 3600, t + 7200))
 
+    def test_gap_beyond_current_quarters_without_transition(self):
+        t = BASE - DAY
+        recorder = Recorder([], [(t, 300), (t + 900, 420), (t + 2700, 750)])
+        forecast = enrich(recorder, [BASE + i * 900 for i in range(4)], None)
+        self.assertEqual([row["load_w"] for row in forecast], [300, 420])
+        with self.assertRaises(plan.PlanError):
+            enrich(Recorder([], [(t, 300)]), [BASE, BASE + 900], None)
+
     def test_bad_bounds_and_missing_source_are_rejected(self):
         for value in (transition(BASE + 300, BASE), {"previous_until": plan.iso(BASE)},
                       dict(transition(BASE, BASE), current_from="2024-01-20T12:00:00")):
