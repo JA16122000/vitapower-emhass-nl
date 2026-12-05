@@ -127,12 +127,15 @@ function priceColor(value) {
   return "rgb(" + rgb.join(",") + ")";
 }
 
-function statisticsConfig(prices, plan, hours, tomorrow) {
+let rangeSequence = 0;
+
+function statisticsConfig(prices, plan, hours, tomorrow, rangeGroup) {
   const attribute = {data_attribute:"vp_chart", data_time_field:"time", data_value_field:"value",
     value_transform:GAP_TRANSFORM, show_state:false, break_on_null:true, carry_forward_ms:0};
   return {
     type:"custom:"+CHART_TAG, card_header:"", card_padding:0, card_background_color:"transparent",
     chart_mode:"timeline", time_zone:"server", graph_start:tomorrow?"tomorrow":"day",
+    date_picker_group:rangeGroup,
     hours_to_show:hours, group_by:"raw", points_per_hour:4, height:278,
     show_full_period:true, show_y_axis:true, show_y2_axis:true, show_y_axis_label:false,
     lower_bound:"~0", lower_bound_secondary:0, upper_bound_secondary:100,
@@ -176,6 +179,7 @@ function statisticsPoints(starts, prices, plan, valid, now, liveSoc) {
 class VitaPowerPlanCard extends HTMLElement {
   constructor() {
     super();
+    this.rangeGroup = "vitapower-plan-" + (++rangeSequence);
     this.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `
       <style>
@@ -288,6 +292,8 @@ class VitaPowerPlanCard extends HTMLElement {
   getCardSize() { return 8; }
 
   connectedCallback() {
+    this.chartRangePending = true;
+    this.chartDataKey = null;
     this.resize = new ResizeObserver(() => this.render());
     this.resize.observe(this);
     // Marketplace resources may register after this card. The next render upgrades in place.
@@ -465,16 +471,17 @@ class VitaPowerPlanCard extends HTMLElement {
     const quarter = Math.floor(this.now/QUARTER)*QUARTER;
     const configKey = [this.zone,this.dayKey,this.config.prices,this.config.plan].join("|");
     const dataKey = [this.revision,quarter,currentPlan].join("|");
-    if (this.chart && this.chartKey===configKey && this.chartDataKey===dataKey) return true;
+    if (this.chart && this.chartKey===configKey && this.chartDataKey===dataKey && !this.chartRangePending) return true;
     const container = this.$(".statistics");
     try {
       if (!this.chart || this.chartKey!==configKey) {
         const chart = document.createElement(CHART_TAG);
-        chart.setConfig(statisticsConfig(this.config.prices,this.config.plan,this.starts.length/4,firstDay!==today));
+        chart.setConfig(statisticsConfig(this.config.prices,this.config.plan,this.starts.length/4,firstDay!==today,this.rangeGroup));
         this.chartObserver?.disconnect();
         container.replaceChildren(chart);
         this.chart = chart;
         this.chartKey = configKey;
+        this.chartRangePending = true;
         if (chart.shadowRoot) {
           this.chartObserver = new MutationObserver(() => this.schedulePosition());
           this.chartObserver.observe(chart.shadowRoot,{subtree:true,childList:true});
@@ -490,6 +497,21 @@ class VitaPowerPlanCard extends HTMLElement {
         Object.defineProperty(states,id,{value:{...entity,attributes:{...entity?.attributes,vp_chart:points}},enumerable:true});
       }
       this.chart.hass = Object.create(this.state,{states:{value:states},locale:{value:{...this.state.locale,time_zone:"server"}}});
+      if (this.chartRangePending) {
+        // The day anchor overrides hours_to_show. Send an absolute calendar range
+        // through the card's date-picker sync interface, including DST days.
+        // Only a range change resets zoom; sensor updates keep the user's view.
+        this.chartRangePending = false;
+        const chart = this.chart;
+        const detail = {group:this.rangeGroup, mode:"custom",
+          customStart:new Date(this.starts[0]).toISOString(),
+          customEnd:new Date(this.starts.at(-1)+QUARTER).toISOString()};
+        // Let a just-attached child register its listener before the first sync.
+        queueMicrotask(() => {
+          if (chart === this.chart && chart.isConnected)
+            window.dispatchEvent(new CustomEvent("sgc-datepicker-sync", {detail}));
+        });
+      }
       this.chartDataKey = dataKey;
       this.drawBands(currentPlan,canSell);
       return true;

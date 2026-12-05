@@ -21,9 +21,12 @@ class Element {
   }
 }
 let Card;
+const rangeEvents = [];
 const clockNow = Date.parse("2026-11-30T00:05:00+01:00");
 class TestDate extends Date { static now() { return clockNow; } }
-const world = { HTMLElement: Element, Date: TestDate, Intl, window:{devicePixelRatio:1},
+const world = { HTMLElement: Element, Date: TestDate, Intl, queueMicrotask,
+  CustomEvent:class { constructor(type,options) { this.type=type; this.detail=options.detail; } },
+  window:{devicePixelRatio:1, dispatchEvent:event => rangeEvents.push(event)},
   getComputedStyle: () => ({getPropertyValue:() => "#777"}),
   requestAnimationFrame:() => 1, cancelAnimationFrame() {},
   customElements:{get:()=>null,define:(_, c)=>{Card=c;}} };
@@ -109,6 +112,7 @@ assert.equal(card.starts[0],start+86400000);
 
 // Exercise the Statistics Graph interface, keeping projections private to this child.
 class Statistics {
+  isConnected = true;
   setConfig(config) { this.config = config; }
 }
 world.customElements.get = name => name === "statistics-graph-chart-card" ? Statistics : undefined;
@@ -118,7 +122,12 @@ world.document = {
 };
 card.dayMode = 0;
 card.render();
+await Promise.resolve();
 const chart = card.chart;
+assert.equal(rangeEvents.at(-1).type,"sgc-datepicker-sync");
+assert.equal(rangeEvents.at(-1).detail.group,chart.config.date_picker_group);
+assert.equal(Date.parse(rangeEvents.at(-1).detail.customStart),start);
+assert.equal(Date.parse(rangeEvents.at(-1).detail.customEnd),start+2*86400000);
 assert.equal(chart.config.type,"custom:statistics-graph-chart-card");
 assert.equal(chart.config.hours_to_show,48);
 assert.equal(chart.config.graph_start,"day");
@@ -154,11 +163,33 @@ card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
 assert.equal(card.chart,chart);
 assert.ok(chart.hass.states["sensor.vp_plan"].attributes.vp_chart.every(p=>transform(p.value)===null));
 assert.equal(card.bandNodes.length,0);
+const eventCount = rangeEvents.length;
+card.select(40);
+await Promise.resolve();
+assert.equal(rangeEvents.length,eventCount); // Inspecting a quarter must not reset zoom.
 card.dayMode = 2;
 card.render();
+await Promise.resolve();
+assert.equal(Date.parse(rangeEvents.at(-1).detail.customStart),start+86400000);
+assert.equal(Date.parse(rangeEvents.at(-1).detail.customEnd),start+2*86400000);
 assert.equal(card.chart.config.graph_start,"tomorrow");
 assert.equal(card.chart.config.hours_to_show,24);
 assert.equal(Date.parse(card.chart.hass.states["sensor.vp_prices"].attributes.vp_chart[0].time),start+86400000);
+card.dayMode = 1;
+card.render();
+await Promise.resolve();
+assert.equal(Date.parse(rangeEvents.at(-1).detail.customStart),start);
+assert.equal(Date.parse(rangeEvents.at(-1).detail.customEnd),start+86400000);
+for (const [date, hours] of [["2026-03-28",47],["2026-10-24",49]]) {
+  const starts=[...clock.quarters(date),...clock.quarters(new Date(Date.parse(date+"T12:00:00Z")+86400000).toISOString().slice(0,10))];
+  card.starts=starts;
+  card.dayKey=date;
+  card.renderStatistics(false,()=>false,date,date);
+  await Promise.resolve();
+  const range=rangeEvents.at(-1).detail;
+  assert.equal(Date.parse(range.customStart),starts[0]);
+  assert.equal(Date.parse(range.customEnd)-Date.parse(range.customStart),hours*3600000);
+}
 // Changing provider must clear prices as well as plans, even when the previous source remains in HA.
 states["input_select.vp_price_source"] = {state:"Tibber (EUR)"};
 card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
