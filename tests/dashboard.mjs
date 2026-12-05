@@ -11,11 +11,11 @@ const ctx = new Proxy({}, {
     return key in object ? object[key] : () => {};
   }
 });
-function el() { return { setAttribute() {} }; }
+function el() { return {style:{}, dataset:{}, setAttribute() {}, addEventListener() {}, replaceChildren() {}}; }
 class Element {
   attachShadow() {
     const elements = { canvas: {...el(),clientWidth:500,clientHeight:185,getContext:() => ctx}, input:el(),
-      ".chart-retry":el(), "ha-card":{classList:{toggle(){}}}, ".apex":{replaceChildren(){}},
+      ".chart-retry":el(), "ha-card":{classList:{toggle(){}}}, ".statistics":el(), ".plot":el(), ".lanes":el(), ".marker":el(), "h2":el(), ".full":el(), ".caption":el(),
       ".meta":el(), ".detail":el(), ".export":el(), ".current strong":el(), ".current span":el() };
     this.shadowRoot = { querySelector:s => elements[s], querySelectorAll:() => [el(),el(),el()] };
   }
@@ -25,6 +25,7 @@ const clockNow = Date.parse("2026-11-30T00:05:00+01:00");
 class TestDate extends Date { static now() { return clockNow; } }
 const world = { HTMLElement: Element, Date: TestDate, Intl, window:{devicePixelRatio:1},
   getComputedStyle: () => ({getPropertyValue:() => "#777"}),
+  requestAnimationFrame:() => 1, cancelAnimationFrame() {},
   customElements:{get:()=>null,define:(_, c)=>{Card=c;}} };
 vm.createContext(world);
 vm.runInContext(code, world);
@@ -106,39 +107,74 @@ card.render();
 assert.equal(card.starts.length,96);
 assert.equal(card.starts[0],start+86400000);
 
-// Exercise the real card interface with user-local price data and independently gated plan strips.
-class Apex {
+// Exercise the Statistics Graph interface, keeping projections private to this child.
+class Statistics {
   setConfig(config) { this.config = config; }
 }
-world.customElements.get = name => name === "apexcharts-card" ? Apex : undefined;
-world.document = {createElement(name) { assert.equal(name,"apexcharts-card"); return new Apex(); }};
+world.customElements.get = name => name === "statistics-graph-chart-card" ? Statistics : undefined;
+world.document = {
+  createElement(name) { if (name === "statistics-graph-chart-card") return new Statistics(); return el(); },
+  createDocumentFragment() { return {append(){}}; }
+};
 card.dayMode = 0;
 card.render();
-const apex = card.apex;
-assert.equal(apex.config.type,"custom:apexcharts-card");
-assert.equal(apex.config.graph_span,"2880min");
-assert.equal(apex.config.now.label,"Nu");
-assert.equal(apex.config.series.length,8);
-const shown = apex.hass.states["sensor.vp_prices"].attributes;
-assert.equal(shown.vp_current_price,-0.04);
-assert.equal(shown.vp_chart.price.length,194);
-assert.equal(shown.vp_chart.price[0][1],-0.04);
-assert.equal(shown.vp_chart.price[1][0],start+900000);
-assert.equal(shown.vp_chart.price[3][1],null);
-assert.equal(shown.vp_chart.soc[0][0],start+900000);
-assert.equal(shown.vp_chart.soc[0][1],58);
-assert.equal(apex.config.series[0].curve,"smooth");
-assert.equal(apex.config.series[7].yaxis_id,"soc");
-assert.equal(shown.vp_chart.offer[0][1],8.9);
-assert.equal(shown.vp_chart.offer[2][1],null);
-assert.equal(shown.vp_chart.sale[0][1],8.9);
+const chart = card.chart;
+assert.equal(chart.config.type,"custom:statistics-graph-chart-card");
+assert.equal(chart.config.hours_to_show,48);
+assert.equal(chart.config.graph_start,"day");
+assert.equal(chart.config.card_header,"");
+assert.equal(chart.config.show_now_line,true);
+assert.equal(chart.config.entities.length,3);
+assert.match(card.$("h2").textContent,/vandaag en morgen/);
+assert.match(card.$(".caption").textContent,/inclusief belastingen en btw/);
+assert.equal(card.$(".current span").textContent,"€/kWh");
+const shown = chart.hass.states["sensor.vp_prices"].attributes.vp_chart;
+const forecast = chart.hass.states["sensor.vp_plan"].attributes.vp_chart;
+assert.equal(shown.length,193);
+assert.equal(shown[0].value,-0.04);
+assert.equal(Date.parse(shown[1].time),start+900000);
+const transform = new Function("x",chart.config.entities[0].value_transform);
+assert.equal(transform(shown[2].value),null); // A missing price is a gap, never zero.
+assert.equal(transform(0),0);
+assert.equal(transform(-0.04),-0.04);
+assert.equal(forecast.find(p=>Date.parse(p.time)===clockNow).value,75);
+assert.equal(forecast.find(p=>Date.parse(p.time)===start+900000).value,58);
+assert.equal(chart.config.entities[0].smooth,true);
+assert.equal(chart.config.entities[1].entity,"sensor.vp_soc");
+assert.equal(chart.config.entities[2].y_axis,"secondary");
+assert.ok(card.bandNodes.some(b=>b.seg.dataset.mode === "sale"));
+states["binary_sensor.vp_netverkoop_vrijgegeven"] = {state:"off"};
+card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
+assert.ok(card.bandNodes.some(b=>b.seg.dataset.mode === "offer"));
+assert.ok(!card.bandNodes.some(b=>b.seg.dataset.mode === "sale"));
 assert.equal(states["sensor.vp_prices"].attributes.vp_chart,undefined);
+assert.equal(states["sensor.vp_plan"].attributes.vp_chart,undefined);
 states["input_text.vp_plan_session"] = {state:"pending"};
 card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
-assert.equal(card.apex,apex);
-assert.ok(apex.hass.states["sensor.vp_prices"].attributes.vp_chart.discharge.every(([,v])=>v===null));
-assert.ok(apex.hass.states["sensor.vp_prices"].attributes.vp_chart.sale.every(([,v])=>v===null));
+assert.equal(card.chart,chart);
+assert.ok(chart.hass.states["sensor.vp_plan"].attributes.vp_chart.every(p=>transform(p.value)===null));
+assert.equal(card.bandNodes.length,0);
 card.dayMode = 2;
 card.render();
-assert.equal(card.apex.config.span.offset,"+1440min");
-assert.equal(card.apex.config.graph_span,"1440min");
+assert.equal(card.chart.config.graph_start,"tomorrow");
+assert.equal(card.chart.config.hours_to_show,24);
+assert.equal(Date.parse(card.chart.hass.states["sensor.vp_prices"].attributes.vp_chart[0].time),start+86400000);
+// Changing provider must clear prices as well as plans, even when the previous source remains in HA.
+states["input_select.vp_price_source"] = {state:"Tibber (EUR)"};
+card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
+assert.equal(card.$(".current strong").textContent,"—");
+assert.ok(card.chart.hass.states["sensor.vp_prices"].attributes.vp_chart.every(p=>transform(p.value)===null));
+// Losing the optional chart does not remove the working local controls and canvas.
+world.customElements.get = () => undefined;
+card.dayMode=1;
+card.render();
+assert.equal(card.$(".plot").hidden,true);
+
+// Resource lookup preserves the installed version, rejects a different origin and tolerates bad entries.
+world.URL=URL;
+world.location={origin:'https://ha.example.test'};
+const resource = vm.runInContext('chartResource',world);
+const installed={url:'/local/community/Statistics-Graph-Chart-Card/statistics-graph-chart-card.js?v=4.09'};
+assert.equal(resource([{url:'https://other.example.test'+installed.url},installed]),installed);
+assert.equal(resource([{url:'https://['}]),undefined);
+assert.equal(resource([{url:'/local/community/apexcharts-card/apexcharts-card.js'}]),undefined);

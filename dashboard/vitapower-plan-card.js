@@ -66,212 +66,111 @@ function saleOpportunity(slot, startSoc) {
 }
 
 
-const APEX_REPOSITORY_ID = "331701152";
-const APEX_PATH = "/local/community/apexcharts-card/apexcharts-card.js";
-let apexLoading;
+const CHART_TAG = "statistics-graph-chart-card";
+const CHART_REPOSITORY_ID = "1034932856";
+const CHART_REPOSITORY = "cataseven/Statistics-Graph-Chart-Card";
+const CHART_PATH = "/local/community/Statistics-Graph-Chart-Card/statistics-graph-chart-card.js";
+const CHART_HACS_PATH = "/hacsfiles/Statistics-Graph-Chart-Card/statistics-graph-chart-card.js";
+let chartLoading;
 
-// The wizard provisions the resource. A full YAML install can also be opened before running the wizard.
-async function loadApexResource(hass) {
-  if (customElements.get("apexcharts-card")) return;
+function chartResource(resources) {
+  return (Array.isArray(resources) ? resources : []).find(resource => {
+    try {
+      const url = new URL(resource.url, location.origin);
+      return url.origin === location.origin && [CHART_PATH, CHART_HACS_PATH].includes(url.pathname);
+    } catch { return false; }
+  });
+}
+
+// The confirmed wizard provisions the card. Reuse Marketplace's exact versioned URL.
+async function loadChartResource(hass) {
+  if (customElements.get(CHART_TAG)) return;
   let resources;
   try { resources = await hass.callWS({type:"lovelace/resources"}); } catch { resources = []; }
-  const existing = (resources || []).find(r => {
-    const url = new URL(r.url, location.origin);
-    return url.origin === location.origin && [APEX_PATH,"/hacsfiles/apexcharts-card/apexcharts-card.js"].includes(url.pathname);
-  });
-  if (customElements.get("apexcharts-card")) return;
+  const existing = chartResource(resources);
+  if (customElements.get(CHART_TAG)) return;
   if (existing) { await import(existing.url); return; }
-  if (!hass.user?.is_admin) { await import(APEX_PATH); return; }
-  const info = await hass.callWS({type:"marketplace/repository/info",repository_id:APEX_REPOSITORY_ID});
-  if (info.full_name?.toLowerCase() !== "romrider/apexcharts-card") throw Error("ApexCharts ontbreekt in de catalogus");
+  if (!hass.user?.is_admin) { await import(CHART_PATH); return; }
+  const info = await hass.callWS({type:"marketplace/repository/info", repository_id:CHART_REPOSITORY_ID});
+  if (info.full_name?.toLowerCase() !== CHART_REPOSITORY.toLowerCase()) throw Error("Statistics Graph ontbreekt in de catalogus");
   if (!info.installed) {
-    await hass.callWS({type:"marketplace/repository/install",repository:APEX_REPOSITORY_ID});
-    // Marketplace registered its versioned URL on storage dashboards. Reuse that exact module URL.
+    await hass.callWS({type:"marketplace/repository/install", repository:CHART_REPOSITORY_ID});
     try { resources = await hass.callWS({type:"lovelace/resources"}); } catch { resources = []; }
-    const saved = (resources || []).find(r => {
-      const url = new URL(r.url,location.origin);
-      return url.origin === location.origin && url.pathname === APEX_PATH;
-    });
+    const saved = chartResource(resources);
     if (saved) { await import(saved.url); return; }
   }
-  if (!customElements.get("apexcharts-card")) await import(APEX_PATH);
+  if (!customElements.get(CHART_TAG)) await import(CHART_PATH);
 }
 
-function ensureApex(hass) {
-  if (!apexLoading) {
-    apexLoading = loadApexResource(hass).finally(() => { apexLoading = null; });
-  }
-  return apexLoading;
+function ensureChart(hass) {
+  if (!chartLoading) chartLoading = loadChartResource(hass).finally(() => { chartLoading = null; });
+  return chartLoading;
 }
 
-// Matched to the price bands on the Home dashboard (EUR/kWh).
-const PRICE_BANDS = [[0.20, "#36CF83"], [0.27, "#9AD65B"], [0.34, "#F2D35C"],
-  [0.41, "#F49A4E"], [0.48, "#EC5B64"]];
+const PRICE_BANDS = [[0.20,"#36cf83"],[0.27,"#9ad65b"],[0.34,"#f2d35c"],
+  [0.41,"#f49a4e"],[0.48,"#ec5b64"]];
+const PLAN_COLORS = {idle:"#82919b", charge:"#36cf83", discharge:"#f4cf48", offer:"#ad88d8", sale:"#b45fff"};
+// Attribute readers may drop raw nulls. A numeric placeholder transformed to null
+// preserves every missing quarter as a visible gap, without ever showing 0 EUR.
+const GAP = -Number.MAX_VALUE;
+const GAP_TRANSFORM = "return x === " + GAP + " ? null : x";
+const socOK = value => Number.isFinite(value) && value >= 0 && value <= 100;
 
-function mountHover(chart, owner) {
-  const root = chart.el;
-  if (!root) return;
-  if (root.vpHoverBox) {
-    if (!root.contains(root.vpHoverBox)) root.appendChild(root.vpHoverBox);
-    root.vpDrawSelection();
-    return root.vpDrawSelection;
-  }
-
-  root.style.position = 'relative';
-  const box = document.createElement('div');
-  box.setAttribute('role','tooltip');
-  box.style.cssText = 'display:none;position:absolute;z-index:12;pointer-events:none;white-space:pre-line;max-width:calc(100% - 12px);padding:8px 11px;border:1px solid var(--divider-color,#555);border-radius:7px;background:var(--card-background-color,#222);color:var(--primary-text-color,#fff);font:13px/1.55 var(--primary-font-family,sans-serif);box-shadow:0 2px 8px #0004;';
-  const cursorLine = document.createElement('div');
-  cursorLine.setAttribute('aria-hidden','true');
-  cursorLine.style.cssText = 'display:none;position:absolute;width:0;z-index:11;pointer-events:none;border-left:1px dashed var(--primary-text-color,#ddd);opacity:.60;';
-  root.vpHoverBox=box;
-  root.appendChild(box);
-  const clock = new Intl.DateTimeFormat('nl-NL',{timeZone:owner.zone,hour:'2-digit',minute:'2-digit'});
-  const date = new Intl.DateTimeFormat('nl-NL',{timeZone:owner.zone,day:'2-digit',month:'2-digit'});
-  let pointer, history=[], historyFrom=Infinity, historyTo=-Infinity, pending=false, retry=0;
-  function placeLine(x, grid, bounds) {
-    if (!root.contains(cursorLine)) root.appendChild(cursorLine);
-    cursorLine.style.left=x+'px';
-    cursorLine.style.top=(grid.top-bounds.top)+'px';
-    cursorLine.style.height=grid.height+'px';
-    cursorLine.style.display='block';
-  }
-  function drawSelection() {
-    if (pointer) return;
-    const grid = root.querySelector('.apexcharts-grid')?.getBoundingClientRect();
-    const {minX, maxX} = chart.w.globals;
-    const t = owner.selected == null ? NaN : owner.starts[owner.selected] + QUARTER / 2;
-    if (!grid?.width || !(maxX > minX && t >= minX && t < maxX)) {
-      cursorLine.style.display='none';
-      return;
-    }
-    const bounds = root.getBoundingClientRect();
-    placeLine(grid.left - bounds.left + grid.width * (t - minX) / (maxX - minX), grid, bounds);
-  }
-  function hide() { pointer=null; box.style.display='none'; drawSelection(); }
-  function draw() {
-    if (!pointer) return;
-    if (!root.contains(box)) root.appendChild(box);
-    const grid=root.querySelector('.apexcharts-grid')?.getBoundingClientRect();
-    if (!grid || grid.width<=0 || pointer.x<grid.left || pointer.x>grid.right || pointer.y<grid.top || pointer.y>grid.bottom) return hide();
-    const g=chart.w.globals, from=g.minX, to=g.maxX;
-    if (!Number.isFinite(from)||!(to>from)) return hide();
-    const t=Math.min(to-1,from+(to-from)*(pointer.x-grid.left)/grid.width);
-    const hass=owner.state;
-    if (!hass) return hide();
-    const states=hass.states, now=Date.now();
-    const quarter=Math.floor(t/QUARTER)*QUARTER;
-    const price=owner.prices.get(quarter)?.price;
-    const valid=planForQuarter(owner.planEntity,owner.priceEntity,owner.provider,owner.session,now);
-    const q=valid && owner.plan.get(quarter);
-    const formatter=(v,d)=>v.toLocaleString('nl-NL',{minimumFractionDigits:d,maximumFractionDigits:d});
-    let label=t<now?'Acculading gemeten':'Acculading verwacht', soc=null;
-    if (t<now) {
-      const expired=t<historyFrom || (t>historyTo && now-historyTo>60000);
-      if (expired && !pending && now>retry) {
-        pending=true;
-        const begin=Math.min(from,t)-900000;
-        hass.callApi('GET','history/period/'+encodeURIComponent(new Date(begin).toISOString())+'?filter_entity_id=sensor.vp_soc&end_time='+encodeURIComponent(new Date(now).toISOString())+'&minimal_response&no_attributes').then(data=>{
-          history=(data[0]||[]).map(s=>[Date.parse(s.last_changed||s.last_updated),s.state==null||s.state===''?NaN:Number(s.state)]);
-          historyFrom=begin; historyTo=now;
-        }).catch(()=>{retry=Date.now()+60000;}).finally(()=>{pending=false;if(root.isConnected)draw();});
-      }
-      for(let i=history.length-1;i>=0;i--) if(history[i][0]<=t) {soc=history[i][1];break;}
-    } else if(q && Number.isFinite(q.soc_end_pct)) {
-      const previous=owner.plan.get(quarter-QUARTER), begin=Date.parse(q.start), finish=Date.parse(q.end);
-      const current=begin<=now && now<finish;
-      const startSoc=current?parseFloat(states['sensor.vp_soc']?.state):(previous?.end===q.start?previous.soc_end_pct:null);
-      if(Number.isFinite(startSoc)) {
-        const anchor=current?now:begin;
-        soc=startSoc+(q.soc_end_pct-startSoc)*(t-anchor)/(finish-anchor);
-      } else {soc=q.soc_end_pct;label+=' om '+clock.format(finish);}
-    }
-    box.textContent=date.format(t)+' · '+clock.format(t)+'\nStroomprijs   '+(Number.isFinite(price)?'€ '+formatter(price,4)+'/kWh':'—')+'\n'+label+'   '+(Number.isFinite(soc)?formatter(soc,1)+'%':pending?'laden…':'—');
-    box.style.display='block';
-    const bounds=root.getBoundingClientRect(), x=pointer.x-bounds.left,y=pointer.y-bounds.top;
-    placeLine(x, grid, bounds);
-    box.style.left=Math.max(3,Math.min(bounds.width-box.offsetWidth-3,x+14+box.offsetWidth>bounds.width?x-box.offsetWidth-14:x+14))+'px';
-    box.style.top=Math.max(3,Math.min(bounds.height-box.offsetHeight-3,y-box.offsetHeight-8))+'px';
-  }
-  const move=e=>{pointer={x:e.clientX,y:e.clientY};draw();};
-  root.addEventListener('pointermove',move,{passive:true});
-  root.addEventListener('pointerdown',move,{passive:true});
-  root.addEventListener('pointerleave',hide);
-  root.addEventListener('pointercancel',hide);
-  root.vpDrawSelection = drawSelection;
-  drawSelection();
-  return drawSelection;
+function priceColor(value) {
+  if (!Number.isFinite(value)) return "var(--primary-text-color)";
+  const index = PRICE_BANDS.findIndex(([limit]) => value < limit);
+  if (index === 0) return PRICE_BANDS[0][1];
+  if (index < 0) return PRICE_BANDS.at(-1)[1];
+  const [lo, a] = PRICE_BANDS[index-1], [hi, b] = PRICE_BANDS[index];
+  const fraction = (value-lo)/(hi-lo);
+  const rgb = [1,3,5].map(k => Math.round(parseInt(a.slice(k,k+2),16)*(1-fraction)+parseInt(b.slice(k,k+2),16)*fraction));
+  return "rgb(" + rgb.join(",") + ")";
 }
 
-function apexPlanConfig(entity, duration, offset, title) {
-  const price = (type, width, opacity) => ({
-    entity, name: "Huidig kwartier", type, color: "#46C7B2", yaxis_id: "prijs",
-    attribute: "vp_current_price", unit: "€/kWh", float_precision: 4,
-    curve: "smooth", stroke_width: width, extend_to: false,
-    show: {in_header: type === "line" ? "raw" : false, legend_value: false, header_color_threshold: true},
-    color_threshold: PRICE_BANDS.map(([value, color]) => ({value, color, opacity})),
-    data_generator: "return entity.attributes.vp_chart.price;",
-  });
-  const strip = (key, name, color, width) => ({
-    entity, name, color, type: "line", yaxis_id: "plan", curve: "straight",
-    stroke_width: width, extend_to: false, show: {in_header:false, legend_value:false},
-    data_generator: "return entity.attributes.vp_chart." + key + ";",
-  });
+function statisticsConfig(prices, plan, hours, tomorrow) {
+  const attribute = {data_attribute:"vp_chart", data_time_field:"time", data_value_field:"value",
+    value_transform:GAP_TRANSFORM, show_state:false, break_on_null:true, carry_forward_ms:0};
   return {
-    type: "custom:apexcharts-card", graph_span: duration + "min",
-    span: offset ? {start:"day", offset:"+" + offset + "min"} : {start:"day"},
-    cache: false, update_delay: "0s",
-    header: {show:true, title, show_states:true, colorize_states:true},
-    now: {show:true, label:"Nu", color:"#A6B4BC"}, experimental: {color_threshold:true},
-    series: [price("area",0,.22), price("line",2.5,1),
-      strip("idle","Rust","#657883",3), strip("charge","Laden","#36CF83",7),
-      strip("discharge","Ontladen","#F4CF48",7), strip("offer","Verkoopkans","#B18ADE",3),
-      strip("sale","Verkoop vrijgegeven","#B45FFF",7),
-      {...strip("soc","Verwachte acculading","#93B8CC",1.75), yaxis_id:"soc",
-        curve:"smooth", unit:"%", float_precision:1}],
-    yaxis: [
-      {id:"prijs",min:"~0",decimals:2,apex_config:{tickAmount:4,forceNiceScale:true,
-        labels:{style:{fontSize:"10px",colors:["#9EAEB6"]},
-          formatter:"EVAL:function(v){ return '€ ' + Number(v).toFixed(2).replace('.', ','); }"}}},
-      {"id":"soc","min":0,"max":100,"opposite":true,"decimals":0,"apex_config":{"tickAmount":4,"labels":{"style":{"colors":["#89ABBE"],"fontSize":"10px"},"formatter":"EVAL:function(v){return Math.round(v)+'%';}"}}},
-      {id:"plan",min:0,max:100,show:false,decimals:0,apex_config:{forceNiceScale:false}},
+    type:"custom:"+CHART_TAG, card_header:"", card_padding:0, card_background_color:"transparent",
+    chart_mode:"timeline", time_zone:"server", graph_start:tomorrow?"tomorrow":"day",
+    hours_to_show:hours, group_by:"raw", points_per_hour:4, height:278,
+    show_full_period:true, show_y_axis:true, show_y2_axis:true, show_y_axis_label:false,
+    lower_bound:"~0", lower_bound_secondary:0, upper_bound_secondary:100,
+    y_axis_ticks:4, y_axis_round_ticks:false, y_axis_decimals:2, y_axis_number_format:"comma",
+    show_points:false, show_legend:false, show_tooltip:true, crosshair:true,
+    show_tooltip_total:false, show_now_line:true, now_line_color:"#a5b7bd", now_line_style:"dashed",
+    show_grid:true, x_axis_interval:hours>25?"6h":"4h", x_axis_datetime_format:"HH:mm", update_interval:30,
+    entities:[
+      {...attribute, entity:prices, name:"Inkoopprijs", unit:"€/kWh", decimals:4,
+        line_width:2.7, smooth:true, show_fill:true, gradient:true, fill_opacity:.28, color:"threshold",
+        color_thresholds:{enabled:true, direction:"horizontal", transition:"smooth",
+          values:PRICE_BANDS.map(([value,color]) => ({value,color}))}},
+      {entity:"sensor.vp_soc", name:"Gemeten acculading", unit:"%", decimals:1, y_axis:"secondary",
+        show_state:false, show_fill:false, line_width:1.7, color:"#50b9ad", break_on_null:true,
+        value_transform:"return t > now || x < 0 || x > 100 ? null : x"},
+      {...attribute, entity:plan, name:"Verwachte acculading", unit:"%", decimals:1,
+        y_axis:"secondary", show_fill:false, smooth:true, line_width:1.8, line_style:"dashed", color:"#93b8cc"},
     ],
-    apex_config: {
-      stroke:{dashArray:[0,0,0,0,0,3,0,4]},
-      chart:{events:{mounted:"EVAL:function(c){c.el.getRootNode().host?.vpMountHover?.(c);}",
-        updated:"EVAL:function(c){c.el.getRootNode().host?.vpMountHover?.(c);}"},height:285,fontFamily:"inherit",toolbar:{show:false},zoom:{enabled:false},animations:{enabled:false}},
-      legend:{show:false}, markers:{size:0,hover:{size:4}},
-      grid:{borderColor:"rgba(150,170,185,.13)",strokeDashArray:4,padding:{top:6,right:8,bottom:0,left:2}},
-      xaxis:{type:"datetime",tickAmount:4,axisBorder:{show:false},axisTicks:{show:false},
-        labels:{datetimeUTC:false,format:"dd/MM HH:mm",hideOverlappingLabels:true,
-          style:{fontSize:"10px",colors:"#9EAEB6"}},
-        title:{text:"Kwartierprijzen · €/kWh",style:{fontSize:"10px",fontWeight:400,color:"#94A5AE"}},
-        crosshairs:{show:true,width:1,stroke:{color:"#9EAEB6",width:1,dashArray:3}},tooltip:{enabled:false}},
-      tooltip:{enabled:false},
-    },
   };
 }
 
-function apexPoints(starts, prices, plan, currentPlan, canSell, granted, quarter) {
-  const points = {price:[], idle:[], charge:[], discharge:[], offer:[], sale:[], soc:[]};
-  function pair(key, t, v) { points[key].push([t,v], [t + QUARTER - 1,v]); }
+function statisticsPoints(starts, prices, plan, valid, now, liveSoc) {
+  const price = [], soc = [];
+  const point = (t, value) => ({time:new Date(t).toISOString(), value});
   for (const t of starts) {
-    const slot = currentPlan ? plan.get(t) : undefined;
-    const power = slot?.power_w;
-    const price = prices.get(t)?.price ?? null;
-    points.price.push([t,price]);
-    if (price !== null && (t === starts.at(-1) || !prices.has(t+QUARTER))) {
-      points.price.push([t+QUARTER-1,price]);
-    }
-    const soc = slot?.soc_end_pct;
-    points.soc.push([t+QUARTER,Number.isFinite(soc) && soc >= 0 && soc <= 100 ? soc : null]);
-    pair("idle",t,power === 0 ? 4.7 : null);
-    pair("charge",t,power > 0 ? 4.7 : null);
-    pair("discharge",t,power < 0 ? 4.7 : null);
-    pair("offer",t,slot && canSell(t) ? 8.9 : null);
-    pair("sale",t,slot && granted && t === quarter ? 8.9 : null);
+    price.push(point(t, prices.get(t)?.price ?? GAP));
+    const value = valid && plan.get(t)?.soc_end_pct;
+    soc.push(point(Math.min(t+QUARTER, starts.at(-1)+QUARTER-1),
+      valid && t+QUARTER>now && socOK(value) ? value : GAP));
   }
-  return points;
+  price.push(point(starts.at(-1)+QUARTER-1, prices.get(starts.at(-1))?.price ?? GAP));
+  const current = Math.floor(now/QUARTER)*QUARTER;
+  if (valid && starts.includes(current) && plan.has(current) && socOK(liveSoc)) {
+    // Start the forecast at the actual current charge, then the end-of-quarter estimate.
+    soc.push(point(now, liveSoc));
+    soc.sort((a,b) => Date.parse(a.time)-Date.parse(b.time));
+  }
+  return {price, soc};
 }
 
 class VitaPowerPlanCard extends HTMLElement {
@@ -284,21 +183,21 @@ class VitaPowerPlanCard extends HTMLElement {
         ha-card { display: block; padding: 16px; color: var(--primary-text-color);
           background: linear-gradient(145deg,rgba(37,99,91,.10),transparent 72%),var(--ha-card-background,var(--card-background-color));
           border-radius: var(--ha-card-border-radius,16px); }
-        .chart-retry[hidden] { display:none; }
-        .apex:empty { display: none; }
-        ha-card.with-apex { padding: 0 0 12px; border: 1px solid rgba(117,181,176,.22); border-radius:18px;
-          background:linear-gradient(145deg,rgba(37,99,91,.14),rgba(43,66,91,.075)),var(--card-background-color);
-          box-shadow:none; overflow:hidden; }
-        .with-apex .apex { --ha-card-border-width:0; --ha-card-box-shadow:none;
+        [hidden] { display:none!important; }
+        .statistics:empty { display:none; }
+        .plot { position:relative; min-width:0; }
+        .statistics { --ha-card-border-width:0; --ha-card-box-shadow:none;
           --ha-card-background:transparent; --ha-card-border-color:transparent; }
-        .with-apex header h2, .with-apex .current, .with-apex canvas { display:none; }
-        .with-apex header, .with-apex .meta, .with-apex .legend, .with-apex .export,
-        .with-apex .detail { margin-inline:16px; }
-        .with-apex header { justify-content:flex-end; }
-        .with-apex input { width:calc(100% - 32px); margin-inline:16px; }
-        .with-apex .legend { margin-top:8px; }
+        .with-statistics canvas { display:none; }
+        .marker { position:absolute; pointer-events:none; border-left:1px dashed var(--primary-text-color);
+          opacity:.68; z-index:1; }
+        .lanes { position:relative; height:18px; overflow:hidden; }
+        .lane { position:relative; height:6px; margin-bottom:3px; }
+        .seg { position:absolute; height:6px; box-sizing:border-box; border-radius:0; }
+        .caption { text-align:center; font-size:11px; color:var(--secondary-text-color); margin:2px 0 8px; }
         .current { margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
         .current strong { font-size: 1.65rem; margin-inline-end: 5px; }
+        .current span { font-size:13px; color:var(--secondary-text-color); }
         .export { margin: 6px 0; color: var(--secondary-text-color); font-size: .88rem; }
         header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
         h2 { margin: 0; font: 500 1.22rem var(--paper-font-body1_-_font-family, sans-serif); }
@@ -321,29 +220,32 @@ class VitaPowerPlanCard extends HTMLElement {
         input { width: 100%; margin: 4px 0; accent-color: var(--primary-color); }
       </style>
       <ha-card>
-        <div class="apex"></div>
         <header>
           <h2>Stroomprijs en accuplanning</h2>
-          <div class="days"><button type="button" aria-pressed="true">Samen</button>
+      <div class="days"><button type="button" aria-pressed="true">Samen</button>
           <button type="button" aria-pressed="false">Vandaag</button>
           <button type="button" aria-pressed="false">Morgen</button></div>
         </header>
         <p class="current"><strong></strong><span></span></p>
         <p class="meta"></p>
+        <div class="plot"><div class="statistics"></div><div class="marker" hidden></div></div>
+        <div class="lanes" hidden><div class="lane"></div><div class="lane"></div></div>
+        <p class="caption"></p>
         <canvas role="img" aria-label="Kwartierprijzen, huishoudplan en apart de verkoopkansen"></canvas>
         <div class="legend">
           <span><i class="price"></i>Inkoopprijs</span><span><i class="charge"></i>Laden</span>
           <span><i class="discharge"></i>Ontladen</span><span><i class="idle"></i>Rust</span>
           <span><i class="offer"></i>Verkoopkans</span><span><i class="sale"></i>Verkopen (vrijgegeven)</span>
+          <span><i style="background:#50b9ad;height:3px"></i>Gemeten acculading</span>
           <span><i class="soc-line"></i>Verwachte acculading</span>
         </div>
-        <p class="export"></p>
-        <button class="chart-retry" type="button" hidden>ApexCharts opnieuw laden</button>
+        <p class="full"></p><p class="export"></p>
+        <button class="chart-retry" type="button" hidden>Grafiek opnieuw laden</button>
         <input type="range" min="0" step="1" aria-label="Kies een kwartier">
         <p class="detail" aria-live="polite"></p>
       </ha-card>`;
     this.$ = (selector) => this.shadowRoot.querySelector(selector);
-    this.$(".chart-retry").onclick = () => { this.triedApex = false; this.render(); };
+    this.$(".chart-retry").onclick = () => { this.triedChart = false; this.render(); };
     this.dayMode = 0;
     this.selected = null;
     this.zone = "";
@@ -363,6 +265,19 @@ class VitaPowerPlanCard extends HTMLElement {
       this.select(Math.floor(fraction * this.starts.length));
     };
     this.$("input").oninput = (event) => this.select(Number(event.target.value));
+    const inspect = event => {
+      if (!this.axis || !this.starts?.length) return;
+      const x = event.clientX-this.$(".plot").getBoundingClientRect().left;
+      const a = this.axis;
+      if (x<a.x0 || x>a.x1) return;
+      const index = Math.floor((a.t0+(x-a.x0)/a.scale-this.starts[0])/QUARTER);
+      if (index<0 || index>=this.starts.length) return;
+      if (event.type === "pointerdown") this.select(index);
+      else if (event.pointerType !== "touch" && this.hover !== index) { this.hover=index; this.render(); }
+    };
+    this.$(".plot").addEventListener("pointermove", inspect);
+    this.$(".plot").addEventListener("pointerdown", inspect);
+    this.$(".plot").addEventListener("pointerleave", () => { this.hover=null; this.render(); });
   }
 
   setConfig(config) {
@@ -370,7 +285,7 @@ class VitaPowerPlanCard extends HTMLElement {
     if (this.state) this.hass = this.state;
   }
 
-  getCardSize() { return 6; }
+  getCardSize() { return 8; }
 
   connectedCallback() {
     this.resize = new ResizeObserver(() => this.render());
@@ -387,6 +302,8 @@ class VitaPowerPlanCard extends HTMLElement {
   disconnectedCallback() {
     this.resize?.disconnect();
     clearTimeout(this.timer);
+    this.chartObserver?.disconnect();
+    cancelAnimationFrame(this.positionFrame);
   }
 
   set hass(hass) {
@@ -408,7 +325,7 @@ class VitaPowerPlanCard extends HTMLElement {
     this.lookahead = status[1] === "Vooruit plannen";
     this.armed = status[2] === "on";
     this.granted = status[3] === "on" && this.armed && ["Alleen met knop","Automatisch na koken"].includes(this.policy);
-    this.soc = status[4].trim() ? Number(status[4]) : NaN;
+    this.soc = status[4].trim() && !hass.states["sensor.vp_soc"]?.attributes?.restored ? Number(status[4]) : NaN;
     this.provider = provider;
     this.session = session;
     if (this.zone !== zone) {
@@ -418,12 +335,14 @@ class VitaPowerPlanCard extends HTMLElement {
     }
     this.priceEntity = prices;
     this.planEntity = plan;
-    this.prices = slotsOf(prices, "price");
+    this.prices = prices?.attributes?.status === "ok" && !prices.attributes.restored && prices.attributes.source === provider
+      ? slotsOf(prices, "price") : new Map();
     this.plan = slotsOf(plan, "power_w");
     this.render();
   }
 
   select(index) {
+    this.hover = null;
     this.selected = Math.max(0, Math.min(this.starts.length - 1, index));
     this.render();
   }
@@ -442,10 +361,11 @@ class VitaPowerPlanCard extends HTMLElement {
       this.nextDayIndex = both ? this.starts.length : -1;
       if (both) this.starts.push(...this.clock.quarters(tomorrow));
       this.selected = null;
+      this.hover = null;
     }
     if (!this.starts.length) return;
     const current = this.starts.indexOf(Math.floor(this.now / QUARTER) * QUARTER);
-    const index = this.selected ?? Math.max(0, current);
+    const index = this.hover ?? this.selected ?? Math.max(0, current);
     const attributes = this.planEntity?.attributes || {};
     const ready = this.planEntity?.state === "ready" && attributes.valid === true;
     const sameSource = Boolean(attributes.price_source) && attributes.price_source === this.priceEntity?.attributes?.source &&
@@ -461,8 +381,11 @@ class VitaPowerPlanCard extends HTMLElement {
     const source = this.priceEntity?.attributes || {};
     const nowQuarter = Math.floor(this.now / QUARTER) * QUARTER;
     const priceNow = this.prices.get(nowQuarter);
-    this.$(".current strong").textContent = priceNow && source.status === "ok" ? "€ " + EURO.format(priceNow.price) : "—";
-    this.$(".current span").textContent = " /kWh · huidig kwartier";
+    this.$(".current strong").textContent = priceNow && source.status === "ok" ? EURO.format(priceNow.price) : "—";
+    this.$(".current span").textContent = "€/kWh";
+    this.$(".current strong").style.color = priceColor(source.status === "ok" ? priceNow?.price : NaN);
+    this.$("h2").textContent = "Stroomprijs en accuplan · " + (both ? "vandaag en morgen" : firstDay === today ? "vandaag" : "morgen");
+    this.$(".caption").textContent = source.source === "Zonneplan" ? "Kwartierprijzen · inclusief belastingen en btw" : "Kwartierprijzen · €/kWh";
     if (source.source) statuses.push(source.source);
     if (source.status && source.status !== "ok") statuses.push(source.status);
     else if (!pricesExist) statuses.push("Nog geen prijzen voor deze dag");
@@ -470,13 +393,8 @@ class VitaPowerPlanCard extends HTMLElement {
     else if (!currentPlan) statuses.push(ready ? "Wachten op een vers kwartierplan" : (attributes.reason || "Nog geen geldig plan"));
     else if (!planExists) statuses.push("Nog geen plan voor deze dag");
     else if (Number.isFinite(generatedAt)) statuses.push("Plan berekend om " + this.clock.time.format(generatedAt));
-    if (planExists) {
-      const full = this.starts.find(t => t + QUARTER > this.now && this.plan.get(t)?.soc_end_pct === 100);
-      if (full !== undefined) {
-        const end = full + QUARTER;
-        statuses.push("100% verwacht op " + this.clock.date.format(end) + " om " + this.clock.time.format(end));
-      }
-    }
+    const full = currentPlan && [...this.plan].sort(([a],[b]) => a-b).find(([t,slot]) => t+QUARTER>this.now && socOK(slot.soc_end_pct) && slot.soc_end_pct>=100);
+    this.$(".full").textContent = !currentPlan ? "" : full ? "100% verwacht op " + this.clock.date.format(full[0]+QUARTER) + " om " + this.clock.time.format(full[0]+QUARTER) + "." : "Het huidige plan bereikt geen 100%.";
     this.$(".meta").textContent = statuses.join(" · ");
     this.shadowRoot.querySelectorAll(".days button").forEach((button, i) => {
       button.setAttribute("aria-pressed", String(this.dayMode === i));
@@ -522,59 +440,136 @@ class VitaPowerPlanCard extends HTMLElement {
     range.max = this.starts.length - 1;
     range.value = index;
     range.setAttribute("aria-valuetext", summary);
-    const apex = this.renderApex(currentPlan, canSell, firstDay, both, today);
-    this.$("ha-card").classList.toggle("with-apex", apex);
-    if (apex) this.apex.vpDrawSelection?.();
+    const enhanced = this.renderStatistics(currentPlan, canSell, firstDay, today);
+    this.$("ha-card").classList.toggle("with-statistics", enhanced);
+    this.$(".plot").hidden = !enhanced;
+    this.$(".lanes").hidden = !enhanced;
+    if (enhanced) this.schedulePosition();
     else this.draw(index, currentPlan, canSell);
   }
 
-  renderApex(currentPlan, canSell, firstDay, both, today) {
-    if (!customElements.get("apexcharts-card")) {
-      if (this.isConnected && !this.triedApex && this.state.callWS) {
-        this.triedApex = true;
+  renderStatistics(currentPlan, canSell, firstDay, today) {
+    if (!customElements.get(CHART_TAG)) {
+      if (this.isConnected && !this.triedChart && this.state.callWS) {
+        this.triedChart = true;
         this.$(".chart-retry").hidden = true;
-        ensureApex(this.state).then(() => {
-          if (!customElements.get("apexcharts-card")) throw Error("ApexCharts is nog niet geladen");
+        ensureChart(this.state).then(() => {
+          if (!customElements.get(CHART_TAG)) throw Error("Grafiekkaart is nog niet geladen");
           if (this.isConnected) this.render();
         }).catch(() => { this.$(".chart-retry").hidden = false; });
       }
       return false;
     }
     this.$(".chart-retry").hidden = true;
-    if (!this.priceEntity) return false;
-    const quarter = Math.floor(this.now / QUARTER) * QUARTER;
-    const configKey = [this.zone, this.dayKey, this.config.prices].join("|");
-    const dataKey = [this.revision, quarter, currentPlan].join("|");
-    if (this.apex && this.apexKey === configKey && this.apexDataKey === dataKey) return true;
-    const container = this.$(".apex");
+    if (!this.priceEntity || this.config.prices === this.config.plan) return false;
+    const quarter = Math.floor(this.now/QUARTER)*QUARTER;
+    const configKey = [this.zone,this.dayKey,this.config.prices,this.config.plan].join("|");
+    const dataKey = [this.revision,quarter,currentPlan].join("|");
+    if (this.chart && this.chartKey===configKey && this.chartDataKey===dataKey) return true;
+    const container = this.$(".statistics");
     try {
-      if (!this.apex || this.apexKey !== configKey) {
-        const chart = document.createElement("apexcharts-card");
-        const offset = firstDay === today ? 0 : (this.starts[0] - this.clock.quarters(today)[0]) / 60000;
-        const period = both ? "vandaag & morgen" : firstDay === today ? "vandaag" : "morgen";
-        chart.setConfig(apexPlanConfig(this.config.prices, this.starts.length * 15, offset,
-          "Stroomprijs · " + period + " · accuplan"));
-        chart.vpMountHover = c => { chart.vpDrawSelection = mountHover(c, this); };
+      if (!this.chart || this.chartKey!==configKey) {
+        const chart = document.createElement(CHART_TAG);
+        chart.setConfig(statisticsConfig(this.config.prices,this.config.plan,this.starts.length/4,firstDay!==today));
+        this.chartObserver?.disconnect();
         container.replaceChildren(chart);
-        this.apex = chart;
-        this.apexKey = configKey;
+        this.chart = chart;
+        this.chartKey = configKey;
+        if (chart.shadowRoot) {
+          this.chartObserver = new MutationObserver(() => this.schedulePosition());
+          this.chartObserver.observe(chart.shadowRoot,{subtree:true,childList:true});
+        }
       }
-      this.apexPlanValid = currentPlan;
-      const data = apexPoints(this.starts,this.prices,this.plan,currentPlan,canSell,
-        this.lookahead && this.granted,quarter);
-      // Only this child card sees the derived series. Keep its data generators independent of supplier schemas.
-      const entity = {...this.priceEntity, attributes:{...this.priceEntity.attributes, vp_chart:data,
-        vp_current_price:this.priceEntity.attributes.status === "ok" ? this.prices.get(quarter)?.price : null}};
-      const states = Object.create(this.state.states, {[this.config.prices]:{value:entity, enumerable:true}});
-      this.apex.hass = Object.create(this.state, {states:{value:states},
-        locale:{value:{...this.state.locale, time_zone:"server"}}});
-      this.apexDataKey = dataKey;
+      const usablePrices = this.priceEntity.attributes.status === "ok" && !this.priceEntity.attributes.restored &&
+        this.priceEntity.attributes.source === this.provider ? this.prices : new Map();
+      const data = statisticsPoints(this.starts,usablePrices,this.plan,currentPlan,this.now,this.soc);
+      const states = Object.create(this.state.states);
+      for (const [id,points] of [[this.config.prices,data.price],[this.config.plan,data.soc]]) {
+        const entity = this.state.states[id];
+        // Child-local projections: no state writes and no supplier-specific data generators.
+        Object.defineProperty(states,id,{value:{...entity,attributes:{...entity?.attributes,vp_chart:points}},enumerable:true});
+      }
+      this.chart.hass = Object.create(this.state,{states:{value:states},locale:{value:{...this.state.locale,time_zone:"server"}}});
+      this.chartDataKey = dataKey;
+      this.drawBands(currentPlan,canSell);
       return true;
     } catch (error) {
-      console.warn("VitaPower: ApexCharts kon de grafiek niet opbouwen.", error);
+      console.warn("VitaPower: de grafiek kon niet worden opgebouwd.",error);
       container.replaceChildren();
-      this.apex = null;
+      this.chart = null;
+      this.axis = null;
+      this.$(".chart-retry").hidden = false;
       return false;
+    }
+  }
+
+  drawBands(valid, canSell) {
+    const lanes = this.shadowRoot.querySelectorAll(".lane");
+    this.bandNodes = [];
+    for (let lane=0;lane<2;lane++) {
+      const fragment = document.createDocumentFragment();
+      for (let index=0;index<this.starts.length;index++) {
+        const t=this.starts[index], slot=valid && this.plan.get(t);
+        const key = !slot ? null : lane===0 ? slot.power_w>0?"charge":slot.power_w<0?"discharge":"idle"
+          : this.lookahead && this.granted && t===Math.floor(this.now/QUARTER)*QUARTER ? "sale" : canSell(t)?"offer":null;
+        if (!key) continue;
+        const seg=document.createElement("i");
+        seg.className="seg";
+        seg.dataset.mode=key;
+        seg.dataset.start=String(t);
+        if (key==="offer") seg.style.border="1px dashed "+PLAN_COLORS[key];
+        else seg.style.background=PLAN_COLORS[key];
+        fragment.append(seg);
+        this.bandNodes.push({seg,t});
+      }
+      lanes[lane].replaceChildren(fragment);
+    }
+  }
+
+  schedulePosition() {
+    cancelAnimationFrame(this.positionFrame);
+    this.positionFrame=requestAnimationFrame(() => this.positionStatistics());
+  }
+
+  positionStatistics() {
+    const plot=this.$(".plot").getBoundingClientRect(), root=this.chart?.shadowRoot;
+    const grid=root?.querySelector(".sgc-grid")?.getBoundingClientRect();
+    if (!grid?.width || !this.starts?.length) return;
+    const zoom=this.$(".plot").clientWidth ? plot.width/this.$(".plot").clientWidth : 1;
+    const x0=grid.left-plot.left, x1=grid.right-plot.left;
+    const from=this.starts[0], to=this.starts.at(-1)+QUARTER;
+    let scale=(x1-x0)/(to-from), t0=from;
+    // Read the displayed axis after resizing or zooming; strips follow that exact time scale.
+    const labels=[...root.querySelectorAll(".sgc-x-label")].filter(n => /^\d?\d:\d\d$/.test(n.textContent.trim()));
+    const ticks=[];let after=from-QUARTER;
+    for (const label of labels) {
+      const raw=label.textContent.trim().padStart(5,"0");let t=from;
+      while (t<=to && !(t>after && this.clock.time.format(t)===raw)) t+=QUARTER;
+      if (t>to) continue;
+      const svg=label.ownerSVGElement, matrix=label.getScreenCTM?.();
+      if (!svg || !matrix) continue;
+      const point=svg.createSVGPoint();
+      point.x=label.x?.baseVal?.numberOfItems ? label.x.baseVal.getItem(0).value : 0;
+      ticks.push({t,x:point.matrixTransform(matrix).x-plot.left});after=t;
+    }
+    if (ticks.length>=2) {
+      const a=ticks[0], b=ticks.at(-1), candidate=(b.x-a.x)/(b.t-a.t);
+      if (candidate>0) {scale=candidate;t0=a.t+(x0-a.x)/candidate;}
+    }
+    this.axis={x0,x1,t0,scale};
+    const lanes=this.$(".lanes");
+    lanes.style.marginLeft=x0/zoom+"px";
+    lanes.style.width=(x1-x0)/zoom+"px";
+    for (const {seg,t} of this.bandNodes||[]) {
+      const left=Math.max(x0,x0+(t-t0)*scale), right=Math.min(x1,x0+(t+QUARTER-t0)*scale);
+      seg.hidden=right<=left;
+      seg.style.left=(left-x0)/zoom+"px";
+      seg.style.width=Math.max(0,(right-left)/zoom)+"px";
+    }
+    const marker=this.$(".marker"), t=this.starts[this.selected], x=x0+(t+QUARTER/2-t0)*scale;
+    marker.hidden=this.selected===null || x<x0 || x>x1;
+    if (!marker.hidden) {
+      marker.style.left=x/zoom+"px";marker.style.top=(grid.top-plot.top)/zoom+"px";marker.style.height=grid.height/zoom+"px";
     }
   }
 
