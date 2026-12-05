@@ -1,5 +1,17 @@
 # VitaPower bijwerken
 
+## De volledige installatie automatisch bijwerken
+
+Vanaf **0.5.0b25** kun je bij de entiteiten van **VitaPower installatiehulp** de schakelaar **VitaPower automatisch bijwerken** aanzetten. Deze staat bij een nieuwe installatie uit. De installatie controleert GitHub iedere vijf minuten op gepubliceerde VitaPower-uitgaven die de projectcontroles hebben doorstaan. Bij het inschakelen vanaf een bèta worden ook volgende bèta-uitgaven gevolgd. Losse commits op `main` worden niet geïnstalleerd.
+
+De updater werkt de installatiehulp via de Marktplaats bij en plaatst daarna ook de bijbehorende pakketten, sjablonen, grafiek en al beheerde bewaakte driver. Je eigen meters, contracten, vermogenslimieten, plannerinstellingen, tokens en aangepaste dashboardindeling blijven behouden. Een onbekende wijziging in een beheerd bestand stopt de update en geeft een melding; die wordt niet overschreven. De oorspronkelijke onsmam-integratie wordt niet vanzelf vervangen door onze driver.
+
+Voor een update schakelt de updater de fysieke regeling uit en wacht op de terugmelding dat de accu is vrijgegeven. Na het bijwerken volgt een configuratiecontrole. Core wordt zo nodig tweemaal herstart: eerst om de nieuwe installatiehulp te laden, daarna om gewijzigde pakketten en de driver te laden. De Raspberry Pi wordt niet herstart. De updater bevestigt pas daarna de volledige versie in **VitaPower volledige installatie**. Het hervatten van een eerder actieve automatische regeling wacht op het bevestigde profiel, een nieuwe planning en verse metingen. Een eerdere handmatige laad- of ontlaadopdracht wordt niet herhaald.
+
+De update-entiteit toont ook de lopende stap, de doelversie en een eventuele fout. Bij een onderbroken verbinding wordt de controle herhaald. EMHASS zelf, Home Assistant, andere kaarten en apparaatfirmware vallen buiten deze projectupdates. Die hebben hun eigen updateprocedure.
+
+## Beschikbare versies in de Marktplaats
+
 Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder **Instellingen → Updates**. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.
 
 Wil je ook de bètaversies zien? Open **Instellingen → Marktplaats → VitaPower met EMHASS NL** en schakel **Pre-release** in. Is die schakelaar verborgen, activeer eerst de bijbehorende entiteit. Een versienummer met een `b`, zoals `0.5.0b1`, is een bèta. Een stabiele uitgave, bijvoorbeeld `0.5.0`, verschijnt ook bij gebruikers die alleen stabiele updates volgen. De Marktplaats toont het versienummer en de tekst van de gepubliceerde GitHub-release. [Hoe Home Assistant nieuwe versies toont](https://contributors.home-assistant.io/marketplace/guides/releases/)
@@ -12,7 +24,7 @@ Vanaf **0.5.0b21** gebruikt de planningsgrafiek Statistics Graph Chart Card. De 
 
 Het project plant elke vijf minuten een GitHub-controle van de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe driver combineert het pakket de verbeteringen met de lokale opstartbeveiliging. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.
 
-De VitaPower-release verschijnt op GitHub. Je kiest zelf wanneer je die thuis installeert. Werk een door VitaPower beheerde driver via de installatiehulp bij. Laat automatisch bijwerken van de oorspronkelijke onsmam-driver uit zolang je deze aangepaste variant gebruikt. EMHASS zelf werk je bij via de app van Home Assistant OS of op je eigen EMHASS-server.
+De VitaPower-release verschijnt op GitHub. Je kunt deze handmatig installeren of volledige automatische updates inschakelen zoals hierboven. Zonder die schakelaar werk je een door VitaPower beheerde driver via de installatiehulp bij. Laat automatisch bijwerken van de oorspronkelijke onsmam-driver uit zolang je deze aangepaste variant gebruikt. EMHASS zelf werk je bij via de app van Home Assistant OS of op je eigen EMHASS-server.
 
 ## Als de Marktplaats VitaPower al beheert
 

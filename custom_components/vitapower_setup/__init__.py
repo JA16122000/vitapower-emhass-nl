@@ -11,6 +11,8 @@ from homeassistant.helpers import entity_registry as er
 from .const import DOMAIN, GUARDS, LIMITS
 from .setup_files import read_settings
 
+PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.UPDATE]
+
 
 @callback
 def async_invalidate_profile(hass, entry):
@@ -29,12 +31,16 @@ def async_invalidate_profile(hass, entry):
 
 
 async def async_setup_entry(hass, entry):
+    from .release_update import ReleaseUpdater, disk_version
+
     read_revision = entry.data.get("profile_revision")
     try:
         config = await hass.async_add_executor_job(read_settings, Path(hass.config.path()))
     except (OSError, ValueError):
         config = {}
     config["read_profile_revision"] = read_revision
+    version = await hass.async_add_executor_job(disk_version)
+    updater = config["release_updater"] = ReleaseUpdater(hass, entry, version)
     entry.runtime_data = config
     lock = asyncio.Lock()
 
@@ -82,9 +88,10 @@ async def async_setup_entry(hass, entry):
         entry.async_on_unload(async_track_state_change_event(hass, ids, changed))
         entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, changed))
         await sync()
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    updater.start()
     return True
 
 
 async def async_unload_entry(hass, entry):
-    return await hass.config_entries.async_unload_platforms(entry, [Platform.SENSOR])
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

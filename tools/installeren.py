@@ -40,7 +40,7 @@ def files(root, tibber=False, nordpool=False):
         "planner": ("emhass_plan.py", "appliance_forecast.py", "apparaten.example.json", "config.example.json"),
         "blueprints/automation/vitapower": ("cyclusstart.yaml",),
         COMPONENT: ("__init__.py", "config_flow.py", "const.py", "diagnose.py", "emhass_app.py", "statistics_resource.py", "sensor.py", "setup_files.py",
-                    "observations.py", "observation_entities.py", "phase_meter.py",
+                    "observations.py", "observation_entities.py", "phase_meter.py", "release_files.py", "release_update.py", "switch.py", "update.py",
                     "marketplace_bundle.py", "marketplace_config.py", "bundle.zip", "brand/icon.png",
                     "manifest.json", "strings.json", "translations/en.json", "translations/nl.json"),
     }

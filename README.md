@@ -27,6 +27,8 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 
 **[VitaPower installatiehulp openen](https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup)** · [Installatie stap voor stap](docs/installatie.md) · [Een eerdere versie bijwerken](docs/bijwerken.md)
 
+Vanaf **0.5.0b25** kun je **VitaPower automatisch bijwerken** inschakelen. De installatie neemt dan gepubliceerde projectupdates binnen ongeveer vijf minuten over, inclusief pakketten, grafiek en de al beheerde bewaakte driver. Je eigen instellingen blijven behouden. De fysieke regeling wordt voor de update vrijgegeven en hervat pas na de controles. [Automatische updates instellen](docs/bijwerken.md#de-volledige-installatie-automatisch-bijwerken)
+
 Je vindt de Marktplaats sinds Home Assistant 2026.11 onder **Instellingen → Marktplaats**. Gebruik je de menu’s, kies dan **Toevoegen via link** en plak `https://github.com/JA16122000/vitapower-emhass-nl`. Kies als type **Integratie**. Gebruik de directe link zolang het project nog niet via de algemene catalogus te vinden is. [Home Assistant over de Marktplaats](https://www.home-assistant.io/integrations/marketplace/)
 
 ## Past mijn opstelling?

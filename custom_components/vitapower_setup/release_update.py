@@ -1,0 +1,260 @@
+"""Opt-in full-release updates, with a physical release and restart boundaries."""
+import asyncio
+from datetime import timedelta
+import json
+import logging
+from pathlib import Path
+import re
+from uuid import uuid4
+
+from aiohttp import ClientError, ClientTimeout
+from homeassistant.config import async_check_ha_config_file
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.template import Template
+
+from .const import DOMAIN, DRIVER
+from .release_files import apply_release, verify_release
+
+REPOSITORY = "JA16122000/vitapower-emhass-nl"
+REPOSITORY_ID = "1479289632"
+INTERVAL = timedelta(minutes=5)
+_LOGGER = logging.getLogger(__name__)
+
+
+def version_key(value):
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(b|rc)(\d+))?", value or "")
+    if not match:
+        return None
+    major, minor, patch, kind, number = match.groups()
+    return int(major), int(minor), int(patch), {"b": 0, "rc": 1, None: 2}[kind], int(number or 0)
+
+
+def newest_release(rows, include_prereleases):
+    choices = [row for row in rows if isinstance(row, dict) and not row.get("draft")
+               and row.get("published_at") and version_key(row.get("tag_name"))
+               and (include_prereleases or (not row.get("prerelease")
+                    and version_key(row["tag_name"])[3] == 2))]
+    return max(choices, key=lambda row: version_key(row["tag_name"]), default=None)
+
+
+def disk_version():
+    return json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
+
+
+class ReleaseUpdater:
+    def __init__(self, hass, entry, running_version):
+        self.hass, self.entry, self.running_version = hass, entry, running_version
+        self.boot = hass.data.setdefault(DOMAIN + "_update_boot", uuid4().hex)
+        self.latest = None
+        self.error = None
+        self.busy = False
+        self.restart_requested = False
+        self.listeners = set()
+        self.lock = asyncio.Lock()
+
+    @property
+    def enabled(self):
+        return self.entry.data.get("auto_update_enabled", False)
+
+    @property
+    def pending(self):
+        return self.entry.data.get("release_update_pending")
+
+    @callback
+    def save(self, **changes):
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **changes})
+        if self.pending:
+            entity = er.async_get(self.hass).async_get_entity_id(
+                "sensor", DOMAIN, f"{self.entry.entry_id}_installation_status")
+            state = self.hass.states.get(entity) if entity else None
+            if state:
+                self.hass.states.async_set(entity, "wachten", {**state.attributes, "confirmed_profile": None,
+                    "summary": "VitaPower past de volledige software-uitgave toe."})
+        for listener in tuple(self.listeners):
+            listener()
+
+    @callback
+    def start(self):
+        self.entry.async_on_unload(async_track_time_interval(self.hass, self.schedule, INTERVAL))
+        self.entry.async_on_unload(async_track_time_interval(self.hass, self.schedule_resume, timedelta(seconds=15)))
+        if self.hass.is_running:
+            self.schedule()
+        else:
+            self.entry.async_on_unload(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self.schedule))
+
+    @callback
+    def schedule(self, _event=None):
+        if not self.lock.locked():
+            self.entry.async_create_background_task(self.hass, self.check(), "VitaPower-uitgave bijwerken")
+
+    @callback
+    def schedule_resume(self, _event=None):
+        if not self.pending and not self.lock.locked() and self.entry.data.get("release_update_resume"):
+            self.entry.async_create_background_task(self.hass, self.maybe_resume(), "VitaPower-regeling hervatten")
+
+    async def set_enabled(self, enabled):
+        changes = {"auto_update_enabled": enabled,
+                   "auto_update_prereleases": self.entry.data.get("auto_update_prereleases", "b" in self.running_version)}
+        if not enabled:
+            changes["release_update_resume"] = False
+            if self.pending:
+                changes["release_update_pending"] = {**self.pending, "resume": False}
+        self.save(**changes)
+        if enabled:
+            self.schedule()
+
+    async def fetch_latest(self):
+        session = async_get_clientsession(self.hass)
+        async with session.get(f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=30",
+                               headers={"Accept": "application/vnd.github+json", "User-Agent": "VitaPower-HA"},
+                               timeout=ClientTimeout(total=20)) as response:
+            response.raise_for_status()
+            rows = await response.json()
+        if not isinstance(rows, list):
+            raise ValueError("GitHub gaf geen lijst met gepubliceerde uitgaven terug.")
+        self.latest = newest_release(rows, self.entry.data.get("auto_update_prereleases", "b" in self.running_version))
+        if self.latest is None:
+            raise ValueError("Er is geen passende gepubliceerde uitgave gevonden.")
+
+    async def check(self, *, install=False):
+        if self.lock.locked() or self.restart_requested:
+            return
+        async with self.lock:
+            self.busy = True
+            try:
+                self.error = None
+                if not self.pending:
+                    await self.maybe_resume()
+                if self.pending:
+                    await self.advance()
+                else:
+                    await self.fetch_latest()
+                    target = self.latest["tag_name"]
+                    applied = self.entry.data.get("release_update_applied")
+                    # Never downgrade an installed version or follow untagged main.
+                    if (install or self.enabled) and version_key(target) >= version_key(self.running_version) and target != applied:
+                        resume = (self.hass.states.is_state("input_boolean.vp_control_enabled", "on")
+                                  and self.hass.states.is_state("input_select.vp_mode", "Automatisch"))
+                        self.save(release_update_pending={"version": target, "stage": "download", "resume": resume})
+                        await self.advance()
+                if not self.pending and not self.restart_requested:
+                    await self.maybe_resume()
+            except (OSError, ValueError, HomeAssistantError, ClientError, TimeoutError):
+                # Parser/HA exceptions can include private YAML or URLs. Expose a
+                # fixed diagnostic, retaining the transaction for a later retry.
+                self.error = "De update is gestopt. Controleer de bestanden, Marktplaats en verbinding; de controle wordt herhaald."
+                if self.enabled or self.pending:
+                    _LOGGER.warning(self.error)
+                    from homeassistant.components import persistent_notification
+                    persistent_notification.async_create(self.hass, self.error, "VitaPower bijwerken", DOMAIN + "_update")
+            finally:
+                self.busy = False
+                self.save()
+
+    async def release_control(self):
+        config = self.entry.runtime_data
+        hw = config.get("hardware", {})
+        if self.entry.data.get("installation_mode") != "guided":
+            return
+        entries = {row.entry_id for row in self.hass.config_entries.async_entries(DRIVER)
+                   if not row.disabled_by and row.source != "ignore"}
+        devices = {row.device_id for row in er.async_get(self.hass).entities.values()
+                   if row.platform == DRIVER and row.config_entry_id in entries and row.device_id}
+        if len(entries) > 1 or len(devices) > 1:
+            raise ValueError("De automatische driverupdate ondersteunt één VitaPower-hoofdunit.")
+        if not hw.get("writer_select") or not hw.get("remote_active"):
+            raise ValueError("De fysieke koppeling ontbreekt.")
+        await self.hass.services.async_call("input_boolean", "turn_off", {"entity_id": "input_boolean.vp_control_enabled"}, blocking=True)
+        await self.hass.services.async_call("select", "select_option", {
+            "entity_id": hw["writer_select"], "option": hw.get("release_option", "auto")}, blocking=True)
+        for _ in range(30):
+            template = Template("{% from 'vitapower_control.jinja' import neutral %}"
+                                "{{ (neutral|as_function)(hw,as_timestamp(now())) }}", self.hass)
+            if template.async_render({"hw": hw}) is True:
+                await self.hass.services.async_call("input_boolean", "turn_off", {"entity_id": "input_boolean.vp_remote_owned"}, blocking=True)
+                return
+            await asyncio.sleep(1)
+        raise ValueError("De accu heeft de fysieke vrijgave nog niet bevestigd.")
+
+    async def validate(self):
+        if await async_check_ha_config_file(self.hass):
+            raise ValueError("De Home Assistant-configuratie is niet geldig.")
+
+    async def restart(self):
+        await self.validate()
+        self.restart_requested = True
+        try:
+            await self.hass.services.async_call("homeassistant", "restart", {}, blocking=True)
+        except HomeAssistantError:
+            self.restart_requested = False
+            raise
+
+    async def advance(self):
+        txn = dict(self.pending)
+        target = txn["version"]
+        if not version_key(target) or txn["stage"] not in ("download", "activate", "verify"):
+            raise ValueError("Ongeldige updatebewerking.")
+        await self.release_control()
+        if txn["stage"] == "download":
+            on_disk = await self.hass.async_add_executor_job(disk_version)
+            if on_disk != target:
+                entity = er.async_get(self.hass).async_get_entity_id("update", "marketplace", REPOSITORY_ID)
+                if not entity:
+                    raise ValueError("De VitaPower-installatie ontbreekt in de Marktplaats.")
+                await self.hass.services.async_call("update", "install", {"entity_id": entity, "version": target}, blocking=True)
+                if await self.hass.async_add_executor_job(disk_version) != target:
+                    raise ValueError("De Marktplaats heeft de gevraagde uitgave niet geplaatst.")
+            txn["stage"] = "activate"
+            self.save(release_update_pending=txn)
+        if self.running_version != target:
+            await self.restart()
+            return
+        mode = self.entry.data.get("installation_mode")
+        if mode not in ("guided", "monitor"):
+            raise ValueError("Rond de pakketinstallatie eerst af via de installatiehulp.")
+        root = Path(self.hass.config.path())
+        if txn["stage"] == "activate":
+            def validate_in_executor():
+                asyncio.run_coroutine_threadsafe(self.validate(), self.hass.loop).result(timeout=90)
+            result = await self.hass.async_add_executor_job(apply_release, root, mode, validate_in_executor)
+            txn.update(stage="verify", installed_boot=self.boot)
+            updates = {"release_update_pending": txn}
+            if result["driver_backup"]:
+                updates["driver_backup"] = result["driver_backup"]
+            self.save(**updates)
+            if result["changed"]:
+                await self.restart()
+                return
+            txn["installed_boot"] = None  # Identical bytes need no second restart.
+            self.save(release_update_pending=txn)
+        if txn.get("installed_boot") == self.boot:
+            await self.restart()
+            return
+        await self.hass.async_add_executor_job(verify_release, root, mode)
+        await self.validate()
+        self.save(release_update_applied=target, release_update_pending=None,
+                  release_update_resume=bool(txn.get("resume")))
+        from homeassistant.components import persistent_notification
+        persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
+
+    async def maybe_resume(self):
+        if not self.entry.data.get("release_update_resume"):
+            return
+        hw = self.entry.runtime_data.get("hardware", {})
+        template = Template("{% from 'vitapower_control.jinja' import released, current, profile_confirmed %}"
+            "{{ is_state('input_select.vp_mode','Automatisch') and "
+            "(profile_confirmed|as_function)(hw.installation_profile,as_timestamp(now())) and "
+            "(released|as_function)(hw,as_timestamp(now())) and "
+            "(current|as_function)(hw,as_timestamp(now()),physical=false) is number }}", self.hass)
+        if self.hass.states.is_state("input_boolean.vp_control_enabled", "on"):
+            self.save(release_update_resume=False)
+        elif template.async_render({"hw": hw}) is True:
+            await self.hass.services.async_call("input_boolean", "turn_on", {"entity_id": "input_boolean.vp_control_enabled"}, blocking=True)
+            self.save(release_update_resume=False)

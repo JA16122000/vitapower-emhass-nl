@@ -122,6 +122,9 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         return any(self.hass.states.is_state(key, "on") for key in GUARDS)
 
     def _installation_busy(self):
+        editing = self._editing()
+        if editing and editing.data.get("release_update_pending"):
+            return True
         if self._busy():
             return True
         # Absence is normal on a first installation. An existing controller in an

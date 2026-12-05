@@ -77,7 +77,7 @@ def _local_modules():
     entries = _module("homeassistant.config_entries", ConfigFlow=_FlowAPI, ConfigEntry=object, SOURCE_RECONFIGURE="reconfigure")
     devices = _module("homeassistant.helpers.device_registry", async_get=lambda hass: hass.devices)
     helpers = _module("homeassistant.helpers", device_registry=devices, selector=selectors, entity_registry=registry, event=events)
-    constants = _module("homeassistant.const", Platform=types.SimpleNamespace(SENSOR="sensor"),
+    constants = _module("homeassistant.const", Platform=types.SimpleNamespace(SENSOR="sensor", SWITCH="switch", UPDATE="update"),
                         EVENT_HOMEASSISTANT_STARTED="homeassistant_started")
     modules = [devices, selectors, registry, events, core, entries, helpers, constants,
                _module("homeassistant", config_entries=entries, helpers=helpers),
@@ -151,6 +151,10 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sensor.extra_state_attributes["confirmed_profile"], "plug_4")
 
     async def test_pending_helpers_wait_for_release_and_never_dispatch(self):
+        updater = _module("custom_components.vitapower_setup.release_update", ReleaseUpdater=Mock(), disk_version=Mock())
+        boundary = patch.dict(sys.modules, {updater.__name__: updater})
+        boundary.start()
+        self.addCleanup(boundary.stop)
         hass = Mock()
         hass.config_entries.async_forward_entry_setups = AsyncMock()
         hass.services.async_call = AsyncMock()
