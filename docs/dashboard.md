@@ -268,7 +268,9 @@ entities:
 
 ## Planningsgrafiek
 
-De volledige installatiewizard installeert **ApexCharts Card van RomRider** via de Home Assistant-Marktplaats en hergebruikt de kaart als die al aanwezig is. De Marktplaats verzorgt de versiecontrole. Bij een losse YAML-installatie rondt de eerste beheerder die het VitaPower-dashboard opent deze stap automatisch af. De kaart toont de kwartierprijs met een gekleurde lijn en vlakvulling, de Nu-markering en afzonderlijke stroken voor het huishoudplan en verkoop. Met de muis of een tik zie je de prijs en het geplande vermogen. Bij een onbereikbare Marktplaats blijft de lokale grafiek beschikbaar. Accepteer zo nodig de eerste Marktplaatsmelding en kies **ApexCharts opnieuw laden**.
+De volledige installatiewizard installeert **[Statistics Graph Chart Card van cataseven](https://github.com/cataseven/Statistics-Graph-Chart-Card)** via de Home Assistant-Marktplaats. Een bestaande installatie wordt hergebruikt; de Marktplaats verzorgt de updates. Dezelfde grafiek komt mee bij nieuwe installaties en bij het bijwerken van de pakketbestanden. Bij een losse YAML-installatie kan de eerste beheerder die het VitaPower-dashboard opent deze stap afronden. Accepteer zo nodig de eerste Marktplaatsmelding en kies **Grafiek opnieuw laden**. Als de grafiekkaart tijdelijk ontbreekt, blijven de kwartierprijzen, planning en schuifregelaar beschikbaar in de eenvoudige lokale weergave.
+
+De grafiek toont de vloeiende prijslijn met kleurverloop en vlakvulling, de Nu-markering, gemeten acculading en verwachte acculading op de rechter schaal. Onder de grafiek staan aparte stroken voor het huishoudplan en verkoop. De titel noemt vandaag, morgen of beide dagen. Bij de actuele prijs staat €/kWh; voor Zonneplan vermeldt het bijschrift dat belastingen en btw inbegrepen zijn. De melding onder de grafiek geeft aan wanneer het geldige plan 100% verwacht, of dat het huidige plan geen 100% bereikt.
 
 ```yaml
 type: custom:vitapower-plan-card
@@ -284,7 +286,7 @@ Verschijnt *Custom element doesn't exist: vitapower-plan-card*? Herlaad het dash
 
 ### Wat betekenen de stroken?
 
-De traplijn toont de inkoopprijs. Groen, oranje en rood lopen van het laagste naar het hoogste prijsniveau binnen de getoonde periode. **Groen** geeft gepland laden aan en **geel** gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.
+De prijslijn toont de inkoopprijs. Het kleurverloop van groen via oranje naar rood volgt de prijsniveaus in €/kWh. De aparte stroken tonen de laad- en ontlaadplanning. **Groen** geeft gepland laden aan en **geel** gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.
 
 Met **Samen** zie je vandaag en morgen zodra de prijzen er zijn. Een lichtpaarse markering betekent **Verkoopkans**. Het tarief komt in aanmerking en de verwachte acculading aan het begin van dat kwartier ligt voldoende boven de berekende avondreserve. Elke kans gebruikt het huishoudplan als uitgangspunt. Meerdere kansen kun je daarom niet zonder herberekening bij elkaar optellen. Ook bij netverkoop uit kun je kansen bekijken. De volle paarse markering **Verkopen (vrijgegeven)** verschijnt uitsluitend in het huidige kwartier bij een door de regeling vrijgegeven en bevestigde ontlaadopdracht. Werkelijk netto teruggeleverd vermogen lees je op de netmeter. Bij de grafiek staat welke verkoopstand geldt en of je in proefbedrijf kijkt.
 

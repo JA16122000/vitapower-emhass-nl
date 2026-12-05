@@ -1,14 +1,14 @@
-"""Install the official ApexCharts dashboard resource through Home Assistant Marketplace."""
+"""Install Statistics Graph Chart Card through Home Assistant Marketplace."""
 import asyncio
 import logging
 
 
-REPOSITORY = "RomRider/apexcharts-card"
-REPOSITORY_ID = "331701152"
+REPOSITORY = "cataseven/Statistics-Graph-Chart-Card"
+REPOSITORY_ID = "1034932856"
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_prepare_apexcharts(hass):
+async def async_prepare_statistics(hass):
     """Called by the confirmed full installer. Preserve any version the owner already uses."""
     if "marketplace" not in hass.config.components:
         return False
@@ -21,7 +21,7 @@ async def async_prepare_apexcharts(hass):
                     if getattr(entry, "runtime_data", None) is not None), None)
     if manager is None:
         return False
-    lock = hass.data.setdefault("vitapower_setup_apexcharts_lock", asyncio.Lock())
+    lock = hass.data.setdefault("vitapower_setup_statistics_lock", asyncio.Lock())
     async with lock:
         repo = manager.repositories.get_by_id(REPOSITORY_ID)
         if repo is None or repo.data.full_name.casefold() != REPOSITORY.casefold():
@@ -34,7 +34,7 @@ async def async_prepare_apexcharts(hass):
         try:
             await repo.async_install_repository()
         except (MarketplaceError, OSError, TimeoutError) as exc:
-            _LOGGER.warning("ApexCharts-installatie via Marktplaats: %s", type(exc).__name__)
+            _LOGGER.warning("Statistics Graph-installatie via Marktplaats: %s", type(exc).__name__)
         finally:
             if repo.data.installed:
                 async_dispatcher_send(hass, SIGNAL_REPOSITORY_INSTALLED, repo)
