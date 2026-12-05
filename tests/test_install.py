@@ -164,6 +164,12 @@ class Install(unittest.TestCase):
         output = self.tmp / "uitgave"
         distribution(output)
         source = output / SOURCE_NAME
+        # The README also links the installer committed at the repository root.
+        # Compare payloads, so zlib/Python compression differences do not matter.
+        with ZipFile(ROOT / INSTALL_NAME) as published, ZipFile(output / INSTALL_NAME) as built:
+            self.assertEqual(set(published.namelist()), set(built.namelist()))
+            for name in built.namelist():
+                self.assertEqual(published.read(name), built.read(name), name)
         with ZipFile(source) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read(PREFIX + INSTALL_NAME), (output / INSTALL_NAME).read_bytes())

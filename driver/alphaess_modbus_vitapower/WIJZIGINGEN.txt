@@ -11,6 +11,12 @@ Lokale wijzigingen ten opzichte van de oorspronkelijke 0.4.0:
 - control.py wist de oude aanvraag, controleert de fysieke vrijgave en
   begrenst elke nieuw bevestigde opdracht in tijd en tot de kwartiergrens.
 - number.py maakt opstartbeveiliging=1 zichtbaar op het vermogenssetpoint.
+- control.py geeft bij afsluiten vrij via een afgewachte HA-shutdownjob,
+  voordat de gedeelde Modbus-verbinding bij homeassistant_stop sluit.
+  Een al bevestigde vrijgave wordt bij later ontladen van de integratie
+  niet opnieuw over de gesloten verbinding verstuurd. Een mislukte
+  vrijgave blijft onbevestigd en wordt als waarschuwing gemeld.
+- number.py maakt afsluitbeveiliging=1 zichtbaar op het vermogenssetpoint.
 - vendor/alphaess_modbus_vitapower/device.py stelt voor detectie en normaal
   gebruik een minimale pauze van 120 ms tussen Modbus TCP-verzoeken in.
 Dit is een door dit project aangepaste distributie. Vragen over deze
