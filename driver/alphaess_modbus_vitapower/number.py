@@ -84,6 +84,7 @@ class VitaPowerSetpointNumber(VitaPowerEntity, RestoreNumber):
         """Expose which driver is running, including after a component update."""
         attributes = dict(super().extra_state_attributes or {})
         attributes["opstartbeveiliging"] = getattr(self._controller, "boot_guard_version", 0)
+        attributes["afsluitbeveiliging"] = getattr(self._controller, "shutdown_guard_version", 0)
         return attributes
 
     @property

@@ -10,7 +10,7 @@ from time import monotonic, time
 
 from modbus_connection import ModbusError
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -31,6 +31,7 @@ class VitaPowerController:
     """Apply only explicitly refreshed requests from this runtime and quarter."""
 
     boot_guard_version = 1
+    shutdown_guard_version = 1
 
     def __init__(
         self,
@@ -62,7 +63,7 @@ class VitaPowerController:
             async_track_time_interval(self.hass, self._watchdog, timedelta(seconds=5))
         )
         self.entry.async_on_unload(
-            self.hass.bus.async_listen_once("homeassistant_stop", self._shutdown)
+            self.hass.async_add_shutdown_job(HassJob(self._shutdown))
         )
 
     @callback
@@ -133,7 +134,8 @@ class VitaPowerController:
             if needs_stop:
                 self._release_pending = True
                 async with self._lock:
-                    await self._release()
+                    if self._release_pending:
+                        await self._release()
             return
 
         epoch = self._epoch
@@ -185,16 +187,22 @@ class VitaPowerController:
                 except HomeAssistantError as err:
                     _LOGGER.warning("VitaPower release pending: %s", err)
 
-    async def _shutdown(self, event: object) -> None:
-        await self.async_shutdown()
+    async def _shutdown(self) -> None:
+        """Confirm release before Core's STOP listeners close shared Modbus IO."""
+        try:
+            await self.async_shutdown()
+        except HomeAssistantError as err:
+            _LOGGER.warning("VitaPower release could not be confirmed during shutdown: %s", err)
 
     async def async_shutdown(self) -> None:
         """Fence out queued commands on shutdown and on config entry unload."""
-        self._stopping = True
-        self._clear()
-        self._release_pending = True
+        if not self._stopping:
+            self._stopping = True
+            self._clear()
+            self._release_pending = True
         async with self._lock:
-            await self._release()
+            if self._release_pending:
+                await self._release()
 
     @callback
     def _notify(self) -> None:

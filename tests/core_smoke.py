@@ -1,12 +1,14 @@
 """Boot and restart genuine Core in the CI container's disposable /config."""
 import asyncio
+import importlib
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from homeassistant import bootstrap
 from homeassistant.config_entries import ConfigEntryState, SOURCE_USER
-from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.runner import RuntimeConfig, create_event_loop
@@ -15,6 +17,46 @@ CONFIG = Path('/config')
 MARKER = CONFIG / '.vp-core-smoke'
 WIZARD = 'vitapower_setup'
 DRIVER = 'alphaess_modbus_vitapower'
+
+
+class ShutdownProbe:
+    """No network IO: a battery whose transport closes at Core's STOP event."""
+
+    def __init__(self):
+        self.modbus_unit = self
+        self.dispatch_command = None
+        self.active = True
+        self.closed = False
+        self.actions = []
+
+    async def async_stop_dispatch(self):
+        assert not self.closed, 'release was attempted after Modbus closed'
+        self.actions.append('release')
+        self.active = False
+
+    async def read_holding_registers(self, address, count):
+        assert not self.closed and (address, count) == (0x0880, 1)
+        self.actions.append('readback')
+        return [int(self.active)]
+
+    async def async_close(self, event):
+        self.closed = True
+        self.actions.append('close')
+
+
+async def prepare_shutdown_probe(hass):
+    """Exercise the distributed driver under genuine Core shutdown ordering."""
+    control = importlib.import_module(f'custom_components.{DRIVER}.control')
+    device = ShutdownProbe()
+    # Modbus registers this before returning a unit to the integration.
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, device.async_close)
+    controller = control.VitaPowerController(hass, SimpleNamespace(async_on_unload=lambda _: None),
+                                           SimpleNamespace(device=device))
+    controller.async_start()
+    await controller.async_apply()
+    device.active = True
+    device.actions.clear()
+    return controller, device
 
 
 async def exercise(restart):
@@ -77,8 +119,14 @@ async def exercise(restart):
             # Allow multiple of the controller's two-second cycles to run.
             await asyncio.sleep(5)
             assert hass.states.is_state('input_boolean.vp_control_enabled', 'off')
+        controller, probe = await prepare_shutdown_probe(hass)
     finally:
         await hass.async_stop(force=True)
+    assert probe.actions == ['release', 'readback', 'close'], probe.actions
+    assert not probe.active and not controller._release_pending
+    # An entry unload after STOP must not try to use the closed transport.
+    await controller.async_shutdown()
+    assert probe.actions == ['release', 'readback', 'close'], probe.actions
     assert not writes, writes
     if not restart:
         MARKER.write_text(session, encoding='utf-8')

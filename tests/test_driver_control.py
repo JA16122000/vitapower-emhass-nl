@@ -31,12 +31,39 @@ class Dispatch:
     duration: int
 
 
+class FakeHassJob:
+    def __init__(self, target, name=None):
+        self.target = target
+
+
+class FakeHass:
+    """Run HA's awaited shutdown jobs before its concurrent stop listeners."""
+
+    def __init__(self):
+        self.shutdown_jobs = []
+        self.stop_listeners = []
+        self.bus = NS(async_listen_once=self.async_listen_once)
+
+    def async_listen_once(self, event, listener):
+        assert event == "homeassistant_stop"
+        self.stop_listeners.append(listener)
+        return lambda: self.stop_listeners.remove(listener)
+
+    def async_add_shutdown_job(self, job):
+        self.shutdown_jobs.append(job)
+        return lambda: self.shutdown_jobs.remove(job)
+
+    async def async_stop(self):
+        await asyncio.gather(*(job.target() for job in self.shutdown_jobs))
+        await asyncio.gather(*(listener(None) for listener in self.stop_listeners))
+
+
 with patch.dict(sys.modules):
     for name in ["homeassistant", "homeassistant.helpers", "driver", "driver.vendor"]:
         module(name)
     module("modbus_connection", ModbusError=ModbusError)
     module("homeassistant.exceptions", HomeAssistantError=HAError)
-    module("homeassistant.core", HomeAssistant=object, callback=lambda x: x)
+    module("homeassistant.core", HomeAssistant=object, HassJob=FakeHassJob, callback=lambda x: x)
     module("homeassistant.helpers.event", async_track_time_interval=lambda *args: None)
     module("driver.const", DEFAULT_CHARGE_CUTOFF=100, DEFAULT_DISCHARGE_CUTOFF=10, MODE_AUTO="auto", MODE_OFF="off")
     module("driver.coordinator", VitaPowerConfigEntry=object, VitaPowerDataUpdateCoordinator=object)
@@ -52,6 +79,7 @@ class FakeDevice:
         self.hardware_on = True
         self.refuse_to_release = False
         self.write_error = False
+        self.closed = False
         self.dispatch_command = None
         self.commands = []
         self.modbus_unit = self
@@ -59,12 +87,16 @@ class FakeDevice:
         self.settings = NS(charge_cutoff_soc=95, discharge_cutoff_soc=10)
 
     async def async_stop_dispatch(self):
+        if self.closed:
+            raise ModbusError("ClientClosedError")
         self.commands.append("stop")
         self.dispatch_command = None
         if not self.refuse_to_release:
             self.hardware_on = False
 
     async def read_holding_registers(self, address, count):
+        if self.closed:
+            raise ModbusError("ClientClosedError")
         assert (address, count) == (0x880, 1)
         return [int(self.hardware_on)]
 
@@ -75,6 +107,10 @@ class FakeDevice:
             raise ModbusError("lost response")
         self.dispatch_command = cmd
 
+    async def async_close(self, event):
+        self.closed = True
+        self.commands.append("close")
+
 
 class Tests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -82,8 +118,10 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.wall,self.mono=900*100+7,100.0
         ctrl.time=lambda: self.wall
         ctrl.monotonic=lambda: self.mono
-        self.c=ctrl.VitaPowerController(NS(bus=NS(async_listen_once=lambda *a: None)),
-            NS(async_on_unload=lambda _:None),NS(device=self.dev))
+        self.hass=FakeHass()
+        self.unload_callbacks=[]
+        self.c=ctrl.VitaPowerController(self.hass,
+            NS(async_on_unload=self.unload_callbacks.append),NS(device=self.dev))
 
     async def boot(self):
         self.c.mode,self.c.setpoint="on",3200
@@ -209,6 +247,65 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             await self.charge()
         self.assertFalse(self.dev.hardware_on)
         self.assertNotIn(2000,[abs(c.power) for c in self.dev.commands if c!="stop"])
+
+    async def test_shutdown_releases_before_modbus_closes_its_connection(self):
+        # Core registers Modbus's stop listener while acquiring the unit,
+        # before the VitaPower controller starts. Their STOP listeners race.
+        self.hass.bus.async_listen_once("homeassistant_stop", self.dev.async_close)
+        await self.boot()
+        await self.charge()
+        await self.hass.async_stop()
+        self.assertEqual(self.dev.commands[-2:], ["stop", "close"])
+        self.assertFalse(self.dev.hardware_on)
+        self.assertFalse(self.c._release_pending)
+        with self.assertRaises(HAError):
+            await self.charge()
+
+    async def test_unload_after_confirmed_shutdown_does_not_reopen_closed_connection(self):
+        self.hass.bus.async_listen_once("homeassistant_stop", self.dev.async_close)
+        await self.boot()
+        await self.charge()
+        await self.hass.async_stop()
+        before=list(self.dev.commands)
+        await self.c.async_shutdown()
+        self.assertEqual(self.dev.commands, before)
+
+    async def test_auto_queued_behind_shutdown_reuses_the_confirmed_release(self):
+        await self.boot()
+        await self.charge()
+        await self.c._lock.acquire()
+        shutdown=asyncio.create_task(self.c.async_shutdown())
+        await asyncio.sleep(0)
+        auto=asyncio.create_task(self.c.async_set_mode("auto"))
+        await asyncio.sleep(0)
+        before=self.dev.commands.count("stop")
+        self.c._lock.release()
+        await asyncio.gather(shutdown,auto)
+        self.assertEqual(self.dev.commands.count("stop"), before+1)
+        self.assertFalse(self.c._release_pending)
+
+    async def test_failed_shutdown_release_is_reported_and_stays_unconfirmed(self):
+        await self.boot()
+        await self.charge()
+        self.dev.refuse_to_release=True
+        with self.assertLogs(ctrl.__name__, level="WARNING") as captured:
+            await self.hass.async_stop()
+        self.assertTrue(any("release" in line for line in captured.output))
+        self.assertTrue(self.c._release_pending)
+        with self.assertRaises(HAError):
+            await self.charge()
+        # A failed attempt may still be retried before the transport closes.
+        self.dev.refuse_to_release=False
+        await self.c.async_shutdown()
+        self.assertFalse(self.c._release_pending)
+
+    async def test_shutdown_job_is_removed_when_config_entry_unloads(self):
+        await self.boot()
+        self.assertEqual(len(self.hass.shutdown_jobs), 1)
+        for remove in self.unload_callbacks:
+            if remove is not None:
+                remove()
+        self.assertEqual(self.hass.shutdown_jobs, [])
 
     async def test_auto_cancels_queued_power_change(self):
         await self.boot()
