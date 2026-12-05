@@ -1,0 +1,95 @@
+"""Transactional application of one release, using the freshly loaded installer.
+
+Blocking file work belongs in an executor. Never imports or reloads downloaded
+Python into a running Home Assistant process.
+"""
+from hashlib import sha256
+import os
+from pathlib import Path
+import runpy
+
+from .marketplace_bundle import _package, check_guarded_driver, install_bundle, preview_bundle
+from .marketplace_config import _read, _regular, _stage, _sync_directory, apply_config, prepare_config
+
+
+def preview_release(root, mode):
+    assets = preview_bundle(root, mode=mode)
+    if assets["conflicts"]:
+        raise ValueError("Afwijkende pakketbestanden: " + ", ".join(assets["conflicts"]))
+    registration = prepare_config(root, mode=mode)
+    driver = check_guarded_driver(root) if mode == "guided" else None
+    # Opting into release updates does not authorize replacing an unguarded
+    # third-party integration or adding physical control to a monitor install.
+    if driver is not None and "met opstartbeveiliging" not in driver:
+        raise ValueError("Werk de bewaakte driver eerst bij via de installatiehulp.")
+    return assets, registration, driver
+
+
+def _restore_registration(root, before, desired):
+    for name, raw in reversed(list(before.items())):
+        now = _read(root, name)
+        if now == raw:
+            continue
+        if (sha256(now).hexdigest() if now is not None else None) != desired[name]:
+            raise ValueError("De configuratie is buiten de update gewijzigd; de reservekopie is bewaard.")
+        dest = _regular(root, name)
+        if raw is None:
+            dest.unlink()
+        else:
+            staged = _stage(dest.parent, raw, dest.stat().st_mode & 0o777)
+            try:
+                os.replace(staged, dest)
+            finally:
+                staged.unlink(missing_ok=True)
+        _sync_directory(dest.parent)
+
+
+def apply_release(root, mode, validate):
+    """Keep private values; roll back owned assets, registration and driver on failure."""
+    root = Path(root)
+    assets, registration, driver = preview_release(root, mode)
+    before = {name: _read(root, name) for name in registration["versions"]}
+    result = {"changed": [], "backups": [], "driver_backup": None}
+    with _package() as package:
+        manager = runpy.run_path(str(package[0] / "driver/beheer.py"))
+
+        def finish():
+            if prepare_config(root, mode=mode) != registration:
+                raise ValueError("De configuratie is sinds de updatecontrole gewijzigd.")
+            token = None
+            try:
+                saved = apply_config(root, registration)
+                if saved.get("warnings"):
+                    raise ValueError("Controleer de opslag voordat de update wordt hervat.")
+                result["changed"].extend(saved["changed"])
+                result["backups"].extend(saved["backups"])
+                if driver is not None:
+                    # The outer bundle transaction already owns the Marketplace
+                    # lock. The driver manager takes only its separate driver lock.
+                    state, token, _ = manager["apply"](root, "install", expected=driver)
+                    result["driver_backup"] = token
+                    if state != driver:
+                        result["changed"].append("custom_components/alphaess_modbus_vitapower")
+                validate()
+            except BaseException:
+                try:
+                    if token:
+                        manager["apply"](root, "restore", token)
+                finally:
+                    _restore_registration(root, before, registration["desired"])
+                raise
+
+        installed = install_bundle(root, mode=mode, expected=assets["versions"], after_install=finish)
+        result["changed"].extend(installed["changed"])
+    return result
+
+
+def verify_release(root, mode):
+    assets, registration, driver = preview_release(root, mode)
+    if assets["changed"] or registration["changed"]:
+        raise ValueError("Nog niet alle bestanden van de uitgave zijn geplaatst.")
+    if driver is not None:
+        with _package() as package:
+            manager = runpy.run_path(str(package[0] / "driver/beheer.py"))
+            if driver != manager["GUARDED"]:
+                raise ValueError("De driver komt nog niet overeen met de uitgave.")

@@ -35,6 +35,7 @@ class SetupStatus(SensorEntity):
     def _profile_held(self):
         config = getattr(self._entry, "runtime_data", None) or {}
         return (self._entry.data.get("profile_change_pending")
+                or self._entry.data.get("release_update_pending")
                 or config.get("read_profile_revision") != self._entry.data.get("profile_revision"))
 
     @property

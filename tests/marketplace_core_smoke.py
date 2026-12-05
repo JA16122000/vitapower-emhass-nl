@@ -77,7 +77,10 @@ def check_monitor_templates(hass, views):
 def check_observation_entities(hass, entry):
     registry = er.async_get(hass)
     rows = er.async_entries_for_config_entry(registry, entry.entry_id)
-    assert len(rows) == 10, [(row.entity_id, row.unique_id) for row in rows]
+    assert len(rows) == 12, [(row.entity_id, row.unique_id) for row in rows]
+    switch = registry.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_automatic_updates")
+    assert switch and hass.states.is_state(switch, "off")  # No silent opt-in on a new installation.
+    assert registry.async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_complete_release")
     keys = {"ac_power_w", "soc_pct", "soh_pct", "charge_room_w", "discharge_room_w",
             "app_charge_w", "reason", "planned_w", "estimated_price_band"}
     device_ids = set()
@@ -168,6 +171,24 @@ async def frontend(hass, guided):
             assert not modules
 
 
+async def check_complete_release_entity(hass, entry):
+    """Install an identical monitor payload through HA's genuine update service."""
+    manager = entry.runtime_data["release_updater"]
+    async with manager.lock:
+        pass
+    async def local_release():
+        manager.latest = {"tag_name": manager.running_version}
+    manager.fetch_latest = local_release
+    await local_release()
+    manager.save()
+    entity = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_complete_release")
+    assert hass.states.is_state(entity, "on"), hass.states.get(entity)
+    await hass.services.async_call("update", "install", {"entity_id": entity}, blocking=True)
+    assert not manager.error and not manager.pending, manager.error
+    assert entry.data["release_update_applied"] == manager.running_version
+    assert hass.states.is_state(entity, "off"), hass.states.get(entity)
+
+
 async def exercise(route, restart):
     guided = route == "guided"
     if not restart:
@@ -228,6 +249,7 @@ async def exercise(route, restart):
             else:
                 assert not hass.states.get("input_boolean.vp_control_enabled")
                 assert not hass.states.get("automation.vp_regulate")
+                await check_complete_release_entity(hass, entry)
         else:
             MARKER.write_text(entry.entry_id, encoding="utf-8")
     finally:
