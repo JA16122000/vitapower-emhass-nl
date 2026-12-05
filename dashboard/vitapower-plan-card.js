@@ -279,8 +279,9 @@ class VitaPowerPlanCard extends HTMLElement {
       if (event.type === "pointerdown") this.select(index);
       else if (event.pointerType !== "touch" && this.hover !== index) { this.hover=index; this.render(); }
     };
-    this.$(".plot").addEventListener("pointermove", inspect);
-    this.$(".plot").addEventListener("pointerdown", inspect);
+    // The child chart handles pointer events; observe them before it stops bubbling.
+    this.$(".plot").addEventListener("pointermove", inspect, {capture:true,passive:true});
+    this.$(".plot").addEventListener("pointerdown", inspect, {capture:true,passive:true});
     this.$(".plot").addEventListener("pointerleave", () => { this.hover=null; this.render(); });
   }
 

@@ -11,7 +11,8 @@ const ctx = new Proxy({}, {
     return key in object ? object[key] : () => {};
   }
 });
-function el() { return {style:{}, dataset:{}, setAttribute() {}, addEventListener() {}, replaceChildren() {}}; }
+function el() { return {style:{}, dataset:{}, listeners:{}, setAttribute() {},
+  addEventListener(name,handler,options) {this.listeners[name]={handler,options};}, replaceChildren() {}}; }
 class Element {
   attachShadow() {
     const elements = { canvas: {...el(),clientWidth:500,clientHeight:185,getContext:() => ctx}, input:el(),
@@ -180,6 +181,24 @@ card.render();
 await Promise.resolve();
 assert.equal(Date.parse(rangeEvents.at(-1).detail.customStart),start);
 assert.equal(Date.parse(rangeEvents.at(-1).detail.customEnd),start+86400000);
+// The chart may stop bubbling pointer events. Capture them and move the slider/details
+// without changing the saved selection or resetting the graph's time range.
+const plot = card.$(".plot");
+plot.getBoundingClientRect = () => ({left:100});
+assert.equal(plot.listeners.pointermove.options.capture,true);
+assert.equal(plot.listeners.pointerdown.options.capture,true);
+card.select(40);
+card.axis={x0:0,x1:960,t0:start,scale:960/(96*900000)};
+const beforeHover=rangeEvents.length;
+plot.listeners.pointermove.handler({type:"pointermove",pointerType:"mouse",clientX:350});
+assert.equal(card.hover,25);
+assert.equal(card.$("input").value,25);
+assert.match(card.$(".detail").textContent,/06:15–06:30/);
+assert.equal(card.selected,40);
+plot.listeners.pointerleave.handler();
+assert.equal(card.$("input").value,40);
+await Promise.resolve();
+assert.equal(rangeEvents.length,beforeHover);
 for (const [date, hours] of [["2026-03-28",47],["2026-10-24",49]]) {
   const starts=[...clock.quarters(date),...clock.quarters(new Date(Date.parse(date+"T12:00:00Z")+86400000).toISOString().slice(0,10))];
   card.starts=starts;
