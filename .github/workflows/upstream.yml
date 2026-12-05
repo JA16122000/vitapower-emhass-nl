@@ -15,6 +15,9 @@ permissions:
   contents: read
 concurrency:
   group: vitapower-upstream-${{ github.ref }}
+  # Bewaar timerstarts die tegelijk met een vervolgcontrole in de wachtrij komen.
+  # De standaardwachtrij vervangt een wachtende run, ook bij cancel-in-progress: false.
+  queue: max
   cancel-in-progress: false
 jobs:
   voorbereiden:
