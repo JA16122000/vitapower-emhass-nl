@@ -356,7 +356,7 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: time_pattern
-        seconds: '/2'
+        seconds: '/1'
         id: nom
       - trigger: time_pattern
         seconds: '/5'
