@@ -396,6 +396,7 @@ class CommissioningTest(unittest.TestCase):
         add("input_text.vp_plan_session", sid)
         add("input_text.vp_release_session", sid)
         add("input_boolean.vp_control_enabled", "on")
+        add("input_boolean.vp_control_paused", "off")
         self.status_id = "sensor.renamed_vitapower_status"
         self.status_entities = [self.status_id]
         self.entry_info = {"domain": "vitapower_setup", "state": "loaded"}
@@ -410,6 +411,72 @@ class CommissioningTest(unittest.TestCase):
         self.current = as_function(module.current)
         self.neutral = as_function(module.neutral)
         self.permitted = as_function(module.permitted)
+        self.recovery_healthy = as_function(module.recovery_healthy)
+        self.recovery_allowed = as_function(module.recovery_allowed)
+
+    def prepare_recovery(self):
+        self.states["input_boolean.vp_control_paused"].state = "on"
+        self.states["input_boolean.vp_control_paused"].last_changed = datetime.fromtimestamp(self.now_s-35, timezone.utc)
+        self.states["input_boolean.vp_control_enabled"].last_changed = datetime.fromtimestamp(self.now_s-50, timezone.utc)
+        self.add("input_boolean.vp_remote_owned", "off")
+        self.add("automation.vp_regulate", "on")
+        self.add("input_datetime.vp_control_recovery_after", "past", timestamp=self.now_s-1)
+        self.add("binary_sensor.vp_control_recovery_ready", "on")
+        self.states["binary_sensor.vp_control_recovery_ready"].last_changed = datetime.fromtimestamp(self.now_s-25, timezone.utc)
+
+    def test_healthy_recovery_does_not_bypass_the_physical_pause(self):
+        self.prepare_recovery()
+        self.assertTrue(self.recovery_healthy(self.hw,self.now_s))
+        self.assertTrue(self.recovery_allowed(self.hw,self.now_s))
+        self.assertFalse(self.permitted(self.hw,self.now_s,"Laden",None,1000,self.now_s))
+        self.states["input_boolean.vp_control_paused"].state = "off"
+        self.assertTrue(self.permitted(self.hw,self.now_s,"Laden",None,1000,self.now_s))
+
+    def test_recovery_rechecks_manual_stop_driver_release_and_live_safety(self):
+        self.prepare_recovery()
+        for entity, rejected in [("input_boolean.vp_control_enabled","off"),
+                                 ("input_boolean.vp_remote_owned","on"),
+                                 ("automation.vp_regulate","off"),
+                                 (self.hw["remote_active"],"on"),
+                                 (self.hw["writer_number"],"1000"),
+                                 ("sensor.vp_confirmed_setpoint","1000"),
+                                 (self.hw["battery_fault"],"on"),
+                                 (self.hw["battery_warning"],"unavailable"),
+                                 ("input_text.vp_release_session","pending"),
+                                 ("sensor.vp_grid_current","0"),
+                                 ("input_select.vp_mode","Automatisch")]:
+            with self.subTest(entity=entity,value=rejected):
+                state = self.states[entity]
+                previous = state.state
+                state.state = rejected
+                self.assertFalse(self.recovery_healthy(self.hw,self.now_s))
+                # Even a cached ready=on must never authorize recovery now.
+                self.assertFalse(self.recovery_allowed(self.hw,self.now_s))
+                state.state = previous
+        self.assertTrue(self.recovery_allowed(self.hw,self.now_s))
+
+    def test_recovery_requires_fresh_continuous_readiness_and_backoff(self):
+        self.prepare_recovery()
+        ready = self.states["binary_sensor.vp_control_recovery_ready"]
+        deadline = self.states["input_datetime.vp_control_recovery_after"]
+        for elapsed,expected in [(19.9,False),(20,True),(25,True)]:
+            ready.last_changed = datetime.fromtimestamp(self.now_s-elapsed,timezone.utc)
+            self.assertEqual(self.recovery_allowed(self.hw,self.now_s),expected)
+        ready.last_changed = datetime.fromtimestamp(self.now_s-25,timezone.utc)
+        deadline.attributes["timestamp"] = self.now_s+1
+        self.assertFalse(self.recovery_allowed(self.hw,self.now_s))
+        deadline.attributes["timestamp"] = self.now_s
+        self.assertTrue(self.recovery_allowed(self.hw,self.now_s))
+        ready.attributes["restored"] = True
+        self.assertFalse(self.recovery_allowed(self.hw,self.now_s))
+        ready.attributes["restored"] = False
+        ready.last_reported = datetime.fromtimestamp(self.now_s-6,timezone.utc)
+        self.assertFalse(self.recovery_allowed(self.hw,self.now_s))
+        ready.last_reported = datetime.fromtimestamp(self.now_s-1,timezone.utc)
+        ready.last_changed = datetime.fromtimestamp(self.now_s-50,timezone.utc)
+        self.assertFalse(self.recovery_allowed(self.hw,self.now_s))
+        del deadline.attributes["timestamp"]
+        self.assertFalse(self.recovery_allowed(self.hw,self.now_s))
 
     def test_update_entities_do_not_revoke_a_confirmed_physical_profile(self):
         for entity, value in (("switch.release_updates", "on"), ("update.complete_release", "off"),
@@ -666,8 +733,28 @@ class PackageTest(unittest.TestCase):
         cls.package = yaml.load(path.read_text(encoding="utf-8"), Loader=Loader)
 
     def test_installation_starts_in_shadow_mode(self):
-        self.assertIs(self.package["input_boolean"]["vp_control_enabled"]["initial"], False)
+        self.assertNotIn("initial", self.package["input_boolean"]["vp_control_enabled"])
+        self.assertIs(self.package["input_boolean"]["vp_control_paused"]["initial"], True)
         self.assertEqual(self.package["input_text"]["vp_release_session"]["initial"], "pending")
+
+    def test_watchdog_never_overwrites_user_intent_and_backs_off(self):
+        watchdog = next(a for a in self.package["automation"] if a["id"] == "vp_bundle_control_watchdog")
+        def flatten(tree):
+            if isinstance(tree,dict):
+                yield tree
+                for value in tree.values(): yield from flatten(value)
+            elif isinstance(tree,list):
+                for value in tree: yield from flatten(value)
+        steps = list(flatten(watchdog["actions"]))
+        self.assertFalse(any(s.get("action","").startswith("input_boolean.turn_")
+                             and s.get("target",{}).get("entity_id") == "input_boolean.vp_control_enabled" for s in steps))
+        delay = next(s["variables"]["recovery_delay"] for s in steps if "recovery_delay" in s.get("variables",{}))
+        template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(delay)
+        for attempt,expected in [(1,60),(2,120),(3,240),(4,480),(5,900)]:
+            self.assertEqual(float(template.render(states=lambda _:str(attempt))),expected)
+        recovery = next(s for s in steps if s.get("action") == "input_boolean.turn_off"
+                        and s.get("target",{}).get("entity_id") == "input_boolean.vp_control_paused")
+        self.assertIsNotNone(recovery)
 
     def test_unarmed_unowned_writer_stops_before_any_device_calls(self):
         writer = self.package["script"]["vp_apply_control"]

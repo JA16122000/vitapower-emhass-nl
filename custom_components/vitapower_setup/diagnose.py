@@ -507,6 +507,17 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     checks.append(check("daily_energy", "Dagtellers van de accu", "ok" if available else "optioneel",
                         "De gekoppelde accu rapporteert geladen AC-energie (inclusief zonneoverschot) en ontladen energie in kWh." if available else
                         "Voor de optionele dagkaart: koppel het schrijfbare setpoint en controleer bij hetzelfde apparaat de twee ingeschakelde dagtellers (kWh).", DRIVER))
+    paused = get("input_boolean.vp_control_paused")
+    recovering = armed and alive(paused) and paused.state == "on"
+    if recovering:
+        retry = get("input_datetime.vp_control_recovery_after")
+        deadline = number(retry.attributes.get("timestamp")) if alive(retry) else None
+        remaining = max(0, int(deadline - now + 0.999)) if deadline is not None else None
+        wait = f" De wachttijd duurt nog minimaal {remaining} seconden." if remaining else ""
+        checks.append(check("control_recovery", "Automatisch herstel van sturing", "wachten",
+                            "Je hoofdschakelaar staat aan; de uitvoering is tijdelijk gepauzeerd. "
+                            "De regeling hervat na bevestigde fysieke vrijgave en twintig seconden geldige "
+                            "metingen en regelvoorwaarden." + wait, STATES))
     checks.append(check("switch", "Fysieke bediening", "ok" if armed else "optioneel",
                         "De hoofdschakelaar staat aan. Controleer de fysieke terugmelding op het dashboard." if armed else
                         "De hoofdschakelaar staat uit. Bekijk eerst het plan en volg de ingebruiknameproef."))
@@ -516,7 +527,9 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     # Concrete missing dependencies are more helpful than a "waiting for plan" symptom.
     pending.sort(key=lambda item: item["status"] != "ontbreekt")
     planning_missing = any(c["status"] != "ok" for c in planning)
-    if planning_missing or (armed and pending):
+    if recovering and not planning_missing and all(c["status"] != "ontbreekt" for c in pending):
+        status, summary = "wachten", "De sturing is tijdelijk gepauzeerd en controleert het automatische herstel."
+    elif planning_missing or (armed and pending):
         status, summary = "ontbreekt", "De installatie vraagt nog aandacht."
     elif not armed or pending:
         status, summary = "proefbedrijf", "Het kwartierplan is gereed voor gebruik in proefbedrijf."

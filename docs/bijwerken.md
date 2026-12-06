@@ -10,6 +10,8 @@ Voor een update schakelt de updater de fysieke regeling uit en wacht op de terug
 
 De update-entiteit toont ook de lopende stap, de doelversie en een eventuele fout. Bij een onderbroken verbinding wordt de controle herhaald. EMHASS zelf, Home Assistant, andere kaarten en apparaatfirmware vallen buiten deze projectupdates. Die hebben hun eigen updateprocedure.
 
+Vanaf **0.5.0b29** behoudt de watchdog bij een tijdelijke communicatieonderbreking de keuze op de fysieke hoofdschakelaar en pauzeert hij alleen de uitvoering. Na een Core-herstart blijft die keuze ook bewaard, terwijl de uitvoering wacht op bevestigde vrijgave en twintig seconden geldige controles. Een nieuwe installatie begint uit en een handmatige uitstand blijft uit. Stond een oudere versie al uit na een watchdog-stop, controleer dan de vrijgave en zet de hoofdschakelaar eenmaal bewust aan. [Herstelvoorwaarden](hardware.md#wat-je-ziet-bij-een-onderbreking)
+
 ## Beschikbare versies in de Marktplaats
 
 Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder **Instellingen → Updates**. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.

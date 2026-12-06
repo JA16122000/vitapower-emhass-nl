@@ -422,9 +422,35 @@
 {% macro permitted(hw, assessed, mode, plan_id, desired, now_s, returns) -%}
   {# Revalidate immediately before number/select actions that can energise the inverter. #}
   {% set active = states('input_boolean.vp_control_enabled') == 'on' and states('input_select.vp_mode') == mode
+       and states('input_boolean.vp_control_paused') == 'off'
        and 0 <= now_s-assessed < 5 and now_s//900 == assessed//900 and now_s % 900 < 896
        and (states(hw.writer_select) != hw.release_option or (flag|as_function)(hw.remote_active,16,now_s)=='off')
        and (released|as_function)(hw,now_s)
        and (mode not in ['Automatisch','Verkopen'] or state_attr('sensor.vp_plan','solve_started_at') == plan_id) %}
   {% do returns(active and desired is number and (current|as_function)(hw,now_s,physical=true) == desired) %}
+{%- endmacro %}
+
+{% macro recovery_healthy(hw, now_s, returns) -%}
+  {# Observe recovery without sending a command or changing the user's master switch. #}
+  {% do returns(states('input_boolean.vp_control_enabled') == 'on'
+      and states('input_boolean.vp_control_paused') == 'on'
+      and states('input_boolean.vp_remote_owned') == 'off'
+      and states('automation.vp_regulate') == 'on'
+      and (neutral|as_function)(hw,now_s) and (released|as_function)(hw,now_s)
+      and (current|as_function)(hw,now_s,physical=true) is number and now_s % 900 < 896) %}
+{%- endmacro %}
+
+{% macro recovery_allowed(hw, now_s, returns) -%}
+  {% set ready = states['binary_sensor.vp_control_recovery_ready'] %}
+  {% set paused = states['input_boolean.vp_control_paused'] %}
+  {% set armed = states['input_boolean.vp_control_enabled'] %}
+  {% set deadline = state_attr('input_datetime.vp_control_recovery_after','timestamp')|float(none) %}
+  {% set start = (session_start|as_function)(now_s) %}
+  {% set since = as_timestamp(ready.last_changed,0) if ready is not none else 0 %}
+  {% set epoch = [start,as_timestamp(paused.last_changed,0),as_timestamp(armed.last_changed,0)]|max
+      if paused is not none and armed is not none else now_s %}
+  {% do returns(start > 0 and ready is not none and not ready.attributes.get('restored',false)
+      and ready.state == 'on' and 0 <= now_s-as_timestamp(ready.last_reported,0) <= 5
+      and epoch <= since and now_s-since >= 20 and deadline is number and 0 <= deadline <= now_s
+      and (recovery_healthy|as_function)(hw,now_s)) %}
 {%- endmacro %}
