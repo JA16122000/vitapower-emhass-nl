@@ -63,6 +63,8 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 **Laden** vraagt direct laadvermogen binnen de ingestelde grenzen. **Ontladen** volgt de actuele netafname. **Stand-by** vraagt bij ingeschakelde fysieke bediening nul watt. De **hoofdschakelaar voor fysieke bediening** bepaalt of dit pakket de accu mag aansturen. Het vrijgeven van de bediening aan de VitaPower en het vasthouden van nul watt zijn twee verschillende handelingen.
 
+Vanaf **0.5.0b29** bewaart een tijdelijke communicatiepauze je keuze op de hoofdschakelaar. De regeling hervat automatisch zodra fysieke vrijgave en geldige regelvoorwaarden zijn bevestigd; herhaalde storingen krijgen een langere wachttijd. Een handmatige uitstand blijft uit. Ook na een Core-herstart blijven nieuwe opdrachten geblokkeerd tot de opstartcontroles zijn geslaagd. [Onderbrekingen en automatisch herstel](docs/hardware.md#wat-je-ziet-bij-een-onderbreking)
+
 ## Bereik van deze uitgave
 
 De fysieke referentie voor bèta **0.5.0b23** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)

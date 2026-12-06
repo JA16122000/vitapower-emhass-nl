@@ -75,7 +75,8 @@ async def exercise(restart):
     try:
         await hass.async_start()
         await hass.async_block_till_done()
-        assert hass.states.is_state('input_boolean.vp_control_enabled', 'off')
+        assert hass.states.is_state('input_boolean.vp_control_enabled', 'on' if restart else 'off')
+        assert hass.states.is_state('input_boolean.vp_control_paused', 'on')
         assert hass.states.is_state('input_select.vp_mode', 'Automatisch')
         assert hass.states.is_state('sensor.vp_plan', 'invalid')
         for limit in ('main_limit_a', 'branch_limit_a', 'charge_limit_w', 'discharge_limit_w'):
@@ -119,6 +120,11 @@ async def exercise(restart):
             # Allow multiple of the controller's two-second cycles to run.
             await asyncio.sleep(5)
             assert hass.states.is_state('input_boolean.vp_control_enabled', 'off')
+            # Retain user intent across a real shutdown/restart, with zero physical
+            # permission: unconfigured limits, no driver and no valid measurements.
+            await hass.services.async_call('input_boolean','turn_on',
+                {'entity_id':'input_boolean.vp_control_enabled'},blocking=True)
+            assert hass.states.is_state('input_boolean.vp_control_paused','on')
         controller, probe = await prepare_shutdown_probe(hass)
     finally:
         await hass.async_stop(force=True)

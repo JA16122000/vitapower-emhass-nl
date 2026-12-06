@@ -2,7 +2,12 @@ input_boolean:
   vp_control_enabled:
     name: VP fysieke regeling inschakelen
     icon: mdi:transmission-tower
-    initial: false
+    # Herstel de gebruikerskeuze; een nieuwe installatie begint zonder herstelwaarde uit.
+  vp_control_paused:
+    name: VP sturing wacht op herstel
+    icon: mdi:pause-circle-outline
+    # Ook bij een herstart eerst fysieke vrijgave en verse metingen afwachten.
+    initial: true
   # Bewaar eigenaarschap over een herstart zodat een eerdere opdracht vrij kan komen.
   vp_remote_owned:
     name: VP interne opdracht in beheer
@@ -80,6 +85,18 @@ input_datetime:
     name: VP interne laatste dispatchpoging
     has_date: true
     has_time: true
+  vp_control_recovery_after:
+    name: VP vroegste hervatting na communicatiestoring
+    has_date: true
+    has_time: true
+
+counter:
+  vp_control_recovery_attempts:
+    name: VP opeenvolgende communicatieonderbrekingen
+    initial: 0
+    minimum: 0
+    maximum: 5
+    restore: true
 
 template:
   - triggers:
@@ -112,6 +129,12 @@ template:
         availability: '{{ advice is number }}'
         state: '{{ advice }}'
     binary_sensor:
+      - name: VP control recovery ready
+        default_entity_id: binary_sensor.vp_control_recovery_ready
+        unique_id: vp_bundle_control_recovery_ready
+        state: >-
+          {% from 'vitapower_control.jinja' import recovery_healthy %}
+          {{ (recovery_healthy|as_function)(hw, sample_ts) }}
       - name: VP huispiek
         default_entity_id: binary_sensor.vp_huispiek
         unique_id: vp_bundle_huispiek
@@ -209,7 +232,8 @@ script:
           plan_id: "{{ state_attr('sensor.vp_plan','solve_started_at') }}"
           desired: >-
             {% from 'vitapower_control.jinja' import current %}
-            {{ (current|as_function)(hw,now_s,physical=true) if enabled and not force_release|default(false) else none }}
+            {{ (current|as_function)(hw,now_s,physical=true) if enabled
+                and is_state('input_boolean.vp_control_paused','off') and not force_release|default(false) else none }}
           available_to_claim: >-
             {% from 'vitapower_control.jinja' import neutral %}
             {{ (neutral|as_function)(hw,now_s) }}
@@ -259,6 +283,7 @@ script:
       - condition: template
         value_template: >-
           {{ desired is number and is_state('input_boolean.vp_control_enabled','on') and not force_release|default(false) and
+             is_state('input_boolean.vp_control_paused','off') and
              (owned or available_to_claim) }}
       - condition: template
         value_template: >-
@@ -365,6 +390,9 @@ automation:
         entity_id: input_boolean.vp_control_enabled
         to: 'on'
       - trigger: state
+        entity_id: input_boolean.vp_control_paused
+        to: 'off'
+      - trigger: state
         entity_id:
           - input_select.vp_mode
           - input_select.vp_price_source
@@ -376,6 +404,9 @@ automation:
       - condition: state
         entity_id: input_boolean.vp_control_enabled
         state: 'on'
+      - condition: state
+        entity_id: input_boolean.vp_control_paused
+        state: 'off'
       - condition: template
         value_template: >-
           {% from 'vitapower_control.jinja' import plan_row %}
@@ -410,6 +441,11 @@ automation:
       - trigger: homeassistant
         event: start
         id: start
+      - trigger: state
+        entity_id: binary_sensor.vp_control_recovery_ready
+        to: 'on'
+        for: '00:00:20'
+        id: recover
     actions:
       - variables:
           hw: !include ../vitapower/hardware.yaml
@@ -417,6 +453,19 @@ automation:
           now_s: '{{ as_timestamp(now()) }}'
           enabled: "{{ is_state('input_boolean.vp_control_enabled','on') }}"
           owned: "{{ is_state('input_boolean.vp_remote_owned','on') }}"
+      - if:
+          - condition: trigger
+            id: [start, shutdown]
+        then:
+          - action: input_boolean.turn_on
+            target: {entity_id: input_boolean.vp_control_paused}
+      - if:
+          - condition: template
+            value_template: "{{ state_attr('input_datetime.vp_control_recovery_after','timestamp') is not number }}"
+        then:
+          - action: input_datetime.set_datetime
+            target: {entity_id: input_datetime.vp_control_recovery_after}
+            data: {timestamp: '{{ now_s }}'}
       - if:
           - condition: template
             value_template: "{{ reason == 'disarm' and not enabled and states('input_select.vp_mode') in ['Laden','Ontladen','Stand-by','Verkopen'] }}"
@@ -440,14 +489,15 @@ automation:
           failed: >-
             {% set armed = states['input_boolean.vp_control_enabled'] %}
             {% set active = states['input_boolean.vp_remote_owned'] %}
+            {% set paused = states['input_boolean.vp_control_paused'] %}
             {% set confirmed = states['binary_sensor.vp_dispatch_confirmed'] %}
             {% set last = as_timestamp(state_attr('automation.vp_regulate','last_triggered'),0) %}
             {% set control_dead = not is_state('automation.vp_regulate','on')
-                 or now_s-[last,as_timestamp(armed.last_changed)]|max > 25 %}
+                 or now_s-[last,as_timestamp(armed.last_changed),as_timestamp(paused.last_changed)]|max > 25 %}
             {% set missing_ack = owned and (confirmed is none or confirmed.state != 'on')
                  and now_s-[as_timestamp(active.last_changed),as_timestamp(confirmed.last_changed,0)
                        if confirmed is not none else 0]|max > 30 %}
-            {{ enabled and (control_dead or missing_ack or reason in ['failed','shutdown','start']) }}
+            {{ enabled and is_state('input_boolean.vp_control_paused','off') and (control_dead or missing_ack) }}
           unsafe: >-
             {% from 'vitapower_control.jinja' import current, p1, fuse_rating %}
             {% set desired = (current|as_function)(hw,now_s,physical=true) %}
@@ -460,9 +510,53 @@ automation:
           - condition: template
             value_template: '{{ failed }}'
         then:
+          # Behoud de gebruikerskeuze. Iedere daadwerkelijke schrijfactie controleert deze pauze opnieuw.
+          - action: input_boolean.turn_on
+            target: {entity_id: input_boolean.vp_control_paused}
+          - action: counter.increment
+            target: {entity_id: counter.vp_control_recovery_attempts}
+          - variables:
+              recovery_delay: "{{ [900,60 * 2 ** ([0,states('counter.vp_control_recovery_attempts')|int(1)-1]|max)]|min }}"
+          - action: input_datetime.set_datetime
+            target: {entity_id: input_datetime.vp_control_recovery_after}
+            data: {timestamp: '{{ now_s + recovery_delay }}'}
+          - action: persistent_notification.create
+            data:
+              notification_id: vp_control_recovery
+              title: VitaPower-sturing wacht op herstel
+              message: >-
+                Een opdracht of de regeling werd niet tijdig bevestigd. De fysieke opdracht wordt vrijgegeven.
+                Je hoofdschakelaar blijft aan. Hervatting volgt automatisch na minimaal {{ recovery_delay|int }} seconden,
+                een bevestigde nulopdracht en vrijgave, en twintig seconden geldige metingen en regelvoorwaarden.
+      - if:
+          - condition: template
+            value_template: >-
+              {% from 'vitapower_control.jinja' import recovery_allowed %}
+              {{ reason != 'shutdown' and (recovery_allowed|as_function)(hw,as_timestamp(now())) }}
+        then:
           - action: input_boolean.turn_off
-            target: {entity_id: input_boolean.vp_control_enabled}
+            target: {entity_id: input_boolean.vp_control_paused}
+          - action: persistent_notification.dismiss
+            data: {notification_id: vp_control_recovery}
+          - action: logbook.log
+            data:
+              name: VitaPower-sturing
+              message: Automatisch hervat na bevestigde vrijgave en twintig seconden geldige regelvoorwaarden.
+              entity_id: input_boolean.vp_control_enabled
+      - if:
+          - condition: template
+            value_template: >-
+              {% set paused = states['input_boolean.vp_control_paused'] %}
+              {% set active = states['input_boolean.vp_remote_owned'] %}
+              {{ enabled and paused.state == 'off' and owned and is_state('binary_sensor.vp_dispatch_confirmed','on')
+                 and now_s-[as_timestamp(paused.last_changed),as_timestamp(active.last_changed)]|max >= 300
+                 and states('counter.vp_control_recovery_attempts')|int(0) > 0 }}
+        then:
+          - action: counter.reset
+            target: {entity_id: counter.vp_control_recovery_attempts}
       - condition: template
-        value_template: "{{ owned and (failed or unsafe or not enabled or reason in ['start','shutdown','disarm']) }}"
+        value_template: >-
+          {{ owned and (failed or unsafe or is_state('input_boolean.vp_control_paused','on')
+              or not enabled or reason in ['start','shutdown','disarm']) }}
       - action: script.vp_apply_control
         data: {force_release: true}

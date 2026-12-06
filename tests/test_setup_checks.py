@@ -120,6 +120,18 @@ class Diagnostics(unittest.TestCase):
         self.entries["drv"].state = EntryState.SETUP_RETRY
         self.assertEqual(self.item("driver")["status"], "ontbreekt")
 
+    def test_communication_pause_is_visible_without_revoking_profile_or_manual_off(self):
+        self.prepare()
+        self.hass.states["input_boolean.vp_control_enabled"] = state("on")
+        self.hass.states["input_boolean.vp_control_paused"] = state("on")
+        self.hass.states["input_datetime.vp_control_recovery_after"] = state("later",timestamp=self.now+120)
+        self.assertEqual(self.report()["status"],"wachten")
+        self.assertEqual(self.report()["confirmed_profile"],"fixed_8")
+        self.assertIn("120 seconden",self.item("control_recovery")["action"])
+        self.hass.states["input_boolean.vp_control_enabled"].state = "off"
+        self.assertEqual(self.report()["status"],"proefbedrijf")
+        self.assertFalse(any(c["id"] == "control_recovery" for c in self.report()["checks"]))
+
     def test_plan_expiry_auth_and_secret_redaction(self):
         self.prepare()
         p = self.hass.states["sensor.vp_plan"]
