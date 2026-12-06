@@ -16,7 +16,7 @@ from . import async_invalidate_profile
 from .statistics_resource import async_prepare_statistics
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
 from .diagnose import check_installation, daily_energy_entities
-from .phase_meter import phase_sources
+from .phase_meter import phase_choices, phase_sources
 from .emhass_app import APP_SLUG, async_emhass_status, async_install_emhass
 from .marketplace_bundle import check_guarded_driver, install_bundle, install_guarded_driver, preview_bundle
 from .marketplace_config import ConfigConflict as MarketplaceConfigError, apply_config, prepare_config
@@ -502,6 +502,19 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return None  # Only the owner can identify a total live PV meter across inverter layouts.
         if key in METER_DRIVER_KEYS:
             return self._driver_source(METER_DRIVER_KEYS[key])
+        profile = self.edits.get("installation_profile", self._stored_profile())
+        if key in ("grid", "current", "voltage") and profile in INSTALLATION_PROFILES and "@L" not in profile:
+            # A one-phase total may lag its phase channels within one API response.
+            # Suggest one complete native L1 set. Existing user selections above stay intact.
+            sets = phase_choices(self.hass, "l1")
+            if sets:
+                existing = {k: eid for k in ("grid", "current", "voltage")
+                            if (eid := self.before.get("meters", {}).get(k, {}).get("entity"))
+                            and state_value(self.hass, eid, METER_UNITS[k])}
+                sets = [sources for sources in sets
+                        if all(sources[k] == eid for k, eid in existing.items())
+                        and not self._extra_phase({k: {"entity": eid} for k, eid in sources.items()})]
+                return sets[0][key] if len(sets) == 1 else None
         # Only suggest recognised signed meter channels, never an export/import-only sensor.
         suffixes = {"grid": ("active_power", "net_power", "netvermogen"),
                     "current": ("active_current_l1", "current_phase_l1", "stroom_fase_1"),

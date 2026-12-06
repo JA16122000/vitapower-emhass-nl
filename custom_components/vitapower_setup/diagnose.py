@@ -420,8 +420,14 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
         w, v, a = map(float, (power.state, voltage.state, current.state))
         if max(stamps) - min(stamps) > 0.6:
             state, action = "wachten", "De drie P1-berichten liggen meer dan 0,6 seconde uiteen. Kies metingen uit hetzelfde telegram."
-        elif not (207 <= v <= 253 and a >= 0 and abs(w) <= (a + 1) * v):
-            state, action = "wachten", "De P1-waarden vallen buiten de samenhang of spanning die dit eenfaseprofiel ondersteunt. Controleer de fase en eenheden."
+        elif not 207 <= v <= 253:
+            state, action = "wachten", "De P1-spanning valt buiten 207–253 V. Controleer de spanning en de geselecteerde accufase."
+        elif not (a >= 0 and abs(w) <= (a + 1) * v):
+            state = "wachten"
+            action = ("Het P1-vermogen past niet bij stroom en spanning. Ook één API-respons kan kanalen uit "
+                      "verschillende meetmomenten bevatten. Kies vermogen, stroom en spanning van dezelfde accufase; "
+                      "bij één fase bij voorkeur de drie L1-kanalen. Controleer bij eigen REST-sensoren ook de JSON-velden. "
+                      "De sturing wacht op consistente metingen; de beveiligingsgrenzen blijven gelden.")
     meter_url = SETTINGS
     if state == "ontbreekt":
         mapped = _map(settings.get("meters"))

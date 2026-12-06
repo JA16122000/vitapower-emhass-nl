@@ -690,6 +690,90 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(form["step_id"], "meters")
         self.assertEqual(self.wiz.edits["installation_profile"], "fixed_8@L2-35")
 
+    def _native_p1_channels(self, owners=("p1",)):
+        from datetime import UTC, datetime
+        phase = self.package.phase_meter
+        entries, values, devices = {}, {}, {}
+        for owner in owners:
+            entry_id = "entry_" + owner
+            devices[owner] = types.SimpleNamespace(model_id="HWE-P1", config_entries={entry_id})
+            for key, channel, unit, value in (("grid", "power_l1_w", "W", "715"),
+                    ("current", "current_l1_a", "A", "3.109"),
+                    ("voltage", "voltage_l1_v", "V", "230"),
+                    ("total", "power_w", "W", "1179")):
+                eid = "sensor.renamed_" + owner + "_" + key
+                entries[eid] = types.SimpleNamespace(entity_id=eid, domain="sensor", platform="homewizard",
+                    disabled_by=None, config_entry_id=entry_id, device_id=owner, unique_id=owner + "_active_" + channel)
+                values[eid] = types.SimpleNamespace(state=value, attributes={"unit_of_measurement":unit},
+                    last_reported=datetime.now(UTC))
+        self.hass.registry.entities = entries
+        self.hass.registry.async_get.side_effect = entries.get
+        self.hass.states.get.side_effect = values.get
+        self.enterContext(patch.object(phase.dr, "async_get", return_value=Mock(async_get=devices.get)))
+        self.wiz.edits["installation_profile"] = "fixed_8"
+        return entries, values, devices
+
+    async def test_one_phase_wizard_suggests_one_native_l1_set_even_when_renamed(self):
+        entries, values, _ = self._native_p1_channels()
+        before = dict(self.wiz.before)
+        page = await self.wiz.async_step_meters()
+        suggested = {str(k): k.description.get("suggested_value")
+                     for k in page["data_schema"].schema if str(k) in ("grid","current","voltage")}
+        self.assertEqual(suggested, {key: "sensor.renamed_p1_" + key for key in ("grid","current","voltage")})
+        self.assertEqual(self.wiz.before, before)
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertFalse((self.root / "vitapower/meters.yaml").read_text().count("renamed_p1"))
+
+    async def test_phase_suggestions_do_not_join_meters_or_guess_between_them(self):
+        entries, values, _ = self._native_p1_channels(("p1", "p2"))
+        self.assertIsNone(self.wiz._meter_suggestion("grid"))
+        # Partial selections anchor all new suggestions to that same complete P1.
+        self.wiz.before["meters"] = {"current":{"entity":"sensor.renamed_p2_current","polarity":1}}
+        self.assertEqual(self.wiz._meter_suggestion("grid"), "sensor.renamed_p2_grid")
+        self.assertEqual(self.wiz._meter_suggestion("voltage"), "sensor.renamed_p2_voltage")
+        self.wiz.before = {}
+        del values["sensor.renamed_p1_current"]
+        del values["sensor.renamed_p2_voltage"]
+        self.assertIsNone(self.wiz._meter_suggestion("grid"))
+
+    async def test_phase_suggestions_reject_stale_disabled_duplicate_and_wrong_device(self):
+        from datetime import timedelta
+        entries, values, devices = self._native_p1_channels()
+        phase = self.package.phase_meter
+        current = entries["sensor.renamed_p1_current"]
+        stamp = values[current.entity_id].last_reported
+        values[current.entity_id].last_reported -= timedelta(seconds=30)
+        self.assertEqual(phase.phase_choices(self.hass,"l1"), [])
+        values[current.entity_id].last_reported = stamp
+        current.disabled_by = "user"
+        self.assertEqual(phase.phase_choices(self.hass,"l1"), [])
+        current.disabled_by = None
+        devices["p1"].model_id = "HWE-KWH1"
+        self.assertEqual(phase.phase_choices(self.hass,"l1"), [])
+        devices["p1"].model_id = "HWE-P1"
+        duplicate = types.SimpleNamespace(**{**vars(current),"entity_id":"sensor.duplicate_current"})
+        entries[duplicate.entity_id] = duplicate
+        values[duplicate.entity_id] = values[current.entity_id]
+        self.assertEqual(phase.phase_choices(self.hass,"l1"), [])
+
+    async def test_live_secondary_phase_does_not_get_single_phase_suggestions(self):
+        entries, values, _ = self._native_p1_channels()
+        voltage = entries["sensor.renamed_p1_voltage"]
+        eid = "sensor.secondary_voltage"
+        entries[eid] = types.SimpleNamespace(**{**vars(voltage),"entity_id":eid,"unique_id":"p1_active_voltage_l2_v"})
+        values[eid] = values[voltage.entity_id]
+        self.assertIsNone(self.wiz._meter_suggestion("grid"))
+        self.wiz.edits["installation_profile"] = "fixed_8@L2-25"
+        self.assertIsNone(self.wiz._meter_suggestion("grid"))
+
+    async def test_existing_custom_sources_stay_selected_and_are_not_mixed_with_native_suggestions(self):
+        _, values, _ = self._native_p1_channels()
+        values["sensor.private_fast_rest"] = values["sensor.renamed_p1_grid"]
+        self.wiz.before["meters"] = {"grid":{"entity":"sensor.private_fast_rest","polarity":1}}
+        self.assertEqual(self.wiz._meter_suggestion("grid"), "sensor.private_fast_rest")
+        self.assertIsNone(self.wiz._meter_suggestion("current"))
+        self.assertIsNone(self.wiz._meter_suggestion("voltage"))
+
     async def test_valid_topologies_and_plug_limit(self):
         for site, modules, expected in (("plug", "3", "plug_16"), ("fixed", "0", "fixed_4"), ("fixed", "2", "fixed_12")):
             form = await self.wiz.async_step_installation_profile({

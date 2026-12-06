@@ -208,6 +208,20 @@ class Diagnostics(unittest.TestCase):
         self.hass.states["input_number.vp_main_limit_a"] = state(0.4)
         self.assertIn("hoofdaansluiting", self.item("limits")["action"])
 
+    def test_same_response_total_lag_has_phase_source_guidance_without_relaxing_bounds(self):
+        self.prepare()
+        states = self.hass.states
+        for name, value in (("grid_power",1179), ("voltage",230), ("grid_current",3.109)):
+            states["sensor.vp_" + name].state = str(value)
+        self.assertEqual(self.item("p1")["status"], "wachten")
+        self.assertIn("L1-kanalen", self.item("p1")["action"])
+        self.assertIn("JSON-velden", self.item("p1")["action"])
+        states["sensor.vp_grid_power"].state = "715"
+        self.assertEqual(self.item("p1")["status"], "ok")
+        states["sensor.vp_voltage"].state = "206"
+        self.assertEqual(self.item("p1")["status"], "wachten")
+        self.assertIn("207–253 V", self.item("p1")["action"])
+
     def test_existing_yaml_install_without_wizard_fields(self):
         self.prepare()
         self.settings = None

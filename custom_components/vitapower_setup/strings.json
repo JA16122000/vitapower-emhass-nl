@@ -18,7 +18,7 @@
       },
       "meters": {
         "title": "1 · Meters and battery",
-        "description": "Choose actual source entities from one grid phase and one battery. Check every suggestion. Leave missing inputs empty and return later. Select the battery’s physically read-back command separately from its measured AC power.",
+        "description": "Choose actual source entities from one grid phase and one battery. Check every suggestion. For a single-phase connection, prefer all three L1 channels. If HomeWizard current or voltage is missing, enable those entities on the P1 device under Devices & services. Leave missing inputs empty and return later. Select the battery’s physically read-back command separately from its measured AC power.",
         "data": {
           "solar": "Live solar production for the dashboard (optional, W or kW)",
           "grid": "Grid power (import positive)",
