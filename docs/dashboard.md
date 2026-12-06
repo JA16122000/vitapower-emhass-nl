@@ -4,6 +4,10 @@ Kies tijdens het instellen **Meekijken met een statusdashboard** voor een zijbal
 
 De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.
 
+De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, met **Samen**, **Vandaag**, **Morgen**, de gemeten en verwachte acculading en een tijdsbalk die meebeweegt bij aanwijzen. De benodigde Statistics Graph-kaart wordt via de Marktplaats opgehaald. De statusroute bevat alleen de checklist en metingen; voor de plangrafiek moet ook de planning zijn ingericht.
+
+Vanaf **0.5.0b27** krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.
+
 Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je **Instellen** om een binary_sensor te koppelen, of gebruik je **Koken klaar voor vandaag**.
 
 Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.

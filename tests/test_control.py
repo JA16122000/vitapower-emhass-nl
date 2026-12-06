@@ -386,7 +386,7 @@ class CommissioningTest(unittest.TestCase):
         self.status_id = "sensor.renamed_vitapower_status"
         self.status_entities = [self.status_id]
         self.entry_info = {"domain": "vitapower_setup", "state": "loaded"}
-        add(self.status_id, "gereed", confirmed_profile="fixed_8")
+        add(self.status_id, "gereed", confirmed_profile="fixed_8", checks=[])
         module = control_template(
             states=self.states, state_attr=self.states.attr,
             integration_entities=lambda domain: self.status_entities if domain == "vitapower_setup" else [],
@@ -397,6 +397,33 @@ class CommissioningTest(unittest.TestCase):
         self.current = as_function(module.current)
         self.neutral = as_function(module.neutral)
         self.permitted = as_function(module.permitted)
+
+    def test_update_entities_do_not_revoke_a_confirmed_physical_profile(self):
+        for entity, value in (("switch.release_updates", "on"), ("update.complete_release", "off"),
+                              ("sensor.extra_diagnostic", "ok"), ("sensor.read_only_extra", "10")):
+            self.status_entities.append(entity)
+            self.add(entity, value)
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 1000)
+        self.states["input_select.vp_mode"].state = "Automatisch"
+        self.add("input_select.vp_strategy", "Vooruit plannen")
+        self.add("input_select.vp_price_source", "Test")
+        self.add("sensor.vp_prices", 96, source="Test")
+        stamp = datetime.fromtimestamp(self.now_s - 1, timezone.utc)
+        self.states["sensor.vp_prices"].last_updated = stamp
+        quarter = self.now_s // 900 * 900
+        self.add("sensor.vp_plan", "ready", valid=True, installation_profile="fixed_8",
+                 session_id=self.states("input_text.vp_plan_session"), price_source="Test",
+                 prices_updated_at=stamp.isoformat(), solve_started_at=stamp.isoformat(), generated_at=stamp.isoformat(),
+                 valid_until=datetime.fromtimestamp(quarter+900,timezone.utc).isoformat(),
+                 slots=[{"start":quarter,"end":quarter+900,"band":"middle","power_w":0,
+                         "lookahead":True,"forecast_net_w":354}])
+        self.states["sensor.vp_grid_power"].state = "20"
+        self.states["sensor.vp_grid_current"].state = "0.1"
+        self.states["sensor.vp_battery_power"].state = "430"
+        self.assertEqual(self.current(self.hw,self.now_s,physical=True),0)
+        self.assertTrue(self.permitted(self.hw,self.now_s,"Automatisch",stamp.isoformat(),0,self.now_s))
+        self.states[self.status_id].attributes["confirmed_profile"] = None
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 
     def test_unknown_installation_cannot_take_or_hold_physical_control(self):
         self.hw.pop("installation_profile")
@@ -516,6 +543,7 @@ class CommissioningTest(unittest.TestCase):
         self.entry_info.update(domain="foreign", state="loaded")
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
         self.entry_info["domain"] = "vitapower_setup"
+        self.add("sensor.duplicate", "gereed", checks=[], confirmed_profile="fixed_8")
         for ids in ([], ["sensor.foreign"], [self.status_id, "sensor.duplicate"]):
             self.status_entities[:] = ids
             self.assertIsNone(self.current(self.hw, self.now_s, physical=True))

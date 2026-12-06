@@ -227,7 +227,8 @@
 {% macro profile_confirmed(profile, now_s, returns) -%}
   {# The installation status is standalone. Read-only advice belongs to a separate device. #}
   {% set ns = namespace(status=[]) %}
-  {% for entity in integration_entities('vitapower_setup') if device_id(entity) is none %}
+  {% for entity in integration_entities('vitapower_setup') if entity.startswith('sensor.')
+        and device_id(entity) is none and state_attr(entity,'checks') is not none %}
     {% set ns.status = ns.status + [entity] %}
   {% endfor %}
   {% set ids = ns.status %}

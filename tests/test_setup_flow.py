@@ -151,7 +151,7 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sensor.extra_state_attributes["confirmed_profile"], "plug_4")
 
     async def test_pending_helpers_wait_for_release_and_never_dispatch(self):
-        updater = _module("custom_components.vitapower_setup.release_update", ReleaseUpdater=Mock(), disk_version=Mock())
+        updater = _module("custom_components.vitapower_setup.release_update", ReleaseUpdater=Mock(), disk_version=Mock(), installed_graph_revision=Mock())
         boundary = patch.dict(sys.modules, {updater.__name__: updater})
         boundary.start()
         self.addCleanup(boundary.stop)

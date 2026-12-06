@@ -26,13 +26,16 @@ const rangeEvents = [];
 const clockNow = Date.parse("2026-11-30T00:05:00+01:00");
 class TestDate extends Date { static now() { return clockNow; } }
 const world = { HTMLElement: Element, Date: TestDate, Intl, queueMicrotask,
+  URL,
   CustomEvent:class { constructor(type,options) { this.type=type; this.detail=options.detail; } },
   window:{devicePixelRatio:1, dispatchEvent:event => rangeEvents.push(event)},
   getComputedStyle: () => ({getPropertyValue:() => "#777"}),
   requestAnimationFrame:() => 1, cancelAnimationFrame() {},
   customElements:{get:()=>null,define:(_, c)=>{Card=c;}} };
 vm.createContext(world);
-vm.runInContext(code, world);
+// Only import.meta is supplied by this VM boundary; the actual shipped code runs below.
+const testRevision = "1234567890abcdef";
+vm.runInContext(code.replaceAll("import.meta.url", JSON.stringify("https://ha.example.test/local/vitapower-plan-card.js?vp_rev="+testRevision)), world);
 const clock = vm.runInContext('createClock("Europe/Amsterdam")', world);
 for (const [day, count] of [["2026-03-29",92],["2026-11-30",96],["2026-10-25",100]]) {
   assert.equal(clock.quarters(day).length, count);
@@ -228,3 +231,61 @@ const installed={url:'/local/community/Statistics-Graph-Chart-Card/statistics-gr
 assert.equal(resource([{url:'https://other.example.test'+installed.url},installed]),installed);
 assert.equal(resource([{url:'https://['}]),undefined);
 assert.equal(resource([{url:'/local/community/apexcharts-card/apexcharts-card.js'}]),undefined);
+
+// A tab left open across a release reloads only after verified installed bytes
+// change. Editing, conflicting reporters and denied storage must not lose work
+// or cause repeated reloads. No battery service is involved in this UI update.
+const updateRevision = vm.runInContext("graphUpdateRevision",world);
+const newerRevision = "fedcba0987654321";
+const updateState = {state:"off",attributes:{in_progress:false,update_stage:null,vitapower_graph_revision:newerRevision}};
+assert.equal(updateRevision({states:{"update.renamed_release":updateState}}),newerRevision);
+assert.equal(updateRevision({states:{"update.renamed_release":{...updateState,attributes:{...updateState.attributes,in_progress:true}}}}),null);
+assert.equal(updateRevision({states:{"update.renamed_release":{...updateState,state:"unavailable"}}}),null);
+assert.equal(updateRevision({states:{"sensor.other":updateState}}),null);
+assert.equal(updateRevision({states:{"update.a":updateState,"update.b":{...updateState,attributes:{...updateState.attributes,vitapower_graph_revision:testRevision}}}}),null);
+const deferred = [];
+const stored = new Map();
+let reloads = 0;
+world.setTimeout = fn => { deferred.push(fn); return deferred.length; };
+world.document.activeElement = null;
+world.document.querySelectorAll = () => [];
+world.window.location = {pathname:"/vitapower-accu/thuisaccu",reload(){reloads++;}};
+world.window.sessionStorage = {getItem:key=>stored.get(key),setItem:(key,value)=>stored.set(key,value)};
+const reloadGraph = vm.runInContext("requestGraphReload",world);
+world.document.activeElement = {isContentEditable:true};
+reloadGraph(newerRevision);
+deferred.shift()();
+assert.equal(reloads,0);
+world.document.activeElement = null;
+world.document.querySelectorAll = () => [{localName:"ha-adaptive-dialog",open:true}];
+deferred.shift()();
+assert.equal(reloads,0);
+world.document.querySelectorAll = () => [{localName:"hui-root",lovelace:{editMode:true}}];
+deferred.shift()();
+assert.equal(reloads,0);
+world.document.querySelectorAll = () => [];
+deferred.shift()();
+assert.equal(reloads,1);
+reloadGraph(newerRevision);
+deferred.shift()();
+assert.equal(reloads,1);
+world.window.location.pathname = "/config/automation/edit";
+reloadGraph(testRevision);
+deferred.shift()();
+assert.equal(reloads,1);
+world.window.location.pathname = "/vitapower-accu/thuisaccu";
+world.window.sessionStorage.getItem = () => {throw Error("storage unavailable");};
+deferred.shift()();
+assert.equal(reloads,1);
+
+// Even if a different URL registered the old constructor first, the new
+// module requests one safe reload instead of silently keeping the old class.
+const legacy = class {};
+const legacyDeferred = [];
+const legacyWorld = {...world,customElements:{get:name=>name==="vitapower-plan-card"?legacy:undefined,define(){assert.fail("redefinition");}},
+  setTimeout:fn=>{legacyDeferred.push(fn);return 1;}};
+legacyWorld.window.sessionStorage.getItem = key=>stored.get(key);
+vm.runInNewContext(code.replaceAll("import.meta.url",JSON.stringify("https://ha.example.test/local/vitapower-plan-card.js?vp_rev="+testRevision)),legacyWorld);
+assert.equal(legacyDeferred.length,1);
+legacyDeferred.shift()();
+assert.equal(reloads,2);
