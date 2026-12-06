@@ -18,7 +18,7 @@
       },
       "meters": {
         "title": "1 · Netmeter en accu herkennen",
-        "description": "Kies de werkelijke bronentiteiten onder Apparaten & diensten. Controleer elk voorstel bij jouw eigen meter en accutoren. Laat ontbrekende bronnen leeg en vul ze later aan. P1-netvermogen, spanning en stroom moeten van dezelfde netfase komen. De bevestiging is een meting uit de accu zelf. Voor de onsmam-driver is omkeren van de bevestiging normaal. [Meetbronnen](/local/vitapower-hulp/index.html)",
+        "description": "Kies de werkelijke bronentiteiten onder Apparaten & diensten. Controleer elk voorstel bij jouw eigen meter en accutoren. Laat ontbrekende bronnen leeg en vul ze later aan. P1-netvermogen, spanning en stroom moeten van dezelfde netfase komen. Bij één fase hebben de drie L1-kanalen de voorkeur. Ontbreken HomeWizard-stroom of -spanning? Schakel die entiteiten in op het P1-apparaat bij Apparaten & diensten. De bevestiging is een meting uit de accu zelf. Voor de onsmam-driver is omkeren van de bevestiging normaal. [Meetbronnen](/local/vitapower-hulp/index.html)",
         "data": {
           "solar": "Zonneproductie voor het dashboard (optioneel, W of kW)",
           "grid": "Netvermogen P1 (afname positief)",

@@ -337,6 +337,19 @@ class SampleTest(unittest.TestCase):
         self.frame["sensor.vp_voltage"].attributes["source_reported_ts"] -= 1
         self.assertIsNone(self.p1({}, self.now_s))
 
+    def test_same_response_lagged_total_is_rejected_but_matching_l1_is_accepted(self):
+        # Observed one-phase HomeWizard JSON: total is the preceding L1 sample.
+        # Equal HA timestamps must not bypass the existing electrical consistency check.
+        for total, phase, volts, amps in ((1179,715,230,3.109), (1656,1179,229.7,5.133),
+                                         (715,312,230.4,1.354), (1591,1140,229.7,4.963)):
+            with self.subTest(total=total):
+                self.frame["sensor.vp_voltage"].state = str(volts)
+                self.frame["sensor.vp_grid_current"].state = str(amps)
+                self.frame["sensor.vp_grid_power"].state = str(total)
+                self.assertIsNone(self.p1({},self.now_s))
+                self.frame["sensor.vp_grid_power"].state = str(phase)
+                self.assertEqual(self.p1({},self.now_s)["grid"],phase)
+
     def test_p1_rejects_restored_or_inconsistent_data(self):
         self.frame["sensor.vp_voltage"].attributes["restored"] = True
         self.assertIsNone(self.p1({}, self.now_s))
