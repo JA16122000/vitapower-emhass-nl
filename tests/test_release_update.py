@@ -91,6 +91,14 @@ class Transactions(unittest.TestCase):
                 files.apply_release(root, "guided", lambda: None)
             self.assertFalse((root / "packages").exists())
 
+    def test_catalogued_local_reference_guard_is_an_allowed_predecessor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "configuration.yaml").write_text("default_config:\n")
+            for label in ("0.4.0 referentie met beveiliging 1", "0.3.0 referentie met beveiliging 1"):
+                with self.subTest(label=label), patch.object(files, "check_guarded_driver", return_value=label):
+                    self.assertEqual(files.preview_release(root, "guided")[2], label)
+
 
 class Lifecycle(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -119,11 +127,12 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         manager.maybe_resume = AsyncMock()
         async def fetch():
             manager.latest = release("0.5.0b25")
+            manager.published_versions = {"0.5.0b25", "0.5.0b26"}
         manager.fetch_latest = fetch
         return manager
 
     async def test_full_release_uses_two_restart_boundaries_and_only_then_marks_applied(self):
-        versions = iter(("0.5.0b24", "0.5.0b25"))
+        versions = iter(("0.5.0b24", "0.5.0b25", "0.5.0b25"))
         with patch.object(updater, "disk_version", side_effect=lambda: next(versions)), \
              patch.object(updater, "apply_release", return_value={"changed": ["packages/control"], "driver_backup": "backup"}) as apply, \
              patch.object(updater, "verify_release") as verify:
@@ -183,3 +192,20 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
             await self.manager.check()
             await first
         self.manager.release_control.assert_awaited_once()
+
+    async def test_newer_published_component_finishes_an_older_held_transaction(self):
+        self.entry.data["release_update_pending"] = {"version": "0.5.0b25", "stage": "activate", "resume": True}
+        manager = self.manager_for("0.5.0b26")
+        with patch.object(updater, "apply_release", return_value={"changed": [], "driver_backup": None}), \
+             patch.object(updater, "verify_release"):
+            await manager.check()
+        self.assertEqual(self.entry.data["release_update_applied"], "0.5.0b26")
+        self.assertIsNone(self.entry.data["release_update_pending"])
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_different_disk_version_cannot_cause_a_restart_loop(self):
+        self.entry.data["release_update_pending"] = {"version": "0.5.0b26", "stage": "activate", "resume": True}
+        with patch.object(updater, "disk_version", return_value="0.5.0b25"):
+            await self.manager.check()
+        self.assertIsNotNone(self.manager.error)
+        self.hass.services.async_call.assert_not_awaited()

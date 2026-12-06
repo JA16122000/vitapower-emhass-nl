@@ -20,7 +20,8 @@ def preview_release(root, mode):
     driver = check_guarded_driver(root) if mode == "guided" else None
     # Opting into release updates does not authorize replacing an unguarded
     # third-party integration or adding physical control to a monitor install.
-    if driver is not None and "met opstartbeveiliging" not in driver:
+    if driver is not None and not any(marker in driver for marker in (
+            "met opstartbeveiliging", "referentie met beveiliging")):
         raise ValueError("Werk de bewaakte driver eerst bij via de installatiehulp.")
     return assets, registration, driver
 
