@@ -301,7 +301,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 <tr>
 <td>EMHASS</td>
-<td>Een bereikbare EMHASS-server met API-token die de dry-run-berekening ondersteunt. De getoetste API is die van <strong>0.19.0</strong>. De planner heeft ook een Home Assistant-toegangstoken nodig.</td>
+<td>Een bereikbare EMHASS-server met API-token die de dry-run-berekening ondersteunt. De getoetste API is die van <strong>0.20.0</strong>. De planner heeft ook een Home Assistant-toegangstoken nodig.</td>
 <td>Open op HA OS <strong>Instellingen → Apps → App installeren → ⋮ → Repositories</strong>, voeg de EMHASS-repository toe, installeer en start de app. Open de webinterface en voer de basisinstellingen voor jouw installatie in. <a href="https://github.com/davidusb-geek/emhass-add-on#installation">EMHASS-installatie</a> · <a href="#planner">Planner en tokens</a></td>
 </tr>
 <tr>
@@ -896,7 +896,7 @@ tarief:
 <p>De vergelijking gebruikt de volgende bekende goedkope inkoopprijs en beide omzettingsrendementen. Zonder voldoende laadruimte en prijsgegevens voor morgen, bij een niet-positieve vergoeding of bij onvoldoende marge is er geen verkoop. De toets schat de vervangingskosten van de energie. Historische aanschafkosten van de verkochte kWh en slijtagekosten worden niet bijgehouden. De gewone EMHASS-reeks in de grafiek toont het huishoudplan. De extra verkoop wordt tijdens het kwartier begrensd met de actuele meting.</p>
 <h2>1. EMHASS verbinden</h2>
 <ol>
-<li>Installeer EMHASS als Home Assistant-app of gebruik een bestaande EMHASS-server. Gebruik voor deze uitgave <strong>EMHASS 0.19.0</strong>. De parser is gecontroleerd met het antwoord van een echte berekening op deze versie. Een werkende EMHASS-basisconfiguratie met Home Assistant-verbinding is vereist. Configureer één AC-gekoppelde batterij en kies de tijdzone van Home Assistant.</li>
+<li>Installeer EMHASS als Home Assistant-app of gebruik een bestaande EMHASS-server. Gebruik voor deze uitgave <strong>EMHASS 0.20.0</strong>. De parser is gecontroleerd met het antwoord van een echte berekening op deze versie. Een werkende EMHASS-basisconfiguratie met Home Assistant-verbinding is vereist. Configureer één AC-gekoppelde batterij en kies de tijdzone van Home Assistant.</li>
 <li>Open in de <strong>VitaPower installatiehulp</strong> de stap voor EMHASS en prognoses. De begeleide installatie plaatst de benodigde plannerbestanden en de wizard slaat de verbinding op in het lokale bestand <code>planner/config.json</code>. Vul de toegangstokens alleen in op je eigen Home Assistant. Deel ze ook niet in een screenshot of foutmelding.</li>
 <li>Vul bij de Home Assistant-verbinding (<code>ha_url</code>) het adres van HA Core in, bereikbaar vanuit HA Core zelf. Standaard is dat <code>http://127.0.0.1:8123</code>. Gebruik het juiste HTTPS-adres wanneer je TLS op Core hebt ingesteld. Maak onder je gebruikersprofiel in Home Assistant een langlevend toegangstoken aan voor <code>ha_token</code>. Het moet de opgegeven sensoren kunnen lezen en, afhankelijk van je prognosekeuzes, de acties <code>recorder.get_statistics</code> en <code>forecast_solar.get_forecast</code> mogen gebruiken.</li>
 <li>Vul bij de EMHASS-verbinding (<code>emhass_url</code>) het directe adres van de EMHASS-webserver in. Voor de gebruikelijke Home Assistant-app is het voorbeeldadres <code>http://5b918bf2-emhass:5000</code>. Controleer de hostnaam en poort van jouw app. Vul in <code>emhass_token</code> het API-token uit EMHASS in. Een dashboard- of ingress-URL werkt hier niet.</li>
