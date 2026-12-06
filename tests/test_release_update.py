@@ -209,3 +209,14 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
             await self.manager.check()
         self.assertIsNotNone(self.manager.error)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_published_repair_supersedes_a_held_release_without_arming(self):
+        self.entry.data["release_update_pending"] = {"version": "0.5.0b24", "stage": "activate", "resume": True}
+        with patch.object(updater, "disk_version", return_value="0.5.0b25"), \
+             patch.object(updater, "apply_release", return_value={"changed": [], "driver_backup": None}), \
+             patch.object(updater, "verify_release"):
+            await self.manager.check()
+        self.assertEqual(self.entry.data["release_update_pending"]["version"], "0.5.0b25")
+        self.assertEqual(self.entry.data["release_update_pending"]["stage"], "activate")
+        self.assertTrue(self.entry.data["release_update_pending"]["resume"])
+        self.hass.services.async_call.assert_awaited_once_with("homeassistant", "restart", {}, blocking=True)

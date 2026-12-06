@@ -137,10 +137,24 @@ class ReleaseUpdater:
                 if not self.pending:
                     await self.maybe_resume()
                 if self.pending:
-                    if version_key(self.running_version) > version_key(self.pending.get("version")):
+                    requested = version_key(self.pending.get("version"))
+                    if requested is None:
+                        raise ValueError("De wachtende update bevat geen geldige versie.")
+                    try:
+                        await self.fetch_latest()
+                    except (ClientError, TimeoutError, ValueError):
+                        # Verification of an already approved release does not
+                        # need a working Internet connection after every boot.
+                        if version_key(self.running_version) > requested:
+                            raise
+                    candidate = self.latest and self.latest["tag_name"]
+                    if candidate and version_key(candidate) > requested and version_key(candidate) >= version_key(self.running_version):
+                        # A published repair must be able to supersede a held
+                        # release without first arming the old installation.
+                        self.save(release_update_pending={**self.pending, "version": candidate, "stage": "download"})
+                    elif version_key(self.running_version) > requested:
                         # A manual recovery may have loaded a newer published
                         # component while the earlier asset transaction was held.
-                        await self.fetch_latest()
                         if self.running_version not in self.published_versions:
                             raise ValueError("De nieuw geladen versie is nog niet gepubliceerd.")
                         self.save(release_update_pending={**self.pending, "version": self.running_version,
