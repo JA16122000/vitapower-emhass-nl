@@ -53,6 +53,7 @@ class ReleaseUpdater:
         self.hass, self.entry, self.running_version = hass, entry, running_version
         self.boot = hass.data.setdefault(DOMAIN + "_update_boot", uuid4().hex)
         self.latest = None
+        self.published_versions = set()
         self.error = None
         self.busy = False
         self.restart_requested = False
@@ -119,6 +120,9 @@ class ReleaseUpdater:
             rows = await response.json()
         if not isinstance(rows, list):
             raise ValueError("GitHub gaf geen lijst met gepubliceerde uitgaven terug.")
+        self.published_versions = {row["tag_name"] for row in rows if isinstance(row, dict)
+                                   and not row.get("draft") and row.get("published_at")
+                                   and version_key(row.get("tag_name"))}
         self.latest = newest_release(rows, self.entry.data.get("auto_update_prereleases", "b" in self.running_version))
         if self.latest is None:
             raise ValueError("Er is geen passende gepubliceerde uitgave gevonden.")
@@ -133,6 +137,28 @@ class ReleaseUpdater:
                 if not self.pending:
                     await self.maybe_resume()
                 if self.pending:
+                    requested = version_key(self.pending.get("version"))
+                    if requested is None:
+                        raise ValueError("De wachtende update bevat geen geldige versie.")
+                    try:
+                        await self.fetch_latest()
+                    except (ClientError, TimeoutError, ValueError):
+                        # Verification of an already approved release does not
+                        # need a working Internet connection after every boot.
+                        if version_key(self.running_version) > requested:
+                            raise
+                    candidate = self.latest and self.latest["tag_name"]
+                    if candidate and version_key(candidate) > requested and version_key(candidate) >= version_key(self.running_version):
+                        # A published repair must be able to supersede a held
+                        # release without first arming the old installation.
+                        self.save(release_update_pending={**self.pending, "version": candidate, "stage": "download"})
+                    elif version_key(self.running_version) > requested:
+                        # A manual recovery may have loaded a newer published
+                        # component while the earlier asset transaction was held.
+                        if self.running_version not in self.published_versions:
+                            raise ValueError("De nieuw geladen versie is nog niet gepubliceerd.")
+                        self.save(release_update_pending={**self.pending, "version": self.running_version,
+                                                          "stage": "activate"})
                     await self.advance()
                 else:
                     await self.fetch_latest()
@@ -214,6 +240,8 @@ class ReleaseUpdater:
             txn["stage"] = "activate"
             self.save(release_update_pending=txn)
         if self.running_version != target:
+            if await self.hass.async_add_executor_job(disk_version) != target:
+                raise ValueError("De versie op schijf wijkt af van de gevraagde uitgave.")
             await self.restart()
             return
         mode = self.entry.data.get("installation_mode")
