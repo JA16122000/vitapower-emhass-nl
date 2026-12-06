@@ -3,7 +3,7 @@ from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.const import EntityCategory
 from homeassistant.exceptions import HomeAssistantError
 
-from .release_update import REPOSITORY
+from .release_update import REPOSITORY, active_graph_revision
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -44,8 +44,14 @@ class CompleteRelease(UpdateEntity):
 
     @property
     def extra_state_attributes(self):
+        from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+
         txn = self.manager.pending or {}
+        modules = self.manager.hass.data.get(DATA_EXTRA_MODULE_URL)
+        revision = active_graph_revision(self.manager.entry.runtime_data.get("frontend_revision"),
+                                         getattr(modules,"urls",()))
         return {"running_component": self.manager.running_version, "update_stage": txn.get("stage"),
+                "vitapower_graph_revision": revision,
                 "target_version": txn.get("version"), "last_error": self.manager.error,
                 "check_interval_minutes": 5, "include_prereleases": self.manager.entry.data.get("auto_update_prereleases", False),
                 "waiting_to_resume": self.manager.entry.data.get("release_update_resume", False)}

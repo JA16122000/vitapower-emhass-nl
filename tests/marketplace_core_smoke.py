@@ -98,6 +98,21 @@ def check_observation_entities(hass, entry):
     assert registry.async_get(status).device_id is None
 
 
+def check_profile_lookup_with_update_entities(hass, entry):
+    """The genuine registry also contains the standalone switch/update entities."""
+    entity = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_installation_status")
+    status = hass.states.get(entity)
+    template = Template("{% from 'vitapower_control.jinja' import profile_confirmed %}"
+                        "{{ (profile_confirmed|as_function)('fixed_8',as_timestamp(now())) }}",hass)
+    try:
+        hass.states.async_set(entity,"proefbedrijf",{**status.attributes,"confirmed_profile":"fixed_8"})
+        assert template.async_render() is True, "Standalone update entities blocked the profile"
+        hass.states.async_set(entity,"wachten",{**status.attributes,"confirmed_profile":None})
+        assert template.async_render() is False, "Pending profile change must still block dispatch"
+    finally:
+        hass.states.async_set(entity,status.state,status.attributes)
+
+
 async def compare_configured_observations(hass, entry):
     """Run the user-facing observations form against synthetic meters in offline Core."""
     values = {"grid": (0, "W"), "current": (2, "A"), "voltage": (230, "V"),
@@ -164,9 +179,15 @@ async def frontend(hass, guided):
         if guided:
             revision = sha256((CONFIG / "www/vitapower-plan-card.js").read_bytes()).hexdigest()[:16]
             assert modules == [f"{CARD_URL}?vp_rev={revision}"]
+            entry, = hass.config_entries.async_entries(DOMAIN)
+            update_id = er.async_get(hass).async_get_entity_id("update",DOMAIN,f"{entry.entry_id}_complete_release")
+            assert hass.states.get(update_id).attributes["vitapower_graph_revision"] == revision
             async with client.get(HTTP + modules[0]) as response:
                 assert response.status == 200 and "javascript" in response.content_type, response
-                assert 'customElements.define("vitapower-plan-card"' in await response.text()
+                served = await response.read()
+                assert sha256(served).hexdigest()[:16] == revision, "HTTP served a different graph version"
+                assert b'customElements.define("vitapower-plan-card"' in served
+                assert b'requestGraphReload' in served
         else:
             assert not modules
 
@@ -239,6 +260,7 @@ async def exercise(route, restart):
             await frontend(hass, guided)
             await compare_configured_observations(hass, entry)
             if guided:
+                check_profile_lookup_with_update_entities(hass,entry)
                 assert hass.states.is_state("input_boolean.vp_control_enabled", "off")
                 assert hass.states.is_state("input_boolean.vp_remote_owned", "off")
                 assert hass.states.is_state("input_select.vp_mode", "Automatisch")

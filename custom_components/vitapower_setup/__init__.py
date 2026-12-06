@@ -31,7 +31,7 @@ def async_invalidate_profile(hass, entry):
 
 
 async def async_setup_entry(hass, entry):
-    from .release_update import ReleaseUpdater, disk_version
+    from .release_update import ReleaseUpdater, disk_version, installed_graph_revision
 
     read_revision = entry.data.get("profile_revision")
     try:
@@ -40,6 +40,7 @@ async def async_setup_entry(hass, entry):
         config = {}
     config["read_profile_revision"] = read_revision
     version = await hass.async_add_executor_job(disk_version)
+    config["frontend_revision"] = await hass.async_add_executor_job(installed_graph_revision, Path(hass.config.path()))
     updater = config["release_updater"] = ReleaseUpdater(hass, entry, version)
     entry.runtime_data = config
     lock = asyncio.Lock()

@@ -5,6 +5,52 @@ const EURO = new Intl.NumberFormat("nl-NL", {
   minimumFractionDigits: 3, maximumFractionDigits: 4,
 });
 const WATTS = new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 });
+const GRAPH_REVISION = new URL(import.meta.url).searchParams.get("vp_rev") || "unversioned";
+let graphReloadTimer, graphReloadTarget;
+
+function graphUpdateRevision(hass) {
+  const revisions = new Set(Object.entries(hass.states || {}).filter(([id, state]) =>
+    id.startsWith("update.") && !["unknown","unavailable"].includes(state.state) &&
+    !state.attributes?.restored && state.attributes?.in_progress === false && !state.attributes?.update_stage &&
+    /^[a-f0-9]{16}$/.test(state.attributes?.vitapower_graph_revision || "")
+  ).map(([,state]) => state.attributes.vitapower_graph_revision));
+  return revisions.size === 1 ? [...revisions][0] : null;
+}
+
+function graphEditing() {
+  if (window.location.pathname.startsWith("/config/") || /[?&]edit=1(?:&|$)/.test(window.location.search || "")) return true;
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  if (focused?.isContentEditable || focused?.matches?.("textarea,input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button])")) return true;
+  const pending = [document];
+  while (pending.length) {
+    for (const element of pending.pop().querySelectorAll("*")) {
+      if (element.localName === "hui-root" && element.lovelace?.editMode) return true;
+      if (["ha-dialog","ha-adaptive-dialog","wa-dialog","dialog"].includes(element.localName) && element.open) return true;
+      if (["hui-editor","hui-dialog-raw-config-editor"].includes(element.localName)) return true;
+      if (element.shadowRoot) pending.push(element.shadowRoot);
+    }
+  }
+  return false;
+}
+
+function requestGraphReload(revision) {
+  if (!/^[a-f0-9]{16}$/.test(revision || "")) return;
+  graphReloadTarget = revision;
+  if (graphReloadTimer) return;
+  const attempt = () => {
+    graphReloadTimer = null;
+    if (graphEditing()) { graphReloadTimer = setTimeout(attempt,15_000); return; }
+    try {
+      // One reload per revision, including when two old resource URLs race.
+      const key = "vitapower.graph.reload";
+      if (window.sessionStorage.getItem(key) === graphReloadTarget) return;
+      window.sessionStorage.setItem(key,graphReloadTarget);
+    } catch { return; } // Storage denial must never create a reload loop.
+    window.location.reload();
+  };
+  graphReloadTimer = setTimeout(attempt,0);
+}
 
 function createClock(zone) {
   const date = new Intl.DateTimeFormat("sv-SE", {
@@ -315,6 +361,8 @@ class VitaPowerPlanCard extends HTMLElement {
 
   set hass(hass) {
     this.state = hass;
+    const installed = graphUpdateRevision(hass);
+    if (this.isConnected && installed && installed !== GRAPH_REVISION) requestGraphReload(installed);
     if (!this.config) return;
     const zone = hass.config?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const prices = hass.states[this.config.prices];
@@ -684,6 +732,9 @@ class VitaPowerPlanCard extends HTMLElement {
   }
 }
 
+VitaPowerPlanCard.graphRevision = GRAPH_REVISION;
 if (!customElements.get("vitapower-plan-card")) {
   customElements.define("vitapower-plan-card", VitaPowerPlanCard);
+} else if (customElements.get("vitapower-plan-card").graphRevision !== GRAPH_REVISION) {
+  requestGraphReload(GRAPH_REVISION);
 }

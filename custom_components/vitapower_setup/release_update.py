@@ -1,11 +1,13 @@
 """Opt-in full-release updates, with a physical release and restart boundaries."""
 import asyncio
 from datetime import timedelta
+from hashlib import sha256
 import json
 import logging
 from pathlib import Path
 import re
 from uuid import uuid4
+from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import ClientError, ClientTimeout
 from homeassistant.config import async_check_ha_config_file
@@ -46,6 +48,23 @@ def newest_release(rows, include_prereleases):
 
 def disk_version():
     return json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
+
+
+def installed_graph_revision(root):
+    """Identify actual installed bytes, never announce a graph still inside the bundle."""
+    path = Path(root) / "www/vitapower-plan-card.js"
+    return sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else None
+
+
+def active_graph_revision(revision, urls):
+    """Wait until Core also serves the registered module URL for these bytes."""
+    if not isinstance(revision,str) or not re.fullmatch(r"[a-f0-9]{16}",revision):
+        return None
+    for url in urls:
+        if isinstance(url,str) and url.startswith("/local/vitapower-plan-card.js?"):
+            if parse_qs(urlsplit(url).query).get("vp_rev") == [revision]:
+                return revision
+    return None
 
 
 class ReleaseUpdater:

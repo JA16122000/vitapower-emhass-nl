@@ -1,5 +1,6 @@
 """Release boundaries, opt-in policy and rollback against actual installer files."""
 import asyncio
+from hashlib import sha256
 import importlib.util
 from pathlib import Path
 import sys
@@ -53,6 +54,26 @@ def release(version, **extra):
 
 
 class Policy(unittest.TestCase):
+    def test_graph_refresh_waits_for_core_to_load_the_matching_resource_url(self):
+        revision="1234567890abcdef"
+        url="/local/vitapower-plan-card.js?vp_rev="
+        self.assertIsNone(updater.active_graph_revision(revision,[]))
+        self.assertIsNone(updater.active_graph_revision(revision,[url+"old"]))
+        self.assertIsNone(updater.active_graph_revision(revision,["/local/other.js?vp_rev="+revision]))
+        self.assertEqual(updater.active_graph_revision(revision,[url+revision]),revision)
+        self.assertEqual(updater.active_graph_revision(revision,[url+revision+"&owner_option=1#info"]),revision)
+
+    def test_frontend_revision_uses_installed_bytes_and_handles_monitor_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertIsNone(updater.installed_graph_revision(root))
+            (root/"www").mkdir()
+            card=root/"www/vitapower-plan-card.js"
+            card.write_bytes(b"previous graph")
+            self.assertEqual(updater.installed_graph_revision(root),sha256(b"previous graph").hexdigest()[:16])
+            card.write_bytes(b"current graph")
+            self.assertEqual(updater.installed_graph_revision(root),sha256(b"current graph").hexdigest()[:16])
+
     def test_semantic_order_drafts_unpublished_and_stable_channel(self):
         rows = [release("0.5.0b9"), release("0.5.0b10"), release("0.4.0"), release("0.6.0", draft=True),
                 release("0.7.0", published_at=None), release("../main"), release("0.5.1", prerelease=True)]
