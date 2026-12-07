@@ -97,8 +97,10 @@ function planForQuarter(plan, prices, provider, session, now) {
   const generated = Date.parse(a.generated_at);
   const priceUpdate = Date.parse(prices.last_updated);
   const quarter = Math.floor(now / QUARTER) * QUARTER;
-  return boot <= solved && quarter <= solved && solved <= generated && generated <= now &&
-    Date.parse(a.valid_until) === quarter + QUARTER &&
+  const until = Date.parse(a.valid_until);
+  const window = (quarter <= solved && solved <= generated && generated < until && until === quarter + QUARTER && now < until) ||
+    (until === quarter && quarter - 90000 <= solved && solved <= generated && generated < quarter && now < quarter + 60000);
+  return window && boot <= solved && solved <= generated && generated <= now &&
     priceUpdate <= solved && Date.parse(a.prices_updated_at) === priceUpdate;
 }
 

@@ -281,6 +281,42 @@ class SampleTest(unittest.TestCase):
         self.plan["slots"][0].update(band="high", power_w="unknown")
         self.assertIsNone(self.row(self.now_s))
 
+    def prepare_handover(self):
+        to_dt = lambda t: datetime.fromtimestamp(t,timezone.utc)
+        start = self.quarter+870
+        self.plan.update(solve_started_at=to_dt(start).isoformat(),
+                         generated_at=to_dt(start+1).isoformat())
+        self.plan["slots"].append({"start":self.quarter+900,"end":self.quarter+1800,
+                                   "band":"high","power_w":-400})
+        return self.quarter+900
+
+    def test_prepared_next_row_bridges_only_first_minute(self):
+        edge = self.prepare_handover()
+        self.assertEqual(self.row(edge,physical=True)["power_w"],-400)
+        self.assertEqual(self.row(edge+59.999,physical=True)["power_w"],-400)
+        self.assertIsNone(self.row(edge+60,physical=True))
+        self.assertIsNone(self.row(edge+900,physical=True))
+        self.plan["solve_started_at"] = datetime.fromtimestamp(edge-91,timezone.utc).isoformat()
+        self.assertIsNone(self.row(edge,physical=True))
+
+    def test_handover_requires_same_inputs_one_row_and_live_session(self):
+        edge = self.prepare_handover()
+        self.assertIsNotNone(self.row(edge,physical=True))
+        self.plan["slots"].append(dict(self.plan["slots"][-1]))
+        self.assertIsNone(self.row(edge,physical=True))
+        self.plan["slots"].pop()
+        for entity in ("input_number.vp_charge_limit_w","input_select.vp_strategy"):
+            self.frame[entity] = SimpleNamespace(state="1000",last_changed=datetime.fromtimestamp(edge-1,timezone.utc))
+            self.assertIsNone(self.row(edge,physical=True))
+            del self.frame[entity]
+        prices = self.frame["sensor.vp_prices"]
+        saved = prices.last_updated
+        prices.last_updated = datetime.fromtimestamp(edge-1,timezone.utc)
+        self.assertIsNone(self.row(edge,physical=True))
+        prices.last_updated = saved
+        self.frame["sensor.vp_plan"].state = "invalid"
+        self.assertIsNone(self.row(edge,physical=True))
+
     def test_supplier_change_invalidates_old_plan_and_price_feed(self):
         self.frame["input_select.vp_price_source"].state = "Tibber"
         self.assertIsNone(self.row(self.now_s))
@@ -683,14 +719,17 @@ class CommissioningTest(unittest.TestCase):
         self.states[self.hw["writer_select"]].attributes["restored"] = True
         self.assertFalse(self.permitted(self.hw,self.now_s,"Laden",None,1000,self.now_s))
 
-    def test_no_new_grants_in_final_transport_window(self):
+    def test_final_transport_window_preserves_current_action_with_live_interlocks(self):
         quarter_end = (self.now_s//900+1)*900
         for state in self.states.values():
             state.last_reported = datetime.fromtimestamp(quarter_end-9, timezone.utc)
             if "source_reported_ts" in state.attributes:
                 state.attributes["source_reported_ts"] = quarter_end-9
         self.assertTrue(self.permitted(self.hw,quarter_end-5,"Laden",None,1000,quarter_end-5))
-        self.assertFalse(self.permitted(self.hw,quarter_end-4,"Laden",None,1000,quarter_end-4))
+        self.assertEqual(self.current(self.hw,quarter_end-5,physical=True),1000)
+        self.assertTrue(self.permitted(self.hw,quarter_end-1,"Laden",None,1000,quarter_end-1))
+        self.states[self.hw["battery_fault"]].state = "on"
+        self.assertFalse(self.permitted(self.hw,quarter_end-1,"Laden",None,1000,quarter_end-1))
 
     def test_optional_ac_ceiling_may_be_omitted_but_configured_sensor_must_work(self):
         self.hw["charge_ac_limit"] = self.hw["discharge_ac_limit"] = None

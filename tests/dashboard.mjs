@@ -68,6 +68,14 @@ assert.match(card.$(".detail").textContent, /400 W ontladen/);
 const valid = vm.runInContext("planForQuarter", world);
 const [plan, prices, session] = ["sensor.vp_plan", "sensor.vp_prices", "input_text.vp_plan_session"].map(id => states[id]);
 assert.equal(valid(plan, prices, "Zonneplan", session, start+900000), false);
+const prepared = {...plan,attributes:{...plan.attributes,
+  solve_started_at:new Date(start+870000).toISOString(),
+  generated_at:new Date(start+871000).toISOString()}};
+assert.equal(valid(prepared,prices,"Zonneplan",session,start+900000),true);
+assert.equal(valid(prepared,prices,"Zonneplan",session,start+959999),true);
+assert.equal(valid(prepared,prices,"Zonneplan",session,start+960000),false);
+assert.equal(valid({...prepared,attributes:{...prepared.attributes,solve_started_at:new Date(start+809000).toISOString()}},
+  prices,"Zonneplan",session,start+900000),false);
 for (const change of [
   {solve_started_at:boot}, {generated_at:new Date(clockNow+1000).toISOString()},
   {restored:true}, {prices_updated_at:boot}

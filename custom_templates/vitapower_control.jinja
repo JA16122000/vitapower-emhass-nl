@@ -186,13 +186,19 @@
       and marker.state == states('input_text.vp_plan_session') and armed.state=='on' and mode.state in ['Automatisch','Verkopen']
       and [as_timestamp(marker.last_changed,0),as_timestamp(armed.last_changed,0),as_timestamp(mode.last_changed,0) if mode.state=='Automatisch' else 0]|max <= started) %}
   {% set settings = namespace(at=0) %}
-  {% for id in ['input_select.vp_strategy','input_number.vp_avondbuffer_kwh'] %}
+  {% for id in ['input_select.vp_strategy','input_number.vp_avondbuffer_kwh',
+                'input_number.vp_main_limit_a','input_number.vp_branch_limit_a',
+                'input_number.vp_charge_limit_w','input_number.vp_discharge_limit_w'] %}
     {% set s = states[id] %}
     {% if s is not none %}{% set settings.at = [settings.at,as_timestamp(s.last_changed,0)]|max %}{% endif %}
   {% endfor %}
+  {# Only a recently prepared next row may bridge the first minute of a quarter.
+     A failed candidate still invalidates the plan; no old command is replayed. #}
+  {% set window = (q <= started <= generated < until and until == q+900 and now_s < until)
+      or (until == q and q-90 <= started <= generated < q and q <= now_s < q+60) %}
   {% set valid = settings.at <= started and permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
       and plan.attributes.get('valid') == true and session > 0 and plan.attributes.get('session_id') == states('input_text.vp_plan_session')
-      and q <= started <= generated <= now_s < until and until == q+900 and session <= started
+      and window and started <= generated <= now_s and session <= started
       and prices is not none and not prices.attributes.get('restored',false) and prices.state|float(0)>0
       and source is not none and source.state not in ['unknown','unavailable',''] and not source.attributes.get('restored', false)
       and as_timestamp(source.last_changed,0) <= started
@@ -423,7 +429,7 @@
   {# Revalidate immediately before number/select actions that can energise the inverter. #}
   {% set active = states('input_boolean.vp_control_enabled') == 'on' and states('input_select.vp_mode') == mode
        and states('input_boolean.vp_control_paused') == 'off'
-       and 0 <= now_s-assessed < 5 and now_s//900 == assessed//900 and now_s % 900 < 896
+       and 0 <= now_s-assessed < 5 and now_s//900 == assessed//900
        and (states(hw.writer_select) != hw.release_option or (flag|as_function)(hw.remote_active,16,now_s)=='off')
        and (released|as_function)(hw,now_s)
        and (mode not in ['Automatisch','Verkopen'] or state_attr('sensor.vp_plan','solve_started_at') == plan_id) %}
