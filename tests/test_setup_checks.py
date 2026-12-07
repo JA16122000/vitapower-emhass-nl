@@ -277,6 +277,20 @@ class Diagnostics(unittest.TestCase):
         plan.attributes["solve_started_at"] = int(self.now // 900) * 900 - 1
         self.assertEqual(self.item("plan")["status"], "wachten")
 
+    def test_recent_prepared_plan_is_ready_for_one_minute_only(self):
+        self.prepare()
+        edge = (int(self.now//900)+1)*900
+        self.hass.states["sensor.vp_plan"].attributes.update(
+            solve_started_at=edge-30,generated_at=edge-29,valid_until=edge,
+            slots=[{"start":edge,"end":edge+900,"band":"middle","power_w":0}])
+        self.now = edge+1
+        # Isolate the plan gate; other live telemetry must remain fresh separately.
+        args = [self.hass.states[x] for x in ("sensor.vp_plan","input_text.vp_plan_session",
+                                             "input_select.vp_price_source","sensor.vp_prices")]
+        self.assertTrue(checks._current_plan(*args,self.now))
+        self.assertFalse(checks._current_plan(*args,edge+60))
+        self.hass.states["sensor.vp_plan"].attributes["solve_started_at"] = edge-91
+        self.assertFalse(checks._current_plan(*args,self.now))
     def test_native_counters_follow_renames_and_stay_on_the_selected_device(self):
         driver = "alphaess_modbus_vitapower"
         writer_id = "number.renamed"

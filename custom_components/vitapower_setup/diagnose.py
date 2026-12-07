@@ -122,14 +122,17 @@ def _current_plan(entity, session, source, prices, now):
     updated = timestamp(prices.last_updated)
     quarter = int(now // 900) * 900
     slots = _current_slots(a.get("slots"), now)
+    window = (None not in (started, generated, until) and
+              ((quarter <= started <= generated < until and until == quarter + 900 and now < until)
+               or (until == quarter and quarter - 90 <= started <= generated < quarter
+                   and quarter <= now < quarter + 60)))
     return (a.get("valid") is True and a.get("session_id") == session.state
             and source.state == a.get("price_source") == prices.attributes.get("source")
             and None not in (boot, started, generated, selected, updated)
             and timestamp(a.get("prices_updated_at")) == updated
-            and 0 < boot <= started and max(quarter, selected, updated) <= started <= generated <= now
-            and until == quarter + 900
+            and window and 0 < boot <= started and max(selected, updated) <= started <= generated <= now
             and len(slots) == 1 and timestamp(slots[0].get("start")) == quarter
-            and timestamp(slots[0].get("end")) == until and slots[0].get("band") in ("low", "middle", "high")
+            and timestamp(slots[0].get("end")) == quarter + 900 and slots[0].get("band") in ("low", "middle", "high")
             and number(slots[0].get("power_w")) is not None)
 
 

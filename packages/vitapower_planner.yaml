@@ -58,6 +58,20 @@ automation:
       - trigger: time_pattern
         minutes: "/5"
         seconds: 2
+      # Prepare the following row before the old quarter expires. One writer
+      # keeps applying live limits while the calculation runs in the background.
+      - trigger: time_pattern
+        minutes: 14
+        seconds: 30
+      - trigger: time_pattern
+        minutes: 29
+        seconds: 30
+      - trigger: time_pattern
+        minutes: 44
+        seconds: 30
+      - trigger: time_pattern
+        minutes: 59
+        seconds: 30
       - trigger: time_pattern
         seconds: 22
         id: inhalen

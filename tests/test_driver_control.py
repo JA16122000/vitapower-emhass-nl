@@ -175,19 +175,21 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.c.async_set_mode("on")
         self.assertFalse(self.dev.hardware_on)
 
-    async def test_boundary_ttl_worst_case_and_stale_renewal(self):
+    async def test_power_grant_can_cross_boundary_but_not_outlive_lease(self):
         await self.boot()
         self.wall=900*101-8.2
         await self.charge()
-        self.assertEqual(self.dev.commands[-1].duration,5)
-        self.assertLess(self.wall+3+self.dev.commands[-1].duration,900*101)
+        self.assertEqual(self.dev.commands[-1].duration,22)
         self.wall+=9; self.mono+=9
         await self.c.async_set_mode("on")
+        self.assertTrue(self.dev.hardware_on)
+        self.wall+=17; self.mono+=17
+        await self.c._watchdog(None)
         self.assertFalse(self.dev.hardware_on)
         await self.charge(-1200)
         self.assertEqual(self.dev.commands[-1].power,1200)
 
-    async def test_boundary_inflight_grant_and_wall_clock_jump(self):
+    async def test_recent_queued_grant_crosses_boundary_and_clock_jump_revokes(self):
         await self.boot()
         self.wall=900*101-4.1
         await self.c._lock.acquire()
@@ -197,23 +199,68 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.c._lock.release()
         await task
         await self.c.async_set_mode("on")
-        self.assertFalse(self.dev.hardware_on)
+        self.assertTrue(self.dev.hardware_on)
         await self.charge()
         self.wall-=901
         await self.c._watchdog(None)
         self.assertFalse(self.dev.hardware_on)
 
-    async def test_last_three_seconds_refuse_both_power_directions(self):
-        for watts in (-1000,3200):
+    async def test_handover_preserves_charge_discharge_and_rest(self):
+        for watts in (-1000,0,3200):
             await self.boot()
             self.wall=900*101-3.3
             await self.charge(watts)
-            self.assertFalse(self.dev.hardware_on)
+            self.assertTrue(self.dev.hardware_on)
+            self.assertEqual(self.dev.commands[-1].power,-watts)
+            count=len(self.dev.commands)
+            self.wall+=5; self.mono+=5
+            await self.c._watchdog(None)
+            self.assertTrue(self.dev.hardware_on)
+            self.assertEqual(len(self.dev.commands),count)
+            await self.c.async_set_setpoint(watts)
+            self.assertEqual(self.dev.commands[-1].power,-watts)
+            self.assertEqual(self.dev.commands[-1].duration,22)
 
     async def test_expiry_clock_independent_of_wall(self):
         await self.boot()
         await self.charge()
         self.mono+=27
+        await self.c.async_set_mode("on")
+        self.assertFalse(self.dev.hardware_on)
+
+    async def test_neutral_handover_crosses_boundary_without_stop_or_implicit_renewal(self):
+        await self.boot()
+        self.wall = 900*101-8
+        await self.charge(0)
+        self.assertEqual(self.dev.commands[-1], Dispatch(power=0,target_soc=70,duration=22))
+        count = len(self.dev.commands)
+        self.wall += 10; self.mono += 10
+        await self.c._watchdog(None)
+        self.assertTrue(self.dev.hardware_on)
+        self.assertEqual(len(self.dev.commands),count)
+        # A fresh next-quarter action can take over without returning to auto.
+        await self.c.async_set_setpoint(-400)
+        self.assertEqual(self.dev.commands[-1].power,400)
+        self.assertEqual(self.dev.commands.count("stop"),1)  # boot only
+
+    async def test_neutral_hold_expires_and_clock_jumps_revoke_it(self):
+        for wall_jump, mono_jump in ((26,26),(0,26),(901,1),(-1,1)):
+            with self.subTest(wall=wall_jump,mono=mono_jump):
+                await self.boot()
+                self.wall = 900*101-8
+                await self.charge(0)
+                self.wall += wall_jump; self.mono += mono_jump
+                await self.c._watchdog(None)
+                self.assertFalse(self.dev.hardware_on)
+
+    async def test_expired_queued_request_cannot_obtain_new_lease(self):
+        await self.boot()
+        await self.c._lock.acquire()
+        task=asyncio.create_task(self.c.async_set_setpoint(1700))
+        await asyncio.sleep(0)
+        self.wall+=26;self.mono+=26
+        self.c._lock.release()
+        await task
         await self.c.async_set_mode("on")
         self.assertFalse(self.dev.hardware_on)
 

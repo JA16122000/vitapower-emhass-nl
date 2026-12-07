@@ -65,6 +65,8 @@ In **Automatisch** kijkt de regeling eerst in welke prijsband het huidige kwarti
 
 Vanaf **0.5.0b30** bewaart een tijdelijke communicatiepauze je keuze op de hoofdschakelaar. De regeling hervat automatisch zodra fysieke vrijgave en geldige regelvoorwaarden zijn bevestigd; herhaalde storingen krijgen een langere wachttijd. Een handmatige uitstand blijft uit. Ook na een Core-herstart blijven nieuwe opdrachten geblokkeerd tot de opstartcontroles zijn geslaagd. [Onderbrekingen en automatisch herstel](docs/hardware.md#wat-je-ziet-bij-een-onderbreking)
 
+Vanaf **0.5.0b31** loopt de fysieke aansturing door tijdens normale herberekeningen en kwartierwissels. De planner bereidt de volgende rij vooraf voor, met een korte gecontroleerde overlap. Laden blijft laden, ontladen blijft ontladen en rust blijft rust totdat de nieuwe geldige planrij overneemt. De korte opdrachtlooptijd, stop bij uitval en actuele elektrische grenzen blijven gelden. [Planoverdracht](docs/planner.md)
+
 ## Bereik van deze uitgave
 
 De fysieke referentie voor bèta **0.5.0b23** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)

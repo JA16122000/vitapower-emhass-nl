@@ -24,11 +24,10 @@ _LOGGER = logging.getLogger(__name__)
 # The HA regulator reaffirms unchanged requests at least every ten seconds.
 LEASE_SECONDS = 25
 WRITE_TIMEOUT = 3
-QUARTER_SECONDS = 900
 
 
 class VitaPowerController:
-    """Apply only explicitly refreshed requests from this runtime and quarter."""
+    """Apply short explicit grants independently of planner quarter boundaries."""
 
     boot_guard_version = 1
     shutdown_guard_version = 1
@@ -51,7 +50,7 @@ class VitaPowerController:
         self._release_pending = True
         self._epoch = 0
         self._expires = 0.0
-        self._quarter = -1
+        self._issued_wall = 0.0
         self._listeners: list[Callable[[], None]] = []
 
     @callback
@@ -76,17 +75,20 @@ class VitaPowerController:
         """Invalidate queued service calls as well as the last power request."""
         self._epoch += 1
         self._expires = 0.0
-        self._quarter = -1
+        self._issued_wall = 0.0
         self.mode = MODE_AUTO
         self.setpoint = 0
         self._notify()
 
     def _duration(self) -> int:
         wall = time()
-        if self._quarter != floor(wall / QUARTER_SECONDS):
+        # Plan validity is checked by the sole HA writer before every refresh.
+        # A calendar boundary must not interrupt an otherwise healthy request.
+        # Both clocks bound the original grant; timers can never renew it.
+        age = wall - self._issued_wall
+        if not 0 <= age < LEASE_SECONDS:
             return 0
-        quarter_left = (self._quarter + 1) * QUARTER_SECONDS - wall
-        return floor(min(self._expires - monotonic(), quarter_left) - WRITE_TIMEOUT)
+        return floor(min(self._expires - monotonic(), LEASE_SECONDS - age) - WRITE_TIMEOUT)
 
     async def _release(self) -> None:
         """A new process can inherit an active command it has never written."""
@@ -114,13 +116,14 @@ class VitaPowerController:
             raise HomeAssistantError("VitaPower is waiting for a confirmed release")
 
     async def async_set_setpoint(self, setpoint: int) -> None:
-        """A number action grants permission only for its arrival quarter and time."""
+        """Only a fresh number action can grant power for at most 25 seconds."""
         epoch = self._epoch
-        quarter = floor(time() / QUARTER_SECONDS)
+        issued = time()
         expires = monotonic() + LEASE_SECONDS
         async with self._lock:
             self._check_ready(epoch)
-            self._quarter, self._expires = quarter, expires
+            self._expires = expires
+            self._issued_wall = issued
             self.setpoint = setpoint
             if self.mode != MODE_AUTO:
                 await self._dispatch()

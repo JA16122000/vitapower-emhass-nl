@@ -9,7 +9,11 @@ ook voor de in deze map opgenomen Modbus-bibliotheek.
 Lokale wijzigingen ten opzichte van de oorspronkelijke 0.4.0:
 - __init__.py geeft bij het starten en afsluiten de externe opdracht vrij.
 - control.py wist de oude aanvraag, controleert de fysieke vrijgave en
-  begrenst elke nieuw bevestigde opdracht in tijd en tot de kwartiergrens.
+  begrenst elke expliciet bevestigde opdracht tot 25 seconden, op zowel de
+  monotone klok als de wandklok. De transportmarge blijft 3 seconden.
+  Een kwartiergrens onderbreekt laden, ontladen of rust niet meer. Alleen
+  de HA-regelaar met een actueel of kort overlappend voorbereid plan mag
+  de opdracht verversen. Een timer mag nooit zelf een opdracht verlengen.
 - number.py maakt opstartbeveiliging=1 zichtbaar op het vermogenssetpoint.
 - control.py geeft bij afsluiten vrij via een afgewachte HA-shutdownjob,
   voordat de gedeelde Modbus-verbinding bij homeassistant_stop sluit.
