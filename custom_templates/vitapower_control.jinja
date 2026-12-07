@@ -80,6 +80,29 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro charge_request(target, headroom, ac, fb, returns) -%}
+  {# Reductions are immediate. A pending reduction must not be undone using an
+     older AC sample while the faster P1 meter already sees the inverter ramp. #}
+  {% set previous = [0, fb.previous]|max %}
+  {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
+  {% set actual_settled = (ac + fb.previous)|abs <= [45, fb.previous|abs * 0.025]|max %}
+  {% set usable_ac = fb.ac_at + 0.2 >= fb.command_at %}
+  {% set meter_caught_up = fb.meter_at >= fb.accepted_at + 3.2
+      and (fb.meter_at >= fb.ac_at + 3.2 or fb.meter_at - fb.command_at >= 15) %}
+  {% if target <= previous %}
+    {% do returns(target) %}
+  {% elif not fb.remote %}
+    {# Physical takeover is separately gated on a fresh, confirmed release. #}
+    {% do returns(target if fb.previous == 0 and fb.accepted == 0 else 0) %}
+  {% elif ack and actual_settled and usable_ac and meter_caught_up %}
+    {# Use only remaining import headroom above the settled request, never the
+       apparent headroom created by mismatched samples during a reduction. #}
+    {% do returns([target, previous + [0,headroom]|max]|min) %}
+  {% else %}
+    {% do returns(previous) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro peak_watts(row, grid, ac, active, returns) -%}
   {% if row is not mapping or not row.get('lookahead') or row.get('forecast_net_w') is not number
         or grid is not mapping or ac is not mapping or (grid.at-ac.at)|abs > 5
@@ -130,7 +153,11 @@
     {% else %}
       {% set wanted = plan_w if band == 'economic_charge' else ([solar, plan_w] | max if band == 'low' else solar) %}
     {% endif %}
-    {% do returns((([0, [wanted,charge] | min] | max / 10) | round(0,'floor') | int) * 10) %}
+    {% set target = [0, [wanted,charge] | min] | max %}
+    {% if feedback is not none %}
+      {% set target = (charge_request|as_function)(target,budget-grid_w,ac_w,feedback) %}
+    {% endif %}
+    {% do returns(((target / 10) | round(0,'floor') | int) * 10) %}
   {% else %}
     {% do returns(0) %}
   {% endif %}

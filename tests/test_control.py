@@ -69,6 +69,7 @@ class ControlTest(unittest.TestCase):
         module = control_template()
         cls.setpoint = staticmethod(as_function(module.setpoint))
         cls.discharge = staticmethod(as_function(module.discharge_request))
+        cls.charge = staticmethod(as_function(module.charge_request))
         cls.peak = staticmethod(as_function(module.peak_watts))
 
     def test_idle_peak_follows_only_the_extra_demand(self):
@@ -170,6 +171,76 @@ class ControlTest(unittest.TestCase):
         self.assertLess(loaded, reference)
         self.assertEqual(self.advice("manual_charge", house_amps=10, amps=12), 0)
         self.assertEqual(self.advice("manual_charge", house_amps=10, amps=12, grid_w=2700), 0)
+
+    def test_charge_reduction_is_not_reversed_by_an_older_ac_sample(self):
+        # A load step was followed by a 3220 W command. P1 already sees the
+        # reduction, while the five-second AC sample still says 3590 W charge.
+        fb = self.feedback(previous=3220, accepted=3220, command_at=97.3,
+                           accepted_at=99, ac_at=95.7, meter_at=100, now_s=100.3)
+        args = dict(plan_w=3680, charge_cap=3680, charge_setting=3680,
+                    grid_w=5632, ac_w=-3590, amps=24.605, volts=228.9,
+                    inverter_volts=228.9, feedback=fb)
+        for band in ("low", "manual_charge", "economic_charge"):
+            with self.subTest(band=band):
+                self.assertGreater(self.advice(band, **(args | {"feedback":None})), 3220)
+                self.assertEqual(self.advice(band, **args), 3220)
+        self.assertEqual(self.charge(3100, -350, -3590, fb), 3100)
+        self.assertEqual(self.charge(800, -2500, -3590, fb), 800)
+        self.assertEqual(self.charge(0, -5000, -3590, fb), 0)
+
+    def test_charge_increase_requires_ack_actual_power_and_caught_up_meter(self):
+        fb = self.feedback(previous=3100, accepted=3100)
+        self.assertEqual(self.charge(3680, 125, -3100, fb), 3225)
+        self.assertEqual(self.charge(3680, -5, -3100, fb), 3100)
+        for changes in (dict(accepted=3200), dict(ac_at=59), dict(meter_at=66),
+                        dict(command_at=95, accepted_at=96, ac_at=99, meter_at=100)):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.charge(3680, 500, -3100, fb | changes), 3100)
+        self.assertEqual(self.charge(3680, 500, -3400, fb), 3100)
+        self.assertEqual(self.charge(2500, 500, -3400, fb), 2500)
+        self.assertEqual(self.charge(3680, 500, -3100, fb | dict(remote=False)), 0)
+        initial = fb | dict(previous=0, accepted=0, remote=False)
+        self.assertEqual(self.charge(2500, 5000, 0, initial), 2500)
+        self.assertEqual(self.charge(2500, 5000, 0, initial | dict(accepted=100)), 0)
+
+    def test_charge_feedback_settles_a_sudden_house_load_with_delayed_polls(self):
+        # Closed loop using the real macro: slow inverter, five-second AC/ACK,
+        # and two seconds P1 telegram latency. No electrical limit is relaxed.
+        def simulate():
+            request = accepted = actual = 3600.0
+            command_at = accepted_at = 0.0
+            sampled_ac = -actual
+            ac_at = 0.0
+            samples = []
+            confirmed_at = 0
+            longest_unconfirmed = 0
+            for t in range(1, 161):
+                actual += (request-actual) * 0.25
+                house = 320 if t < 20 else 2366
+                grid = house+actual
+                samples.append(grid)
+                if t % 5 == 0:
+                    sampled_ac, ac_at = -actual, t
+                    if accepted != request:
+                        accepted, accepted_at = request, t
+                meter = samples[max(0,len(samples)-3)]
+                fb = dict(previous=request, accepted=accepted, remote=True,
+                          command_at=command_at, accepted_at=accepted_at,
+                          ac_at=ac_at, meter_at=t, now_s=t, charging_since=None)
+                target = self.advice("economic_charge", plan_w=3680,
+                    charge_setting=3680, charge_cap=3680, grid_w=meter,
+                    ac_w=sampled_ac, amps=meter/228.7, volts=228.7,
+                    inverter_volts=228.7, feedback=fb)
+                if target != request:
+                    request, command_at = target, t
+                if accepted == request:
+                    confirmed_at = t
+                longest_unconfirmed = max(longest_unconfirmed,t-confirmed_at)
+            return samples, longest_unconfirmed
+        after, unconfirmed = simulate()
+        self.assertGreater(max(after[20:30]), 25*228.7)
+        self.assertLessEqual(max(after[50:]), 24.5*228.7+20)
+        self.assertLess(unconfirmed, 30)
 
     def test_remote_inactive_or_old_unconfirmed_request_blocks_discharge(self):
         self.assertEqual(self.discharge(800, 1000, 300, 500, self.feedback(remote=False)), 0)
@@ -564,6 +635,10 @@ class CommissioningTest(unittest.TestCase):
         writer.state = "-3680"
         self.states["sensor.vp_battery_power"].state = "3680"
         self.states["sensor.vp_confirmed_setpoint"].state = "-3680"
+        # A direction reversal may increase charge only after both telemetry
+        # paths have caught up with this deliberately settled old command.
+        writer.last_changed = datetime.fromtimestamp(self.now_s-30, timezone.utc)
+        self.states["sensor.vp_confirmed_setpoint"].last_changed = datetime.fromtimestamp(self.now_s-25, timezone.utc)
         self.states[self.hw["remote_active"]].state = "on"
         self.states[self.hw["writer_select"]].state = "on"
         for kwh in (4, 8, 12, 16):
