@@ -576,7 +576,8 @@ def add_reserve_charge(rows, slots, model, credit, started):
         slot["peak_reserve_soc_pct"] = round(model["soc_min"] + 100 * credit / cap, 2)
 
 
-def solve_body(rows, m, soc, lookahead=False):
+def solve_body(rows, m, soc, lookahead=False, *, first_step_fraction=1.0):
+    fraction = number(first_step_fraction, "Resterend deel van het kwartier", 1 / STEP, 1)
     cap = m["capacity_wh"]
     minimum, maximum = m["soc_min"] / 100, m["soc_max"] / 100
     grid, charge, discharge = m["grid_w"], m["charge_w"], m["discharge_w"]
@@ -585,18 +586,19 @@ def solve_body(rows, m, soc, lookahead=False):
     imports, avail, discharge_avail, weights = [], [], [], []
     weight = 2 + 3 * max(max(abs(r["price"]), abs(r["sell"])) for r in rows)
     energy = min(max(soc / 100, minimum), maximum) * cap
-    for r, demand in zip(rows, net):
+    for i, (r, demand) in enumerate(zip(rows, net)):
+        hours = STEP / 3600 * (fraction if i == 0 else 1)
         high, low = r["band"] == "high", r["band"] == "low"
         imports.append(max(grid if low or lookahead else 0, demand))
         avail.append(0 if not lookahead and high and demand <= 0 else 1)
         discharge_avail.append(int(high or lookahead))
         weights.append(-weight if high and not lookahead else 0)
         if high:
-            watts = min(max(0, demand), discharge, max(0, energy - cap * minimum) * 4 * de)
-            energy -= watts / (4 * de)
+            watts = min(max(0, demand), discharge, max(0, energy - cap * minimum) * de / hours)
+            energy -= watts * hours / de
         else:
             watts = min(charge, max(0, (grid if low else 0) - demand))
-            energy = min(cap * maximum, energy + watts * ce / 4)
+            energy = min(cap * maximum, energy + watts * ce * hours)
     body = {
         "prediction_horizon": len(rows), "optimization_time_step": 15, "method_ts_round": "first",
         "soc_init": soc / 100, "soc_final": minimum if lookahead else min(maximum, max(minimum, min(soc / 100, energy / cap))),
@@ -605,13 +607,34 @@ def solve_body(rows, m, soc, lookahead=False):
         "battery_discharge_power_max": discharge, "battery_charge_efficiency": ce,
         "battery_discharge_efficiency": de, "weight_battery_discharge": weights,
         "number_of_deferrable_loads": 0, "number_of_batteries": 1, "set_use_battery": True,
-        "set_use_pv": True, "set_nocharge_from_grid": False, "set_nodischarge_to_grid": True,
+        "set_use_pv": True, "set_use_adjusted_pv": False, "set_nocharge_from_grid": False, "set_nodischarge_to_grid": True,
         "inverter_is_hybrid": False, "inverter_ac_input_max": charge, "inverter_ac_output_max": discharge,
         "maximum_power_from_grid": imports, "battery_discharge_availability": discharge_avail,
         "battery_availability": avail, "maximum_power_to_grid": max(grid, max(r["pv_w"] for r in rows)),
         "entity_save": False, "continual_publish": False, "load_power_forecast": [r["load_w"] for r in rows],
         "pv_power_forecast": [r["pv_w"] for r in rows], "load_cost_forecast": [r["price"] for r in rows],
-        "prod_price_forecast": [r["sell"] for r in rows]}
+        "prod_price_forecast": [r["sell"] for r in rows],
+        # This adapter models one AC battery and linear energy costs. Do not
+        # inherit unrelated server settings whose units are not time-normalized.
+        "costfun": "profit", "optimization_backend": "cvxpy", "site": [], "number_of_inverters": 1,
+        "set_use_battery_identification": False, "inverter_efficiency_dc_ac": 1.0,
+        "inverter_efficiency_ac_dc": 1.0, "inverter_power_curve_dc_ac": [], "inverter_power_curve_ac_dc": [],
+        "set_total_pv_sell": False, "set_battery_dynamic": False, "set_battery_first_priority": False,
+        "compute_curtailment": False, "battery_stress_cost": 0, "inverter_stress_cost": 0,
+        "battery_soc_deficit_cost": 0, "battery_soc_surplus_cost": 0, "capacity_cost_per_kw": 0,
+        "battery_charge_power_derating": []}
+    # EMHASS has a fixed 15-minute grid. Average the remaining first interval
+    # over that grid so energy and cost cover only time still available.
+    # Its availability ceilings are battery-side while a separate charge cap
+    # is AC-side: a plain fraction would allow fraction*charge/efficiency.
+    # Multiplying availability by ce and dividing the virtual discharge max
+    # by ce preserves every full-row AC limit and scales the first exactly.
+    for key in ("load_power_forecast", "pv_power_forecast", "maximum_power_from_grid"):
+        body[key][0] *= fraction
+    export_limit = body["maximum_power_to_grid"]
+    body["maximum_power_to_grid"] = [export_limit * fraction] + [export_limit] * (len(rows) - 1)
+    body["battery_availability"] = [a * ce * (fraction if i == 0 else 1) for i, a in enumerate(avail)]
+    body["battery_discharge_power_max"] = discharge / ce
     return body
 
 
@@ -671,7 +694,8 @@ def sale_opportunities(rows, model, tz, buffer_wh, slots):
     return choices
 
 
-def validate(result, rows, body, started, finished, lookahead=False):
+def validate(result, rows, body, started, finished, lookahead=False, *, physical_model, first_step_fraction=1.0):
+    fraction = number(first_step_fraction, "Resterend deel van het kwartier", 1 / STEP, 1)
     if (result.get("dry_run") is not True or result.get("status") != "ok"
             or result.get("action") != ACTION or len(result.get("plan") or []) != len(rows)):
         raise PlanError("EMHASS leverde geen volledig optimaal dry-runplan")
@@ -685,18 +709,22 @@ def validate(result, rows, body, started, finished, lookahead=False):
         t, band = source["t"], source["band"]
         if stamp(actual["timestamp"]) != t or actual["optim_status"] not in ("Optimal", "Optimal_Inaccurate", "Optimal (Incumbent)"):
             raise PlanError("Tijden of solverstatus wijken af")
+        factor = fraction if i == 0 else 1
         for field, original, tolerance in [("unit_load_cost", "price", 0.00001),
                 ("unit_prod_price", "sell", 0.00001), ("P_PV", "pv_w", 1), ("P_Load", "load_w", 1)]:
-            if abs(number(actual[field], field) - source[original]) > tolerance:
+            scale = factor if field in ("P_PV", "P_Load") else 1
+            if abs(number(actual[field], field) - source[original] * scale) > tolerance * scale:
                 raise PlanError("EMHASS-prognose of tarief wijkt af van de invoer")
-        power = -number(actual["P_batt"], "Accuvermogen")
+        power = -number(actual["P_batt"], "Accuvermogen") / factor
         net = source["load_w"] - source["pv_w"]
-        if (power > body["battery_charge_power_max"] + 1 or -power > body["battery_discharge_power_max"] + 1
+        # Validate physical watts against the original model, never the
+        # optimizer-only discharge parameter used for time normalization.
+        if (power > physical_model["charge_w"] + 1 or -power > physical_model["discharge_w"] + 1
                 or -power > max(0, net) + 1
                 or not lookahead and (band != "high" and power < -1
                                       or band == "middle" and power > max(0, -net) + 1
                                       or band == "high" and power > 1)
-                or net + power > body["maximum_power_from_grid"][i] + 1):
+                or net + power > body["maximum_power_from_grid"][i] / factor + 1):
             raise PlanError("Het voorgestelde vermogen overschrijdt een band- of netgrens")
         soc = number(actual["SOC_opt"], "Geplande SOC", -0.0001, 1.0001)
         # EMHASS mag een aanvankelijke onderschrijding/overschrijding geleidelijk inlopen.
@@ -817,14 +845,17 @@ def run(config_path, *, reserve_updates=None):
     # Only measured, separately charged energy can sit outside the ordinary budget.
     solver_model = dict(model, soc_min=min(model["soc_max"] - 0.00001,
                                            model["soc_min"] + credit * 100 / model["capacity_wh"]))
-    body = solve_body(rows, solver_model, soc, lookahead)
+    fraction = (start + STEP - started) / STEP
+    body = solve_body(rows, solver_model, soc, lookahead, first_step_fraction=fraction)
     response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
     if ha.state("input_text.vp_plan_session")["state"] != session_id:
         raise PlanError("De startsessie van Home Assistant is tijdens de berekening veranderd")
     if (source != ha.state("input_select.vp_price_source")["state"]
             or ha.state("sensor.vp_prices")["last_updated"] != prices["last_updated"]):
         raise PlanError("De prijsbron of tarieven zijn tijdens de berekening veranderd")
-    result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead)
+    result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead,
+                      physical_model=model, first_step_fraction=fraction)
+    result["slots"][0]["modeled_seconds"] = round(fraction * STEP, 3)
     if lookahead:
         slots = result["slots"]
         if reserve_available:

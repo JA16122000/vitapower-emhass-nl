@@ -71,7 +71,7 @@ Vanaf **0.5.0b32** voorkomt de laadregeling dat een oudere accumeting een lopend
 
 Vanaf **0.5.0b33** bewaart de kwartieroverdracht de lopende actie totdat de berekening uit het nieuwe kwartier gereed is. Een vooruitberekende rust- of laadrij kan daardoor geen korte ongewenste tussenstap veroorzaken. [Kwartieroverdracht](docs/releases/0.5.0b33.md)
 
-Vanaf **0.5.0b34** vervangt een mislukte herberekening een nog geldig plan niet meer. De overdracht blijft begrensd tot één minuut na de oorspronkelijke kwartiergrens, ook als de voorbereiding mislukt. De ontlaadregeling voorkomt een dubbele correctie door vertraagde net- en accumetingen. **VP regelstatus** bewaart een compacte momentopname van plan, regelvoorstel, opdracht en terugmelding voor onderzoek naar een onderbreking. Een nieuw geldig plan dat economisch rust kiest, wordt wel direct overgenomen. [Continuïteit en regelstatus](docs/releases/0.5.0b34.md)
+Vanaf **0.5.0b34** vervangt een mislukte herberekening een nog geldig plan niet meer. De overdracht blijft begrensd tot één minuut na de oorspronkelijke kwartiergrens, ook als de voorbereiding mislukt. Herberekeningen gebruiken alleen de resterende tijd in het lopende kwartier. De ontlaadregeling voorkomt een dubbele correctie door vertraagde net- en accumetingen. **VP regelstatus** bewaart een compacte momentopname van plan, regelvoorstel, opdracht en terugmelding voor onderzoek naar een onderbreking. Een nieuw geldig plan dat economisch rust kiest, wordt wel direct overgenomen. [Continuïteit en regelstatus](docs/releases/0.5.0b34.md)
 
 ## Bereik van deze uitgave
 

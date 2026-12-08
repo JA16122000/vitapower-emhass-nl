@@ -224,6 +224,55 @@ class ActivePlanTests(unittest.TestCase):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_remaining_interval_preserves_physical_limits_and_future_rows(self):
+        rows = [dict(t=i*900, band="low", price=.2, sell=.04, load_w=500, pv_w=100, cooking_w=0) for i in range(2)]
+        for fraction in (1, 1/3, 1/900):
+            with self.subTest(fraction=fraction):
+                body = plan.solve_body(rows, MODEL, 50, True, first_step_fraction=fraction)
+                for i, scale in enumerate((fraction, 1)):
+                    # EMHASS 0.20.0 applies both a global AC cap and these
+                    # battery-side availability caps. Check the resulting region.
+                    availability = body["battery_availability"][i]
+                    charge = min(body["battery_charge_power_max"], availability * body["battery_charge_power_max"] / MODEL["charge_efficiency"])
+                    discharge = min(body["battery_discharge_power_max"], MODEL["discharge_efficiency"] * availability * body["battery_discharge_power_max"])
+                    self.assertAlmostEqual(charge, scale * MODEL["charge_w"])
+                    self.assertAlmostEqual(discharge, scale * MODEL["discharge_w"] * MODEL["discharge_efficiency"])
+                    self.assertAlmostEqual(body["load_power_forecast"][i], scale * 500)
+                    self.assertAlmostEqual(body["pv_power_forecast"][i], scale * 100)
+                self.assertEqual(rows[0]["load_w"], 500)
+                self.assertEqual(body["capacity_cost_per_kw"], 0)
+                self.assertFalse(body["set_battery_dynamic"])
+        for bad in (0, -1, .5/900, 1.1, float("nan")):
+            with self.subTest(bad=bad), self.assertRaises(plan.PlanError):
+                plan.solve_body(rows, MODEL, 50, first_step_fraction=bad)
+
+    def test_price_band_terminal_target_uses_only_remaining_first_minutes(self):
+        rows = [dict(t=0, band="high", price=.5, sell=.04, load_w=500, pv_w=0),
+                dict(t=900, band="middle", price=.3, sell=.04, load_w=0, pv_w=0)]
+        body = plan.solve_body(rows, MODEL, 50, first_step_fraction=1/3)
+        expected = .5 - 500 / (12 * MODEL["capacity_wh"] * MODEL["discharge_efficiency"])
+        self.assertAlmostEqual(body["soc_final"], expected)
+
+    def test_partial_response_unscales_watts_but_keeps_soc_and_checks_original_caps(self):
+        start = plan.midnight(date(2026, 11, 17), TZ)
+        rows = [dict(t=start+i*900, band="high", price=.5, sell=.04, load_w=3000, pv_w=100, cooking_w=0) for i in range(2)]
+        fraction = 1/3
+        body = plan.solve_body(rows, MODEL, 60, True, first_step_fraction=fraction)
+        reply = {"dry_run": True, "action": plan.ACTION, "status": "ok", "timestamp": plan.iso(start+602),
+                 "plan": [dict(timestamp=plan.iso(row["t"]), P_PV=body["pv_power_forecast"][i], P_Load=body["load_power_forecast"][i],
+                                unit_load_cost=.5, unit_prod_price=.04, P_batt=2000*fraction if i == 0 else 0,
+                                SOC_opt=.55, optim_status="Optimal") for i, row in enumerate(rows)]}
+        def checked(value):
+            return plan.validate(value, rows, body, start+600, start+603, True, physical_model=MODEL, first_step_fraction=fraction)
+        slot = checked(reply)["slots"][0]
+        self.assertEqual((slot["power_w"], slot["load_w"], slot["pv_w"], slot["soc_end_pct"]), (-2000, 3000, 100, 55))
+        for key, value in (("P_batt", (MODEL["discharge_w"]+20)*fraction),
+                           ("P_batt", -(MODEL["charge_w"]+20)*fraction), ("P_Load", 3000)):
+            wrong = copy.deepcopy(reply)
+            wrong["plan"][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(plan.PlanError):
+                checked(wrong)
+
     def test_current_net_demand_rejects_stale_or_misaligned_measurements(self):
         def sensor(w, at):
             return {"state": str(w), "attributes": {"unit_of_measurement": "W", "source_reported_ts": at}}
@@ -520,7 +569,7 @@ class PlannerTests(unittest.TestCase):
                          "timestamp": datetime.now(plan.UTC).isoformat()}
                 for i in range(data["prediction_horizon"]):
                     reply["plan"].append({"timestamp": plan.iso(start + i * 900),
-                        "P_Load": data["load_power_forecast"][i], "P_PV": 0, "P_batt": 0,
+                        "P_Load": data["load_power_forecast"][i], "P_PV": data["pv_power_forecast"][i], "P_batt": 0,
                         "unit_load_cost": data["load_cost_forecast"][i], "unit_prod_price": 0.04,
                         "optim_status": "Optimal", "SOC_opt": 0.5})
                 self.send(reply)
@@ -618,16 +667,16 @@ class PlannerTests(unittest.TestCase):
                     "plan":[{"timestamp":plan.iso(r["t"]),"P_PV":100,"P_Load":800,"unit_load_cost":r["price"],
                     "unit_prod_price":0.05,"P_batt":0 if i==0 else 700,"SOC_opt":0.55,"optim_status":"Optimal"}
                     for i,r in enumerate(rows)]}
-        accepted = plan.validate(response,rows,body,start+2,start+3)
+        accepted = plan.validate(response,rows,body,start+2,start+3,physical_model=MODEL)
         self.assertEqual(accepted["slots"][1]["power_w"], -700)
         for idx, field, value in [(0,"P_batt",-200),(1,"P_batt",850),(1,"timestamp",plan.iso(start)),
                                   (1,"unit_load_cost",0.9),(0,"P_Load",1000),(1,"SOC_opt",0.99)]:
             wrong=copy.deepcopy(response)
             wrong["plan"][idx][field]=value
             with self.assertRaises(plan.PlanError):
-                plan.validate(wrong,rows,body,start+2,start+3)
+                plan.validate(wrong,rows,body,start+2,start+3,physical_model=MODEL)
         with self.assertRaises(plan.PlanError):
-            plan.validate(response,rows,body,start+2,start+902)
+            plan.validate(response,rows,body,start+2,start+902,physical_model=MODEL)
 
 
 if __name__ == "__main__":
