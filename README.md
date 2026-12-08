@@ -75,6 +75,8 @@ Vanaf **0.5.0b34** vervangt een mislukte herberekening een nog geldig plan niet 
 
 Vanaf **0.5.0b35** gebruikt ook de ondersteuning bij onverwachte huispieken deze meetbewaking. De pieksensor en de vermogensregeling beoordelen dezelfde terugkoppeling voordat zij een piek als beëindigd beschouwen. Daarmee kan een vertraagde netmeting tijdens een lopende vermogensverandering niet meer via de aparte piekselectie een nulopdracht afdwingen. Een echte beëindiging van de extra vraag en alle fysieke grenzen blijven gelden. [Piekondersteuning tijdens meetvertraging](docs/releases/0.5.0b35.md)
 
+Vanaf **0.5.0b36** bewaakt ook het gewone ontladen naar huis de opbouw van een nieuwe opdracht. Een netmeting die al op de accureactie reageert, kan samen met een oudere accumeting ten onrechte op verdwenen huisvraag lijken. De regeling houdt de lopende opdracht daarom begrensd vast totdat de opbouw bruikbaar is waargenomen. Zo voorkomt zij een onnodige nulopdracht of reeks terugregelen en weer verhogen. Gemeten netexport en de actuele fysieke grenzen blijven voorgaan. [Reactie tijdens het opbouwen van ontladen](docs/releases/0.5.0b36.md)
+
 ## Bereik van deze uitgave
 
 De fysieke referentie voor bèta **0.5.0b23** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
