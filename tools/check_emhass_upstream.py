@@ -84,6 +84,60 @@ def wait_for_server(process):
     raise RuntimeError("EMHASS kwam niet binnen twee minuten beschikbaar")
 
 
+def check_partial_quarters(service, planner):
+    """Compare actual HTTP solves to a five-minute reference for the same energy horizon."""
+    model = dict(capacity_wh=8000, charge_w=2000, discharge_w=2200, grid_w=5635,
+                 soc_min=10, soc_max=95, charge_efficiency=.92, discharge_efficiency=.92)
+    cases = [
+        ("goedkoop laden", [.10, .6, .5, .4], [500, 1500, 1500, 1500], [0]*4, 10),
+        ("duur ontladen", [.9, .3, .2, .4], [1800, 500, 500, 500], [0]*4, 20),
+        ("zonnestroom", [.3, .6, .5, .4], [500, 1500, 1500, 1500], [3500, 0, 0, 0], 10),
+        ("negatief tarief", [-.2, .6, .5, .4], [500, 1500, 1500, 1500], [0]*4, 94),
+        ("nabij ondergrens", [.9, .4, .3, .2], [1800, 500, 500, 500], [0]*4, 10.8),
+        ("nabij bovengrens", [.05, .6, .5, .4], [500, 1500, 1500, 1500], [0]*4, 94.6),
+    ]
+    for label, prices, loads, solar, soc in cases:
+        # The MPC HTTP wrapper requires at least five timesteps. A final
+        # zero-load row changes neither this comparison's demand nor tariffs.
+        prices, loads, solar = prices + [prices[-1]], loads + [0], solar + [0]
+        started = time.time()
+        first = int(started // planner.STEP) * planner.STEP
+        rows = [dict(t=first+i*900, price=p, sell=.04, load_w=loads[i], pv_w=solar[i],
+                     cooking_w=0, band="high") for i, p in enumerate(prices)]
+        partial = planner.solve_body(rows, model, soc, True, first_step_fraction=1/3)
+        partial["lp_solver_mip_rel_gap"] = 0  # Compare optima, not allowed relative MIP gaps.
+        response = service.request("/api/v1/dry-run/" + planner.ACTION, partial, timeout=45)
+        validated = planner.validate(response, rows, partial, started, time.time(), True,
+                                     physical_model=model, first_step_fraction=1/3)
+        reference = planner.solve_body(rows, model, soc, True)
+        # Undo the adapter's virtual power normalization: use the original
+        # full-step power constraints on real five-minute reference steps.
+        reference["battery_availability"] = [a/model["charge_efficiency"] for a in reference["battery_availability"]]
+        reference["battery_discharge_power_max"] *= model["charge_efficiency"]
+        for key in ("load_power_forecast", "pv_power_forecast", "maximum_power_from_grid", "maximum_power_to_grid",
+                    "load_cost_forecast", "prod_price_forecast", "battery_availability",
+                    "battery_discharge_availability", "weight_battery_discharge"):
+            reference[key] = [value for i, value in enumerate(reference[key]) for _ in range(1 if i == 0 else 3)]
+        reference.update(prediction_horizon=1+3*(len(rows)-1), optimization_time_step=5, lp_solver_mip_rel_gap=0)
+        expected = service.request("/api/v1/dry-run/" + planner.ACTION, reference, timeout=45)
+        if expected.get("status") != "ok" or len(expected.get("plan") or []) != reference["prediction_horizon"]:
+            raise RuntimeError("De vijfminutenreferentie mislukte: " + label)
+        actual_rows, expected_rows = response["plan"], expected["plan"]
+        def cost(items, hours):
+            return sum((max(0, r["P_grid"]) * r["unit_load_cost"]
+                        + min(0, r["P_grid"]) * r["unit_prod_price"]) * hours / 1000 for r in items)
+        checks = [
+            abs(actual_rows[0]["P_batt"]*3-expected_rows[0]["P_batt"]) <= 1,
+            abs(actual_rows[0]["SOC_opt"]-expected_rows[0]["SOC_opt"]) <= .00001,
+            abs(actual_rows[-1]["SOC_opt"]-expected_rows[-1]["SOC_opt"]) <= .00001,
+            abs(cost(actual_rows, .25)-cost(expected_rows, 1/12)) <= .00001,
+            -model["discharge_w"] <= validated["slots"][0]["power_w"] <= model["charge_w"],
+        ]
+        if not all(checks):
+            raise RuntimeError("De resterende vijf minuten wijken af van de echte referentie: " + label)
+    print("Resterend kwartier: zes HTTP-dry-runs stemmen overeen met een echte vijfminutenreferentie.")
+
+
 def check_service(expected):
     # This path contains just the read-only production planner mounted by the outer process.
     sys.path.insert(0, "/vitapower")
@@ -98,7 +152,15 @@ def check_service(expected):
         ha.states = test_states(time.time(), planner)
         token = secrets.token_urlsafe(32)
         server_conf = work / "emhass.json"
-        server_conf.write_text(json.dumps({"optimization_time_step": 15, "use_websocket": False}))
+        server_conf.write_text(json.dumps({
+            "optimization_time_step": 15, "use_websocket": False, "logging_level": "WARNING",
+            # Deliberately incompatible defaults must be overridden by this
+            # adapter's explicit linear model, without altering saved settings.
+            "costfun": "self-consumption", "set_battery_dynamic": True,
+            "set_battery_first_priority": True, "set_total_pv_sell": True,
+            "compute_curtailment": True, "set_use_adjusted_pv": True, "battery_stress_cost": 2,
+            "battery_soc_deficit_cost": 3, "battery_soc_surplus_cost": 4,
+            "capacity_cost_per_kw": 5, "battery_charge_power_derating": [[.4, .1]]}))
         local = work / "vitapower.json"
         local.write_text(json.dumps({
             "ha_url": ha_url, "ha_token": "synthetic-home-assistant", "emhass_token": token,
@@ -140,10 +202,11 @@ def check_service(expected):
                     body = planner.solve_body(rows, config["model"], 25, lookahead=True)
                     service = planner.Client(config["emhass_url"], token, "EMHASS")
                     result = service.request("/api/v1/dry-run/" + planner.ACTION, body, timeout=45)
-                    profile = planner.validate(result, rows, body, started, time.time(), lookahead=True)["slots"]
+                    profile = planner.validate(result, rows, body, started, time.time(), lookahead=True, physical_model=config["model"])["slots"]
                     if not (any(s["power_w"] < 0 for s in profile[:2]) and any(s["power_w"] > 0 for s in profile[2:6])
                             and any(s["power_w"] < 0 for s in profile[6:])):
                         raise RuntimeError("Het tussenkwartier leverde geen herlading tussen twee ontlaadpieken op")
+                    check_partial_quarters(service, planner)
                     print(f"EMHASS {installed}: {len(answer['slots'])} kwartieren door de VitaPower-planner goedgekeurd.")
                 finally:
                     process.terminate()

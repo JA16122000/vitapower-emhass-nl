@@ -7,6 +7,9 @@ secrets.yaml
 planner/config.json
 planner/apparaten.json
 planner/vp_appliance_queue.sqlite3*
+planner/piekreserve.sqlite3*
+planner/plan_actief.sqlite3*
+planner/plan_actief.lock
 .storage/
 home-assistant*.db*
 home-assistant*.log*
