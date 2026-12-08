@@ -24,6 +24,68 @@ command_line:
         - price_source
         - installation_profile
         - slots
+        - plan_revision
+        - candidate_status
+        - candidate_reason
+        - candidate_generated_at
+        - activation_reason
+
+# Keep the small decision snapshot recordable even when the full horizon is
+# larger than Recorder's attribute limit. This observer never writes a command.
+template:
+  - triggers:
+      - trigger: state
+        entity_id: sensor.vp_plan
+      - trigger: state
+        entity_id:
+          - sensor.vp_control_advice
+          - sensor.vp_confirmed_setpoint
+          - input_boolean.vp_control_enabled
+          - input_boolean.vp_control_paused
+          - input_select.vp_mode
+          - input_text.vp_plan_session
+        to:
+      - trigger: time_pattern
+        seconds: '/15'
+      - trigger: homeassistant
+        event: start
+    variables:
+      hw: !include ../vitapower/hardware.yaml
+    actions:
+      - variables:
+          snapshot: >-
+            {% from 'vitapower_control.jinja' import control_status %}
+            {{ (control_status|as_function)(hw,as_timestamp(now())) }}
+    sensor:
+      - name: VP regelstatus
+        default_entity_id: sensor.vp_regelstatus
+        unique_id: vp_bundle_control_status
+        state: '{{ snapshot.activity }}'
+        attributes:
+          reason: '{{ snapshot.reason }}'
+          mode: '{{ snapshot.mode }}'
+          planned_intent: '{{ snapshot.planned_intent }}'
+          plan_revision: '{{ snapshot.plan_revision }}'
+          candidate_status: '{{ snapshot.candidate_status }}'
+          candidate_reason: '{{ snapshot.candidate_reason }}'
+          candidate_generated_at: '{{ snapshot.candidate_generated_at }}'
+          activation_reason: '{{ snapshot.activation_reason }}'
+          solve_started_at: '{{ snapshot.solve_started_at }}'
+          valid_until: '{{ snapshot.valid_until }}'
+          handover: '{{ snapshot.handover }}'
+          planned_w: '{{ snapshot.planned_w }}'
+          proposed_w: '{{ snapshot.proposed_w }}'
+          requested_w: '{{ snapshot.requested_w }}'
+          confirmed_w: '{{ snapshot.confirmed_w }}'
+          measured_ac_w: '{{ snapshot.measured_ac_w }}'
+          grid_w: '{{ snapshot.grid_w }}'
+          soc_pct: '{{ snapshot.soc_pct }}'
+          ac_reported_at: '{{ snapshot.ac_reported_at }}'
+          grid_reported_at: '{{ snapshot.grid_reported_at }}'
+          forecast_net_w: '{{ snapshot.forecast_net_w }}'
+          planned_soc_end_pct: '{{ snapshot.planned_soc_end_pct }}'
+          solver_min_soc_pct: '{{ snapshot.solver_min_soc_pct }}'
+          reserve_credit_wh: '{{ snapshot.reserve_credit_wh }}'
 
 automation:
   - id: vp_bundle_plan_session

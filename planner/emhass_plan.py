@@ -1,6 +1,7 @@
 """Kwartierplanning voor één AC-gekoppelde batterij. Geen actuator wordt aangeroepen."""
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import sqlite3
@@ -8,6 +9,7 @@ import sys
 from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from statistics import mean, median
 from urllib.error import HTTPError, URLError
@@ -23,6 +25,18 @@ else:
 UTC = timezone.utc
 STEP = 900
 ACTION = "naive-mpc-optim"
+
+# These changes revoke an old plan even when a replacement calculation fails.
+PLAN_BINDINGS = (
+    "input_text.vp_plan_session", "input_text.vp_release_session",
+    "input_boolean.vp_control_enabled", "input_select.vp_mode",
+    "input_select.vp_price_source", "input_select.vp_strategy",
+    "input_number.vp_avondbuffer_kwh", "input_number.vp_main_limit_a",
+    "input_number.vp_branch_limit_a", "input_number.vp_charge_limit_w",
+    "input_number.vp_discharge_limit_w",
+)
+PLAN_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError,
+               AttributeError, OverflowError, sqlite3.Error)
 
 # Nominal capacity (Wh) and maximum local setpoint (W) for a confirmed single-phase tower.
 INSTALLATION_PROFILES = {
@@ -746,7 +760,7 @@ def update_current_net_load(row, grid, battery, now):
     row["load_estimate"] = "actueel netto huisvermogen"
 
 
-def run(config_path):
+def run(config_path, *, reserve_updates=None):
     cfg = json.loads(config_path.read_text())
     ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
     emhass = Client(cfg["emhass_url"], cfg["emhass_token"], "EMHASS")
@@ -823,6 +837,8 @@ def run(config_path):
         result["slots"][0]["forecast_net_w"] = round(forecast_net)
         result["slots"][0]["peak_min_soc_pct"] = model["soc_min"]
         result["slots"][0]["soc_start_pct"] = soc
+        result["slots"][0]["solver_min_soc_pct"] = round(solver_model["soc_min"], 4)
+        result["slots"][0]["reserve_credit_wh"] = round(credit, 2)
         result["slots"][0]["solar_charge_soc_limit"] = solar_charge_ceiling(result["slots"], model, soc)
         buffer_wh = 1000 * number(ha.state("input_number.vp_avondbuffer_kwh")["state"], "Avondbuffer", 0, 20)
         offers = sale_opportunities(rows, model, tz, buffer_wh, result["slots"])
@@ -833,35 +849,187 @@ def run(config_path):
                 slot["sale"] = offer
         if enabled and reserve_available:
             first = result["slots"][0]
-            try:
-                reserve_record(checkpoint, dict(profile=model.get("installation_profile"), cap=model["capacity_wh"],
-                               credit=credit, started=started, at=soc_at, soc=soc, until=start+STEP,
-                               base_w=first["ordinary_power_w"], extra_w=first["reserve_charge_w"] if automatic_since else 0))
-            except (OSError, sqlite3.Error):
-                first["reserve_status"] = "reservemeting niet opgeslagen"
+            record = dict(profile=model.get("installation_profile"), cap=model["capacity_wh"],
+                          credit=credit, started=started, at=soc_at, soc=soc, until=start+STEP,
+                          base_w=first["ordinary_power_w"], extra_w=first["reserve_charge_w"] if automatic_since else 0)
+            if reserve_updates is not None:
+                # The publication wrapper writes this only after the candidate wins.
+                reserve_updates.append((checkpoint, record))
+            else:
+                try:
+                    reserve_record(checkpoint, record)
+                except (OSError, sqlite3.Error):
+                    first["reserve_status"] = "reservemeting niet opgeslagen"
     result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"],
                   installation_profile=model.get("installation_profile"))
     return result
 
 
-def main():
+def plan_context(config_path):
+    """Small, secret-free binding to the inputs which authorize plan publication."""
+    raw = config_path.read_bytes()
+    cfg = json.loads(raw)
+    ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
+    bindings = {}
+    for entity in PLAN_BINDINGS:
+        state = ha.state(entity)
+        if (state.get("state") in (None, "unknown", "unavailable")
+                or state.get("attributes", {}).get("restored")):
+            raise PlanError("Planinstelling is niet beschikbaar: " + entity)
+        changed = timestamp(state["last_changed"])
+        bindings[entity] = {"state": state["state"], "changed": changed}
+    session = bindings["input_text.vp_plan_session"]["state"]
+    if session in ("pending", "stopped") or timestamp(session) <= 0:
+        raise PlanError("Wachten op de startsessie van Home Assistant")
+    prices = ha.state("sensor.vp_prices")
+    attrs = prices.get("attributes", {})
+    source = bindings["input_select.vp_price_source"]["state"]
+    if (prices.get("state") in (None, "unknown", "unavailable")
+            or attrs.get("restored") or attrs.get("status") != "ok"
+            or attrs.get("source") != source or not source):
+        raise PlanError("Prijsbron is niet beschikbaar of wijkt af van de selectie")
+    updated = prices["last_updated"]
+    timestamp(updated)
+    return {"config_revision": sha256(raw).hexdigest(), "bindings": bindings,
+            "session_id": session, "price_source": source, "prices_updated_at": updated}
+
+
+def active_plan_usable(record, context, now):
+    """Keep the original lease, with one bounded minute for a replacement solve."""
     try:
-        result = run(Path(__file__).with_name("config.json"))
-    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
-        if isinstance(exc, PlanError):
-            reason = str(exc)
-        elif isinstance(exc, FileNotFoundError):
-            reason = "Maak planner/config.json op basis van het voorbeeld"
-        elif isinstance(exc, KeyError):
-            reason = f"Ontbrekend veld of tijdzone: {exc}"
-        else:
-            reason = f"Controleer lokale configuratie, invoer en netwerk ({type(exc).__name__})"
-        result = {"state": "invalid", "valid": False, "reason": reason, "price_source": None,
-                  "installation_profile": None,
-                  "session_id": None, "solve_started_at": None, "prices_updated_at": None,
-                  "generated_at": datetime.now(UTC).isoformat(),
-                  "valid_until": None, "slots": []}
-    print(json.dumps(result, allow_nan=False, separators=(",", ":")))
+        if not record or record["context"] != context:
+            return False
+        active = record["plan"]
+        began, generated, until = (timestamp(active[key])
+                                    for key in ("solve_started_at", "generated_at", "valid_until"))
+        quarter = int(now // STEP) * STEP
+        session = timestamp(context["session_id"])
+        bindings = context["bindings"]
+        current = quarter <= began <= generated < until == quarter + STEP
+        bridge = until == quarter and quarter - STEP <= began <= generated < quarter and now < quarter + 60
+        if (active.get("state") != "ready" or active.get("valid") is not True
+                or not (current or bridge) or not session <= began <= generated <= now
+                or max(value["changed"] for value in bindings.values()) > began
+                or any(active.get(key) != context[key]
+                       for key in ("session_id", "price_source", "prices_updated_at"))
+                or not 0 < timestamp(context["prices_updated_at"]) <= began):
+            return False
+        target = quarter - STEP if bridge else quarter
+        slots = active["slots"]
+        if not isinstance(slots, list) or not slots:
+            return False
+        for expected in ((target, target + STEP) if bridge else (target,)):
+            matching = [row for row in slots if timestamp(row["start"]) <= expected < timestamp(row["end"])]
+            if len(matching) != 1:
+                return False
+            row = matching[0]
+            if (timestamp(row["start"]) != expected or timestamp(row["end"]) != expected + STEP
+                    or row.get("band") not in ("low", "middle", "high", "unknown")):
+                return False
+            number(row.get("power_w"), "Planvermogen", -3680, 3680)
+        return True
+    except PLAN_ERRORS:
+        return False
+
+
+def activate_plan(path, candidate, context, now):
+    """Atomically adopt the newest valid result; a late result cannot roll it back."""
+    with closing(sqlite3.connect(path, timeout=3)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS active_plan (id INTEGER PRIMARY KEY, data TEXT)")
+        row = db.execute("SELECT data FROM active_plan WHERE id=1").fetchone()
+        try:
+            active = json.loads(row[0]) if row else None
+            if active and not active_plan_usable(active, active["context"], timestamp(active["plan"]["generated_at"])):
+                active = None
+        except PLAN_ERRORS:
+            # A malformed record can never authorize fallback. A newly validated
+            # candidate may replace it without deleting or recreating the database.
+            active = None
+        usable = active_plan_usable(active, context, now)
+        if candidate is not None:
+            record = {"context": context, "plan": candidate}
+            if not active_plan_usable(record, context, now):
+                raise PlanError("Kandidaatplan is niet meer geldig bij de overdracht")
+            if active and timestamp(candidate["solve_started_at"]) <= timestamp(active["plan"]["solve_started_at"]):
+                if usable:
+                    return active["plan"], False
+                raise PlanError("Een nieuwere berekening heeft dit kandidaatplan ingehaald")
+            data = json.dumps(record, allow_nan=False, separators=(",", ":"))
+            db.execute("INSERT INTO active_plan VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", (data,))
+            return candidate, True
+        if usable:
+            return active["plan"], False
+        raise PlanError("Geen nog geldig actief plan om vast te houden")
+
+
+def failure_reason(exc):
+    if isinstance(exc, PlanError):
+        return str(exc)
+    if isinstance(exc, FileNotFoundError):
+        return "Maak planner/config.json op basis van het voorbeeld"
+    if isinstance(exc, KeyError):
+        return f"Ontbrekend veld of tijdzone: {exc}"
+    return f"Controleer lokale configuratie, invoer en netwerk ({type(exc).__name__})"
+
+
+def invalid_plan(reason, now):
+    return {"state": "invalid", "valid": False, "reason": reason, "price_source": None,
+            "installation_profile": None, "session_id": None, "solve_started_at": None,
+            "prices_updated_at": None, "generated_at": iso(now), "valid_until": None,
+            "slots": [], "plan_revision": None, "candidate_status": "rejected",
+            "candidate_reason": reason, "candidate_generated_at": iso(now),
+            "activation_reason": "no_valid_active_plan"}
+
+
+def published_plan(config_path):
+    """Calculate a candidate independently; failure does not erase a usable active plan."""
+    path = config_path.with_name("plan_actief.sqlite3")
+    try:
+        context = plan_context(config_path)
+        reserve_updates = []
+        candidate = run(config_path, reserve_updates=reserve_updates)
+        if plan_context(config_path) != context:
+            raise PlanError("Sessie, tarieven of instellingen zijn tijdens de berekening veranderd")
+        now = datetime.now(UTC).timestamp()
+        candidate["plan_revision"] = sha256(json.dumps(candidate, sort_keys=True, allow_nan=False).encode()).hexdigest()[:16]
+        active, adopted = activate_plan(path, candidate, context, now)
+        if adopted:
+            for checkpoint, record in reserve_updates:
+                try:
+                    reserve_record(checkpoint, record)
+                except (OSError, sqlite3.Error):
+                    # No unearned reserve is credited; the next solve uses its last checkpoint.
+                    active["slots"][0]["reserve_status"] = "reservemeting niet opgeslagen"
+        return dict(active, candidate_status="accepted" if adopted else "superseded", candidate_reason="",
+                    candidate_generated_at=iso(now),
+                    activation_reason="candidate_accepted" if adopted else "newer_candidate_retained")
+    except PLAN_ERRORS as exc:
+        reason = failure_reason(exc)
+        now = datetime.now(UTC).timestamp()
+        try:
+            # Never use the pre-solve snapshot to authorize fallback after a change.
+            context = plan_context(config_path)
+            now = datetime.now(UTC).timestamp()
+            active, _ = activate_plan(path, None, context, now)
+            return dict(active, candidate_status="rejected", candidate_reason=reason,
+                        candidate_generated_at=iso(now), activation_reason="active_retained")
+        except PLAN_ERRORS:
+            return invalid_plan(reason, now)
+
+
+def main():
+    config_path = Path(__file__).with_name("config.json")
+    # Hold the process lock through stdout publication, not merely the SQL write:
+    # an older process must not print its result after a newer process has printed.
+    try:
+        with config_path.with_name("plan_actief.lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            result = published_plan(config_path)
+            print(json.dumps(result, allow_nan=False, separators=(",", ":")), flush=True)
+    except OSError:
+        result = invalid_plan("De planner kan zijn publicatievergrendeling niet gebruiken", datetime.now(UTC).timestamp())
+        print(json.dumps(result, allow_nan=False, separators=(",", ":")), flush=True)
 
 
 if __name__ == "__main__":

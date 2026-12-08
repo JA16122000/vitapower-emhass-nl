@@ -246,10 +246,14 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.discharge(800, 1000, 300, 500, self.feedback(remote=False)), 0)
         self.assertEqual(self.discharge(800, 1000, 300, 500, self.feedback(accepted=-200)), 0)
 
-    def test_unsettled_increase_holds_but_export_reduces_immediately(self):
+    def test_unsettled_increase_holds_and_pre_command_ac_allows_export_reduction(self):
         fb = self.feedback(ac_at=97, meter_at=97, command_at=94, accepted_at=95)
         self.assertEqual(self.discharge(800, 1000, 300, 210, fb), 500)
-        self.assertEqual(self.discharge(280, 1000, -220, 500, fb), 280)
+        # A post-command AC poll with a lagging P1 telegram is not a second
+        # observation of the load. A retained pre-command AC anchor is.
+        self.assertEqual(self.discharge(280, 1000, -220, 500, fb), 500)
+        self.assertEqual(self.discharge(280, 1000, -220, 500, fb | dict(ac_at=93)), 280)
+        self.assertEqual(self.discharge(280, 1000, -220, 500, fb | dict(meter_at=100.2)), 280)
 
     def test_settled_increase_can_use_only_new_import(self):
         self.assertEqual(self.discharge(1200, 1000, 200, 500, self.feedback()), 700)
@@ -367,7 +371,10 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(self.row(edge+59.999,physical=True)["power_w"],800)
         self.assertIsNone(self.row(edge+60,physical=True))
         self.assertIsNone(self.row(edge+900,physical=True))
-        self.plan["solve_started_at"] = datetime.fromtimestamp(edge-91,timezone.utc).isoformat()
+        # A failed prefetch may leave an earlier valid solve from this quarter.
+        self.plan["solve_started_at"] = datetime.fromtimestamp(edge-300,timezone.utc).isoformat()
+        self.assertEqual(self.row(edge,physical=True)["power_w"],800)
+        self.plan["solve_started_at"] = datetime.fromtimestamp(edge-901,timezone.utc).isoformat()
         self.assertIsNone(self.row(edge,physical=True))
 
     def test_handover_keeps_running_intent_until_current_quarter_plan_is_ready(self):

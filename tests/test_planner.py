@@ -1,10 +1,12 @@
 """Zelfstandige tests, inclusief een volledige berekening tegen een lokale API-dubbel."""
 import copy
 import json
+import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,9 +25,202 @@ MODEL = {"capacity_wh": 8000, "charge_w": 2000, "discharge_w": 2200,
          "charge_efficiency": 0.92, "discharge_efficiency": 0.92}
 
 
+class PackageLoader(yaml.SafeLoader):
+    """HA includes are unrelated to the planner trigger/schema assertions below."""
+
+
+PackageLoader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
+
+
+def planner_package():
+    return yaml.load((Path(__file__).parents[1] / "packages/vitapower_planner.yaml").read_text(), Loader=PackageLoader)
+
+
 def day_prices(day):
     start, end = plan.midnight(day, TZ), plan.midnight(day + timedelta(days=1), TZ)
     return [{"start": plan.iso(t), "end": plan.iso(t + 900), "price": 0.25} for t in range(start, end, 900)]
+
+
+class ActivePlanTests(unittest.TestCase):
+    """Exercise publication as a second process would, independently of the optimizer."""
+    quarter = 1800000000  # UTC quarter boundary, independent of wall-clock test time.
+
+    def context(self):
+        states = {entity: {"state": "on", "changed": self.quarter - 5} for entity in plan.PLAN_BINDINGS}
+        states["input_text.vp_plan_session"]["state"] = plan.iso(self.quarter - 10)
+        return {"config_revision": "a" * 64, "bindings": states,
+                "session_id": plan.iso(self.quarter - 10), "price_source": "Test",
+                "prices_updated_at": plan.iso(self.quarter - 5)}
+
+    def candidate(self, at, power=-400):
+        context = self.context()
+        q = int(at // 900) * 900
+        return {"state": "ready", "valid": True, "reason": "", "solve_started_at": plan.iso(at),
+                "generated_at": plan.iso(at + 1), "valid_until": plan.iso(q + 900),
+                "session_id": context["session_id"], "price_source": context["price_source"],
+                "prices_updated_at": context["prices_updated_at"], "plan_revision": str(at),
+                "slots": [{"start": plan.iso(q + i * 900), "end": plan.iso(q + (i + 1) * 900),
+                           "band": "high", "power_w": power if i == 0 else 0} for i in range(2)]}
+
+    def clock(self, at):
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(at, tz)
+        return patch.object(plan, "datetime", Frozen)
+
+    def test_failed_candidate_keeps_charge_discharge_and_idle_with_original_lease(self):
+        for power in (2000, -400, 0):
+            with self.subTest(power=power), tempfile.TemporaryDirectory() as tmp:
+                config = Path(tmp) / "config.json"
+                active = self.candidate(self.quarter + 100, power)
+                with self.clock(self.quarter + 102), patch.object(plan, "plan_context", return_value=self.context()), patch.object(plan, "run", return_value=active):
+                    first = plan.published_plan(config)
+                self.assertEqual(first["candidate_status"], "accepted")
+                with self.clock(self.quarter + 200), patch.object(plan, "plan_context", return_value=self.context()), patch.object(plan, "run", side_effect=plan.PlanError("EMHASS niet bereikbaar")):
+                    held = plan.published_plan(config)
+                self.assertTrue(held["valid"])
+                self.assertEqual(held["slots"][0]["power_w"], power)
+                self.assertEqual(held["activation_reason"], "active_retained")
+                self.assertEqual(held["candidate_reason"], "EMHASS niet bereikbaar")
+                for key in ("plan_revision", "solve_started_at", "generated_at", "valid_until"):
+                    self.assertEqual(held[key], first[key])
+
+    def test_expiry_has_one_absolute_bridge_even_after_repeated_failures(self):
+        active = self.candidate(self.quarter + 100)
+        record = {"context": self.context(), "plan": active}
+        for at in (self.quarter + 899, self.quarter + 900, self.quarter + 959.999):
+            self.assertTrue(plan.active_plan_usable(record, self.context(), at))
+        for at in (self.quarter + 960, self.quarter + 1800, self.quarter + 20):
+            self.assertFalse(plan.active_plan_usable(record, self.context(), at))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "active.sqlite3"
+            plan.activate_plan(path, active, self.context(), self.quarter + 102)
+            for at in (self.quarter + 910, self.quarter + 930, self.quarter + 959):
+                self.assertEqual(plan.activate_plan(path, None, self.context(), at)[0]["valid_until"], active["valid_until"])
+            with self.assertRaises(plan.PlanError):
+                plan.activate_plan(path, None, self.context(), self.quarter + 960)
+
+    def test_context_change_revokes_fallback_even_if_state_later_returns_to_same_value(self):
+        record = {"context": self.context(), "plan": self.candidate(self.quarter + 100)}
+        for entity in plan.PLAN_BINDINGS:
+            changed = self.context()
+            changed["bindings"][entity]["changed"] = self.quarter + 120
+            with self.subTest(entity=entity):
+                self.assertFalse(plan.active_plan_usable(record, changed, self.quarter + 150))
+        for key in ("config_revision", "session_id", "prices_updated_at", "price_source"):
+            changed = self.context()
+            changed[key] = "changed"
+            with self.subTest(key=key):
+                self.assertFalse(plan.active_plan_usable(record, changed, self.quarter + 150))
+
+    def test_following_row_is_required_only_for_boundary_handover(self):
+        record = {"context": self.context(), "plan": self.candidate(self.quarter + 100)}
+        record["plan"]["slots"].pop()
+        self.assertTrue(plan.active_plan_usable(record, self.context(), self.quarter + 200))
+        self.assertFalse(plan.active_plan_usable(record, self.context(), self.quarter + 910))
+        record["plan"]["slots"].append(copy.deepcopy(record["plan"]["slots"][0]))
+        self.assertFalse(plan.active_plan_usable(record, self.context(), self.quarter + 200))
+
+    def test_late_result_cannot_overwrite_newer_success_or_postpone_economic_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "active.sqlite3"
+            first = self.candidate(self.quarter + 100, -400)
+            latest = self.candidate(self.quarter + 200, 0)
+            plan.activate_plan(path, first, self.context(), self.quarter + 102)
+            winner, adopted = plan.activate_plan(path, latest, self.context(), self.quarter + 202)
+            self.assertTrue(adopted)
+            self.assertEqual(winner["slots"][0]["power_w"], 0)
+            held, adopted = plan.activate_plan(path, first, self.context(), self.quarter + 203)
+            self.assertFalse(adopted)
+            self.assertEqual(held, latest)
+            self.assertEqual(plan.activate_plan(path, None, self.context(), self.quarter + 204)[0], latest)
+
+    def test_malformed_cache_never_authorizes_fallback_but_valid_candidate_repairs_it(self):
+        for broken in ("not json", json.dumps({"context": self.context(), "plan": {"solve_started_at": "bad"}})):
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "active.sqlite3"
+                with sqlite3.connect(path) as db:
+                    db.execute("CREATE TABLE active_plan (id INTEGER PRIMARY KEY, data TEXT)")
+                    db.execute("INSERT INTO active_plan VALUES (1, ?)", (broken,))
+                with self.assertRaises(plan.PlanError):
+                    plan.activate_plan(path, None, self.context(), self.quarter + 202)
+                winner, adopted = plan.activate_plan(path, self.candidate(self.quarter + 200), self.context(), self.quarter + 202)
+                self.assertTrue(adopted)
+                self.assertTrue(winner["valid"])
+
+    def test_rejected_or_superseded_candidate_does_not_write_reserve_checkpoint(self):
+        for scenario in ("revoked", "superseded", "accepted"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                config = Path(tmp) / "config.json"
+                context = self.context()
+                after = copy.deepcopy(context)
+                if scenario == "revoked":
+                    after["config_revision"] = "b" * 64
+                if scenario == "superseded":
+                    plan.activate_plan(config.with_name("plan_actief.sqlite3"), self.candidate(self.quarter + 200), context, self.quarter + 202)
+                def solve(_path, *, reserve_updates):
+                    reserve_updates.append((Path(tmp) / "reserve.sqlite3", {"credit": 500, "started": self.quarter + 100}))
+                    return self.candidate(self.quarter + 100)
+                with self.clock(self.quarter + 300), patch.object(plan, "plan_context", side_effect=[context, after, after]), patch.object(plan, "run", side_effect=solve), patch.object(plan, "reserve_record") as reserve:
+                    result = plan.published_plan(config)
+                if scenario == "accepted":
+                    reserve.assert_called_once()
+                    self.assertEqual(result["candidate_status"], "accepted")
+                else:
+                    reserve.assert_not_called()
+                    self.assertEqual(result["candidate_status"], "rejected" if scenario == "revoked" else "superseded")
+
+    def test_context_read_delay_cannot_extend_expired_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            plan.activate_plan(config.with_name("plan_actief.sqlite3"), self.candidate(self.quarter + 100), self.context(), self.quarter + 102)
+            calls = 0
+            class Clock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    nonlocal calls
+                    calls += 1
+                    return cls.fromtimestamp(self.quarter + (959 if calls == 1 else 961), tz)
+            with patch.object(plan, "datetime", Clock), patch.object(plan, "plan_context", return_value=self.context()), patch.object(plan, "run", side_effect=plan.PlanError("timeout")):
+                result = plan.published_plan(config)
+            self.assertFalse(result["valid"])
+            self.assertEqual(result["activation_reason"], "no_valid_active_plan")
+
+    def test_process_lock_covers_stdout_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first_print = threading.Event()
+            release_print = threading.Event()
+            second_solve = threading.Event()
+            events = []
+            errors = []
+            def calculate(_path):
+                events.append("solve")
+                if len(events) > 1:
+                    second_solve.set()
+                return {"state": "ready"}
+            def publish(*args, **kwargs):
+                if not first_print.is_set():
+                    first_print.set()
+                    release_print.wait(2)
+                events.append("published")
+            def worker():
+                try:
+                    plan.main()
+                except Exception as exc:
+                    errors.append(exc)
+            with patch.object(plan, "__file__", str(Path(tmp) / "emhass_plan.py")), patch.object(plan, "published_plan", side_effect=calculate), patch("builtins.print", side_effect=publish):
+                one = threading.Thread(target=worker)
+                two = threading.Thread(target=worker)
+                one.start()
+                self.assertTrue(first_print.wait(2))
+                two.start()
+                self.assertFalse(second_solve.wait(0.1))
+                release_print.set()
+                one.join(2)
+                two.join(2)
+            self.assertFalse(errors)
+            self.assertEqual(events, ["solve", "published", "solve", "published"])
 
 
 class PlannerTests(unittest.TestCase):
@@ -124,7 +319,7 @@ class PlannerTests(unittest.TestCase):
             plan.solcast_quarters(ha, ["sensor.today"])
 
     def test_recovery_policy_retries_late_releases_and_stale_plans(self):
-        pkg = yaml.safe_load((Path(__file__).parents[1] / "packages/vitapower_planner.yaml").read_text())
+        pkg = planner_package()
         self.assertEqual(pkg["input_text"]["vp_plan_session"]["initial"], "pending")
         action = next(a for a in pkg["automation"] if a["id"] == "vp_bundle_refresh_quarter_plan")
         self.assertEqual({t["seconds"] for t in action["triggers"] if t.get("id") == "inhalen"}, {22, 52})
@@ -350,7 +545,7 @@ class PlannerTests(unittest.TestCase):
                 th.join(timeout=2)
         self.assertTrue(answer["valid"])
         self.assertEqual(answer["installation_profile"], "plug_4")
-        package = yaml.safe_load((Path(__file__).parents[1] / "packages/vitapower_planner.yaml").read_text())
+        package = planner_package()
         self.assertIn("installation_profile", package["command_line"][0]["sensor"]["json_attributes"])
         self.assertEqual(answer["slots"][0]["start"], plan.iso(start))
         self.assertEqual(answer["price_source"], "Testbron")

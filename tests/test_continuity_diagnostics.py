@@ -1,0 +1,140 @@
+"""Decision snapshots and fixed-expiry plan handover, using the real macros."""
+
+import json
+import unittest
+from datetime import datetime, timezone
+
+import test_control
+
+
+class ContinuityDiagnosticsTest(unittest.TestCase):
+    def setUp(self):
+        f = self.fixture = test_control.CommissioningTest()
+        f.setUp()
+        module = test_control.control_template(
+            states=f.states, state_attr=f.states.attr,
+            integration_entities=lambda domain: f.status_entities if domain == "vitapower_setup" else [],
+            device_id=lambda entity: None,
+            config_entry_id=lambda entity: "setup_entry" if entity == f.status_id else None,
+            config_entry_attr=lambda entry, key: f.entry_info[key] if entry == "setup_entry" else None,
+        )
+        self.status = test_control.as_function(module.control_status)
+
+    def snapshot(self):
+        f = self.fixture
+        return self.status(f.hw, f.now_s)
+
+    def automatic_plan(self, power=0):
+        f = self.fixture
+        f.states["input_select.vp_mode"].state = "Automatisch"
+        f.add("input_select.vp_strategy", "Vooruit plannen")
+        f.add("input_select.vp_price_source", "Test")
+        f.add("sensor.vp_prices", 96, source="Test")
+        stamp = datetime.fromtimestamp(f.now_s-1, timezone.utc)
+        f.states["sensor.vp_prices"].last_updated = stamp
+        q = f.now_s//900*900
+        f.add("sensor.vp_plan", "ready", valid=True, installation_profile="fixed_8",
+              session_id=f.states("input_text.vp_plan_session"), price_source="Test",
+              prices_updated_at=stamp.isoformat(), solve_started_at=stamp.isoformat(),
+              generated_at=stamp.isoformat(), valid_until=datetime.fromtimestamp(q+900,timezone.utc).isoformat(),
+              plan_revision="revision-a", candidate_status="accepted", candidate_reason="",
+              slots=[dict(start=q,end=q+900,band="middle",power_w=power,lookahead=True,
+                          solver_min_soc_pct=20,reserve_credit_wh=800,soc_start_pct=50)])
+
+    def test_snapshot_separates_proposal_command_ack_and_measurement(self):
+        f = self.fixture
+        f.states[f.hw["writer_select"]].state = "on"
+        f.states[f.hw["remote_active"]].state = "on"
+        f.states[f.hw["writer_number"]].state = "1000"
+        f.states["sensor.vp_confirmed_setpoint"].state = "800"
+        f.states["sensor.vp_battery_power"].state = "-600"
+        result = self.snapshot()
+        self.assertEqual(result["activity"], "Laden")
+        self.assertEqual(result["proposed_w"], 1000)
+        self.assertEqual(result["requested_w"], 1000)
+        self.assertEqual(result["confirmed_w"], 800)
+        self.assertEqual(result["measured_ac_w"], -600)
+        self.assertEqual(result["planned_intent"], "onbekend")
+
+    def test_user_off_pause_and_missing_measurements_are_distinct(self):
+        f = self.fixture
+        f.states["input_boolean.vp_control_enabled"].state = "off"
+        self.assertEqual(self.snapshot()["reason"], "uitgeschakeld")
+        f.states["input_boolean.vp_control_enabled"].state = "on"
+        f.states["input_boolean.vp_control_paused"].state = "on"
+        self.assertEqual(self.snapshot()["reason"], "wachten_op_herstel")
+        f.states["input_boolean.vp_control_paused"].state = "off"
+        f.states["sensor.vp_grid_power"].state = "unavailable"
+        result = self.snapshot()
+        self.assertEqual(result["activity"], "Wachten")
+        self.assertEqual(result["reason"], "meetgegevens_of_veiligheidscontrole")
+        self.assertIsNone(result["proposed_w"])
+
+    def test_legitimate_candidate_idle_is_visible_and_does_not_hold_discharge(self):
+        f = self.fixture
+        self.automatic_plan(0)
+        f.states[f.hw["writer_select"]].state = "on"
+        f.states[f.hw["remote_active"]].state = "on"
+        f.states[f.hw["writer_number"]].state = "-500"
+        f.states["sensor.vp_confirmed_setpoint"].state = "-500"
+        f.states["sensor.vp_battery_power"].state = "500"
+        result = self.snapshot()
+        self.assertEqual(result["planned_intent"], "rust")
+        self.assertEqual(result["proposed_w"], 0)
+        self.assertEqual(result["requested_w"], -500)
+        self.assertEqual(result["reason"], "plan_rust")
+        self.assertEqual(result["solver_min_soc_pct"], 20)
+        self.assertEqual(result["reserve_credit_wh"], 800)
+        self.assertLess(len(json.dumps(result)), 3000)
+
+    def test_candidate_rejection_does_not_erase_active_diagnostics(self):
+        self.automatic_plan(0)
+        attrs = self.fixture.states["sensor.vp_plan"].attributes
+        attrs.update(candidate_status="rejected", candidate_reason="TimeoutError",
+                     activation_reason="active_retained")
+        result = self.snapshot()
+        self.assertEqual(result["plan_revision"], "revision-a")
+        self.assertEqual(result["candidate_status"], "rejected")
+        self.assertEqual(result["activation_reason"], "active_retained")
+        self.assertEqual(result["candidate_reason"], "TimeoutError")
+        self.assertEqual(result["planned_intent"], "rust")
+        self.assertEqual(result["proposed_w"], 0)
+
+    def test_soc_limit_and_invalid_plan_are_not_called_an_unexplained_pause(self):
+        f = self.fixture
+        self.automatic_plan(-500)
+        f.states["sensor.vp_soc"].state = "10"
+        self.assertEqual(self.snapshot()["reason"], "ondergrens_soc")
+        f.states["sensor.vp_plan"].state = "invalid"
+        self.assertEqual(self.snapshot()["reason"], "geen_geldig_plan")
+
+    def test_bridge_has_fixed_age_and_does_not_carry_export_permission(self):
+        f = test_control.SampleTest()
+        f.setUp()
+        edge = f.prepare_handover()
+        # Move the input context before the original quarter so its first
+        # instant is genuinely valid; neither a failure nor a reread renews it.
+        dt = lambda t: datetime.fromtimestamp(t,timezone.utc)
+        for entity in ("input_select.vp_price_source", "input_text.vp_release_session",
+                       "input_boolean.vp_control_enabled", "input_select.vp_mode", "sensor.vp_prices"):
+            f.frame[entity].last_changed = dt(edge-1000)
+            f.frame[entity].last_updated = dt(edge-1000)
+        f.plan["prices_updated_at"] = dt(edge-1000).isoformat()
+        f.plan["solve_started_at"] = dt(edge-900).isoformat()
+        self.assertIsNotNone(f.row(edge,physical=True))
+        self.assertIsNotNone(f.row(edge+59.999,physical=True))
+        self.assertIsNone(f.row(edge+60,physical=True))
+        f.plan["solve_started_at"] = dt(edge-900.001).isoformat()
+        self.assertIsNone(f.row(edge,physical=True))
+        module = test_control.control_template(states=f.frame,state_attr=f.frame.attr)
+        watts = test_control.as_function(module.sale_watts)
+        # An expired tariff row must never extend net sale into the grace period.
+        f.frame["input_select.vp_netverkoop"] = type(f.frame["input_select.vp_mode"])(
+            state="Automatisch na koken",attributes={},last_changed=dt(edge-1000))
+        row = dict(end=edge,power_w=-500,lookahead=True,
+                   sale=dict(floor_pct=20,house_reserve_pct=10,ac_wh_per_pct=72,automatic=True))
+        self.assertEqual(watts(row,80,10,edge),0)
+
+
+if __name__ == "__main__":
+    unittest.main()

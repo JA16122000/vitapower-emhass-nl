@@ -66,8 +66,15 @@
         and 0 <= fb.now_s - fb.ac_at <= 7.5 and fb.meter_at >= since + 5 %}
     {% do returns(target if settled or (tracked and ack and usable_ac and (ac + fb.previous)|abs <= 35) else 0) %}
   {% elif grid < -10 %}
-    {# An outstanding reduction may already cover the measured export. #}
-    {% do returns([hold, target]|min) %}
+    {# A new AC poll can already see a reduction while the P1 telegram still
+       describes output before that poll. Adding that pair subtracts the same
+       export twice, even when AC has just reached the reduced request. Keep
+       the pending request until this poll's P1 catch-up window; an older AC
+       anchor can still expose a further load drop immediately. The normal
+       15-second bound and the live hardware ceiling always remain in force. #}
+    {% set mixed_ramp = fb.ac_at > fb.command_at + 0.2
+        and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15 %}
+    {% do returns(hold if mixed_ramp else [hold, target]|min) %}
   {% elif not settled and ack and usable_ac and fb.meter_at >= fb.ac_at + 3.2 and ac + 60 < previous_w and target < previous_w - [100, previous_w * 0.10]|max %}
     {# A fresh, time-aligned decrease in house demand can cancel an unfinished rise
        before export. Once AC is above the reduced request, do not subtract it again. #}
@@ -219,11 +226,12 @@
     {% set s = states[id] %}
     {% if s is not none %}{% set settings.at = [settings.at,as_timestamp(s.last_changed,0)]|max %}{% endif %}
   {% endfor %}
-  {# A recent prefetch may bridge the first minute while the new calculation
+  {# A still-valid plan may bridge the first minute while the new calculation
      runs. Keep its running row's intent, not the speculative following row:
      that row can say idle just before the fresh solve continues charging.
-     The writer still recomputes live limits; no old command is replayed. #}
-  {% set handover = until == q and q-90 <= started <= generated < q and q <= now_s < q+60 %}
+     A failed prefetch does not revoke the original quarter's lease. Its expiry
+     is never moved; live guards still apply and no old command is replayed. #}
+  {% set handover = until == q and q-900 <= started <= generated < q and q <= now_s < q+60 %}
   {% set window = (q <= started <= generated < until and until == q+900 and now_s < until)
       or handover %}
   {% set valid = settings.at <= started and permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
@@ -328,8 +336,10 @@
 
 {% macro sale_watts(row, soc, minimum, now_s, returns, preview=false) -%}
   {% set sale = row.get('sale') if row is mapping else none %}
+  {% set row_end = (timestamp|as_function)(row.get('end')) if row is mapping else 0 %}
   {% set policy = states['input_select.vp_netverkoop'] %}
   {% if sale is not mapping or policy is none or policy.state not in ['Alleen met knop','Automatisch na koken']
+        or (row_end > 0 and now_s >= row_end)
         or not row.get('lookahead') or row.power_w > 0 or not is_number(sale.get('floor_pct'))
         or not is_number(sale.get('house_reserve_pct')) or not is_number(sale.get('ac_wh_per_pct'))
         or sale.ac_wh_per_pct <= 0 or sale.house_reserve_pct < 0 or not 0 <= sale.floor_pct < 100 %}
@@ -495,4 +505,58 @@
       and ready.state == 'on' and 0 <= now_s-as_timestamp(ready.last_reported,0) <= 5
       and epoch <= since and now_s-since >= 20 and deadline is number and 0 <= deadline <= now_s
       and (recovery_healthy|as_function)(hw,now_s)) %}
+{%- endmacro %}
+
+{% macro control_status(hw, now_s, returns) -%}
+  {# Read-only snapshot of the same physical calculation the sole writer uses.
+     Planned intent, proposed request, sent request, ACK and measured AC stay
+     separate. A generic zero is not labelled as a proven economic decision. #}
+  {% set mode = states('input_select.vp_mode') %}
+  {% set enabled = states('input_boolean.vp_control_enabled') == 'on' %}
+  {% set paused = states('input_boolean.vp_control_paused') != 'off' %}
+  {% set row = (plan_row|as_function)(now_s) %}
+  {% set physical_row = (plan_row|as_function)(now_s,physical=true) if mode in ['Automatisch','Verkopen'] else none %}
+  {% set desired = (current|as_function)(hw,now_s,physical=true) if enabled and not paused else none %}
+  {% set request = states(hw.writer_number)|float(none) %}
+  {% set soc = states('sensor.vp_soc')|float(none) %}
+  {% set low = [10,states(hw.soc_min)|float(10)]|max %}
+  {% set high = states(hw.soc_max)|float(none) %}
+  {% set economic = row is mapping and row.get('lookahead',false) %}
+  {% set planned = row.get('power_w')|float(none) if row is mapping else none %}
+  {% set intent = ('laden' if planned > 0 else ('ontladen' if planned < 0 else 'rust'))
+      if economic and planned is number else ('prijsbanden' if row is mapping else 'onbekend') %}
+  {% set reason = 'regelaar_nul' %}
+  {% if not enabled %}{% set reason = 'uitgeschakeld' %}
+  {% elif paused %}{% set reason = 'wachten_op_herstel' %}
+  {% elif mode in ['Automatisch','Verkopen'] and physical_row is none %}{% set reason = 'geen_geldig_plan' %}
+  {% elif desired is not number %}{% set reason = 'meetgegevens_of_veiligheidscontrole' %}
+  {% elif desired > 0 %}{% set reason = 'laden_binnen_grenzen' %}
+  {% elif desired < 0 %}{% set reason = 'ontladen_binnen_grenzen' %}
+  {% elif mode == 'Stand-by' %}{% set reason = 'handmatige_rust' %}
+  {% elif soc is number and soc <= low and (mode == 'Ontladen' or (mode == 'Automatisch' and planned is number and planned < 0)) %}
+    {% set reason = 'ondergrens_soc' %}
+  {% elif soc is number and high is number and soc >= high and (mode == 'Laden' or (mode == 'Automatisch' and planned is number and planned > 0)) %}
+    {% set reason = 'bovengrens_soc' %}
+  {% elif mode == 'Automatisch' and economic and planned == 0 %}{% set reason = 'plan_rust' %}
+  {% endif %}
+  {% set activity = 'Uit' if not enabled else ('Wachten' if desired is not number else ('Laden' if desired > 0 else ('Ontladen' if desired < 0 else 'Rust'))) %}
+  {% do returns(dict(activity=activity,reason=reason,mode=mode,planned_intent=intent,
+      plan_revision=state_attr('sensor.vp_plan','plan_revision'),
+      candidate_status=state_attr('sensor.vp_plan','candidate_status'),
+      candidate_reason=state_attr('sensor.vp_plan','candidate_reason'),
+      activation_reason=state_attr('sensor.vp_plan','activation_reason'),
+      solve_started_at=state_attr('sensor.vp_plan','solve_started_at'),
+      candidate_generated_at=state_attr('sensor.vp_plan','candidate_generated_at'),
+      valid_until=state_attr('sensor.vp_plan','valid_until'),
+      handover=row is mapping and (timestamp|as_function)(row.get('end')) <= now_s,
+      planned_w=planned,proposed_w=desired,requested_w=request,
+      confirmed_w=states('sensor.vp_confirmed_setpoint')|float(none),
+      measured_ac_w=states('sensor.vp_battery_power')|float(none),
+      grid_w=states('sensor.vp_grid_power')|float(none),soc_pct=soc,
+      ac_reported_at=state_attr('sensor.vp_battery_power','source_reported_ts'),
+      grid_reported_at=state_attr('sensor.vp_grid_power','source_reported_ts'),
+      forecast_net_w=row.get('forecast_net_w') if row is mapping else none,
+      planned_soc_end_pct=row.get('soc_end_pct') if row is mapping else none,
+      solver_min_soc_pct=row.get('solver_min_soc_pct') if row is mapping else none,
+      reserve_credit_wh=row.get('reserve_credit_wh') if row is mapping else none)) %}
 {%- endmacro %}
