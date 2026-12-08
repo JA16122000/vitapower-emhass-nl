@@ -363,12 +363,36 @@ class SampleTest(unittest.TestCase):
 
     def test_prepared_next_row_bridges_only_first_minute(self):
         edge = self.prepare_handover()
-        self.assertEqual(self.row(edge,physical=True)["power_w"],-400)
-        self.assertEqual(self.row(edge+59.999,physical=True)["power_w"],-400)
+        self.assertEqual(self.row(edge,physical=True)["power_w"],800)
+        self.assertEqual(self.row(edge+59.999,physical=True)["power_w"],800)
         self.assertIsNone(self.row(edge+60,physical=True))
         self.assertIsNone(self.row(edge+900,physical=True))
         self.plan["solve_started_at"] = datetime.fromtimestamp(edge-91,timezone.utc).isoformat()
         self.assertIsNone(self.row(edge,physical=True))
+
+    def test_handover_keeps_running_intent_until_current_quarter_plan_is_ready(self):
+        edge = self.prepare_handover()
+        previous, following = self.plan["slots"]
+        for running, proposed in ((1380, 0), (0, 3680), (-450, 0), (1380, -450)):
+            with self.subTest(running=running, proposed=proposed):
+                previous["power_w"] = running
+                following["power_w"] = proposed
+                self.assertEqual(self.row(edge+2,physical=True)["power_w"], running)
+        # A completed calculation for the new quarter takes effect immediately.
+        self.plan.update(solve_started_at=datetime.fromtimestamp(edge+2,timezone.utc).isoformat(),
+                         generated_at=datetime.fromtimestamp(edge+3,timezone.utc).isoformat(),
+                         valid_until=datetime.fromtimestamp(edge+900,timezone.utc).isoformat())
+        self.assertEqual(self.row(edge+3,physical=True)["power_w"], -450)
+
+    def test_handover_rejects_missing_or_ambiguous_previous_and_following_rows(self):
+        edge = self.prepare_handover()
+        original = list(self.plan["slots"])
+        for rows in ([original[0]], [original[1]], [*original,dict(original[0])],
+                     [*original,dict(original[1])], [original[0],dict(original[1],band="bad")]):
+            with self.subTest(rows=rows):
+                self.plan["slots"] = rows
+                self.assertIsNone(self.row(edge,physical=True))
+        self.plan["slots"] = original
 
     def test_handover_requires_same_inputs_one_row_and_live_session(self):
         edge = self.prepare_handover()
@@ -611,6 +635,58 @@ class CommissioningTest(unittest.TestCase):
         self.assertTrue(self.permitted(self.hw,self.now_s,"Automatisch",stamp.isoformat(),0,self.now_s))
         self.states[self.status_id].attributes["confirmed_profile"] = None
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+
+    def test_physical_handover_preserves_charge_discharge_and_rest_with_live_guards(self):
+        for running, proposed in ((1000, 0), (-500, 0), (0, 1000)):
+            with self.subTest(running=running, proposed=proposed):
+                self.setUp()
+                edge = (self.now_s//900+1)*900
+                self.now_s = edge+2
+                dt = lambda value: datetime.fromtimestamp(value, timezone.utc)
+                self.states["input_select.vp_mode"].state = "Automatisch"
+                self.add("input_select.vp_strategy", "Vooruit plannen")
+                self.add("input_select.vp_price_source", "Test")
+                self.add("sensor.vp_prices", 96, source="Test")
+                self.states["sensor.vp_prices"].last_updated = dt(edge-100)
+                self.add("sensor.vp_plan", "ready", valid=True, installation_profile="fixed_8",
+                         session_id=self.states("input_text.vp_plan_session"), price_source="Test",
+                         prices_updated_at=dt(edge-100).isoformat(),
+                         solve_started_at=dt(edge-30).isoformat(), generated_at=dt(edge-29).isoformat(),
+                         valid_until=dt(edge).isoformat(), slots=[
+                             dict(start=edge-900,end=edge,band="high" if running < 0 else "low",
+                                  power_w=running,lookahead=True),
+                             dict(start=edge,end=edge+900,band="low",power_w=proposed,lookahead=True)])
+                self.states[self.hw["writer_select"]].state = "on"
+                self.states[self.hw["remote_active"]].state = "on"
+                self.states[self.hw["writer_number"]].state = str(running)
+                self.states["sensor.vp_confirmed_setpoint"].state = str(running)
+                self.states["sensor.vp_battery_power"].state = str(-running)
+                self.states["sensor.vp_grid_power"].state = str(running+300 if running >= 0 else 0)
+                self.states["sensor.vp_grid_current"].state = "6" if running >= 0 else "0"
+                for state in self.states.values():
+                    state.last_reported = dt(self.now_s-1)
+                    if "source_reported_ts" in state.attributes:
+                        state.attributes["source_reported_ts"] = self.now_s-1
+                self.assertEqual(self.current(self.hw,self.now_s,physical=True), running)
+                plan_id = self.states.attr("sensor.vp_plan","solve_started_at")
+                self.assertTrue(self.permitted(self.hw,self.now_s,"Automatisch",plan_id,running,self.now_s))
+                for entity, bad in (("input_boolean.vp_control_enabled","off"),
+                                    ("input_boolean.vp_control_paused","on")):
+                    saved = self.states[entity].state
+                    self.states[entity].state = bad
+                    self.assertFalse(self.permitted(self.hw,self.now_s,"Automatisch",plan_id,running,self.now_s))
+                    self.states[entity].state = saved
+                self.states[self.hw["battery_fault"]].state = "on"
+                self.assertIsNone(self.current(self.hw,self.now_s,physical=True))
+                self.states[self.hw["battery_fault"]].state = "off"
+                self.states["sensor.vp_grid_power"].attributes["source_reported_ts"] -= 20
+                self.assertIsNone(self.current(self.hw,self.now_s,physical=True))
+                self.states["sensor.vp_grid_power"].attributes["source_reported_ts"] += 20
+                if running < 0:
+                    self.states["sensor.vp_soc"].state = "10"
+                    self.assertEqual(self.current(self.hw,self.now_s,physical=True), 0)
+                    self.states["sensor.vp_soc"].state = "50"
+                self.assertIsNone(self.current(self.hw,edge+60,physical=True))
 
     def test_unknown_installation_cannot_take_or_hold_physical_control(self):
         self.hw.pop("installation_profile")

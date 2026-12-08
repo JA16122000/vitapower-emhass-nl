@@ -69,6 +69,8 @@ Vanaf **0.5.0b31** loopt de fysieke aansturing door tijdens normale herberekenin
 
 Vanaf **0.5.0b32** voorkomt de laadregeling dat een oudere accumeting een lopende verlaging weer ongedaan maakt. Minder laden mag direct; verhogen vereist een bevestigde en bereikte vorige opdracht en een bijgewerkte netmeting. De hoofd- en groepsgrenzen blijven gelden. [Laadterugkoppeling](docs/releases/0.5.0b32.md)
 
+Vanaf **0.5.0b33** bewaart de kwartieroverdracht de lopende actie totdat de berekening uit het nieuwe kwartier gereed is. Een vooruitberekende rust- of laadrij kan daardoor geen korte ongewenste tussenstap veroorzaken. [Kwartieroverdracht](docs/releases/0.5.0b33.md)
+
 ## Bereik van deze uitgave
 
 De fysieke referentie voor bèta **0.5.0b23** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)
