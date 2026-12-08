@@ -38,7 +38,7 @@ def as_function(macro):
     return call
 
 
-def control_template(**globals_):
+def control_environment(**globals_):
     def is_number(value):
         try:
             return math.isfinite(float(value))
@@ -60,7 +60,11 @@ def control_template(**globals_):
     )
     env.filters["as_function"] = as_function
     env.globals.update(is_number=is_number, as_timestamp=as_timestamp, **globals_)
-    return env.get_template("vitapower_control.jinja").module
+    return env
+
+
+def control_template(**globals_):
+    return control_environment(**globals_).get_template("vitapower_control.jinja").module
 
 
 class ControlTest(unittest.TestCase):

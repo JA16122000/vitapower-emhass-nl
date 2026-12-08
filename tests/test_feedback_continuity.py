@@ -3,6 +3,9 @@
 import math
 import unittest
 from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import yaml
 
 import test_control
 from test_control import as_function, control_template
@@ -120,7 +123,7 @@ class FeedbackContinuityTest(unittest.TestCase):
         self.assertEqual(self.request(-1958, 1949, fb, band="standby"), 0)
         self.assertEqual(self.request(-1958, 1949, fb | dict(remote=False)), 0)
         self.assertEqual(self.request(-1958, 1949, fb | dict(accepted=-2450, now_s=60)), 0)
-        # A peak/sale target is a separate explicit ceiling, not house-follow.
+        # A rejected peak and an empty sale budget still request no discharge.
         self.assertEqual(self.request(-1958, 1949, fb, band="peak", peak_w=0), 0)
         self.assertEqual(self.request(-1958, 1949, fb, band="sale", export_w=0), 0)
 
@@ -148,6 +151,378 @@ class FeedbackContinuityTest(unittest.TestCase):
                 state.state = "unavailable"
                 self.assertIsNone(fixture.current(fixture.hw, fixture.now_s, physical=True))
                 state.state = "0" if name == "grid_power" else ("-400" if name == "confirmed_setpoint" else "400")
+
+
+class PeakFeedbackContinuityTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        module = control_template()
+        cls.peak = staticmethod(as_function(module.peak_watts))
+        cls.setpoint = staticmethod(as_function(module.setpoint))
+        class Loader(yaml.SafeLoader):
+            pass
+        Loader.add_constructor("!include", lambda loader, node: None)
+        package = yaml.load((test_control.RELEASE / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
+        cls.observer_template = next(entity["state"] for block in package["template"]
+                                     for entity in block.get("binary_sensor", [])
+                                     if entity.get("unique_id") == "vp_bundle_huispiek")
+
+    def fixture(self):
+        fixture = test_control.CommissioningTest()
+        fixture.setUp()
+        states, now = fixture.states, fixture.now_s
+        dt = lambda t: datetime.fromtimestamp(t, timezone.utc)
+        fixture.add("input_select.vp_strategy", "Vooruit plannen")
+        fixture.add("input_select.vp_price_source", "Test")
+        fixture.add("sensor.vp_prices", 96, source="Test")
+        fixture.add("binary_sensor.vp_huispiek", "on")
+        states["input_select.vp_mode"].state = "Automatisch"
+        states[fixture.hw["writer_select"]].state = "on"
+        states[fixture.hw["remote_active"]].state = "on"
+        for state in states.values():
+            state.last_changed = dt(now-30)
+        states["sensor.vp_prices"].last_updated = dt(now-20)
+        quarter = now // 900 * 900
+        fixture.add("sensor.vp_plan", "ready", valid=True, installation_profile="fixed_8",
+                    session_id=states("input_text.vp_plan_session"), price_source="Test",
+                    prices_updated_at=dt(now-20).isoformat(),
+                    solve_started_at=dt(now-20).isoformat(), generated_at=dt(now-19).isoformat(),
+                    valid_until=dt(quarter+900).isoformat(), slots=[
+                        dict(start=quarter, end=quarter+900, band="middle", power_w=0,
+                             lookahead=True, forecast_net_w=332, peak_min_soc_pct=10,
+                             solar_charge_soc_limit=95)])
+        origin = now-54.212320
+        states[fixture.hw["writer_number"]].state = "-190"
+        states[fixture.hw["writer_number"]].last_changed = dt(origin+49.553425)
+        states["sensor.vp_confirmed_setpoint"].state = "-190"
+        states["sensor.vp_confirmed_setpoint"].last_changed = dt(origin+54.177664)
+        states["sensor.vp_confirmed_setpoint"].attributes["source_reported_ts"] = origin+53.943230
+        states["sensor.vp_battery_power"].state = "491"
+        states["sensor.vp_battery_power"].attributes["source_reported_ts"] = origin+53.942180
+        states["sensor.vp_grid_power"].state = "-76"
+        states["sensor.vp_grid_current"].state = str(76/230)
+        for name in ("grid_power", "grid_current", "voltage"):
+            states["sensor.vp_"+name].attributes["source_reported_ts"] = origin+53.423985
+        return fixture
+
+    def observe(self, fixture):
+        env = test_control.control_environment(
+            states=fixture.states, state_attr=fixture.states.attr,
+            is_state=lambda entity, value: fixture.states(entity) == value,
+        )
+        rendered = env.from_string(self.observer_template).render(
+            hw=fixture.hw, sample_ts=fixture.now_s,
+            this=SimpleNamespace(state=fixture.states("binary_sensor.vp_huispiek")))
+        return rendered.strip().lower() == "true"
+
+    def request(self, grid, ac, fb, active=True, forecast=332, planned=0, **changes):
+        row = dict(power_w=planned, lookahead=True, forecast_net_w=forecast)
+        peak = self.peak(row, dict(value=grid, at=fb["meter_at"]),
+                         dict(value=ac, at=fb["ac_at"]), active, feedback=fb)
+        values = dict(
+            band="peak" if peak > 0 else "standby", plan_w=planned,
+            grid_w=grid, ac_w=ac, volts=230, amps=abs(grid)/230,
+            charge_cap=3680, discharge_cap=3680, charge_setting=3680,
+            branch_amps=16, house_amps=25, soc=50, minimum=10, maximum=95,
+            feedback=fb, inverter_volts=230, peak_w=peak,
+        )
+        values.update(changes)
+        return -self.setpoint(**values), peak > 0
+
+    def simulate(self, changes=((20, 632),), lag=2.7, poll=5, phase=0,
+                 response_seconds=2, duration=80, initial=1030,
+                 forecast_changes=()):
+        """Run the peak observer and actor against an independent physical circuit.
+
+        The observer updates every two seconds, the actor every second, and
+        both receive the same independently polled AC/P1 data. Changes are
+        genuine circuit demand, not desired commands supplied to the plant.
+        """
+        forecast = 332.0
+        request = accepted = actual = float(initial)
+        house = forecast + initial
+        active = initial > 0
+        command_at = accepted_at = -30.0
+        ac, ac_at = actual, 0.0
+        rate = 1 - math.exp(-0.1 / response_seconds)
+        history = [forecast]
+        result = []
+        for tick in range(1, duration*10+1):
+            t = tick/10
+            for at, load in changes:
+                if tick == at*10:
+                    house = load
+            for at, value in forecast_changes:
+                if tick == at*10:
+                    forecast = value
+            actual += (request-actual)*rate
+            history.append(house-actual)
+            if tick % 10:
+                continue
+            if (int(t)-phase) % poll == 0:
+                ac, ac_at = actual, t
+                if accepted != request:
+                    accepted, accepted_at = request, t
+            grid = history[max(0, round((t-lag)*10))]
+            fb = dict(previous=-request, accepted=-accepted, remote=True,
+                      command_at=command_at, accepted_at=accepted_at,
+                      ac_at=ac_at, meter_at=t, now_s=t)
+            if int(t) % 2 == 0:
+                _, active = self.request(grid, ac, fb, active=active, forecast=forecast)
+            desired, _ = self.request(grid, ac, fb, active=active, forecast=forecast)
+            if desired != request:
+                request, command_at = desired, t
+            result.append(dict(at=t, request=request, actual=actual, house=house,
+                               grid=house-actual, reported_grid=grid, active=active,
+                               forecast=forecast))
+        return result
+
+    def test_recorded_peak_reduction_cannot_bypass_observation_or_recapture_ceiling(self):
+        # Exact recorded inputs, with all timestamps relative to one origin.
+        # The first pair superficially permits only 199 W; the second appears
+        # to be below the 100 W end threshold while AC is still ramping down.
+        snapshots = (
+            (-790, -790, 48.557792, 49.175927, 1031, 49.084381, -500, 48.429019, 49.209944, 790),
+            (-190, -190, 49.553425, 54.177664, 491, 53.942180, -76, 53.423985, 54.212320, 190),
+        )
+        for previous, accepted, command_at, accepted_at, ac, ac_at, grid, meter_at, now, expected in snapshots:
+            with self.subTest(now=now):
+                fb = dict(previous=previous, accepted=accepted, remote=True,
+                          command_at=command_at, accepted_at=accepted_at,
+                          ac_at=ac_at, meter_at=meter_at, now_s=now)
+                requested, active = self.request(grid, ac, fb)
+                self.assertEqual(requested, expected)
+                self.assertTrue(active)
+
+    def test_recorded_unfinished_rise_remains_a_peak_before_ac_has_responded(self):
+        # Replay the accepted rise, then the last pending trim before the
+        # recorded zero. The old AC sample precedes that last command.
+        snapshots = (
+            (-300, 63.560459, 626, 63.419276, 64.219933, 300),
+            (-260, 65.554064, 614, 64.444898, 66.122549, 260),
+            (-230, 66.570195, 415, 66.431834, 67.400000, 230),
+        )
+        for previous, command_at, grid, meter_at, now, expected in snapshots:
+            with self.subTest(now=now):
+                fb = dict(previous=previous, accepted=-300, remote=True,
+                          command_at=command_at, accepted_at=64.187570,
+                          ac_at=64.127231, meter_at=meter_at, now_s=now)
+                requested, active = self.request(grid, -14, fb)
+                self.assertEqual(requested, expected)
+                self.assertTrue(active)
+
+    def test_sustained_extra_demand_survives_the_full_closed_loop(self):
+        for lag in (0, 1.2, 2.7):
+            for phase in (0, 2, 4):
+                for response in (1, 2, 4):
+                    with self.subTest(lag=lag, phase=phase, response=response):
+                        rows = self.simulate(lag=lag, phase=phase, response_seconds=response)
+                        self.assertTrue(all(r["request"] > 0 and r["active"] for r in rows))
+                        self.assertTrue(all(abs(r["grid"]-332) < 40 for r in rows[-10:]))
+
+    def test_a_new_peak_can_rise_without_cancelling_its_own_response(self):
+        for lag in (0, 1.2, 2.7):
+            for phase in range(5):
+                with self.subTest(lag=lag, phase=phase):
+                    rows = self.simulate(changes=((20, 1132),), initial=0,
+                                         lag=lag, phase=phase, response_seconds=1)
+                    onset = next(r["at"] for r in rows if r["request"] > 0)
+                    self.assertLessEqual(onset, 25)
+                    self.assertTrue(all(r["request"] > 0 for r in rows if r["at"] >= onset))
+                    self.assertTrue(all(abs(r["grid"]-332) < 40 for r in rows[-10:]))
+
+    def test_first_ac_poll_before_physical_rise_is_not_a_new_household_drop(self):
+        # The ACK/first AC poll sees the newly accepted request before physical
+        # output responds. Later P1 telegrams can already include its rise.
+        # Only a later AC poll can describe that same physical interval.
+        for lag in (0, 1.2, 2.7):
+            request, actual, active = 300.0, 0.0, True
+            ac, ac_at, command_at = 0.0, 0.2, 0.0
+            history = [632.0]
+            rows = []
+            for tick in range(1, 151):
+                t = tick/10
+                if t >= 1.2:
+                    actual += (request-actual) * (1-math.exp(-0.1))
+                history.append(632-actual)
+                if tick % 10:
+                    continue
+                if tick % 50 == 0:
+                    ac, ac_at = actual, t
+                grid = history[max(0, round((t-lag)*10))]
+                fb = dict(previous=-request, accepted=-300, remote=True,
+                          command_at=command_at, accepted_at=0.1,
+                          ac_at=ac_at, meter_at=t, now_s=t)
+                desired, active = self.request(grid, ac, fb, active=active)
+                if desired != request:
+                    request, command_at = desired, t
+                rows.append((t, request, active))
+            with self.subTest(lag=lag):
+                self.assertTrue(all(request > 0 and active for _, request, active in rows), rows)
+
+    def test_real_peak_end_and_a_changed_forecast_are_not_held_indefinitely(self):
+        for poll in (1, 5):
+            for phase in range(poll):
+                for remaining_house in (0, 332):
+                    with self.subTest(poll=poll, phase=phase, remaining_house=remaining_house):
+                        rows = self.simulate(changes=((20, 632), (40, remaining_house)), poll=poll, phase=phase)
+                        self.assertTrue(all(r["request"] == 0 and not r["active"] for r in rows[-10:]))
+                        first_stop = next(r["at"] for r in rows if r["at"] >= 40 and r["request"] == 0)
+                        self.assertLessEqual(first_stop, 60)
+        rows = self.simulate(changes=(), forecast_changes=((20, 1500),))
+        self.assertTrue(all(r["request"] == 0 and not r["active"] for r in rows[-10:]))
+        self.assertTrue(any(r["request"] == 0 for r in rows if 20 <= r["at"] <= 35))
+
+    def test_a_second_genuine_load_drop_is_processed_while_peak_support_continues(self):
+        for phase in range(5):
+            with self.subTest(phase=phase):
+                rows = self.simulate(changes=((20, 1132), (25, 482)), phase=phase)
+                self.assertTrue(any(r["request"] < 800 for r in rows if 25 <= r["at"] <= 34))
+                self.assertTrue(all(r["request"] > 0 and r["active"] for r in rows))
+                self.assertTrue(all(abs(r["grid"]-332) < 40 for r in rows[-10:]))
+
+    def test_import_during_a_new_rise_retains_the_real_remaining_peak(self):
+        for lag in (0, 1.2, 2.7):
+            for phase in range(5):
+                for response in (1, 2, 4):
+                    with self.subTest(lag=lag, phase=phase, response=response):
+                        rows = self.simulate(initial=0, forecast_changes=((1, 1000),),
+                                             changes=((20, 1800), (25, 1200)),
+                                             lag=lag, phase=phase, response_seconds=response)
+                        onset = next(r["at"] for r in rows if r["request"] > 0)
+                        self.assertTrue(all(r["grid"] > 0 and r["reported_grid"] > 0 for r in rows))
+                        self.assertTrue(all(r["request"] > 0 for r in rows if r["at"] >= onset))
+                        self.assertTrue(all(abs(r["grid"]-1000) < 40 for r in rows[-10:]))
+
+    def test_actual_export_during_a_rise_can_still_reduce_or_stop_peak_support(self):
+        # Unlike import below the forecast, real measured net export retains
+        # its existing safety priority. A correction to zero is allowed here.
+        for lag in (0, 1.2, 2.7):
+            for phase in range(5):
+                for response in (1, 2, 4):
+                    with self.subTest(lag=lag, phase=phase, response=response):
+                        rows = self.simulate(initial=0, changes=((20, 1132), (25, 532)),
+                                             lag=lag, phase=phase, response_seconds=response)
+                        onset = next(r["at"] for r in rows if r["request"] > 0)
+                        exports = [r for r in rows if r["reported_grid"] < -10]
+                        stops = [r for r in rows if r["at"] >= onset and r["request"] == 0]
+                        if stops:
+                            self.assertTrue(any(r["at"] <= stops[0]["at"] for r in exports))
+                        if exports:
+                            first_export = exports[0]["at"]
+                            self.assertTrue(any(r["request"] < 800 for r in rows
+                                                if first_export <= r["at"] <= first_export+5))
+                        self.assertTrue(all(r["grid"] >= -40 for r in rows[-10:]))
+
+    def test_stalled_ac_and_fast_new_polls_cannot_restart_the_same_stop_window(self):
+        for elapsed in range(1, 21):
+            fb = dict(previous=-300, accepted=-300, remote=True,
+                      command_at=100, accepted_at=100.1, ac_at=100+elapsed,
+                      meter_at=100+elapsed-.5, now_s=100+elapsed)
+            requested, active = self.request(332, 0, fb)
+            if elapsed < 15:
+                self.assertEqual(requested, 300)
+            else:
+                self.assertEqual(requested, 0)
+                self.assertFalse(active)
+        # A small, fully observed request also obeys the 100 W end threshold.
+        fb.update(previous=-50, accepted=-50, command_at=80, accepted_at=81,
+                  ac_at=116, meter_at=120, now_s=120)
+        self.assertEqual(self.request(350, 50, fb), (0, False))
+
+    def test_pending_peak_respects_physical_caps_and_new_policy(self):
+        fb = dict(previous=-190, accepted=-190, remote=True,
+                  command_at=49.553425, accepted_at=54.177664,
+                  ac_at=53.942180, meter_at=53.423985, now_s=54.212320)
+        self.assertEqual(self.request(-76, 491, fb, discharge_cap=100)[0], 100)
+        for changes in (dict(discharge_cap=0), dict(soc=10), dict(amps=30), dict(band="standby")):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.request(-76, 491, fb, **changes)[0], 0)
+        self.assertEqual(self.request(-76, 491, fb | dict(remote=False)), (0, False))
+        self.assertEqual(self.request(-76, 491, fb | dict(accepted=-790, now_s=62)), (0, False))
+        # Existing household discharge alone is not proof of an active peak
+        # when a new plan changes its economic intent to rest.
+        self.assertEqual(self.request(-76, 491, fb, active=False), (0, False))
+        self.assertEqual(self.request(1000, 0, fb, active=False, planned=500), (0, False))
+
+    def test_real_actor_and_binary_sensor_share_the_same_observation(self):
+        fixture = self.fixture()
+        self.assertEqual(fixture.current(fixture.hw, fixture.now_s, physical=True), -190)
+        self.assertTrue(self.observe(fixture))
+        fixture.states["binary_sensor.vp_huispiek"].state = "off"
+        self.assertEqual(fixture.current(fixture.hw, fixture.now_s, physical=True), 0)
+        self.assertFalse(self.observe(fixture))
+
+    def test_mixed_peak_cannot_be_reclassified_as_unexpected_solar(self):
+        fixture = self.fixture()
+        states, now = fixture.states, fixture.now_s
+        dt = lambda t: datetime.fromtimestamp(t, timezone.utc)
+        states[fixture.hw["writer_number"]].state = "-300"
+        states[fixture.hw["writer_number"]].last_changed = dt(now-5)
+        states["sensor.vp_confirmed_setpoint"].state = "-300"
+        states["sensor.vp_battery_power"].state = "100"
+        states["sensor.vp_battery_power"].attributes["source_reported_ts"] = now-1
+        states["sensor.vp_grid_power"].state = "-200"
+        states["sensor.vp_grid_current"].state = str(200/230)
+        for name in ("grid_power", "grid_current", "voltage"):
+            states["sensor.vp_"+name].attributes["source_reported_ts"] = now-1.5
+        self.assertEqual(fixture.current(fixture.hw, now, physical=True), -300)
+        self.assertTrue(self.observe(fixture))
+        # Once the confirmed battery is actually idle, the same physical PV
+        # surplus may be absorbed through the existing solar-charge path.
+        states[fixture.hw["writer_number"]].state = "0"
+        states[fixture.hw["writer_number"]].last_changed = dt(now-30)
+        states["sensor.vp_confirmed_setpoint"].state = "0"
+        states["sensor.vp_confirmed_setpoint"].last_changed = dt(now-25)
+        states["sensor.vp_battery_power"].state = "0"
+        self.assertEqual(fixture.current(fixture.hw, now, physical=True), 170)
+        self.assertFalse(self.observe(fixture))
+
+    def test_new_planned_charging_cannot_start_an_unwanted_peak(self):
+        fixture = self.fixture()
+        states, now = fixture.states, fixture.now_s
+        states["sensor.vp_plan"].attributes["slots"][0]["power_w"] = 500
+        states["binary_sensor.vp_huispiek"].state = "off"
+        for entity in (fixture.hw["writer_number"], "sensor.vp_confirmed_setpoint", "sensor.vp_battery_power"):
+            states[entity].state = "0"
+            states[entity].last_changed = datetime.fromtimestamp(now-30, timezone.utc)
+        states["sensor.vp_grid_power"].state = "2500"
+        states["sensor.vp_grid_current"].state = str(2500/230)
+        self.assertEqual(fixture.current(fixture.hw, now, physical=True), 500)
+        self.assertFalse(self.observe(fixture))
+
+    def test_peak_observation_never_bypasses_invalid_feedback_or_hard_limits(self):
+        for name in ("battery_power", "confirmed_setpoint", "grid_power"):
+            fixture = self.fixture()
+            with self.subTest(stale=name):
+                fixture.states["sensor.vp_"+name].attributes["source_reported_ts"] = fixture.now_s-25
+                self.assertIsNone(fixture.current(fixture.hw, fixture.now_s, physical=True))
+                self.assertFalse(self.observe(fixture))
+        for invalid in ("stale_remote", "restored_command", "unknown_ack"):
+            fixture = self.fixture()
+            if invalid == "stale_remote":
+                fixture.states[fixture.hw["remote_active"]].last_reported = datetime.fromtimestamp(
+                    fixture.now_s-25, timezone.utc)
+            elif invalid == "restored_command":
+                fixture.states[fixture.hw["writer_number"]].attributes["restored"] = True
+            else:
+                fixture.states["sensor.vp_confirmed_setpoint"].state = "unavailable"
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(fixture.current(fixture.hw, fixture.now_s, physical=True))
+                self.assertFalse(self.observe(fixture))
+        for entity, value in (("sensor.vp_soc", "10"), ("sensor.test_discharge_limit", "0"),
+                              ("sensor.test_discharge_ac_limit", "0"), ("sensor.vp_grid_current", "30")):
+            fixture = self.fixture()
+            with self.subTest(hard_limit=entity):
+                fixture.states[entity].state = value
+                self.assertEqual(fixture.current(fixture.hw, fixture.now_s, physical=True), 0)
+        fixture = self.fixture()
+        fixture.states[fixture.hw["battery_fault"]].state = "on"
+        self.assertIsNone(fixture.current(fixture.hw, fixture.now_s, physical=True))
+        fixture = self.fixture()
+        fixture.states["input_select.vp_mode"].state = "Stand-by"
+        self.assertEqual(fixture.current(fixture.hw, fixture.now_s, physical=True), 0)
+        self.assertFalse(self.observe(fixture))
 
 
 if __name__ == "__main__":

@@ -45,8 +45,36 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro feedback_context(hw, meter, ac, now_s, returns, start=0) -%}
+  {# The actor and peak observer must use the same fresh command/ACK context. #}
+  {% set requested = states[hw.writer_number] %}
+  {% set answer = states['sensor.vp_confirmed_setpoint'] %}
+  {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',16,now_s,true) %}
+  {% set remote_state = states[hw.remote_active] %}
+  {% set remote = (flag|as_function)(hw.remote_active,16,now_s) %}
+  {% if meter is not mapping or ac is not mapping or ack is not mapping or remote is none
+        or requested is none or requested.attributes.get('restored',false) or not is_number(requested.state)
+        or requested.attributes.get('unit_of_measurement') != 'W'
+        or requested.attributes.get('min')|float(0) >= 0 or requested.attributes.get('max')|float(0) <= 0
+        or requested.attributes.get('step')|float(0) not in [1,10]
+        or requested.state|float|abs > 3680 or ack.value|abs > 3680 or ac.value|abs > 4500
+        or not 0 < as_timestamp(requested.last_changed,0) <= now_s
+        or not 0 < as_timestamp(answer.last_changed,0) <= now_s
+        or [meter.at,ac.at,ack.at,as_timestamp(remote_state.last_reported,0)]|min < start %}
+    {% do returns(none) %}
+  {% else %}
+    {% set observer = states['binary_sensor.vp_charge_matched'] %}
+    {% set since = [as_timestamp(observer.last_changed),as_timestamp(remote_state.last_changed)]|max
+        if observer is not none and observer.state=='on' and not observer.attributes.get('restored',false)
+        and now_s-meter.at <= 3 else none %}
+    {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
+        command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
+        ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since)) %}
+  {% endif %}
+{%- endmacro %}
+
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
-{% macro discharge_request(target, ceiling, grid, ac, fb, returns) -%}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none) -%}
   {% set previous_w = [0, -fb.previous] | max %}
   {% set hold = [previous_w, ceiling] | min %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
@@ -65,6 +93,19 @@
     {% set tracked = fb.previous >= 50 and since is number and fb.now_s - since >= 8 and fb.ac_at >= since + 5
         and 0 <= fb.now_s - fb.ac_at <= 7.5 and fb.meter_at >= since + 5 %}
     {% do returns(target if settled or (tracked and ack and usable_ac and (ac + fb.previous)|abs <= 35) else 0) %}
+  {% elif stop and (settled or fb.now_s - fb.command_at >= 15) %}
+    {# A coherently observed peak below its end threshold must also stop when
+       its small remaining request falls inside the ordinary grid deadband.
+       The command-age bound also ends a stalled rise with fresh AC near zero;
+       new AC polls must never restart the same command's observation window. #}
+    {% do returns(0) %}
+  {% elif observe_rise and not previous_settled and ac < previous_w and fb.now_s - fb.command_at < 15
+        and physical_grid is number and physical_grid >= -10 %}
+    {# A peak error is P1 minus forecast, so a negative error can still mean
+       physical grid import. Even a later AC poll may still be mid-rise: keep
+       observing the pending request until measured settling or its existing
+       age bound. Actual net export still takes the reduction path below. #}
+    {% do returns(hold) %}
   {% elif grid < -10 %}
     {# A new AC poll can already see a reduction while the P1 telegram still
        describes output before that poll. Adding that pair subtracts the same
@@ -75,9 +116,13 @@
     {% set mixed_ramp = fb.ac_at > fb.command_at + 0.2
         and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15 %}
     {% do returns(hold if mixed_ramp else [hold, target]|min) %}
-  {% elif not settled and ack and usable_ac and fb.meter_at >= fb.ac_at + 3.2 and ac + 60 < previous_w and target < previous_w - [100, previous_w * 0.10]|max %}
+  {% elif not settled and ack and usable_ac and fb.meter_at >= fb.ac_at + 3.2 and ac + 60 < previous_w and target < previous_w - [100, previous_w * 0.10]|max
+        and (not observe_rise or fb.ac_at >= fb.accepted_at + 3.2 or fb.now_s - fb.command_at >= 15) %}
     {# A fresh, time-aligned decrease in house demand can cancel an unfinished rise
-       before export. Once AC is above the reduced request, do not subtract it again. #}
+       before export. A peak's first ACK/AC poll can precede the physical rise;
+       require its subsequent AC observation before treating falling P1 import
+       as lower extra demand. An actual export still uses the reduction above.
+       Once AC is above the reduced request, do not subtract it again. #}
     {% do returns([hold, target]|min) %}
   {% elif not settled or grid <= 15 %}
     {% do returns(hold) %}
@@ -110,7 +155,7 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro peak_watts(row, grid, ac, active, returns) -%}
+{% macro peak_watts(row, grid, ac, active, returns, feedback=none) -%}
   {% if row is not mapping or not row.get('lookahead') or row.get('forecast_net_w') is not number
         or grid is not mapping or ac is not mapping or (grid.at-ac.at)|abs > 5
         or (row.power_w > 0 and not active) %}
@@ -118,7 +163,16 @@
   {% else %}
     {% set net = grid.value + ac.value %}
     {% set excess = net - row.forecast_net_w %}
-    {% do returns([net,excess]|min if net > 0 and (excess >= 500 or (active and excess > 100)) else 0) %}
+    {% set target = [net,excess]|min if net > 0 and (excess >= 500 or (active and excess > 100)) else 0 %}
+    {% if feedback is mapping and (active or target > 0) %}
+      {# Assess the end threshold through the same pending-command observation
+         as ordinary discharge. A mixed AC/P1 pair must not turn the peak off
+         before this observation, or become a second, artificial power cap. #}
+      {% set error = grid.value - [0,row.forecast_net_w]|max %}
+      {% do returns((discharge_request|as_function)(target,3680,error,ac.value,feedback,stop=target==0,observe_rise=true,physical_grid=grid.value)) %}
+    {% else %}
+      {% do returns(target) %}
+    {% endif %}
   {% endif %}
 {%- endmacro %}
 
@@ -145,13 +199,13 @@
     {% set extra = export_w if band == 'sale' else 0 %}
     {% set target = [[0, base + extra]|max, ceiling]|min %}
     {% if band == 'peak' %}
-      {% set target = [target,peak_w]|min %}
-      {% set ceiling = target %}
+      {# peak_w has already passed discharge feedback, including the end
+         threshold. Only the live physical ceiling may reduce it here. #}
+      {% set target = [[0,peak_w]|max,ceiling]|min %}
     {% endif %}
     {% if band == 'sale' %}{% set ceiling = target %}{% endif %}
-    {% if feedback is not none %}
-      {% set error = peak_w - ac_w if band == 'peak' else grid_w + extra %}
-      {% set target = (discharge_request|as_function)(target, ceiling, error, ac_w, feedback) %}
+    {% if feedback is not none and band != 'peak' %}
+      {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback) %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
   {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}
@@ -412,6 +466,7 @@
   {% set remote = binary(hw.remote_active,16,now_s) %}
   {% set inverter_v = get(hw.get('inverter_voltage'), 'V', 16, now_s, false) if hw.get('inverter_voltage') else none %}
   {% set requested = states[hw.writer_number] %}
+  {% set fb = (feedback_context|as_function)(hw,meter,ac,now_s,start=start) %}
   {% set native_mode = states(hw.writer_select) %}
   {% set charge = states('input_number.vp_charge_limit_w')|float(0) %}
   {% set discharge = states('input_number.vp_discharge_limit_w')|float(0) %}
@@ -425,23 +480,24 @@
       and remote is not none and as_timestamp(states[hw.remote_active].last_reported,0) >= start
       and not state_attr(hw.writer_select,'restored')
       and [meter.at,soc.at,ac.at,ack.at]|min >= start) %}
+  {% set peak = 0 %}
+  {% if mode == 'Automatisch' and economic and band in ['standby','economic_charge'] and meter is mapping and fb is mapping %}
+    {% set active = states('binary_sensor.vp_huispiek') == 'on' %}
+    {% set peak = (peak_watts|as_function)(row, dict(value=meter.grid, at=meter.at), ac, active,feedback=fb) %}
+    {% if peak > 0 %}{% set band = 'peak' %}{% endif %}
+  {% endif %}
   {# Only a planned idle quarter in automatic mode may absorb unexpected PV.
-     Subtract the battery contribution from measured export to avoid treating
-     a discharge as solar. Hold/increase charging only with measured headroom. #}
+     Assess an active peak first: a mixed pair during its reduction can also
+     look like net solar. A coherently ended peak may then absorb real PV.
+     Hold/increase charging only with measured headroom. #}
   {% if mode == 'Automatisch' and economic and band == 'standby' and meter is mapping
         and ac is mapping and soc is mapping and row.get('solar_charge_soc_limit') is number
         and soc.value < row.solar_charge_soc_limit and meter.grid + ac.value < -25 %}
     {% set band = 'middle' %}
   {% endif %}
-  {% set peak = 0 %}
-  {% if mode == 'Automatisch' and economic and band in ['standby','economic_charge'] and meter is mapping %}
-    {% set active = states('binary_sensor.vp_huispiek') == 'on' %}
-    {% set peak = (peak_watts|as_function)(row, dict(value=meter.grid, at=meter.at), ac, active) %}
-    {% if peak > 0 %}{% set band = 'peak' %}{% endif %}
-  {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% if not gate or not band or (charging and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
-        or meter is none or not val.healthy or none in [soc,ac,ack,remote,requested]
+        or meter is none or fb is none or not val.healthy or none in [soc,ac,ack,remote,requested]
         or not active_ok or not is_number(requested.state) or requested.attributes.get('restored',false)
         or requested.attributes.get('unit_of_measurement') != 'W'
         or requested.attributes.get('min')|float(0) >= 0 or requested.attributes.get('max')|float(0) <= 0
@@ -451,15 +507,6 @@
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
   {% else %}
-    {% set answer = states['sensor.vp_confirmed_setpoint'] %}
-    {% set observer = states['binary_sensor.vp_charge_matched'] %}
-    {% set remote_state = states[hw.remote_active] %}
-    {% set since = [as_timestamp(observer.last_changed),as_timestamp(remote_state.last_changed)]|max
-        if observer is not none and observer.state=='on' and not observer.attributes.get('restored',false)
-        and now_s-meter.at <= 3 else none %}
-    {% set fb = dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
-        command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
-        ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since) %}
     {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
     {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
     {% set minimum = [10,val.caps[4]]|max %}
