@@ -219,10 +219,13 @@
     {% set s = states[id] %}
     {% if s is not none %}{% set settings.at = [settings.at,as_timestamp(s.last_changed,0)]|max %}{% endif %}
   {% endfor %}
-  {# Only a recently prepared next row may bridge the first minute of a quarter.
-     A failed candidate still invalidates the plan; no old command is replayed. #}
+  {# A recent prefetch may bridge the first minute while the new calculation
+     runs. Keep its running row's intent, not the speculative following row:
+     that row can say idle just before the fresh solve continues charging.
+     The writer still recomputes live limits; no old command is replayed. #}
+  {% set handover = until == q and q-90 <= started <= generated < q and q <= now_s < q+60 %}
   {% set window = (q <= started <= generated < until and until == q+900 and now_s < until)
-      or (until == q and q-90 <= started <= generated < q and q <= now_s < q+60) %}
+      or handover %}
   {% set valid = settings.at <= started and permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
       and plan.attributes.get('valid') == true and session > 0 and plan.attributes.get('session_id') == states('input_text.vp_plan_session')
       and window and started <= generated <= now_s and session <= started
@@ -232,18 +235,24 @@
       and 0 < as_timestamp(prices.last_updated,0) == as_timestamp(plan.attributes.get('prices_updated_at'),0) <= started
       and prices.attributes.get('source') == source.state and plan.attributes.get('price_source') == source.state
       and slots is sequence and slots is not string and slots is not mapping %}
-  {% set ns = namespace(matches=[]) %}
+  {% set target_q = q-900 if handover else q %}
+  {% set ns = namespace(matches=[], following=[]) %}
   {% if valid %}
     {% for row in slots if row is mapping %}
       {% set start = (timestamp|as_function)(row.get('start')) %}
       {% set end = (timestamp|as_function)(row.get('end')) %}
-      {% if start <= now_s < end %}
-        {% set ok = start == q and end == q+900 and row.get('band') in ['low','middle','high','unknown'] and is_number(row.get('power_w')) %}
+      {% set known = row.get('band') in ['low','middle','high','unknown'] and is_number(row.get('power_w')) %}
+      {% if start <= target_q < end %}
+        {% set ok = start == target_q and end == target_q+900 and known %}
         {% set ns.matches = ns.matches + [row if ok else none] %}
+      {% endif %}
+      {% if handover and start <= q < end %}
+        {% set ns.following = ns.following + [row if start == q and end == q+900 and known else none] %}
       {% endif %}
     {% endfor %}
   {% endif %}
-  {% do returns(ns.matches[0] if ns.matches|count == 1 else none) %}
+  {% set next_ok = not handover or (ns.following|count == 1 and ns.following[0] is not none) %}
+  {% do returns(ns.matches[0] if ns.matches|count == 1 and next_ok else none) %}
 {%- endmacro %}
 
 {% macro charge_matched(hw, now_s, returns) -%}
