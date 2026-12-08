@@ -101,8 +101,9 @@
     {% do returns(0) %}
   {% elif observe_rise and not previous_settled and ac < previous_w and fb.now_s - fb.command_at < 15
         and physical_grid is number and physical_grid >= -10 %}
-    {# A peak error is P1 minus forecast, so a negative error can still mean
-       physical grid import. Even a later AC poll may still be mid-rise: keep
+    {# A later P1 telegram can already see a rise that an older AC poll missed.
+       For a peak, the error is P1 minus forecast and can even be negative
+       while physical grid power still shows import. Keep
        observing the pending request until measured settling or its existing
        age bound. Actual net export still takes the reduction path below. #}
     {% do returns(hold) %}
@@ -205,7 +206,9 @@
     {% endif %}
     {% if band == 'sale' %}{% set ceiling = target %}{% endif %}
     {% if feedback is not none and band != 'peak' %}
-      {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback) %}
+      {% set house_follow = band in ['high','economic_house'] %}
+      {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback,
+          observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10) %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
   {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}

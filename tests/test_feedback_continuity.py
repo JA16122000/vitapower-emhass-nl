@@ -525,5 +525,189 @@ class PeakFeedbackContinuityTest(unittest.TestCase):
         self.assertFalse(self.observe(fixture))
 
 
+class HouseRiseContinuityTest(unittest.TestCase):
+    """House-following runs through the complete physical actor, not a copied rule."""
+
+    def fixture(self):
+        fixture = PeakFeedbackContinuityTest().fixture()
+        states, now = fixture.states, fixture.now_s
+        states["sensor.vp_plan"].attributes["slots"][0]["power_w"] = -355
+        states["binary_sensor.vp_huispiek"].state = "off"
+        for entity in (fixture.hw["writer_number"], "sensor.vp_confirmed_setpoint", "sensor.vp_battery_power"):
+            states[entity].state = "0"
+            states[entity].last_changed = datetime.fromtimestamp(now-30, timezone.utc)
+        return fixture
+
+    def frame(self, fixture, *, previous, accepted, ac, grid, command_at,
+              accepted_at, ac_at, meter_at, now_s):
+        """Supply the actor with an observed frame on a relative clock."""
+        origin = fixture.now_s-now_s
+        states = fixture.states
+        dt = lambda t: datetime.fromtimestamp(origin+t, timezone.utc)
+        requested = states[fixture.hw["writer_number"]]
+        requested.state, requested.last_changed = str(previous), dt(command_at)
+        confirmed = states["sensor.vp_confirmed_setpoint"]
+        confirmed.state, confirmed.last_changed = str(accepted), dt(accepted_at)
+        confirmed.attributes["source_reported_ts"] = origin+ac_at
+        states["sensor.vp_battery_power"].state = str(ac)
+        states["sensor.vp_battery_power"].attributes["source_reported_ts"] = origin+ac_at
+        states["sensor.vp_grid_power"].state = str(grid)
+        states["sensor.vp_grid_current"].state = str(abs(grid)/230)
+        for name in ("grid_power", "grid_current", "voltage"):
+            states["sensor.vp_"+name].attributes["source_reported_ts"] = origin+meter_at
+        return fixture.current(fixture.hw, fixture.now_s, physical=True)
+
+    def simulate(self, changes=((20, 780),), lag=2.7, phase=0, response_seconds=2,
+                 actuation_delay=1.2, wrapper_delay=.8, duration=75, poll=5):
+        """Independent load, inverter response, polling, normalization and actor clocks.
+
+        The inverter follows a delayed command through a physical first-order
+        response. P1 observes circuit power, and AC/ACK are only published after
+        their own poll and normalization delay. The actor sees those published
+        states through current(..., physical=True); it never sees the model's
+        hidden actual power or its desired load.
+        """
+        fixture = self.fixture()
+        states, origin = fixture.states, fixture.now_s
+        dt = lambda t: datetime.fromtimestamp(origin+t, timezone.utc)
+        request, actual, house = 0.0, -14.0, 0.0
+        commands = [(-30.0, 0.0)]
+        pending_samples = []
+        history = [14.0]
+        rate = 1-math.exp(-.1/response_seconds)
+        for name in ("battery_power", "confirmed_setpoint"):
+            states["sensor.vp_"+name].attributes["source_reported_ts"] = origin
+        states["sensor.vp_battery_power"].state = "-14"
+        result = []
+        for tick in range(1, duration*10+1):
+            t = tick/10
+            for at, load in changes:
+                if tick == at*10:
+                    house = load
+            applied = next(value for at, value in reversed(commands) if at <= t-actuation_delay)
+            actual += ((applied if applied else -14)-actual)*rate
+            history.append(house-actual)
+            # Each raw poll occurs 0.2 s after an integer second. A first
+            # post-command poll can therefore precede physical actuation.
+            if (tick-phase*10-2) % (poll*10) == 0:
+                pending_samples.append((t+wrapper_delay, t, actual, request))
+            while pending_samples and pending_samples[0][0] <= t+1e-8:
+                published, sampled, ac, accepted = pending_samples.pop(0)
+                for name, value in (("battery_power", ac), ("confirmed_setpoint", -accepted)):
+                    state = states["sensor.vp_"+name]
+                    if float(state.state) != value:
+                        state.last_changed = dt(published)
+                    state.state = str(value)
+                    state.attributes["source_reported_ts"] = origin+sampled
+            if tick % 10:
+                continue
+            fixture.now_s = origin+t
+            # Other hardware limits/flags remain freshly healthy; only the
+            # independent meter and inverter observations are delayed.
+            for state in states.values():
+                state.last_reported = dt(t)
+            states["sensor.vp_soc"].attributes["source_reported_ts"] = origin+t
+            grid = history[max(0, round((t-lag)*10))]
+            states["sensor.vp_grid_power"].state = str(grid)
+            states["sensor.vp_grid_current"].state = str(abs(grid)/230)
+            for name in ("grid_power", "grid_current", "voltage"):
+                states["sensor.vp_"+name].attributes["source_reported_ts"] = origin+t
+            desired = fixture.current(fixture.hw, fixture.now_s, physical=True)
+            if desired is None:
+                raise AssertionError(f"Unexpected invalid physical frame at {t}")
+            if -desired != request:
+                request = -desired
+                commands.append((t, request))
+                states[fixture.hw["writer_number"]].state = str(desired)
+                states[fixture.hw["writer_number"]].last_changed = dt(t)
+            result.append(dict(at=t, request=request, actual=actual, house=house,
+                               grid=house-actual, reported_grid=grid))
+        return result
+
+    def test_recorded_house_rise_does_not_turn_its_own_response_into_a_zero(self):
+        # The first AC poll still shows standby consumption. P1 already sees
+        # the physical rise; the newer AC report has not reached normalization.
+        fixture = self.fixture()
+        actual = self.frame(fixture, previous=-760, accepted=-760, ac=-14, grid=20,
+                            command_at=5.230643, accepted_at=7.439930,
+                            ac_at=6.683211, meter_at=11.461172, now_s=12.224162)
+        self.assertEqual(actual, -760)
+        # Manual house-following uses the same observation, not a second rule.
+        fixture.states["input_select.vp_mode"].state = "Ontladen"
+        self.assertEqual(fixture.current(fixture.hw, fixture.now_s, physical=True), -760)
+
+    def test_recorded_sawtooth_does_not_trim_a_rise_using_pre_response_ac(self):
+        fixture = self.fixture()
+        self.assertEqual(self.frame(fixture, previous=-770, accepted=-770, ac=-14, grid=187,
+                                    command_at=26.219692, accepted_at=27.518574,
+                                    ac_at=26.771031, meter_at=30.465038, now_s=31.216148), -770)
+
+    def test_house_load_remains_supplied_after_rising_from_idle(self):
+        for lag in (0, 1.2, 2.7):
+            for phase in (0, 2, 4):
+                for response in (1, 2, 4):
+                    for wrapper_delay in (0, .8):
+                        with self.subTest(lag=lag, phase=phase, response=response, wrapper_delay=wrapper_delay):
+                            rows = self.simulate(lag=lag, phase=phase, response_seconds=response,
+                                                 wrapper_delay=wrapper_delay)
+                            onset = next(r["at"] for r in rows if r["request"] > 0)
+                            self.assertLessEqual(onset, 24)
+                            self.assertTrue(all(r["request"] >= 750 for r in rows if r["at"] >= onset))
+                            self.assertTrue(all(abs(r["grid"]) < 40 for r in rows[-10:]))
+
+    def test_real_load_loss_during_a_house_rise_can_still_reduce_or_stop(self):
+        for remaining in (0, 200):
+            for phase in range(5):
+                with self.subTest(remaining=remaining, phase=phase):
+                    rows = self.simulate(changes=((20, 780), (25, remaining)), phase=phase)
+                    exports = [r for r in rows if r["reported_grid"] < -10]
+                    if exports:
+                        first_export = exports[0]["at"]
+                        self.assertTrue(any(r["request"] < 750 for r in rows
+                                            if first_export <= r["at"] <= first_export+5))
+                    self.assertTrue(all(r["grid"] >= -40 for r in rows[-10:]))
+                    if remaining == 0:
+                        self.assertTrue(all(r["request"] == 0 for r in rows[-10:]))
+
+    def test_stalled_house_rise_can_end_with_fast_fresh_polls(self):
+        fixture = self.fixture()
+        for elapsed in range(1, 21):
+            with self.subTest(elapsed=elapsed):
+                advised = self.frame(fixture, previous=-760, accepted=-760, ac=-14, grid=20,
+                                     command_at=0, accepted_at=.1, ac_at=elapsed-.5,
+                                     meter_at=elapsed-.1, now_s=elapsed)
+                self.assertEqual(advised, -760 if elapsed < 15 else 0)
+
+    def test_pending_house_rise_preserves_hard_limits_and_new_plan_intent(self):
+        fixture = self.fixture()
+        def frame(**changes):
+            values = dict(previous=-760, accepted=-760, ac=-14, grid=20,
+                          command_at=5.230643, accepted_at=7.439930,
+                          ac_at=6.683211, meter_at=11.461172, now_s=12.224162)
+            values.update(changes)
+            return self.frame(fixture, **values)
+        for entity, value, expected in (("sensor.test_discharge_limit", "200", -200),
+                                        ("sensor.test_discharge_limit", "0", 0),
+                                        ("sensor.test_discharge_ac_limit", "0", 0),
+                                        ("sensor.vp_soc", "10", 0)):
+            with self.subTest(entity=entity, value=value):
+                original = fixture.states[entity].state
+                fixture.states[entity].state = value
+                self.assertEqual(frame(), expected)
+                fixture.states[entity].state = original
+        frame()
+        fixture.states["sensor.vp_grid_current"].state = "30"
+        self.assertEqual(fixture.current(fixture.hw, fixture.now_s, physical=True), 0)
+        self.assertEqual(frame(grid=-1000), 0)
+        self.assertEqual(frame(accepted=0, command_at=0), 0)
+        fixture.states[fixture.hw["remote_active"]].state = "off"
+        self.assertEqual(frame(), 0)
+        fixture.states[fixture.hw["remote_active"]].state = "on"
+        fixture.states["sensor.vp_plan"].attributes["slots"][0]["power_w"] = 0
+        self.assertEqual(frame(), 0)
+        fixture.states["input_select.vp_mode"].state = "Stand-by"
+        self.assertEqual(frame(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
