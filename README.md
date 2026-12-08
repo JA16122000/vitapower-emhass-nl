@@ -73,6 +73,8 @@ Vanaf **0.5.0b33** bewaart de kwartieroverdracht de lopende actie totdat de bere
 
 Vanaf **0.5.0b34** vervangt een mislukte herberekening een nog geldig plan niet meer. De overdracht blijft begrensd tot één minuut na de oorspronkelijke kwartiergrens, ook als de voorbereiding mislukt. Herberekeningen gebruiken alleen de resterende tijd in het lopende kwartier. De ontlaadregeling voorkomt een dubbele correctie door vertraagde net- en accumetingen. **VP regelstatus** bewaart een compacte momentopname van plan, regelvoorstel, opdracht en terugmelding voor onderzoek naar een onderbreking. Een nieuw geldig plan dat economisch rust kiest, wordt wel direct overgenomen. [Continuïteit en regelstatus](docs/releases/0.5.0b34.md)
 
+Vanaf **0.5.0b35** gebruikt ook de ondersteuning bij onverwachte huispieken deze meetbewaking. De pieksensor en de vermogensregeling beoordelen dezelfde terugkoppeling voordat zij een piek als beëindigd beschouwen. Daarmee kan een vertraagde netmeting tijdens een lopende vermogensverandering niet meer via de aparte piekselectie een nulopdracht afdwingen. Een echte beëindiging van de extra vraag en alle fysieke grenzen blijven gelden. [Piekondersteuning tijdens meetvertraging](docs/releases/0.5.0b35.md)
+
 ## Bereik van deze uitgave
 
 De fysieke referentie voor bèta **0.5.0b23** is een VitaPower 3600 AC met 8 kWh op één fase. Voor de overige profielen is praktijktesten bij andere huishoudens nog nodig. Geef een bestaande accuregeling eerst vrij voordat je de lokale driver met de accu verbindt. [Eerste proef](docs/hardware.md)

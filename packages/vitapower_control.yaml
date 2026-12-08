@@ -139,13 +139,16 @@ template:
         default_entity_id: binary_sensor.vp_huispiek
         unique_id: vp_bundle_huispiek
         state: >-
-          {% from 'vitapower_control.jinja' import plan_row, sample, peak_watts %}
+          {% from 'vitapower_control.jinja' import plan_row, p1, sample, feedback_context, peak_watts, session_start %}
           {% if is_state('input_select.vp_mode','Automatisch') and is_state('input_boolean.vp_control_enabled','on')
                 and is_state('input_select.vp_strategy','Vooruit plannen') %}
             {% set row = (plan_row|as_function)(sample_ts, physical=true) %}
-            {% set get = sample|as_function %}
-            {{ (peak_watts|as_function)(row,get('sensor.vp_grid_power','W',10,sample_ts,true),
-                 get('sensor.vp_battery_power','W',16,sample_ts,true),this.state=='on') > 0 }}
+            {% set meter = (p1|as_function)(hw,sample_ts) %}
+            {% set ac = (sample|as_function)('sensor.vp_battery_power','W',16,sample_ts,true) %}
+            {% set start = (session_start|as_function)(sample_ts) %}
+            {% set fb = (feedback_context|as_function)(hw,meter,ac,sample_ts,start=start) %}
+            {{ fb is mapping and (peak_watts|as_function)(row,dict(value=meter.grid,at=meter.at),
+                 ac,this.state=='on',feedback=fb) > 0 }}
           {% else %}false{% endif %}
       - name: VP netverkoop vrijgegeven
         default_entity_id: binary_sensor.vp_netverkoop_vrijgegeven
