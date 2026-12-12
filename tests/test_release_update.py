@@ -33,7 +33,7 @@ files = load("release_files")
 registry = SimpleNamespace(async_get_entity_id=Mock(return_value=None))
 notification = SimpleNamespace(async_create=Mock(), async_dismiss=Mock())
 stubs = {
-    "aiohttp": module("aiohttp", ClientError=ConnectionError, ClientTimeout=lambda **kw: kw),
+    "aiohttp": module("aiohttp", ClientError=ConnectionError, ClientResponseError=type("ClientResponseError", (ConnectionError,), {}), ClientTimeout=lambda **kw: kw),
     "homeassistant.config": module("homeassistant.config", async_check_ha_config_file=AsyncMock(return_value=None)),
     "homeassistant.const": module("homeassistant.const", EVENT_HOMEASSISTANT_STARTED="started"),
     "homeassistant.core": module("homeassistant.core", callback=lambda fn: fn),
@@ -190,6 +190,41 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         await self.manager.check()
         self.manager.release_control.assert_not_awaited()
         self.assertNotIn("private detail", self.manager.error)
+
+    async def test_discovery_warning_threshold_and_recovery(self):
+        self.entry.data["release_update_applied"] = "0.5.0b25"
+        notification.async_create.reset_mock()
+        notification.async_dismiss.reset_mock()
+        self.manager.fetch_latest = AsyncMock(side_effect=TimeoutError("private URL"))
+        for count in (1, 2):
+            await self.manager.check()
+            self.assertEqual(self.manager.check_failures, count)
+            notification.async_create.assert_not_called()
+        await self.manager.check()
+        self.assertEqual(self.manager.check_failures, 3)
+        notification.async_create.assert_called_once()
+        self.assertEqual(notification.async_create.call_args.args[-1], updater.DOMAIN + "_check")
+        self.assertNotIn("private URL", self.manager.error)
+        self.manager.release_control.assert_not_awaited()
+        async def recover():
+            self.manager.latest = release("0.5.0b25")
+        self.manager.fetch_latest = recover
+        await self.manager.check()
+        self.assertEqual(self.manager.check_failures, 0)
+        self.assertIsNone(self.manager.error)
+        notification.async_dismiss.assert_any_call(self.hass, updater.DOMAIN + "_check")
+        notification.async_dismiss.assert_any_call(self.hass, updater.DOMAIN + "_update")
+        self.manager.release_control.assert_not_awaited()
+
+    async def test_installation_failure_is_immediate_and_private(self):
+        notification.async_create.reset_mock()
+        self.manager.release_control.side_effect = ValueError("private config")
+        await self.manager.check()
+        notification.async_create.assert_called_once()
+        self.assertEqual(notification.async_create.call_args.args[-1], updater.DOMAIN + "_update")
+        self.assertIn("download", self.manager.error)
+        self.assertNotIn("private config", self.manager.error)
+        self.assertIsNotNone(self.entry.data["release_update_pending"])
 
     async def test_unconfirmed_physical_release_blocks_download_and_keeps_hold(self):
         self.manager.release_control.side_effect = ValueError("not released")

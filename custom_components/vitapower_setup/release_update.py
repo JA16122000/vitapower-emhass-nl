@@ -9,7 +9,7 @@ import re
 from uuid import uuid4
 from urllib.parse import parse_qs, urlsplit
 
-from aiohttp import ClientError, ClientTimeout
+from aiohttp import ClientError, ClientResponseError, ClientTimeout
 from homeassistant.config import async_check_ha_config_file
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import callback
@@ -25,6 +25,7 @@ from .release_files import apply_release, verify_release
 REPOSITORY = "JA16122000/vitapower-emhass-nl"
 REPOSITORY_ID = "1479289632"
 INTERVAL = timedelta(minutes=5)
+CHECK_WARNING_THRESHOLD = 3
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -74,6 +75,7 @@ class ReleaseUpdater:
         self.latest = None
         self.published_versions = set()
         self.error = None
+        self.check_failures = 0
         self.busy = False
         self.restart_requested = False
         self.listeners = set()
@@ -146,6 +148,36 @@ class ReleaseUpdater:
         if self.latest is None:
             raise ValueError("Er is geen passende gepubliceerde uitgave gevonden.")
 
+    async def check_latest(self):
+        """Retry transient discovery failures without alarming on one failure."""
+        from homeassistant.components import persistent_notification
+        try:
+            await self.fetch_latest()
+        except (OSError, ValueError, ClientError, TimeoutError) as exc:
+            self.check_failures += 1
+            # Only fixed categories and numeric HTTP status: no private URLs,
+            # headers, exception messages or configuration data.
+            if isinstance(exc, TimeoutError):
+                reason = "time-out"
+            elif isinstance(exc, ClientResponseError):
+                reason = f"HTTP {exc.status}"
+            elif isinstance(exc, ValueError):
+                reason = "ongeldige releasegegevens"
+            else:
+                reason = "verbindings- of leesfout"
+            self.error = f"Versiecontrole mislukt ({reason}); poging {self.check_failures}."
+            _LOGGER.log(logging.WARNING if self.check_failures >= CHECK_WARNING_THRESHOLD else logging.INFO,
+                        "%s", self.error)
+            if self.enabled and self.check_failures >= CHECK_WARNING_THRESHOLD:
+                persistent_notification.async_create(
+                    self.hass, self.error + " De controle wordt herhaald.",
+                    "VitaPower versiecontrole", DOMAIN + "_check")
+            return False
+        self.check_failures = 0
+        self.error = None
+        persistent_notification.async_dismiss(self.hass, DOMAIN + "_check")
+        return True
+
     async def check(self, *, install=False):
         if self.lock.locked() or self.restart_requested:
             return
@@ -180,7 +212,12 @@ class ReleaseUpdater:
                                                           "stage": "activate"})
                     await self.advance()
                 else:
-                    await self.fetch_latest()
+                    if not await self.check_latest():
+                        return
+                    # A successful check with no pending transaction also clears
+                    # the legacy notification from older versions.
+                    from homeassistant.components import persistent_notification
+                    persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
                     target = self.latest["tag_name"]
                     applied = self.entry.data.get("release_update_applied")
                     # Never downgrade an installed version or follow untagged main.
@@ -191,10 +228,16 @@ class ReleaseUpdater:
                         await self.advance()
                 if not self.pending and not self.restart_requested:
                     await self.maybe_resume()
-            except (OSError, ValueError, HomeAssistantError, ClientError, TimeoutError):
-                # Parser/HA exceptions can include private YAML or URLs. Expose a
-                # fixed diagnostic, retaining the transaction for a later retry.
-                self.error = "De update is gestopt. Controleer de bestanden, Marktplaats en verbinding; de controle wordt herhaald."
+            except (OSError, ValueError, HomeAssistantError, ClientError, TimeoutError) as exc:
+                # Do not log exception messages: they may contain private YAML or URLs.
+                stage = self.pending.get("stage") if self.pending else None
+                stage = stage if stage in ("download", "activate", "verify") else "regeling/herstel"
+                category = ("time-out" if isinstance(exc, TimeoutError) else
+                            f"HTTP {exc.status}" if isinstance(exc, ClientResponseError) else
+                            "validatiefout" if isinstance(exc, ValueError) else
+                            "Home Assistant-fout" if isinstance(exc, HomeAssistantError) else
+                            "verbindings- of bestandsfout")
+                self.error = f"VitaPower-update/herstel gestopt ({stage}: {category}); de controle wordt herhaald."
                 if self.enabled or self.pending:
                     _LOGGER.warning(self.error)
                     from homeassistant.components import persistent_notification
