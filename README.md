@@ -1,5 +1,7 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
+Huidige pakketversie: **0.5.0b38**.
+
 Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren kan de accu het gemeten huisverbruik volgen. Het dashboard laat zien wat EMHASS plant, wat de accu werkelijk doet en hoeveel vermogen er nog door je P1-meter gaat.
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)

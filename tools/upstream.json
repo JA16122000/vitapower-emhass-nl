@@ -6,12 +6,12 @@
   },
   "emhass": {
     "repository": "davidusb-geek/emhass",
-    "tag": "v0.20.0",
-    "sha": "02717ec4685ab1c30067c44b8ee7de73dc6c7e75"
+    "tag": "v0.21.0",
+    "sha": "647492506607d7f2770e19e22088f48a40df4e95"
   },
   "emhass_app": {
     "repository": "davidusb-geek/emhass-add-on",
-    "tag": "v0.20.0",
-    "sha": "06a00369e4f054af0759960b7633852b18de4694"
+    "tag": "v0.21.0",
+    "sha": "b553bf203561de184f0cc2ccc6c4eae823e6096f"
   }
 }
