@@ -603,7 +603,9 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual((answer["planned_charge_limit_w"], answer["planned_discharge_limit_w"]), (675, 800))
         self.assertEqual(requests[0]["battery_charge_power_max"], 675)
         self.assertEqual(requests[0]["inverter_ac_input_max"], 675)
-        self.assertEqual(requests[0]["battery_discharge_power_max"], 800)
+        # EMHASS scales its virtual battery limit inversely to the availability
+        # factor. The separate inverter limit below is already in AC watts.
+        self.assertAlmostEqual(requests[0]["battery_discharge_power_max"] * MODEL["charge_efficiency"], 800)
         self.assertEqual(requests[0]["inverter_ac_output_max"], 800)
         self.assertEqual(answer["installation_profile"], "plug_4")
         package = planner_package()
@@ -629,6 +631,9 @@ class PlannerTests(unittest.TestCase):
                 use = plan.planning_model(model, seen)
                 self.assertEqual((use["charge_w"], use["discharge_w"]), expected)
                 self.assertEqual((model["charge_w"], model["discharge_w"]), (3680, 3565))
+                row = dict(band="low", load_w=500, pv_w=0, price=.2, sell=.04)
+                body = plan.solve_body([row], use, 50, True)
+                self.assertEqual((body["inverter_ac_input_max"], body["inverter_ac_output_max"]), expected)
                 plug = plan.model_config(None, dict(model, installation_profile="plug_8"))
                 self.assertEqual(plan.planning_model(plug, seen), plug)
 
