@@ -12,6 +12,27 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 
 **Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
 
+## Zo ziet het dashboard eruit
+
+Kies in de installatiehulp **Planning en lokale sturing voorbereiden** voor het volledige dashboard. In **Thuisaccu** zie je naast de actuele vermogens hoe de stroomprijs en de verwachte acculading zich ontwikkelen. Met de schuifbalk bekijk je per kwartier wat de planner voorstelt.
+
+![Thuisaccu met vier vermogens- en laadmeters, accubediening, dagtotalen en het kwartierplan voor vandaag en morgen](docs/afbeeldingen/thuisaccu.png)
+
+*Voorbeeld van de dashboardkaarten uit 0.6.2. De kaarten zijn voor deze weergave bij elkaar gezet. Alle meetwaarden, tarieven en grafieken zijn fictief.*
+
+<details>
+<summary><strong>Bekijk de instellingen voor prijsbron, regeling en Energy Life</strong></summary>
+
+Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor **Laden** en **Ontladen** de vermogens uit Energy Life invullen. Met **0** blijft de planner voor die richting de bestaande instellingen gebruiken.
+
+![Prijsbron en regeling met de optionele invoervelden voor Energy Life](docs/afbeeldingen/energy-life.png)
+
+</details>
+
+Wil je eerst alleen je accu volgen? Kies dan **Meekijken met een statusdashboard**. Je kunt later overstappen op de volledige weergave.
+
+[Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
 ## Nieuw in 0.6.2
 
 **Laat EMHASS rekenen met je instellingen uit Energy Life.** Op het dashboard onder **Prijsbron en regeling → Energy Life** kun je nu apart invullen hoeveel watt de accu mag laden en ontladen volgens de app. Je kunt beide velden op **0** laten staan. Dan blijft de planning werken zoals je gewend bent.
