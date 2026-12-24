@@ -4,6 +4,22 @@ Heb je alleen de accu en nog geen Home Assistant? [Start hier vanaf nul](start.m
 
 Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core **2026.11.3 of hoger** nodig. Je vindt je versie onder **Instellingen → Systeem → Over**. Je kunt kiezen tussen een dashboard om mee te kijken en de volledige voorbereiding voor EMHASS. Voor beide routes gebruik je de ingebouwde **Marktplaats** en de VitaPower-installatiehulp. Gebruik je al een oudere VitaPower-installatie, lees dan eerst [Bijwerken](bijwerken.md).
 
+## Laat de energiezuinige modus uit
+
+> **Laat je Home Assistant de VitaPower aansturen? Houd dan in Energy Life de optie Energiezuinige modus op Uit.** Controleer dit ook bij een nieuwe accu. Volgens AlphaESS staat deze optie af fabriek aan.
+
+1. Open in **Energy Life** de apparaatgegevens van je VitaPower en kies **Master**.
+2. Ga naar **Instellingen → Energiezuinige modus**. Zet de schakelaar uit en tik op **Opslaan** als je de instelling wijzigt.
+3. Controleer in het overzicht of er **Uit** staat. Dit is een aparte instelling naast de bedrijfsmodus **Eigen gebruik**.
+
+**Waarom is dit belangrijk?** Als de functie aanstaat en er 30 minuten geen belasting en geen laad- of ontlaadvraag is, kan de VitaPower in de spaarstand gaan. Dan pauzeren de AC- en back-upuitgangen. Apparaten die van deze uitgangen afhankelijk zijn, krijgen dan geen stroom.
+
+Een geplande opdracht van Home Assistant kan de accu niet op afstand wekken. Daardoor kan de accu bijvoorbeeld na een rustige nacht een goedkoop laadkwartier missen, ook als EMHASS een geldig plan heeft gemaakt.
+
+**Staat de accu al in de spaarstand?** Schakel de functie in Energy Life uit en sla de wijziging op. Daarmee verlaat de accu de spaarstand. Met de knop op het apparaat kun je de accu ook tijdelijk wekken, maar als de functie aan blijft, kan de accu opnieuw in de spaarstand gaan.
+
+[Uitleg van AlphaESS over de energiezuinige modus (Low Power Mode)](https://docs.alphaess.com/apps/energy-life/use-energy-life/device-control/low-power-mode.html)
+
 ## 1. Open het project in de Marktplaats
 
 1. Klik op **[Open VitaPower in mijn Marktplaats](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)**. Vul zo nodig het adres in dat je normaal gebruikt om jouw Home Assistant te openen.
@@ -54,7 +70,7 @@ Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1
 
 Wil je dat Home Assistant opdrachten naar de accu stuurt? Bevestig je installatieprofiel in de wizard. Geef het aantal netfasen, het aantal complete VitaPower-hoofdunits en het aantal VitaMate-uitbreidingen op. Kies je het stekkerprofiel, bevestig dan ook dat de groep met de andere aangesloten apparaten voldoende ruimte heeft. Kies een vaste eigen groep met vermogensvrijgave alleen wanneer dat op jouw installatie van toepassing is. Kies bij drie fasen de bekende accufase. Bij twijfel of meerdere hoofdunits kun je meekijken. Controleer bij een ondersteund profiel de bedrade LAN-verbinding, de P1-metingen en de grenzen van je aansluiting en accugroep. [Profielen en vermogensgrenzen](compatibiliteit.md) De wizard laat je **VitaPower NL** afzonderlijk bekijken en de installatie apart bevestigen.
 
-**Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.** Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life de stand **Eigen gebruik**. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.
+**Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.** Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life beide instellingen voordat je de sturing inschakelt. Kies **Eigen gebruik** en laat **Energiezuinige modus** op **Uit** staan. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.
 
 Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de storingssignalen van dezelfde accu. Gebruik daarna de fysieke proef om bij een kleine opdracht de werkelijke reactie van accu en P1 te controleren. Ga pas over op **Automatisch** als de proef klopt. [Driver installeren en controleren](driver.md) · [Eerste fysieke proef en vrijgeven](hardware.md)
 
@@ -65,6 +81,7 @@ Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de st
 | Geen prijzen | Gekozen leverancier, lokale tijdzone, bronentiteit, attribuut en eenheid. Bekijk `sensor.vp_prices` en het attribuut `status`. |
 | Prijzen aanwezig, geen plan | Bekijk `sensor.vp_plan` en `reason`. Controleer de volledige dagprijzen, de EMHASS-URL, de verbruiksgegevens en de ingestelde limieten. |
 | Het plan is zichtbaar, de accu volgt nog niet | Controleer eerst of jouw installatieprofiel bevestigd is en fysieke bediening ondersteunt. Vergelijk daarna stand, hoofdschakelaar, SOC, actuele meettijden en apparaatgrenzen. Controleer de teruggelezen Modbus-opdracht. |
+| De accu reageert na een periode van rust niet op het plan | Controleer in Energy Life bij **Master → Instellingen** of **Energiezuinige modus** op **Uit** staat. Sla een wijziging op en controleer daarna de actuele metingen en het plan. |
 | De meters bestaan maar geven geen waarde | Controleer de gekozen meter en eenheid in de installatiewizard. Zoek na eerdere proefinstallaties naar automatisch hernoemde entiteiten met het achtervoegsel `_2`. |
 | De grafiekkaart ontbreekt | Controleer het pad van de JavaScript-module en ververs de browser. Zie [Dashboard installeren](dashboard.md). |
 
