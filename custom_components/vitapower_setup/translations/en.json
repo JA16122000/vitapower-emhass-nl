@@ -11,7 +11,7 @@
       },
       "user": {
         "title": "Set up VitaPower",
-        "description": "Choose what to install. The status dashboard shows checks. Guided setup adds the planner and prepares local control for one VitaPower 3600 AC and a metered single-phase connection. The installation check alone creates a diagnostic sensor. With an existing package you can configure your own meters and tariffs, or review updates. [Installation guide]({guide_url})\n\n{checks}",
+        "description": "To connect a new battery for monitoring, choose **Read only without EMHASS**. If already connected, choose the status dashboard. Guided setup prepares planning and control. [Installation guide]({guide_url})\n\n{checks}",
         "data": {
           "route": "Setup route"
         }
@@ -268,6 +268,14 @@
           "low_pct": "Cheapest quarters (%)",
           "high_pct": "Most expensive quarters (%)"
         }
+      },
+      "read_only": {
+        "title": "Read only without EMHASS",
+        "description": "Find the VitaPower IP address in your router. The wizard installs the local driver and status dashboard. The battery stays in control. No P1 meter, tariffs or tokens are needed.\n\nOnly one Modbus client can connect to the battery. Check whether another app such as evcc already connects directly. The wizard uses port 502 and unit 85.\n\n**After saving**, [check the configuration]({tools_url}) and restart Home Assistant to pair automatically.\n\nFiles and folders checked or installed · {files}",
+        "data": {
+          "host": "VitaPower local IP address",
+          "confirm": "The Modbus connection is free. Install the read-only driver and dashboard."
+        }
       }
     },
     "error": {
@@ -305,16 +313,21 @@
       "invalid_annual_additions": "Use one line per year with year=amount in €/kWh, for example 2030=0.02.",
       "observation_loop": "Select an independent source. An observation from this installation would create a loop.",
       "observation_percentages": "The two price bands cannot exceed 100% in total.",
-      "solcast_details": "Select daily sensors containing half-hour details."
+      "solcast_details": "Select daily sensors containing half-hour details.",
+      "read_only_address": "Enter the private IPv4 address of the battery without a port or URL.",
+      "read_only_confirm": "Check that the Modbus connection is free and confirm installation."
     },
     "abort": {
       "already_configured": "Already installed. Use Reconfigure to continue.",
       "status_saved": "The installation check remains available.",
       "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes.",
-      "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step."
+      "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step.",
+      "read_only_existing": "An existing connection or controller was left unchanged. Choose the status dashboard to view existing readings.",
+      "read_only_conflict": "The driver or dashboard could not be installed safely. Check your existing installation and dashboard configuration."
     },
     "create_entry": {
-      "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use **Check configuration** before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure."
+      "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use **Check configuration** before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure.",
+      "read_only": "The driver and dashboard are ready. Choose **Developer tools → YAML → Check configuration**. If successful, restart Home Assistant under **Settings → System**. Then open **VitaPower** in the sidebar. If pairing fails, retry through the setup wizard."
     },
     "progress": {
       "install_emhass": "Home Assistant is installing the official EMHASS app. This can take a few minutes."
@@ -330,6 +343,7 @@
     },
     "new_route": {
       "options": {
+        "read_only": "Read only without EMHASS",
         "monitor": "Monitor with a status dashboard",
         "guided": "Set up planning and prepare local control",
         "status": "Add the installation check only",

@@ -66,7 +66,8 @@ class SetupStatus(SensorEntity):
                 config = {**config, "confirmed_profile": None, "phase_channels_missing": True}
         report = check_installation(self.hass, config=config, daily_energy=counters,
                                     installation_mode=self._entry.data.get("installation_mode"),
-                                    supported_profiles=INSTALLATION_PROFILES)
+                                    supported_profiles=INSTALLATION_PROFILES,
+                                    reader=self._entry.data if self._entry.data.get("read_only") else None)
         if phase_channels and report.get("confirmed_profile") == profile:
             report["phase_sources"] = phase_channels
         self._attr_native_value = report.pop("status")

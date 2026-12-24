@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from ipaddress import IPv4Address, IPv4Network
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -13,6 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector as sel
 
 from . import async_invalidate_profile
+from .release_files import install_read_only, preview_read_only
 from .statistics_resource import async_prepare_statistics
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
 from .diagnose import check_installation, daily_energy_entities
@@ -27,6 +29,7 @@ FORM_LINKS = {
     "user": {
         "guide_url": "https://github.com/JA16122000/vitapower-emhass-nl#readme"
     },
+    "read_only": {"tools_url": "https://my.home-assistant.io/redirect/tools_yaml/"},
     "forecasts": {
         "solcast_url": "https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration",
         "solcast_account_url": "https://toolkit.solcast.com.au/account"
@@ -115,6 +118,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.review = None
         self.load_error = False
         self.install_mode = None
+        self.read_only_preview = None
         self.install_preview = None
         self.install_result = {}
         self.driver_state = None
@@ -171,9 +175,15 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             if entry_data is None:
                 return self.async_abort(reason="status_saved")
             data = {**editing.data, **entry_data}
+            if entry_data.get("installation_mode") == "guided" and editing.data.get("read_only"):
+                # The separate battery entry retains its access mode until explicitly re-paired.
+                for key in ("read_only", "read_only_pending", "read_only_error"):
+                    data.pop(key, None)
             if "pending_helpers" in entry_data:
                 data["pending_helpers"] = {**editing.data.get("pending_helpers", {}), **entry_data["pending_helpers"]}
             return self.async_update_reload_and_abort(editing, data=data)
+        if entry_data and entry_data.get("read_only"):
+            return self.async_create_entry(title=TITLE, data=entry_data, description="read_only")
         return self.async_create_entry(title=TITLE, data=entry_data or {})
 
     async def async_step_user(self, user_input=None):
@@ -194,6 +204,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return self._finish()
         if route and self._installation_busy():
             err = {"base": "busy"}
+        elif route == "read_only":
+            return await self.async_step_read_only()
         elif route == "observations":
             return await self.async_step_observations()
         elif route == "shadow" and can_shadow:
@@ -212,11 +224,16 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         editing = self._editing()
         checks = check_installation(self.hass, config=self.before, daily_energy=counters,
                                     installation_mode=editing.data.get("installation_mode") if editing else None,
-                                    supported_profiles=INSTALLATION_PROFILES)
+                                    supported_profiles=INSTALLATION_PROFILES,
+                                    reader=editing.data if editing and editing.data.get("read_only") else None)
         # Include actionable items; do not dump HA states or credentials into the form.
         issues = [item for item in checks["checks"] if item["status"] not in ("ok", "optioneel")]
         findings = "\n".join(f"- **{i['label']}** — {i['action']} [Open]({i['url']})" for i in issues) or checks["summary"]
         routes = ["guided", "manage", "status"] if configured else ["monitor", "guided", "status"]
+        if not configured and not self.load_error and not self.hass.config_entries.async_entries(DRIVER):
+            routes.insert(0, "read_only")
+            if not editing:
+                findings = ""
         if can_shadow:
             routes.insert(1, "shadow")
         routes.append("observations")
@@ -225,6 +242,55 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, user_input=None):
         return await self.async_step_user(user_input)
+
+    def _read_only_blocked(self):
+        # A disabled driver, a pending guided install or a controller with missing
+        # telemetry is not an invitation to create a second Modbus client.
+        entry = self._editing()
+        return (self._driver_busy() or self.load_error or self.before.get("suppliers")
+                or self.hass.config_entries.async_entries(DRIVER)
+                or (entry and (entry.data.get("installation_mode") == "guided"
+                               or entry.data.get("pending_helpers") or entry.data.get("release_update_resume"))))
+
+    async def async_step_read_only(self, user_input=None):
+        """Install only the local reader and dashboard after one explicit confirmation."""
+        errors = {}
+        host = ""
+        if self._read_only_blocked():
+            return self.async_abort(reason="read_only_existing")
+        if user_input is not None:
+            try:
+                address = IPv4Address(str(user_input.get("host", "")).strip())
+                if not any(address in IPv4Network(net) for net in
+                           ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+                    raise ValueError
+                host = str(address)
+            except ValueError:
+                errors["host"] = "read_only_address"
+            if user_input.get("confirm") is not True:
+                errors["confirm"] = "read_only_confirm"
+            if not errors and self.read_only_preview is not None:
+                try:
+                    await self.hass.async_add_executor_job(install_read_only, self._path(), self.read_only_preview)
+                except (OSError, ValueError):
+                    self.read_only_preview = None
+                    errors["base"] = "driver_changed"
+                else:
+                    if self._read_only_blocked():
+                        return self.async_abort(reason="read_only_existing")
+                    return self._finish({"installation_mode": "monitor", "read_only": True,
+                                         "read_only_pending": host, "read_only_error": None})
+        if self.read_only_preview is None:
+            try:
+                self.read_only_preview = await self.hass.async_add_executor_job(preview_read_only, self._path())
+            except (OSError, ValueError):
+                return self.async_abort(reason="read_only_conflict")
+        assets, registration, _ = self.read_only_preview
+        files = [*assets["changed"], *registration["changed"], f"custom_components/{DRIVER}"]
+        return self._form("read_only", {
+            vol.Required("host", description={"suggested_value": host} if host else {}): sel.TextSelector(),
+            vol.Required("confirm", default=False): sel.BooleanSelector(),
+        }, errors, files=", ".join(files))
 
     async def async_step_observations(self, user_input=None):
         """Explicit inputs for virtual readouts, separate from any physical controller."""

@@ -11,7 +11,7 @@
       },
       "user": {
         "title": "VitaPower instellen",
-        "description": "Kies wat je wilt installeren. Het statusdashboard laat de installatiechecks zien. Bij de begeleide installatie krijg je ook de planner en kun je later de lokale sturing instellen voor één VitaPower 3600 AC op één bemeten netfase. De losse installatiecheck voegt een diagnosesensor toe. Heb je het pakket al, dan kun je de eigen meters en tarieven instellen of updates bekijken. [Installatiehandleiding]({guide_url})\n\n{checks}",
+        "description": "Wil je alleen de accu volgen? Kies **Alleen uitlezen zonder EMHASS** voor een nieuwe koppeling. Heb je al een koppeling, kies dan het statusdashboard. De begeleide installatie is voor planning en sturing. [Installatiehandleiding]({guide_url})\n\n{checks}",
         "data": {
           "route": "Wat wil je nu doen?"
         }
@@ -268,6 +268,14 @@
           "low_pct": "Goedkoopste kwartieren (%)",
           "high_pct": "Duurste kwartieren (%)"
         }
+      },
+      "read_only": {
+        "title": "Alleen uitlezen zonder EMHASS",
+        "description": "Zoek het IP-adres van de VitaPower in je router. De wizard plaatst de lokale driver en het statusdashboard. De accu blijft zelf laden en ontladen. Je hebt geen P1-meter, contractprijzen of tokens nodig.\n\nDe accu ondersteunt één Modbus-verbinding tegelijk. Controleer of bijvoorbeeld evcc de accu al rechtstreeks uitleest. De wizard gebruikt poort 502 en unit 85.\n\n**Na het opslaan** [controleer je de configuratie]({tools_url}) en herstart je Home Assistant. De accu wordt dan automatisch gekoppeld.\n\nBestanden en mappen die de wizard controleert of plaatst · {files}",
+        "data": {
+          "host": "Lokaal IP-adres van de VitaPower",
+          "confirm": "De Modbus-verbinding is vrij. Installeer de driver en het dashboard voor alleen uitlezen."
+        }
       }
     },
     "error": {
@@ -305,16 +313,21 @@
       "invalid_annual_additions": "Gebruik één regel per jaar met jaar=bedrag in €/kWh, bijvoorbeeld 2030=0,02.",
       "observation_loop": "Kies een afzonderlijke bron. Een adviesentiteit van deze installatie zou een lus vormen.",
       "observation_percentages": "De twee prijsbanden mogen samen hooguit 100% beslaan.",
-      "solcast_details": "Kies dagsensoren met gevulde halfuurdetails."
+      "solcast_details": "Kies dagsensoren met gevulde halfuurdetails.",
+      "read_only_address": "Vul het lokale IPv4-adres van de accu in, zonder poort of webadres.",
+      "read_only_confirm": "Controleer eerst of de Modbus-verbinding vrij is en bevestig de installatie."
     },
     "abort": {
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
       "status_saved": "De bestaande installatiecheck is beschikbaar bij de integratie.",
       "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap.",
-      "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap."
+      "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap.",
+      "read_only_existing": "Er is al een koppeling of een regeling aanwezig. Deze blijft ongewijzigd. Kies het statusdashboard om bestaande metingen te bekijken.",
+      "read_only_conflict": "De wizard kon de bestanden of driver niet veilig plaatsen. Controleer je bestaande installatie en dashboardconfiguratie."
     },
     "create_entry": {
-      "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan **Configuratie controleren** en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren."
+      "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan **Configuratie controleren** en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren.",
+      "read_only": "De driver en het statusdashboard staan klaar. Ga naar **Hulpmiddelen → YAML → Configuratie controleren**. Herstart Home Assistant na een geslaagde controle via **Instellingen → Systeem**. Open daarna **VitaPower** in de zijbalk. Bij een verbindingsfout kun je via de installatiehulp opnieuw koppelen."
     },
     "progress": {
       "install_emhass": "Home Assistant installeert de officiële EMHASS-app. Dit kan enkele minuten duren."
@@ -330,6 +343,7 @@
     },
     "new_route": {
       "options": {
+        "read_only": "Alleen uitlezen zonder EMHASS",
         "monitor": "Meekijken met een statusdashboard",
         "guided": "Planning en lokale sturing voorbereiden",
         "status": "Alleen de installatiecheck toevoegen",

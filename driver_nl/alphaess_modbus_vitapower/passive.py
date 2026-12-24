@@ -33,6 +33,11 @@ class ReadOnlyBus:
         self.timings = deque(maxlen=128)
         self.ac_receipts = deque(maxlen=181)
         self.ac_median_ms = None
+        self.listeners = set()
+
+    def fresh_ack(self, key):
+        """A passive sensor only has the polled value, never a command reply."""
+        return None
 
     @property
     def connected(self):

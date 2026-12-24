@@ -229,7 +229,8 @@ class ReleaseUpdater:
                         await self.check_setup()
                         if not install and not self.enabled:
                             return
-                        resume = (self.hass.states.is_state("input_boolean.vp_control_enabled", "on")
+                        resume = (not self.entry.data.get("read_only")
+                                  and self.hass.states.is_state("input_boolean.vp_control_enabled", "on")
                                   and self.hass.states.is_state("input_select.vp_mode", "Automatisch"))
                         self.save(release_update_pending={"version": target, "stage": "download", "resume": resume})
                         await self.advance()
@@ -362,6 +363,8 @@ class ReleaseUpdater:
         persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
 
     async def maybe_resume(self):
+        if self.entry.data.get("read_only"):
+            return
         if not self.entry.data.get("release_update_resume") or self.entry.data.get("pending_helpers"):
             return
         hw = self.entry.runtime_data.get("hardware", {})

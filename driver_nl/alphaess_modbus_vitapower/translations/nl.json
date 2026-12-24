@@ -4,7 +4,10 @@
       "already_configured": "Apparaat is al geconfigureerd",
       "reconfigure_successful": "Herconfiguratie geslaagd",
       "unique_id_mismatch": "Herconfigureer dezelfde batterij die je oorspronkelijk hebt ingesteld.",
-      "offline_only": "Deze offline proef ondersteunt geen koppeling met een apparaat."
+      "offline_only": "Deze offline proef ondersteunt geen koppeling met een apparaat.",
+      "invalid_import": "Controleer het LAN-adres, de Modbus-poort en het unit-ID in de installatiewizard.",
+      "cannot_connect": "Geen verbinding met de VitaPower. Controleer de LAN-kabel en of de Modbus-verbinding vrij is.",
+      "not_a_vitapower": "Het apparaat antwoordde, maar gaf geen VitaPower-serienummer."
     },
     "error": {
       "cannot_connect": "Verbinden mislukt: {error}",
@@ -28,6 +31,21 @@
         "data": {
           "host": "Host",
           "port": "Poort",
+          "unit_id": "Modbus unit-ID",
+          "read_only": "Alleen uitlezen"
+        },
+        "data_description": {
+          "host": "Hostnaam of IP-adres van de LAN-poort van de batterij. Modbus TCP werkt niet via wifi.",
+          "port": "De Modbus TCP-poort om mee te verbinden.",
+          "unit_id": "Het Modbus unit-ID van de batterij. Een VitaPower antwoordt op 85.",
+          "read_only": "Toon alleen sensoren. De driver geeft de accu geen opdrachten. EMHASS is niet nodig."
+        },
+        "description": "Stel een AlphaESS VitaPower in via zijn LAN-poort. De batterij accepteert maar één Modbus-client: stop eerst alle andere software die hem uitleest (zoals een YAML `modbus:`-hub)."
+      },
+      "monitor": {
+        "data": {
+          "host": "Host",
+          "port": "Poort",
           "unit_id": "Modbus unit-ID"
         },
         "data_description": {
@@ -35,7 +53,8 @@
           "port": "De Modbus TCP-poort om mee te verbinden.",
           "unit_id": "Het Modbus unit-ID van de batterij. Een VitaPower antwoordt op 85."
         },
-        "description": "Stel een AlphaESS VitaPower in via zijn LAN-poort. De batterij accepteert maar één Modbus-client: stop eerst alle andere software die hem uitleest (zoals een YAML `modbus:`-hub)."
+        "description": "Je koos in de installatiewizard voor alleen uitlezen. De driver toont sensoren en geeft de accu geen opdrachten. Gebruik de LAN-poort en zorg dat geen andere app via Modbus met deze accu is verbonden.",
+        "title": "VitaPower alleen uitlezen"
       }
     }
   },

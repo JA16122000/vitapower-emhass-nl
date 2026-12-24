@@ -7,7 +7,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 
-from .marketplace_bundle import _package, check_guarded_driver, driver_manager, install_bundle, preview_bundle
+from .marketplace_bundle import _package, _path, DRIVER, check_guarded_driver, driver_manager, install_bundle, preview_bundle
 from .marketplace_config import _read, _regular, _stage, _sync_directory, apply_config, prepare_config
 
 
@@ -57,7 +57,39 @@ def _restore_registration(root, before, desired):
 def apply_release(root, mode, validate):
     """Keep private values; roll back owned assets, registration and driver on failure."""
     root = Path(root)
-    assets, registration, driver = preview_release(root, mode)
+    return _apply_preview(root, mode, validate, preview_release(root, mode))
+
+
+def read_only_driver(root):
+    """Accept only a clean install or the identical bundled NL driver, never a migration."""
+    with _package() as package:
+        manager = driver_manager(package, nl=True)
+        _path(root, f"custom_components/{DRIVER}")
+        current = manager["apply"](root, "check")[0]
+        if current not in (manager["ABSENT"], manager["GUARDED"]):
+            raise ValueError("Deze driver wordt niet automatisch vervangen.")
+        return current
+
+
+def preview_read_only(root):
+    """The existing monitor route deliberately leaves all drivers alone."""
+    if any(_path(root, name).exists() for name in (
+            "vitapower/hardware.yaml", "vitapower/leveranciers.yaml", "planner/config.json",
+            "packages/vitapower_control.yaml", "vitapower-dashboard.yaml")):
+        raise ValueError("Er is al een volledig pakket aanwezig.")
+    assets, registration, _ = preview_release(root, "monitor")
+    return assets, registration, read_only_driver(root)
+
+
+def install_read_only(root, expected):
+    reviewed = preview_read_only(root)
+    if reviewed != expected:
+        raise ValueError("De installatie is gewijzigd. Controleer de nieuwe situatie.")
+    return _apply_preview(root, "monitor", lambda: None, reviewed)
+
+
+def _apply_preview(root, mode, validate, reviewed):
+    assets, registration, driver = reviewed
     before = {name: _read(root, name) for name in registration["versions"]}
     result = {"changed": [], "backups": [], "driver_backup": None}
     with _package() as package:

@@ -282,11 +282,27 @@ def _forecast_check(hass, planner, plan_ok):
     return check("forecasts", "Verbruik en zon", "ok", "De prognosebronnen zijn ingericht. Het eerstvolgende plan toetst de dekking.")
 
 
-def _monitor_report(hass, daily_energy):
+def _monitor_report(hass, daily_energy, reader=None):
     entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
                if getattr(entry, "source", None) != "ignore"]
     loaded = any(entry.state.value == "loaded" for entry in entries)
-    if entries and not loaded:
+    summary = "Je hebt het statusdashboard gekozen."
+    if reader:
+        summary = "Alleen uitlezen zonder EMHASS"
+    if reader and any(entry.data.get("read_only") is not True for entry in entries):
+        item = check("driver", "Controleer de bestaande koppeling", "wachten",
+                     "De bestaande koppeling is niet ingesteld voor alleen uitlezen. De wizard heeft die niet gewijzigd.",
+                     f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower")
+    elif reader and not entries:
+        if reader.get("read_only_pending"):
+            action = "Controleer de configuratie en herstart Home Assistant. De accu wordt bij het opstarten gekoppeld."
+        elif reader.get("read_only_error") == "not_a_vitapower":
+            action = "Op dit adres is geen VitaPower gevonden. Kies Opnieuw configureren en controleer het IP-adres."
+        else:
+            action = ("Koppelen is niet gelukt. Controleer het IP-adres en de vrije Modbus-verbinding. "
+                      "Kies Opnieuw configureren in de installatiehulp.")
+        item = check("driver", "VitaPower installatiehulp", "wachten", action)
+    elif entries and not loaded:
         item = check("driver", "Bestaande VitaPower-koppeling", "wachten",
                      "Open je bestaande VitaPower-koppeling en controleer de verbindingsstatus.",
                      f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower")
@@ -295,17 +311,17 @@ def _monitor_report(hass, daily_energy):
                      "De lokale VitaPower-koppeling is geladen. Beschikbare metingen verschijnen op je dashboard."
                      if loaded else "Accumetingen verschijnen zodra je lokale VitaPower-koppeling gegevens levert.")
     pending = item["status"] == "wachten"
-    return {"status": "meekijken", "summary": "Je hebt het statusdashboard gekozen.",
+    return {"status": "meekijken", "summary": summary,
             "next_step": item["action"], "next_title": item["label"] if pending else None,
             "next_url": item["url"] if pending else None, "checks": [item], "confirmed_profile": None,
             "daily_energy": daily_energy or dict.fromkeys(DAILY_ENERGY)}
 
 
 def check_installation(hass, *, config=None, now=None, daily_energy=None, installation_mode=None,
-                       supported_profiles=()):
+                       supported_profiles=(), reader=None):
     """Observe HA state without calling services, opening files or contacting equipment."""
     if installation_mode == "monitor":
-        return _monitor_report(hass, daily_energy)
+        return _monitor_report(hass, daily_energy, reader)
     now = time.time() if now is None else now
     settings = _map(config)
     get = hass.states.get
