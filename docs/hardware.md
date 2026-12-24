@@ -71,6 +71,8 @@ Wil je de planning hierop afstemmen, vul dan op het dashboard onder [Energy Life
 
 ## De eerste proef
 
+Controleer in Energy Life bij **Master → Instellingen** dat **Energiezuinige modus** op **Uit** staat. Een laad- of ontlaadopdracht van Home Assistant kan de accu niet uit de spaarstand wekken. [Uitleg en stappen](installatie.md#laat-de-energiezuinige-modus-uit)
+
 1. Controleer dat de native **Sturing** op `auto` staat en **Dispatch op afstand** uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native `off` houdt de driver actief 0 W vast.
 2. Laat **VP fysieke regeling inschakelen** uit. Kies tijdelijk **Laden** bij **Accubediening**. Kijk naar `sensor.vp_control_advice` en vergelijk dat met je kleine lokale limiet. Het fysieke setpoint blijft op de oude waarde. Bij **Ontladen** kan het fysieke uitvoeradvies tijdens de droge proef op 0 W staan omdat de omvormer nog geen externe opdrachten bevestigt.
 3. Kies **Stand-by**, schakel **VP fysieke regeling inschakelen** bewust in en controleer native stand `on`, fysieke dispatch actief en bevestigd vermogen 0 W. Kies vervolgens **Laden** en vergelijk gewenst, bevestigd en gemeten vermogen. Laat de waarden stabiliseren. Bij **Ontladen** moet de netafname bij voldoende huisvraag richting nul lopen.

@@ -88,6 +88,19 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </section><section id="installatie"><h1>Je VitaPower toevoegen aan Home Assistant</h1>
 <p>Heb je alleen de accu en nog geen Home Assistant? <a href="#start">Start hier vanaf nul</a>.</p>
 <p>Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core <strong>2026.11.3 of hoger</strong> nodig. Je vindt je versie onder <strong>Instellingen → Systeem → Over</strong>. Je kunt kiezen tussen een dashboard om mee te kijken en de volledige voorbereiding voor EMHASS. Voor beide routes gebruik je de ingebouwde <strong>Marktplaats</strong> en de VitaPower-installatiehulp. Gebruik je al een oudere VitaPower-installatie, lees dan eerst <a href="#bijwerken">Bijwerken</a>.</p>
+<h2>Laat de energiezuinige modus uit</h2>
+<blockquote>
+<p><strong>Laat je Home Assistant de VitaPower aansturen? Houd dan in Energy Life de optie Energiezuinige modus op Uit.</strong> Controleer dit ook bij een nieuwe accu. Volgens AlphaESS staat deze optie af fabriek aan.</p>
+</blockquote>
+<ol>
+<li>Open in <strong>Energy Life</strong> de apparaatgegevens van je VitaPower en kies <strong>Master</strong>.</li>
+<li>Ga naar <strong>Instellingen → Energiezuinige modus</strong>. Zet de schakelaar uit en tik op <strong>Opslaan</strong> als je de instelling wijzigt.</li>
+<li>Controleer in het overzicht of er <strong>Uit</strong> staat. Dit is een aparte instelling naast de bedrijfsmodus <strong>Eigen gebruik</strong>.</li>
+</ol>
+<p><strong>Waarom is dit belangrijk?</strong> Als de functie aanstaat en er 30 minuten geen belasting en geen laad- of ontlaadvraag is, kan de VitaPower in de spaarstand gaan. Dan pauzeren de AC- en back-upuitgangen. Apparaten die van deze uitgangen afhankelijk zijn, krijgen dan geen stroom.</p>
+<p>Een geplande opdracht van Home Assistant kan de accu niet op afstand wekken. Daardoor kan de accu bijvoorbeeld na een rustige nacht een goedkoop laadkwartier missen, ook als EMHASS een geldig plan heeft gemaakt.</p>
+<p><strong>Staat de accu al in de spaarstand?</strong> Schakel de functie in Energy Life uit en sla de wijziging op. Daarmee verlaat de accu de spaarstand. Met de knop op het apparaat kun je de accu ook tijdelijk wekken, maar als de functie aan blijft, kan de accu opnieuw in de spaarstand gaan.</p>
+<p><a href="https://docs.alphaess.com/apps/energy-life/use-energy-life/device-control/low-power-mode.html">Uitleg van AlphaESS over de energiezuinige modus (Low Power Mode)</a></p>
 <h2>1. Open het project in de Marktplaats</h2>
 <ol>
 <li>Klik op <strong><a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&amp;repository=vitapower-emhass-nl&amp;category=integration">Open VitaPower in mijn Marktplaats</a></strong>. Vul zo nodig het adres in dat je normaal gebruikt om jouw Home Assistant te openen.</li>
@@ -139,7 +152,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1 en met de VitaPower. Kijk bij <strong>Hulpmiddelen → Statussen</strong> naar <code>sensor.vp_plan</code>. Controleer de status, de berekentijd en het begin van het huidige kwartier. De gekleurde stroken op het dashboard staan op dezelfde tijdas als de prijzen. Controleer bij de volgende kwartiergrens of de planner een nieuw plan maakt. <a href="#dashboard">Uitleg over de grafiek en de knoppen</a></p>
 <h2>5. Fysieke accubediening afzonderlijk inrichten</h2>
 <p>Wil je dat Home Assistant opdrachten naar de accu stuurt? Bevestig je installatieprofiel in de wizard. Geef het aantal netfasen, het aantal complete VitaPower-hoofdunits en het aantal VitaMate-uitbreidingen op. Kies je het stekkerprofiel, bevestig dan ook dat de groep met de andere aangesloten apparaten voldoende ruimte heeft. Kies een vaste eigen groep met vermogensvrijgave alleen wanneer dat op jouw installatie van toepassing is. Kies bij drie fasen de bekende accufase. Bij twijfel of meerdere hoofdunits kun je meekijken. Controleer bij een ondersteund profiel de bedrade LAN-verbinding, de P1-metingen en de grenzen van je aansluiting en accugroep. <a href="#compatibiliteit">Profielen en vermogensgrenzen</a> De wizard laat je <strong>VitaPower NL</strong> afzonderlijk bekijken en de installatie apart bevestigen.</p>
-<p><strong>Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.</strong> Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life de stand <strong>Eigen gebruik</strong>. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.</p>
+<p><strong>Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.</strong> Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life beide instellingen voordat je de sturing inschakelt. Kies <strong>Eigen gebruik</strong> en laat <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staan. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.</p>
 <p>Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de storingssignalen van dezelfde accu. Gebruik daarna de fysieke proef om bij een kleine opdracht de werkelijke reactie van accu en P1 te controleren. Ga pas over op <strong>Automatisch</strong> als de proef klopt. <a href="#driver">Driver installeren en controleren</a> · <a href="#hardware">Eerste fysieke proef en vrijgeven</a></p>
 <h2>Als iets ontbreekt</h2>
 <table>
@@ -161,6 +174,10 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <tr>
 <td>Het plan is zichtbaar, de accu volgt nog niet</td>
 <td>Controleer eerst of jouw installatieprofiel bevestigd is en fysieke bediening ondersteunt. Vergelijk daarna stand, hoofdschakelaar, SOC, actuele meettijden en apparaatgrenzen. Controleer de teruggelezen Modbus-opdracht.</td>
+</tr>
+<tr>
+<td>De accu reageert na een periode van rust niet op het plan</td>
+<td>Controleer in Energy Life bij <strong>Master → Instellingen</strong> of <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staat. Sla een wijziging op en controleer daarna de actuele metingen en het plan.</td>
 </tr>
 <tr>
 <td>De meters bestaan maar geven geen waarde</td>
@@ -1114,7 +1131,7 @@ tarief:
 </section><section id="driver"><h1>VitaPower NL installeren en herstellen</h1>
 <p>VitaPower NL is de standaarddriver van de begeleide installatie voor de AlphaESS VitaPower 3600 AC. De driver bouwt voort op <strong>onsmam 0.4.0</strong> en gebruikt de gedeelde Modbus-verbinding van Home Assistant. Met de volledige updater gaat een herkende, door het project beheerde driver automatisch mee. Je kunt het dashboard ook eerst zonder accu verkennen.</p>
 <h2>Voordat je de driver plaatst</h2>
-<p>Sluit de VitaPower aan via haar <strong>LAN-poort</strong>, zoek haar lokale IP-adres op en zet de fabrikant-app op <strong>Eigen gebruik</strong>. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je <strong>Sturing</strong> op <code>auto</code>, <strong>Dispatch op afstand</strong> op <code>off</code> en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.</p>
+<p>Sluit de VitaPower aan via haar <strong>LAN-poort</strong>, zoek haar lokale IP-adres op en kies in Energy Life <strong>Eigen gebruik</strong>. Laat voor automatische sturing de <a href="#installatie">energiezuinige modus</a> op <strong>Uit</strong> staan. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je <strong>Sturing</strong> op <code>auto</code>, <strong>Dispatch op afstand</strong> op <code>off</code> en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.</p>
 <p>De driver gebruikt één verbinding voor het uitlezen en aansturen. Hij vraagt het AC-vermogen ongeveer elke 0,9 seconde op en de overige meetgroepen ongeveer elke 4,5 seconden. De werkelijke tijd hangt af van de reacties van de accu. Het tijdstip van ontvangst is geen garantie voor de leeftijd van de fysieke meting.</p>
 <p>Bij het starten controleert de driver de identiteit van de accu. Hij wacht op twee neutrale terugmeldingen voordat hij sturing toestaat. Een onbekende actieve opdracht laat hij ongemoeid. Onderzoek bij blijvende externe sturing eerst welke andere regelaar nog actief is.</p>
 <h2>De driver vanuit Home Assistant toevoegen</h2>
@@ -1307,6 +1324,7 @@ py -3 .\driver\nl\beheer.py install H:\
 <p><strong>Gevolg voor de planning.</strong> Je hoeft de laadgrens uit de app niet dubbel in te vullen. VitaPower NL leest de appinstelling zelf niet uit. De sensoren voor het maximale laadvermogen van het batterijbeheersysteem (BMS) en de lokaal toegepaste AC-laadgrens geven andere waarden weer. Daardoor kan de planner meer energie in een kwartier verwachten dan de accu opneemt. Bij constant 3.680 W is dat 0,92 kWh per kwartier, bij 3.200 W is het 0,80 kWh.</p>
 <p>Wil je de planning hierop afstemmen, vul dan op het dashboard onder <a href="#dashboard">Energy Life</a> het veld <strong>Laden</strong> in. De fysieke laadgrens in Home Assistant kan blijven staan. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.</p>
 <h2>De eerste proef</h2>
+<p>Controleer in Energy Life bij <strong>Master → Instellingen</strong> dat <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staat. Een laad- of ontlaadopdracht van Home Assistant kan de accu niet uit de spaarstand wekken. <a href="#installatie">Uitleg en stappen</a></p>
 <ol>
 <li>Controleer dat de native <strong>Sturing</strong> op <code>auto</code> staat en <strong>Dispatch op afstand</strong> uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native <code>off</code> houdt de driver actief 0 W vast.</li>
 <li>Laat <strong>VP fysieke regeling inschakelen</strong> uit. Kies tijdelijk <strong>Laden</strong> bij <strong>Accubediening</strong>. Kijk naar <code>sensor.vp_control_advice</code> en vergelijk dat met je kleine lokale limiet. Het fysieke setpoint blijft op de oude waarde. Bij <strong>Ontladen</strong> kan het fysieke uitvoeradvies tijdens de droge proef op 0 W staan omdat de omvormer nog geen externe opdrachten bevestigt.</li>

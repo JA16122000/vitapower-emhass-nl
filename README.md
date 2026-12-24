@@ -64,6 +64,10 @@ Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft ge
 
 ## Installeren via de Marktplaats
 
+> **Belangrijk voor automatische sturing**
+>
+> Laat in Energy Life bij **Master → Instellingen** de **Energiezuinige modus** op **Uit** staan. Staat die optie aan en is er 30 minuten geen belasting en geen laad- of ontlaadvraag, dan kan de accu in de spaarstand gaan. Home Assistant kan de accu dan niet met een geplande opdracht wekken. [Bekijk de stappen en de gevolgen voor de back-upuitgang](docs/installatie.md#laat-de-energiezuinige-modus-uit)
+
 1. Open de **Marktplaats** van je eigen Home Assistant via de knop hieronder. Kies je eigen Home Assistant-adres als daarom wordt gevraagd. Voeg deze repository toe. Bij de eerste keer koppelt de Marktplaats je eigen GitHub-account.
 2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.2 mag **Pre-release** uit blijven staan.
 3. Open **VitaPower installatiehulp** via de tweede link hieronder. Kies **Meekijken met een statusdashboard** om in de zijbalk te beginnen. Kies **Planning en lokale sturing voorbereiden** voor de prijsplanning, de pakketten en het volledige dashboard. De wizard toont de voorgestelde bestanden voor je bevestigt. De fysieke accubediening begint uit.

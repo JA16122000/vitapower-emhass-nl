@@ -4,7 +4,7 @@ VitaPower NL is de standaarddriver van de begeleide installatie voor de AlphaESS
 
 ## Voordat je de driver plaatst
 
-Sluit de VitaPower aan via haar **LAN-poort**, zoek haar lokale IP-adres op en zet de fabrikant-app op **Eigen gebruik**. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je **Sturing** op `auto`, **Dispatch op afstand** op `off` en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.
+Sluit de VitaPower aan via haar **LAN-poort**, zoek haar lokale IP-adres op en kies in Energy Life **Eigen gebruik**. Laat voor automatische sturing de [energiezuinige modus](installatie.md#laat-de-energiezuinige-modus-uit) op **Uit** staan. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je **Sturing** op `auto`, **Dispatch op afstand** op `off` en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.
 
 De driver gebruikt één verbinding voor het uitlezen en aansturen. Hij vraagt het AC-vermogen ongeveer elke 0,9 seconde op en de overige meetgroepen ongeveer elke 4,5 seconden. De werkelijke tijd hangt af van de reacties van de accu. Het tijdstip van ontvangst is geen garantie voor de leeftijd van de fysieke meting.
 
