@@ -1,0 +1,61 @@
+# Modified for VitaPower EMHASS offline integration, 2026-12-18. See WIJZIGINGEN.txt.
+"""Cached diagnostic summary. Never return raw registers, user settings or IDs."""
+
+from time import monotonic
+from .const import DRIVER_VERSION
+from .coordinator import VitaPowerConfigEntry
+
+
+async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) -> dict:
+    runtime = getattr(entry, "runtime_data", None)
+    output = {"read_only": False, "control": runtime is not None, "loaded": runtime is not None}
+    if runtime is None:
+        return output
+    now = monotonic()
+    groups = {"battery", "inverter", "dispatch", "system", "identity", "settings"}
+    for name in ("readings", "settings"):
+        coordinator = getattr(runtime, name)
+        report = coordinator.data
+        ok = coordinator.last_update_success is True and report is not None
+        output[name] = {
+            "ok": ok,
+            "updated": sorted(groups.intersection(report.updated)) if ok else [],
+            "failed": sorted(groups.intersection(report.failed)) if ok else [],
+            "response_age_ms": {
+                k: round(1000 * (now - report.captured_s[k]), 1)
+                for k in sorted(groups.intersection(report.updated, report.captured_s))
+                if k not in report.failed and k != "identity"
+            } if ok else {},
+            "source_timestamps": sorted(groups.intersection(report.sampled_s)) if ok else [],
+        }
+    bus = runtime.readings.device.modbus_unit
+    output.update(accepted=bus.accepted,released=bus.released,rejected=bus.rejected,
+                  last_ack_ms=bus.last_ack_ms,last_ack_power=bus.last_ack_power,
+                  limit_source="local_ha",app_limits=None)
+    output["failed_requests"] = bus.failures
+    # Logical calls started, not TCP packets or lower-layer retries.
+    output["driver_version"] = DRIVER_VERSION
+    output["zero_transitions"] = runtime.controller.zero_transitions.copy()
+    output["last_failure_kind"] = runtime.controller.last_failure_kind
+    output["modbus_calls"] = {
+        "poll_reads": bus.sequence,
+        "dispatch_reads": bus.dispatch_reads,
+        "dispatch_writes": bus.dispatch_writes,
+        "total": bus.sequence + bus.dispatch_reads + bus.dispatch_writes,
+    }
+    output["identity_waits"] = runtime.controller.identity_waits
+    output["dispatch_failures"] = runtime.controller.dispatch_failures
+    output["last_failure_stage"] = runtime.controller.last_failure_stage
+    stamps = list(bus.ac_receipts)
+    output["ac_poll"] = {
+        "target_ms": round(runtime.readings._period * 1000),
+        "receipt_age_ms": round((now - stamps[-1]) * 1000, 1) if stamps else None,
+        "intervals_ms": [round((b - a) * 1000, 2) for a,b in zip(stamps, stamps[1:])],
+        "source_time": "unknown",
+    }
+    output["recent_reads"] = [
+        {"sequence": seq, "start_register": addr, "words": count,
+         "elapsed_ms": round((end-start)*1000, 3), "ok": ok}
+        for seq, addr, count, start, end, ok in bus.timings
+    ]
+    return output

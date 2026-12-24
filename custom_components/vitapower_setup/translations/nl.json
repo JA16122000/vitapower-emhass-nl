@@ -161,10 +161,10 @@
         }
       },
       "driver": {
-        "title": "Optionele accudriver controleren",
-        "description": "Huidige driver op schijf: **{state}**. Bevestig om de driver met opstartbeveiliging te installeren of de herkende driver te vervangen. Bij vervanging wordt een herstelkopie bewaard. De wijziging gaat in zodra je Home Assistant opnieuw start. Voeg daarna via Apparaten & diensten de AlphaESS Modbus VitaPower-integratie toe als je die nog niet hebt ingesteld. Bij het opstarten geeft een geconfigureerde driver een bestaande externe opdracht vrij, ook wanneer de fysieke regeling van dit pakket uit staat.",
+        "title": "Lokale driver VitaPower NL",
+        "description": "De huidige driver is **{state}**. Het profiel **{profile}** ondersteunt maximaal **{ceiling} W**. Lagere instellingen en actuele grenzen blijven gelden. Controleer de limieten in Home Assistant. De driver kan de gekozen vermogenslimieten in de fabrikantapp niet controleren.\n\nVitaPower NL leest het AC-vermogen ongeveer elke 0,9 seconde uit en de overige meetgroepen ongeveer elke 4,5 seconden. Schakel de fysieke regeling uit en wacht op bevestigde vrijgave. Na bevestiging bewaart de wizard een herstelkopie en plaatst hij de driver. Controleer de configuratie en herstart Home Assistant. Koppel de accu alleen als deze nog niet is gekoppeld. Controleer de metingen en vrijgave voordat je de bediening inschakelt.",
         "data": {
-          "confirm": "Deze gecontroleerde driver installeren of vervangen",
+          "confirm": "VitaPower NL plaatsen en een herstelkopie bewaren",
           "back": "Terug naar afronden"
         }
       },
@@ -296,7 +296,7 @@
       "driver_changed": "De driver kon niet worden gewijzigd. Controleer de huidige toestand en bekijk de wijziging opnieuw.",
       "driver_unrecognised": "De driver kon niet worden herkend. Laat de bestaande driver staan en kies Terug naar afronden.",
       "driver_busy": "Geef de bestaande accubediening vrij en wacht tot de stuurschakelaar en alle actieve Modbus-opdrachten uit staan. Controleer of de terugmelding van de driver bereikbaar is.",
-      "profile_required": "Sla eerst een ondersteunde opstelling op via begeleid instellen. De lokale driver is beschikbaar voor één bevestigde eenfaseopstelling.",
+      "profile_required": "Sla eerst een ondersteund en bevestigd profiel op voor één hoofdunit op een bemeten fase.",
       "profile_limit": "Kies een vermogen binnen de grens van je opstelling.",
       "emhass_unsupported": "De officiële EMHASS-app is niet beschikbaar voor dit systeem.",
       "emhass_unavailable": "Home Assistant kon de installatie of de status van de EMHASS-app niet bevestigen.",
@@ -348,7 +348,7 @@
     "after_install": {
       "options": {
         "finish": "Installatie afronden",
-        "driver": "Beveiligde Modbus-driver bekijken",
+        "driver": "VitaPower NL installeren of bijwerken",
         "restore": "Herstel van de vorige driver bekijken",
         "configure": "Mijn opstelling, meters en planner instellen",
         "emhass": "EMHASS-app bekijken of installeren"

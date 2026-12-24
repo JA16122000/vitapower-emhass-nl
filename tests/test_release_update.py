@@ -141,6 +141,12 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         boundary.start()
         self.addCleanup(boundary.stop)
 
+    async def test_resume_waits_for_pending_helper_changes(self):
+        self.entry.data.update(release_update_resume=True, pending_helpers={"local": 1200})
+        await updater.ReleaseUpdater.maybe_resume(self.manager)
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertTrue(self.entry.data["release_update_resume"])
+
     def manager_for(self, version):
         manager = updater.ReleaseUpdater(self.hass, self.entry, version)
         manager.release_control = AsyncMock()

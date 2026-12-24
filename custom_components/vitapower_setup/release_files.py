@@ -6,9 +6,8 @@ Python into a running Home Assistant process.
 from hashlib import sha256
 import os
 from pathlib import Path
-import runpy
 
-from .marketplace_bundle import _package, check_guarded_driver, install_bundle, preview_bundle
+from .marketplace_bundle import _package, check_guarded_driver, driver_manager, install_bundle, preview_bundle
 from .marketplace_config import _read, _regular, _stage, _sync_directory, apply_config, prepare_config
 
 
@@ -18,6 +17,10 @@ def preview_release(root, mode):
         raise ValueError("Afwijkende pakketbestanden: " + ", ".join(assets["conflicts"]))
     registration = prepare_config(root, mode=mode)
     driver = check_guarded_driver(root) if mode == "guided" else None
+    # A pending install or restore describes its target, not the active driver.
+    # Only the wizard may finish that separately reviewed transaction.
+    if driver is not None and driver.startswith("Onderbroken bewerking"):
+        raise ValueError("Rond de onderbroken driverbewerking eerst af via de installatiehulp.")
     # Opting into release updates does not authorize replacing an unguarded
     # third-party integration or adding physical control to a monitor install.
     if driver is not None and not any(marker in driver for marker in (
@@ -52,7 +55,7 @@ def apply_release(root, mode, validate):
     before = {name: _read(root, name) for name in registration["versions"]}
     result = {"changed": [], "backups": [], "driver_backup": None}
     with _package() as package:
-        manager = runpy.run_path(str(package[0] / "driver/beheer.py"))
+        manager = driver_manager(package, nl=True)
 
         def finish():
             if prepare_config(root, mode=mode) != registration:
@@ -91,6 +94,6 @@ def verify_release(root, mode):
         raise ValueError("Nog niet alle bestanden van de uitgave zijn geplaatst.")
     if driver is not None:
         with _package() as package:
-            manager = runpy.run_path(str(package[0] / "driver/beheer.py"))
+            manager = driver_manager(package, nl=True)
             if driver != manager["GUARDED"]:
                 raise ValueError("De driver komt nog niet overeen met de uitgave.")

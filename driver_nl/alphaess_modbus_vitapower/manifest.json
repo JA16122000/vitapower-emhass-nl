@@ -1,0 +1,29 @@
+{
+  "domain": "alphaess_modbus_vitapower",
+  "name": "VitaPower lokaal · EMHASS NL",
+  "after_dependencies": ["recorder"],
+  "categories": [
+    "energy.solar_batteries"
+  ],
+  "codeowners": [
+    "@JA16122000"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "modbus"
+  ],
+  "dependencies": [
+    "modbus"
+  ],
+  "documentation": "https://github.com/JA16122000/vitapower-emhass-nl",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/JA16122000/vitapower-emhass-nl/issues",
+  "loggers": [
+    "custom_components.alphaess_modbus_vitapower.vendor.alphaess_modbus_vitapower",
+    "modbus_connection",
+    "tmodbus"
+  ],
+  "requirements": [],
+  "version": "0.6.1"
+}

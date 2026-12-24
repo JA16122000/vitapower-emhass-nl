@@ -161,10 +161,10 @@
         }
       },
       "driver": {
-        "title": "Review the optional battery driver",
-        "description": "Driver identified on disk: **{state}**. Confirm to install the driver with startup protection, or replace the recognised driver and keep a recovery copy. The change takes effect after you restart Home Assistant. After restart, add the AlphaESS Modbus VitaPower integration under Devices & services if it has not been configured yet. At startup a configured driver releases a prior external command, including when package control is off.",
+        "title": "VitaPower NL local driver",
+        "description": "The current driver is **{state}**. Profile **{profile}** supports up to **{ceiling} W**. Lower settings and current limits still apply. Check your limits in Home Assistant. The driver cannot verify the power limits chosen in the manufacturer's app.\n\nVitaPower NL reads AC power about every 0.9 seconds and other measurement groups about every 4.5 seconds. Turn off physical control and wait for confirmed release. After confirmation, the wizard saves a recovery copy and installs the driver. Check the configuration and restart Home Assistant. Add the battery only if it is not already connected. Check measurements and release before enabling control.",
         "data": {
-          "confirm": "Install or replace this identified driver",
+          "confirm": "Install VitaPower NL and keep a recovery copy",
           "back": "Return without changing the driver"
         }
       },
@@ -296,7 +296,7 @@
       "driver_changed": "The driver could not be changed. Check its current state and review the operation again.",
       "driver_unrecognised": "The driver could not be verified. Leave the current driver in place and choose Return.",
       "driver_busy": "Release any existing battery control and wait until the control switch and all active Modbus dispatch commands are off. Check that driver feedback is available.",
-      "profile_required": "First save a supported installation profile under guided setup. Only one confirmed single-phase setup can use the local driver.",
+      "profile_required": "First save a supported, confirmed profile for one inverter on a metered phase.",
       "profile_limit": "Enter a power within the selected installation's limit.",
       "emhass_unsupported": "The official EMHASS app is unavailable for this system.",
       "emhass_unavailable": "Home Assistant could not confirm the installation or status of the EMHASS app.",
@@ -348,7 +348,7 @@
     "after_install": {
       "options": {
         "finish": "Finish setup",
-        "driver": "Review the protected Modbus driver",
+        "driver": "Install or update VitaPower NL",
         "restore": "Review restoring the previous driver",
         "configure": "Configure my installation profile, meters and planner",
         "emhass": "Check or install the EMHASS app"

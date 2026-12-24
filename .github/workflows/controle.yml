@@ -83,6 +83,14 @@ jobs:
               -v "$PWD/tests/marketplace_core_smoke.py:/qa/marketplace_core_smoke.py:ro" \
               --entrypoint python "$CORE_IMAGE" /qa/marketplace_core_smoke.py "$route"
           done
+      - name: Start VitaPower NL in een afzonderlijke Core met gesimuleerde Modbus
+        shell: bash
+        run: |
+          set -euo pipefail
+          testmap="$(mktemp -d)"
+          touch "$testmap/.vp-nl-smoke"
+          docker run --rm --network none -v "$testmap:/config" -v "$PWD:/qa:ro" \
+            --entrypoint python "$CORE_IMAGE" /qa/tests/public_driver_core_smoke.py
   hacs:
     name: HACS Action
     runs-on: ubuntu-latest

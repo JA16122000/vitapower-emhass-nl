@@ -1,14 +1,15 @@
 # VitaPower bijwerken
 
-## Van 0.5.0b37 of 0.5.0b38 naar 0.6.0
+## Van 0.6.0, 0.5.0b37 of 0.5.0b38 naar 0.6.1
 
-Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.0 hoeft **Pre-release** niet aan.
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.1 kan **Pre-release** uit blijven staan. De volledige updater vervangt de herkende, beheerde driver door **VitaPower NL**. De lokale limieten blijven staan.
 
 - **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
-- **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). De correctie voor het laadvermogen staat in een sjabloon buiten de installatiehulp.
-- **Je hebt zelf pakketbestanden aangepast.** Controleer een eventuele conflictmelding en bewaar je aanpassingen. De updater vervangt onbekende versies van beheerde bestanden niet.
+- **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.
+- **Je kijkt alleen mee of gebruikt een andere driver.** De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je [VitaPower NL installeren of bijwerken](driver.md).
+- **Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.** Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.
 
-Controleer na afloop of **VitaPower volledige installatie** versie **0.6.0** toont. Kijk bij automatische sturing of de actuele metingen en het nieuwe kwartierplan beschikbaar zijn. Je instellingen blijven bij een standaardupdate behouden. Een eerdere handmatige laad- of ontlaadopdracht moet je zo nodig opnieuw starten.
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.1** toont. Kijk bij de bijgewerkte driver onder **Vermogen setpoint** naar `driver: VitaPower NL 0.6.1`. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
 
 ## De volledige installatie automatisch bijwerken
 

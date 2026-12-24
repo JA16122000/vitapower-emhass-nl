@@ -14,5 +14,5 @@
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/JA16122000/vitapower-emhass-nl/issues",
-  "version": "0.6.0"
+  "version": "0.6.1"
 }

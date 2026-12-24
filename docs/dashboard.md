@@ -185,7 +185,7 @@ cards:
 
 ## Dagtellers
 
-Met de driver op basis van 0.4.0 verschijnt de dagenergie van de in de wizard gekozen accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.
+Met VitaPower NL en de oudere driver op basis van 0.4.0 verschijnt de dagenergie van de in de wizard gekozen accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.
 
 ```yaml
 type: markdown
@@ -295,6 +295,12 @@ De prijslijn toont de inkoopprijs. Het kleurverloop van groen via oranje naar ro
 Met **Samen** zie je vandaag en morgen zodra de prijzen er zijn. Een lichtpaarse markering betekent **Verkoopkans**. Het tarief komt in aanmerking en de verwachte acculading aan het begin van dat kwartier ligt voldoende boven de berekende avondreserve. Elke kans gebruikt het huishoudplan als uitgangspunt. Meerdere kansen kun je daarom niet zonder herberekening bij elkaar optellen. Ook bij netverkoop uit kun je kansen bekijken. De volle paarse markering **Verkopen (vrijgegeven)** verschijnt uitsluitend in het huidige kwartier bij een door de regeling vrijgegeven en bevestigde ontlaadopdracht. Werkelijk netto teruggeleverd vermogen lees je op de netmeter. Bij de grafiek staat welke verkoopstand geldt en of je in proefbedrijf kijkt.
 
 **Vandaag** en **Morgen** volgen de ingestelde tijdzone, inclusief de overgang tussen zomer- en wintertijd. Bij een verlopen plan of wijziging van leverancier wacht de kaart op een geldig plan. De stroken blijven de planning weergeven als je handmatig een stand kiest. Het werkelijke laad- of ontlaadvermogen lees je af op de accumeter. In de dure band kan het vermogen schommelen als de huisvraag verandert.
+
+## Omvormerrendement en diagnose
+
+VitaPower NL vergelijkt AC- en DC-energie tijdens 30 seconden stabiel laden of ontladen. Bekijk de richting en het meetmoment bij het laatste geldige resultaat. Het getal kan nog bij een eerder vermogen horen. Voor het energieverlies van een volledige cyclus gebruik je de afzonderlijke meting hieronder.
+
+Bij de driver vind je ook informatie over de firmware, verschillen tussen celspanningen en het verloop van de uitlezing. De dagtellers kunnen ontbrekende beginstanden aanvullen uit bruikbare lokale historie. Controleer bij een afwijkende waarde eerst de beschikbaarheid van de metingen.
 
 ## AC-cyclusrendement
 

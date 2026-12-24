@@ -372,7 +372,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         if self.restore_driver:
             return self._form("driver_restore", fields, errors, state=self.driver_state or "—",
                               recovery=self._driver_backup() or "—")
-        return self._form("driver", fields, errors, state=self.driver_state or "—")
+        profile = self._stored_profile()
+        ceiling = INSTALLATION_PROFILES.get(profile, (0, 0))[1]
+        return self._form("driver", fields, errors, state=self.driver_state or "—",
+                          profile=profile or "—", ceiling=str(ceiling))
 
     async def async_step_driver_restore(self, user_input=None):
         return await self.async_step_driver(user_input)

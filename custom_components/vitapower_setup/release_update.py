@@ -335,7 +335,7 @@ class ReleaseUpdater:
         persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
 
     async def maybe_resume(self):
-        if not self.entry.data.get("release_update_resume"):
+        if not self.entry.data.get("release_update_resume") or self.entry.data.get("pending_helpers"):
             return
         hw = self.entry.runtime_data.get("hardware", {})
         template = Template("{% from 'vitapower_control.jinja' import released, current, profile_confirmed %}"

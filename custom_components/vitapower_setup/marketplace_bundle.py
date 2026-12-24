@@ -271,21 +271,30 @@ def install_bundle(config_dir, *, mode="monitor", expected=None, after_install=N
             return plan
 
 
+def driver_manager(package, *, nl=False):
+    """Load a fixed, bundled manager. Never import files from the active driver."""
+    folder = "driver/nl" if nl else "driver"
+    return runpy.run_path(str(package[0] / folder / "beheer.py"))
+
+
 def check_guarded_driver(config_dir):
     """Identify a supported installed driver. Any unrecognized tree is left untouched."""
     root = _root(config_dir)
     with _package() as package:
-        manager = runpy.run_path(str(package[0] / "driver/beheer.py"))
+        # The NL catalogue includes all supported predecessors, with exact tree hashes.
+        manager = driver_manager(package, nl=True)
         _path(root, f"custom_components/{DRIVER}")
         return manager["apply"](root, "check", preview_recovery=True)[0]
 
 
-def install_guarded_driver(config_dir, *, expected=None, restore_token=None):
+def install_guarded_driver(config_dir, *, expected=None, restore_token=None, nl=True):
     """Explicit driver action, independent of monitoring and package registration."""
     root = _root(config_dir)
     work = _path(root, WORK)
     with _package() as package:
-        manager = runpy.run_path(str(package[0] / "driver/beheer.py"))
+        if nl and expected is None:
+            raise ValueError("Controleer de huidige driver voordat je overstapt.")
+        manager = driver_manager(package, nl=nl or bool(restore_token))
         with manager["lock"](work):
             _path(root, f"custom_components/{DRIVER}")
             return manager["apply"](root, "restore" if restore_token else "install",

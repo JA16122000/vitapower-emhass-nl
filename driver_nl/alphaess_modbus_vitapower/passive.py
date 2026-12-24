@@ -1,0 +1,108 @@
+"""Passive transport for the VitaPower coordinator. No command interface."""
+from __future__ import annotations
+import asyncio
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime
+from time import monotonic
+from homeassistant.util import dt as dt_util
+from modbus_connection import ModbusError
+from .vendor.alphaess_modbus_vitapower.model import READABLE_RANGES
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingReport:
+    updated: frozenset[str]
+    failed: dict
+    captured_s: dict[str, float]
+    sampled_s: dict[str, float]
+    battery_received_at: datetime | None
+    battery_sampled_at: datetime | None = None
+    ac_record: tuple | None = None
+
+
+class ReadOnlyBus:
+    """Expose FC03 through an HA-managed unit. HA owns the connection."""
+    def __init__(self, unit):
+        self.__unit = unit
+        self._io = asyncio.Lock()
+        self._received = {}
+        self._serial = 0
+        self._closed = False
+        self.failures = 0
+        self.timings = deque(maxlen=128)
+        self.ac_receipts = deque(maxlen=181)
+        self.ac_median_ms = None
+
+    @property
+    def connected(self):
+        return not self._closed and self.__unit.connected
+
+    def require_connect_delay(self, seconds):
+        self.__unit.require_connect_delay(seconds)
+
+    def set_message_spacing(self, seconds):
+        self.__unit.set_message_spacing(seconds)
+
+    @property
+    def sequence(self):
+        return self._serial
+
+    async def read_holding_registers(self, address, count):
+        if (type(address) is not int or type(count) is not int or not 1 <= count <= 100
+                or not any(lo <= address <= address + count - 1 <= hi
+                           for lo, hi in READABLE_RANGES)):
+            raise ModbusError("Invalid VitaPower read range")
+        async with self._io:
+            if self._closed:
+                raise ModbusError("Reader stopped")
+            self._serial += 1
+            seq = self._serial
+            for addr in range(address, address + count):
+                self._received.pop(addr, None)
+            start = monotonic()
+            ok = False
+            try:
+                block = await self.__unit.read_holding_registers(address, count)
+                end = monotonic()
+                if (self._closed or not isinstance(block, (list, tuple))
+                        or len(block) != count
+                        or any(type(w) is not int or not 0 <= w <= 65535 for w in block)):
+                    raise ModbusError("Missing or invalid register block")
+                stamp = (seq, end, dt_util.now())
+                if address == 0x0400 and count >= 14:
+                    self.ac_receipts.append(end)
+                    if len(self.ac_receipts) >= 2:
+                        from statistics import median
+                        ticks = list(self.ac_receipts)[-61:]
+                        self.ac_median_ms = round(1000 * median(
+                            b - a for a, b in zip(ticks, ticks[1:])
+                        ))
+                for addr in range(address, address + count):
+                    self._received[addr] = stamp
+                ok = True
+                return list(block)
+            finally:
+                if not ok:
+                    self.failures += 1
+                self.timings.append((seq, address, count, start, monotonic(), ok))
+
+    def close(self):
+        self._closed = True
+        self._received.clear()
+
+    def report(self, report, previous, identity_at):
+        captured = {}
+        wall = None
+        failed = dict(report.failed)
+        updated = frozenset(report.updated)
+        for key, address in (("battery", 0x0102), ("inverter", 0x040C),
+                             ("dispatch", 0x0880), ("system", 0x08D4),
+                             ("settings", 0x0850)):
+            receipt = self._received.get(address)
+            if (key in updated and key not in failed and receipt is not None
+                    and receipt[0] > previous and not self._closed):
+                captured[key] = receipt[1]
+                if key == "battery":
+                    wall = receipt[2]
+        return ReadingReport(updated, failed, captured, {}, wall)

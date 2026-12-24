@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.0**.
+Huidige pakketversie: **0.6.1**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -12,13 +12,15 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 
 **Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
 
-## Nieuw in 0.6.0
+## Nieuw in 0.6.1
 
-**Vooruit plannen** houdt het laadvermogen bij de start stabiel als het plan tussen twee stappen van 10 W valt. Zo blijft een plan van 78 W op 70 W staan zolang de metingen en grenzen dat toelaten. [Alle wijzigingen en testresultaten](docs/releases/0.6.0.md)
+**VitaPower NL is de nieuwe standaarddriver.** De lokale driver volgt het vermogen aan de huiszijde ongeveer iedere 0,9 seconde. Je ziet afzonderlijk wat de planner vraagt, welke opdracht de accu bevestigt en wat de omvormer werkelijk levert. De driver gebruikt je bevestigde installatieprofiel en controleert de accufase en actuele grenzen voor hij een opdracht verstuurt.
 
-De optionele sensor [AC-cyclusrendement](docs/dashboard.md#ac-cyclusrendement) laat zien hoeveel van de opgenomen energie je accu bij een volledige cyclus weer levert.
+**Waar gaat de energie heen?** Bekijk het omvormerrendement tijdens 30 seconden stabiel laden of ontladen. Met de optionele meting van het [AC-cyclusrendement](docs/dashboard.md#ac-cyclusrendement) zie je ook hoeveel energie je na een hele cyclus terugkrijgt. Extra diagnose helpt om vertragingen, meetuitval en verschillen tussen de cellen te onderzoeken.
 
-**Gebruik je al b37 of b38?** Laat de volledige updater zijn werk doen of kies **VitaPower volledige installatie** bij de updates. Je hoeft je meter, tarieven en vermogensgrenzen normaal niet opnieuw in te stellen. [Zo controleer je de update](docs/bijwerken.md)
+**Gebruik je al 0.6.0, b37 of b38?** Bij een herkende, door het pakket beheerde driver neemt de volledige updater de overstap mee. Je eigen instellingen blijven behouden. Alleen meekijken blijft mogelijk. Voor een nieuwe koppeling kies je **VitaPower NL installeren of bijwerken** in de installatiehulp.
+
+[Alle wijzigingen in 0.6.1](docs/releases/0.6.1.md) · [Bijwerken en controleren](docs/bijwerken.md) · [De lokale driver installeren](docs/driver.md)
 
 ## Net een accu gekocht?
 
@@ -34,7 +36,7 @@ De optionele sensor [AC-cyclusrendement](docs/dashboard.md#ac-cyclusrendement) l
 ## Installeren via de Marktplaats
 
 1. Open de **Marktplaats** van je eigen Home Assistant via de knop hieronder. Kies je eigen Home Assistant-adres als daarom wordt gevraagd. Voeg deze repository toe. Bij de eerste keer koppelt de Marktplaats je eigen GitHub-account.
-2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.0 mag **Pre-release** uit blijven staan.
+2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.1 mag **Pre-release** uit blijven staan.
 3. Open **VitaPower installatiehulp** via de tweede link hieronder. Kies **Meekijken met een statusdashboard** om in de zijbalk te beginnen. Kies **Planning en lokale sturing voorbereiden** voor de prijsplanning, de pakketten en het volledige dashboard. De wizard toont de voorgestelde bestanden voor je bevestigt. De fysieke accubediening begint uit.
 
 [![Open de VitaPower-repository in de Marktplaats](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)

@@ -43,7 +43,7 @@ class CycleMeter:
         self._charged_near_full = False
         self._in_ws = self._out_ws = 0.0
 
-    def feed(self, t, ac, soc):
+    def feed(self, t, ac, soc, *, fresh_soc=True):
         """Use actual elapsed seconds and the last reported AC power, positive out."""
         if (not all(map(number, (t, ac, soc))) or not 0 <= soc <= 100
                 or abs(ac) > MAX_W):
@@ -75,7 +75,7 @@ class CycleMeter:
             elif self._full_since is None:
                 self._full_since = t
                 self.status = "confirming_full"
-            elif t - self._full_since >= 4:
+            elif fresh_soc and t - self._full_since >= 4:
                 self._finish(t)
                 self._reset(True)
         if self._start is None:
