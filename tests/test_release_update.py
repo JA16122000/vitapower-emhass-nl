@@ -144,6 +144,16 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         boundary.start()
         self.addCleanup(boundary.stop)
 
+    async def test_startup_listener_has_one_owner_until_unload(self):
+        # Core emits started once. A self-removing listener must not also be
+        # unsubscribed by entry unload after startup.
+        self.hass.is_running = False
+        self.entry.async_on_unload = Mock()
+        self.manager.start()
+        self.hass.bus.async_listen.assert_called_once_with("started", self.manager.schedule)
+        self.hass.bus.async_listen_once.assert_not_called()
+        self.entry.async_on_unload.assert_any_call(self.hass.bus.async_listen.return_value)
+
     async def test_incomplete_setup_does_not_lock_wizard_or_disarm(self):
         self.hass.states.get.return_value = None
         await self.manager.check(install=True)

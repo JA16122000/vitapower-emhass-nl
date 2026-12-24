@@ -113,7 +113,7 @@ class ReleaseUpdater:
         if self.hass.is_running:
             self.schedule()
         else:
-            self.entry.async_on_unload(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self.schedule))
+            self.entry.async_on_unload(self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STARTED, self.schedule))
 
     @callback
     def schedule(self, _event=None):
