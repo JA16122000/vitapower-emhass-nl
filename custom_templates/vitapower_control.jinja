@@ -136,6 +136,9 @@
 {% macro charge_request(target, headroom, ac, fb, returns) -%}
   {# Reductions are immediate. A pending reduction must not be undone using an
      older AC sample while the faster P1 meter already sees the inverter ramp. #}
+  {# Compare the same 10 W step as the writer on both takeover checks.
+     The final floor still applies after the live headroom reduction. #}
+  {% set target = ((target / 10) | round(0, 'floor') | int) * 10 %}
   {% set previous = [0, fb.previous]|max %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
   {% set actual_settled = (ac + fb.previous)|abs <= [45, fb.previous|abs * 0.025]|max %}

@@ -32,7 +32,7 @@ De software reserveert 0,5 A op de bemeten fase. Voor 25, 35 en 40 A is het maxi
 3. Open **Instellingen → Apparaten & diensten → Integratie toevoegen → AlphaESS VitaPower**. Gebruik het LAN-adres van je eigen accu. De standaardpoort is `502` en de standaard Unit ID is `85`.
 4. Kies in de **Energy Life-app van AlphaESS** op de VitaPower **Eigen gebruik**. Deze keuze hoort bij de accu en geldt bij iedere energieleverancier. De leverancier kies je in Home Assistant voor de prijsgegevens. Zorg dat één regelaar de schrijfbediening beheert. Controleer voor het inrichten dat de onderliggende Modbus-stand op `auto` staat als de accu aan de app is vrijgegeven.
 
-De standaarddriver wordt door onsmam onderhouden. Deze bèta levert de aangepaste uitvoering apart mee. [Installatie en entiteiten, versie 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/README.md) · [Versievereisten voor HACS](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/hacs.json) · [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
+De standaarddriver wordt door onsmam onderhouden. Dit pakket levert de aangepaste uitvoering apart mee. [Installatie en entiteiten, versie 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/README.md) · [Versievereisten voor HACS](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/hacs.json) · [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
 
 Zie ook de [officiële AlphaESS-uitleg van de modusschakelaar](https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/modes-switch.html).
 

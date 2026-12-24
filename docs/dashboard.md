@@ -295,3 +295,15 @@ De prijslijn toont de inkoopprijs. Het kleurverloop van groen via oranje naar ro
 Met **Samen** zie je vandaag en morgen zodra de prijzen er zijn. Een lichtpaarse markering betekent **Verkoopkans**. Het tarief komt in aanmerking en de verwachte acculading aan het begin van dat kwartier ligt voldoende boven de berekende avondreserve. Elke kans gebruikt het huishoudplan als uitgangspunt. Meerdere kansen kun je daarom niet zonder herberekening bij elkaar optellen. Ook bij netverkoop uit kun je kansen bekijken. De volle paarse markering **Verkopen (vrijgegeven)** verschijnt uitsluitend in het huidige kwartier bij een door de regeling vrijgegeven en bevestigde ontlaadopdracht. Werkelijk netto teruggeleverd vermogen lees je op de netmeter. Bij de grafiek staat welke verkoopstand geldt en of je in proefbedrijf kijkt.
 
 **Vandaag** en **Morgen** volgen de ingestelde tijdzone, inclusief de overgang tussen zomer- en wintertijd. Bij een verlopen plan of wijziging van leverancier wacht de kaart op een geldig plan. De stroken blijven de planning weergeven als je handmatig een stand kiest. Het werkelijke laad- of ontlaadvermogen lees je af op de accumeter. In de dure band kan het vermogen schommelen als de huisvraag verandert.
+
+## AC-cyclusrendement
+
+Hoeveel van de opgenomen energie levert de accu weer terug? Levert de accu 5,1 kWh en neemt hij binnen dezelfde cyclus 6,0 kWh op, dan is het gemeten AC-cyclusrendement 85%. Dit rekenvoorbeeld gaat over energie. De stroomprijs speelt geen rol.
+
+1. Kies in de installatiehulp het AC-vermogen en de laadstatus van dezelfde lokale VitaPower. Gebruik de oorspronkelijke sensoren van de driver met hun gewone tekenrichting.
+2. Zoek onder **Instellingen → Apparaten & diensten → Entiteiten** ook in de uitgeschakelde entiteiten. Schakel **AC-cyclusrendement** in bij **VitaPower metingen en advies**. De sensor verschijnt alleen als de installatiehulp de combinatie herkent.
+3. Laat je normale planning draaien. De sensor begint bij de eerste ontlading nadat de accu 100% heeft bereikt. Hij telt opgenomen en geleverde energie apart op, inclusief tussentijds laden en gemeten verbruik tijdens de cyclus. Bij een stabiele terugkeer naar 100% berekent hij het percentage. Er zijn geen extra lees- of schrijfopdrachten aan de accu.
+
+Voor een geldig resultaat moet de laadstatus tot 80% of lager zijn gedaald en moet de accu minstens 1 kWh hebben geleverd. Een plan dat nooit 100% haalt, levert geen volledige cyclus op. De sensor toont dan geen nieuwe uitslag. Je hoeft de laadgrenzen hiervoor niet te wijzigen.
+
+Het is een schatting op basis van de gemelde AC-vermogens en de tijd tussen de ontvangen metingen. Als metingen wegvallen, meer dan acht seconden uit elkaar liggen of de installatie opnieuw start, vervalt de lopende cyclus. De laatste geldige uitslag voor hetzelfde apparaat blijft staan. De attributen tonen de meetstatus, de energie in beide richtingen, de laagste laadstatus, de duur en het eindtijdstip.
