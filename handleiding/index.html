@@ -965,7 +965,7 @@ tarief:
 </tr>
 </tbody>
 </table>
-<p>De getallen uit het voorbeeld zijn een simulatiemodel. Neem de modelgrenzen van je eigen batterij en installatie over. De planner rekent voor de accugroep met de ingevulde amperes bij 230 V, tot maximaal 16 A. Voor de hoofdaansluiting past hij een stuurruimte van 0,5 A toe, op de laagste van de gekozen zekering per fase en de lokale stroomlimiet. Het oude profiel blijft begrensd op 24,5 A. De fysieke regelaar controleert daarnaast de actuele spanning, stroom, accugrenzen en het huisverbruik. Bij 222 V aan de omvormer geeft een accugroep met 16 A bijvoorbeeld maximaal ongeveer 3.550 W laadadvies, ook als 3.680 W gepland is. Een bestaande installatie met een 3.200 W model of lagere lokale grens behoudt die keuze. Bij een ontbrekende benodigde limiet geeft de planner <code>invalid</code>.</p>
+<p>De getallen uit het voorbeeld zijn een simulatiemodel. Neem de modelgrenzen van je eigen batterij en installatie over. De planner rekent voor de accugroep met de ingevulde amperes bij 230 V, tot maximaal 16 A. Voor de hoofdaansluiting past hij een stuurruimte van 0,5 A toe, op de laagste van de gekozen zekering per fase en de lokale stroomlimiet. Het oude profiel blijft begrensd op 24,5 A. De fysieke regelaar controleert daarnaast de actuele spanning, stroom, accugrenzen en het huisverbruik. Bij 222 V aan de omvormer geeft een accugroep met 16 A bijvoorbeeld maximaal ongeveer 3.550 W laadadvies, ook als 3.680 W gepland is. Een bestaande installatie behoudt de gekozen modelgrens en lokale instellingen. De planner kan de in Energy Life gekozen laadgrens niet uitlezen. Wie de planning met die lagere grens wil laten rekenen, kan die ook in Home Assistant instellen. <a href="#hardware">Praktijkmeting en rekenvoorbeeld</a> Bij een ontbrekende benodigde limiet geeft de planner <code>invalid</code>.</p>
 <p>De <strong>inkoopprijs</strong> komt uit de prijsbronselector op het dashboard. De planner controleert of de bron op <code>sensor.vp_prices</code> overeenkomt met de selectie. Hij deelt alleen een <strong>volledige lokale prijsdag</strong> in. Op een gewone dag vallen de 34 goedkoopste kwartieren in laag en de 29 duurste in hoog. De rest is midden. De aantallen passen zich aan bij zomer- en wintertijd. Bij een gelijke prijs telt het vroegste kwartier eerst. Bij een uurcontract rangschikt de planner de 23, 24 of 25 echte afrekenuren. Alle vier de kwartieren binnen zo’n uur krijgen dezelfde band. Als de prijs een hele uurprijsdag gelijk blijft, valt de dag in midden. Een onvolledige dag morgen verkort de horizon tot vannacht. Een onvolledige dag vandaag of nog maar één bekend rekenkwartier levert geen geldig schema op.</p>
 <p>Stel de <strong>terugleververgoeding</strong> afzonderlijk in. Het voorbeeld gebruikt expliciet € 0/kWh. Voor een vaste vergoeding wijzig je <code>export_price.eur_kwh</code>. Voor wisselende vergoedingen stel je <code>&quot;export_price&quot;: {&quot;mode&quot;: &quot;slots&quot;, &quot;entity&quot;: &quot;sensor.mijn_teruglevertarieven&quot;}</code> in. Die sensor bevat kwartieren met <code>price</code> in €/kWh. Gebruik de vergoeding die op jouw contract van toepassing is. De keuze van inkoopleverancier zet dit bedrag niet automatisch om.</p>
 <h2>3. Je huisverbruik en zonneproductie voorspellen</h2>
@@ -1086,7 +1086,7 @@ tarief:
 <li>Controleer de configuratie onder <strong>Hulpmiddelen → YAML</strong>. Herstart <strong>Home Assistant Core</strong> als deze slaagt. Ga naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL</strong>. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.</li>
 <li>Zoek <strong>Vermogen setpoint</strong> op bij dit apparaat in <strong>Hulpmiddelen → Statussen</strong>. Het attribuut <strong>opstartbeveiliging</strong> moet <strong>1</strong> zijn. Controleer de meetkoppelingen en volg daarna de instructies voor <a href="#hardware">de eerste fysieke proef</a>.</li>
 </ol>
-<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.1</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. De driver kan een grens in de fabrikant-app niet zelf controleren. Leg je gewenste beperking ook in Home Assistant vast.</p>
+<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.1</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Kies desgewenst een lagere grens in Home Assistant om de planning erop af te stemmen.</p>
 <h2>Herstel en geavanceerd beheer vanuit de bronbestanden</h2>
 <p>Het meegeleverde hulpprogramma draait op een computer met Python 3.10 of hoger die de HA-configuratiemap kan openen. Het werkt lokaal, ook via een gemounte netwerkshare. Het controleert de volledige inhoud van de drivermap en herkent de oorspronkelijke versies 0.3.0 en 0.4.0, de bekende referentievarianten met beveiliging 1 en de meegeleverde uitgave. Bij een onbekende versie of een eigen wijziging vermeldt het programma de map die je moet vergelijken. Houd Home Assistant op Eigen gebruik zoals hierboven beschreven en laat andere installaties of updates eerst afronden.</p>
 <p>Gebruik in de uitgepakte installatie-zip de onderstaande opdrachten. Werk je vanuit de GitHub-broncode, vervang dan de map <code>driver/nl</code> door <code>driver_nl</code>. In dit voorbeeld staat de configuratie in <code>/config</code>.</p>
@@ -1228,6 +1228,46 @@ py -3 .\driver\nl\beheer.py install H:\
 <h3>Wanneer kun je 3.680 W kiezen?</h3>
 <p>Voor de uitvoeringen van 8, 12 en 16 kWh noemt AlphaESS maximaal <strong>3.680 W en 16 A</strong> bij een geschikte vaste aansluiting, eigen groep en vermogensvrijgave. Voor 4 kWh is dat maximaal <strong>2.000 W</strong>. Bij het stekkerprofiel geldt in de software maximaal <strong>800 W</strong> in beide richtingen. Neem de passende lagere grenzen uit de gegevens van jouw installatie over. Met alleen een P1-meting weet de regelaar niet hoeveel andere apparaten op dezelfde eindgroep gebruiken. Ook de belastbaarheid van een contactdoos of kabel kan de P1-meter niet vaststellen. <a href="#compatibiliteit">Aansluitprofielen</a> <a href="https://www.alphaess.nl/products/alphaess-vitapower-3600-ac">Nederlandse voorwaarden en vermogensvrijgave van AlphaESS</a> · <a href="https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation">Aansluitvoorwaarden van de fabrikant</a></p>
 <p>Ook bij een plan van 3.680 W kan de werkelijke opdracht lager zijn. Bij 222 V op de omvormer en een groepslimiet van 16 A is er ruimte voor 3.552 W. De regeling rondt de aanvraag omlaag naar 3.550 W en kan verder terugregelen als de hoofdmeting of de accu daarom vraagt. Dit geldt bij automatisch én handmatig laden.</p>
+<h3>Laadgrens in Energy Life</h3>
+<p><strong>De accu respecteerde de ingestelde appgrens ook bij een hogere opdracht van Home Assistant.</strong> We hebben dit op 24 december 2026 getest met VitaPower NL 0.6.1 op één vast aangesloten VitaPower 3600 AC van 8 kWh. De proef duurde 28 seconden.</p>
+<table>
+<thead>
+<tr>
+<th>Wat vergeleken we?</th>
+<th>Resultaat</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Maximale laadinstelling in Energy Life</td>
+<td>3.200 W</td>
+</tr>
+<tr>
+<td>Laadgrens in Home Assistant</td>
+<td>3.680 W</td>
+</tr>
+<tr>
+<td>Eerste opdracht van Home Assistant</td>
+<td>3.680 W</td>
+</tr>
+<tr>
+<td>Door de accu bevestigde opdracht</td>
+<td>Eerst 3.680 W, daarna 3.660 W</td>
+</tr>
+<tr>
+<td>Gemeten AC-laadvermogen na de opbouw</td>
+<td>3.198 tot 3.202 W</td>
+</tr>
+<tr>
+<td>Tijdgewogen gemiddelde over de laatste 15,3 seconden van de laadproef</td>
+<td>3.199,86 W</td>
+</tr>
+</tbody>
+</table>
+<p>De omvormer meldde tegen het einde 229 V. Met de ingestelde groepsgrens van 16 A rondde de regeling de opdracht toen omlaag naar 3.660 W. Het gemeten vermogen bleef rond 3.200 W. Na de proef keerde de regeling terug naar <strong>Automatisch</strong>.</p>
+<p><strong>Zo lees je de metingen.</strong> De teruggelezen opdracht laat zien welk doel de accu heeft geaccepteerd. Het AC-vermogen van de omvormer laat zien hoeveel vermogen de accu werkelijk opneemt. De tabel toont laden als een positief getal. In de ruwe AC-sensor heeft laden een minteken.</p>
+<p><strong>Gevolg voor de planning.</strong> Je hoeft de laadgrens uit de app niet dubbel in te vullen. VitaPower NL leest de appinstelling zelf niet uit. De sensoren voor het maximale laadvermogen van het batterijbeheersysteem (BMS) en de lokaal toegepaste AC-laadgrens geven andere waarden weer. Daardoor kan de planner meer energie in een kwartier verwachten dan de accu opneemt. Bij constant 3.680 W is dat 0,92 kWh per kwartier, bij 3.200 W is het 0,80 kWh.</p>
+<p>Wil je de planning hierop afstemmen, kies dan ook in Home Assistant een passende lagere laadgrens. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.</p>
 <h2>De eerste proef</h2>
 <ol>
 <li>Controleer dat de native <strong>Sturing</strong> op <code>auto</code> staat en <strong>Dispatch op afstand</strong> uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native <code>off</code> houdt de driver actief 0 W vast.</li>

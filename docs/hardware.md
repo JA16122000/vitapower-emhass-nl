@@ -48,6 +48,27 @@ Voor de uitvoeringen van 8, 12 en 16 kWh noemt AlphaESS maximaal **3.680 W en 16
 
 Ook bij een plan van 3.680 W kan de werkelijke opdracht lager zijn. Bij 222 V op de omvormer en een groepslimiet van 16 A is er ruimte voor 3.552 W. De regeling rondt de aanvraag omlaag naar 3.550 W en kan verder terugregelen als de hoofdmeting of de accu daarom vraagt. Dit geldt bij automatisch én handmatig laden.
 
+### Laadgrens in Energy Life
+
+**De accu respecteerde de ingestelde appgrens ook bij een hogere opdracht van Home Assistant.** We hebben dit op 24 december 2026 getest met VitaPower NL 0.6.1 op één vast aangesloten VitaPower 3600 AC van 8 kWh. De proef duurde 28 seconden.
+
+| Wat vergeleken we? | Resultaat |
+|---|---|
+| Maximale laadinstelling in Energy Life | 3.200 W |
+| Laadgrens in Home Assistant | 3.680 W |
+| Eerste opdracht van Home Assistant | 3.680 W |
+| Door de accu bevestigde opdracht | Eerst 3.680 W, daarna 3.660 W |
+| Gemeten AC-laadvermogen na de opbouw | 3.198 tot 3.202 W |
+| Tijdgewogen gemiddelde over de laatste 15,3 seconden van de laadproef | 3.199,86 W |
+
+De omvormer meldde tegen het einde 229 V. Met de ingestelde groepsgrens van 16 A rondde de regeling de opdracht toen omlaag naar 3.660 W. Het gemeten vermogen bleef rond 3.200 W. Na de proef keerde de regeling terug naar **Automatisch**.
+
+**Zo lees je de metingen.** De teruggelezen opdracht laat zien welk doel de accu heeft geaccepteerd. Het AC-vermogen van de omvormer laat zien hoeveel vermogen de accu werkelijk opneemt. De tabel toont laden als een positief getal. In de ruwe AC-sensor heeft laden een minteken.
+
+**Gevolg voor de planning.** Je hoeft de laadgrens uit de app niet dubbel in te vullen. VitaPower NL leest de appinstelling zelf niet uit. De sensoren voor het maximale laadvermogen van het batterijbeheersysteem (BMS) en de lokaal toegepaste AC-laadgrens geven andere waarden weer. Daardoor kan de planner meer energie in een kwartier verwachten dan de accu opneemt. Bij constant 3.680 W is dat 0,92 kWh per kwartier, bij 3.200 W is het 0,80 kWh.
+
+Wil je de planning hierop afstemmen, kies dan ook in Home Assistant een passende lagere laadgrens. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.
+
 ## De eerste proef
 
 1. Controleer dat de native **Sturing** op `auto` staat en **Dispatch op afstand** uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native `off` houdt de driver actief 0 W vast.

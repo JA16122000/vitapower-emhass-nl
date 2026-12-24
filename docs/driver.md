@@ -17,7 +17,7 @@ Bij het starten controleert de driver de identiteit van de accu. Hij wacht op tw
 3. Controleer de configuratie onder **Hulpmiddelen → YAML**. Herstart **Home Assistant Core** als deze slaagt. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL**. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.
 4. Zoek **Vermogen setpoint** op bij dit apparaat in **Hulpmiddelen → Statussen**. Het attribuut **opstartbeveiliging** moet **1** zijn. Controleer de meetkoppelingen en volg daarna de instructies voor [de eerste fysieke proef](hardware.md).
 
-Controleer ook het attribuut `driver` op **VitaPower NL 0.6.1**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. De driver kan een grens in de fabrikant-app niet zelf controleren. Leg je gewenste beperking ook in Home Assistant vast.
+Controleer ook het attribuut `driver` op **VitaPower NL 0.6.1**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Kies desgewenst een lagere grens in Home Assistant om de planning erop af te stemmen.
 
 ## Herstel en geavanceerd beheer vanuit de bronbestanden
 
