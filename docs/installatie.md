@@ -2,7 +2,7 @@
 
 Heb je alleen de accu en nog geen Home Assistant? [Start hier vanaf nul](start.md).
 
-Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core **2026.11.3 of hoger** nodig. Je vindt je versie onder **Instellingen → Systeem → Over**. Je kunt kiezen tussen een dashboard om mee te kijken en de volledige voorbereiding voor EMHASS. Voor beide routes gebruik je de ingebouwde **Marktplaats** en de VitaPower-installatiehulp. Gebruik je al een oudere VitaPower-installatie, lees dan eerst [Bijwerken](bijwerken.md).
+Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core **2026.11.3 of hoger** nodig. Je vindt je versie onder **Instellingen → Systeem → Over**. Je installeert de VitaPower-installatiehulp via de ingebouwde **Marktplaats**. Gebruik je al een oudere VitaPower-installatie, lees dan eerst [Bijwerken](bijwerken.md).
 
 ## Laat de energiezuinige modus uit
 
@@ -33,13 +33,27 @@ Liever via de menu’s? Ga naar **Instellingen → Marktplaats → Toevoegen via
 
 | Keuze in de wizard | Wat krijg je? |
 |---|---|
-| **Meekijken met een statusdashboard** | Een zijbalkdashboard met de installatiecontrole en beschikbare metingen van een al gekoppelde VitaPower-driver. Dit is een goede eerste stap als je net begint of nog op de accu, meter of planner wacht. |
+| **Alleen uitlezen zonder EMHASS** | Een nieuwe lokale koppeling en het statusdashboard. De VitaPower blijft zelf het laden en ontladen regelen. |
+| **Meekijken met een statusdashboard** | De installatiecontrole en beschikbare metingen van je bestaande koppeling. Je kunt het dashboard ook alvast bekijken voordat je de accu hebt. |
 | **Planning en lokale sturing voorbereiden** | De prijsadapters, de EMHASS-koppeling, de regelpakketten en het volledige dashboard voor één VitaPower 3600 AC op één bemeten netfase. |
 | **Alleen de installatiecheck toevoegen** | Een sensor die aangeeft wat ontbreekt. Kies deze route als je de checklist wilt gebruiken in je bestaande inrichting. |
 
-Bij de twee dashboardroutes toont de wizard welke bestanden veranderen. Lees het overzicht, bevestig het plaatsen van de bestanden en rond de wizard af. Vraagt de hulp om de configuratie te controleren, open dan **Instellingen → Hulpmiddelen → YAML → Configuratie controleren**. Ga na een geslaagde controle naar **Instellingen → Systeem** en klik rechtsboven op het aan/uit-symbool. Kies **Home Assistant opnieuw starten**. Open daarna **VitaPower** in de zijbalk. [Configuratiecontrole openen](https://my.home-assistant.io/redirect/tools_yaml/)
+### Alleen uitlezen zonder EMHASS
 
-Je kunt later terug via **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Zo kun je de planning toevoegen nadat je met het statusdashboard bent begonnen.
+Sluit de VitaPower via de LAN-poort aan op je thuisnetwerk. Zoek het lokale IP-adres van de accu op in je router. Je hebt geen P1-meter, prijsbron, toegangstokens of EMHASS nodig.
+
+1. Kies **Alleen uitlezen zonder EMHASS** en vul het IP-adres van de accu in. De wizard gebruikt poort **502** en Modbus-unit **85**.
+2. Controleer of de Modbus-verbinding vrij is en bevestig dit. De accu ondersteunt één Modbus TCP-client tegelijk. Gebruik je bijvoorbeeld evcc alleen voor je auto, dan kan dat gewoon. Maakt evcc rechtstreeks verbinding met de accu via Modbus, dan is die verbinding al bezet.
+3. Rond de wizard af. De installatiehulp plaatst **VitaPower NL 0.6.2** en het statusdashboard. [Controleer de configuratie](https://my.home-assistant.io/redirect/tools_yaml/) onder **Hulpmiddelen → YAML**. Kies na een geslaagde controle onder **Instellingen → Systeem** via het aan/uit-symbool **Home Assistant opnieuw starten**.
+4. Na de herstart probeert Home Assistant de accu automatisch te koppelen. Open **VitaPower** in de zijbalk. Zie je het laadpercentage en het accuvermogen? Dan ben je klaar.
+
+**Lukt koppelen niet?** Controleer het IP-adres, de netwerkkabel en de vrije Modbus-verbinding. Open **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren** en probeer het opnieuw.
+
+**Later toch sturen?** De koppeling blijft alleen uitlezen, ook als je later de planning toevoegt. Voor fysieke bediening moet je de accu bewust opnieuw koppelen met sturing en de controles in stap 5 doorlopen.
+
+### Bestaande koppeling of volledige installatie
+
+Lees het bestandsoverzicht, bevestig de wijzigingen en rond de wizard af. Vraagt de hulp om een herstart, [controleer dan eerst de configuratie](https://my.home-assistant.io/redirect/tools_yaml/). Open na de herstart **VitaPower** in de zijbalk. Voor het statusdashboard ben je nu klaar. Volg voor de volledige installatie de volgende stappen.
 
 ## 3. Koppel je eigen meters, tarieven en planner
 
@@ -70,7 +84,7 @@ Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1
 
 Wil je dat Home Assistant opdrachten naar de accu stuurt? Bevestig je installatieprofiel in de wizard. Geef het aantal netfasen, het aantal complete VitaPower-hoofdunits en het aantal VitaMate-uitbreidingen op. Kies je het stekkerprofiel, bevestig dan ook dat de groep met de andere aangesloten apparaten voldoende ruimte heeft. Kies een vaste eigen groep met vermogensvrijgave alleen wanneer dat op jouw installatie van toepassing is. Kies bij drie fasen de bekende accufase. Bij twijfel of meerdere hoofdunits kun je meekijken. Controleer bij een ondersteund profiel de bedrade LAN-verbinding, de P1-metingen en de grenzen van je aansluiting en accugroep. [Profielen en vermogensgrenzen](compatibiliteit.md) De wizard laat je **VitaPower NL** afzonderlijk bekijken en de installatie apart bevestigen.
 
-**Bij het starten van een geconfigureerde driver geeft deze de externe opdracht op de omvormer vrij.** Draag de bediening daarom eerst over als een andere regelaar de accu gebruikt. Controleer in Energy Life beide instellingen voordat je de sturing inschakelt. Kies **Eigen gebruik** en laat **Energiezuinige modus** op **Uit** staan. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.
+**Geef een actieve opdracht eerst vrij via de regelaar die haar heeft verstuurd.** VitaPower NL laat onbekende opdrachten bij het starten ongemoeid. Controleer in Energy Life beide instellingen voordat je de sturing inschakelt. Kies **Eigen gebruik** en laat **Energiezuinige modus** op **Uit** staan. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.
 
 Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de storingssignalen van dezelfde accu. Gebruik daarna de fysieke proef om bij een kleine opdracht de werkelijke reactie van accu en P1 te controleren. Ga pas over op **Automatisch** als de proef klopt. [Driver installeren en controleren](driver.md) · [Eerste fysieke proef en vrijgeven](hardware.md)
 

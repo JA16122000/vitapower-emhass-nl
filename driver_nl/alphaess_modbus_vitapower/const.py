@@ -7,12 +7,13 @@ ATTR_MANUFACTURER = "AlphaESS"
 DEFAULT_NAME = "VitaPower"
 MODEL = "VitaPower 3600 AC"
 DEFAULT_PORT = 502
-DRIVER_VERSION = "0.6.1"
+DRIVER_VERSION = "0.6.2"
 MAX_CHARGE_W = 3680
 SCAN_INTERVAL = 0.900
 SETTINGS_SCAN_INTERVAL = 300
 
 CONF_UNIT_ID = "unit_id"
+CONF_READ_ONLY = "read_only"
 
 # Legacy b37 names retained for import compatibility. The controller never
 # renews a grant automatically and uses its own shorter lease and write margin.

@@ -14,7 +14,6 @@ class ManagedBus(ReadOnlyBus):
         self.owned=None
         self.pending=None
         self.last_seen=None
-        self.listeners=set()
         self.dispatch_reads = 0
         self.dispatch_writes = 0
         self.accepted=0

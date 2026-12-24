@@ -334,7 +334,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             status.assert_not_awaited()
 
 
-    async def test_empty_install_shows_checks_and_status_only_entry(self):
+    async def test_existing_package_shows_checks_and_status_only_entry(self):
         page = await self.wiz.async_step_user()
         self.assertEqual(page["step_id"], "user")
         text = page["description_placeholders"]["checks"].lower()
@@ -362,6 +362,84 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         (self.root / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
         await self.wiz.async_step_user()
         return await self.wiz.async_step_user({"route": route})
+
+    async def test_reader_places_only_dashboard_and_driver_and_pairs_once(self):
+        form = await self._fresh_marketplace("read_only")
+        self.assertEqual(form["step_id"], "read_only")
+        self.assertEqual(set(form["data_schema"].schema), {"host", "confirm"})
+        driver = self.root / "custom_components" / self.flow.DRIVER
+        self.assertFalse(driver.exists())
+        for address in ("127.0.0.1", "https://u:secret@host", "8.8.8.8", "10.0.0.5:502", ""):
+            invalid = await self.wiz.async_step_read_only({"host": address, "confirm": True})
+            self.assertEqual(invalid["errors"]["host"], "read_only_address")
+            self.assertNotIn("secret", repr(invalid))
+        host = "10.10.10.20"
+        invalid = await self.wiz.async_step_read_only({"host": host, "confirm": False})
+        self.assertIn("confirm", invalid["errors"])
+        self.assertFalse(driver.exists())
+        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
+        result = await self.wiz.async_step_read_only({"host": host, "confirm": True})
+        self.assertEqual(result["type"], "create_entry", result)
+        self.assertTrue(result["data"]["read_only"])
+        self.assertEqual(result["data"]["installation_mode"], "monitor")
+        self.assertTrue((driver / "manifest.json").is_file())
+        self.assertTrue((self.root / "vitapower-monitor.yaml").exists())
+        for directory in ("planner", "packages", "vitapower", "www"):
+            self.assertFalse((self.root / directory).exists())
+        self.assertNotIn("packages:", (self.root / "configuration.yaml").read_text())
+        entry = types.SimpleNamespace(data=result["data"])
+        entries = self.hass.config_entries
+        entries.async_update_entry.side_effect = lambda old, *, data: setattr(old, "data", data)
+        entries.flow.async_init = AsyncMock(return_value={"type": "create_entry"})
+        await self.package._async_pair_reader(self.hass, entry)
+        await self.package._async_pair_reader(self.hass, entry)
+        entries.flow.async_init.assert_awaited_once_with(
+            self.flow.DRIVER, context={"source": "import"},
+            data={"host": host, "port": 502, "unit_id": 85, "read_only": True})
+        self.assertNotIn("read_only_pending", entry.data)
+        self.assertIsNone(entry.data["read_only_error"])
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_reader_respects_existing_entries_including_disabled_ones(self):
+        await self._fresh_marketplace("read_only")
+        self.hass.config_entries.async_entries.return_value = [types.SimpleNamespace(disabled_by="user")]
+        result = await self.wiz.async_step_read_only({"host": "10.10.10.10", "confirm": True})
+        self.assertEqual(result["reason"], "read_only_existing")
+        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
+        self.assertFalse((self.root / "custom_components").exists())
+
+    async def test_reader_declines_changed_or_unrecognised_driver(self):
+        await self._fresh_marketplace("read_only")
+        driver = self.root / "custom_components" / self.flow.DRIVER
+        driver.mkdir(parents=True)
+        (driver / "custom.py").write_bytes(b"preserve")
+        result = await self.wiz.async_step_read_only({"host": "10.10.10.10", "confirm": True})
+        self.assertEqual(result["reason"], "read_only_conflict")
+        self.assertEqual((driver / "custom.py").read_bytes(), b"preserve")
+        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
+        self.assertEqual((self.root / "configuration.yaml").read_bytes().splitlines(), [b"default_config:"])
+
+    async def test_reader_failure_is_actionable_and_never_downgrades_existing_control(self):
+        await self._fresh_marketplace("read_only")
+        result = await self.wiz.async_step_read_only({"host": "10.10.10.20", "confirm": True})
+        entry = types.SimpleNamespace(data=result["data"])
+        entries = self.hass.config_entries
+        entries.async_update_entry.side_effect = lambda old, *, data: setattr(old, "data", data)
+        entries.flow.async_init = AsyncMock(return_value={"type": "abort", "reason": "cannot_connect"})
+        await self.package._async_pair_reader(self.hass, entry)
+        report = self.flow.check_installation(self.hass, installation_mode="monitor", reader=entry.data)
+        self.assertIn("Opnieuw configureren", report["next_step"])
+        self.assertNotIn("10.10.10.20", repr(report))
+        self.assertNotIn("read_only_pending", entry.data)
+        entry.data["read_only_pending"] = "10.10.10.20"
+        entries.async_entries.return_value = [types.SimpleNamespace(data={}, state=types.SimpleNamespace(value="loaded"))]
+        await self.package._async_pair_reader(self.hass, entry)
+        entries.flow.async_init.assert_awaited_once()
+        self.assertEqual(entry.data["read_only_error"], "already_configured")
+        report = self.flow.check_installation(self.hass, installation_mode="monitor", reader=entry.data)
+        self.assertEqual(report["checks"][0]["status"], "wachten")
+        self.assertIsNone(report["confirmed_profile"])
+        self.hass.services.async_call.assert_not_awaited()
 
     async def test_monitor_route_has_its_own_confirmation_and_only_installs_status_dashboard(self):
         form = await self._fresh_marketplace("monitor")

@@ -2,13 +2,15 @@
 """Cached diagnostic summary. Never return raw registers, user settings or IDs."""
 
 from time import monotonic
-from .const import DRIVER_VERSION
+from .const import CONF_READ_ONLY, DRIVER_VERSION
 from .coordinator import VitaPowerConfigEntry
 
 
 async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) -> dict:
     runtime = getattr(entry, "runtime_data", None)
-    output = {"read_only": False, "control": runtime is not None, "loaded": runtime is not None}
+    output = {"read_only": entry.data.get(CONF_READ_ONLY, False),
+              "control": runtime is not None and runtime.controller is not None,
+              "loaded": runtime is not None}
     if runtime is None:
         return output
     now = monotonic()
@@ -29,23 +31,26 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
             "source_timestamps": sorted(groups.intersection(report.sampled_s)) if ok else [],
         }
     bus = runtime.readings.device.modbus_unit
-    output.update(accepted=bus.accepted,released=bus.released,rejected=bus.rejected,
-                  last_ack_ms=bus.last_ack_ms,last_ack_power=bus.last_ack_power,
-                  limit_source="local_ha",app_limits=None)
     output["failed_requests"] = bus.failures
     # Logical calls started, not TCP packets or lower-layer retries.
     output["driver_version"] = DRIVER_VERSION
-    output["zero_transitions"] = runtime.controller.zero_transitions.copy()
-    output["last_failure_kind"] = runtime.controller.last_failure_kind
+    if runtime.controller is not None:
+        output.update(accepted=bus.accepted, released=bus.released, rejected=bus.rejected,
+                      last_ack_ms=bus.last_ack_ms, last_ack_power=bus.last_ack_power,
+                      limit_source="local_ha", app_limits=None)
+        output["zero_transitions"] = runtime.controller.zero_transitions.copy()
+        output["last_failure_kind"] = runtime.controller.last_failure_kind
+        output["identity_waits"] = runtime.controller.identity_waits
+        output["dispatch_failures"] = runtime.controller.dispatch_failures
+        output["last_failure_stage"] = runtime.controller.last_failure_stage
+    dispatch_reads = bus.dispatch_reads if runtime.controller is not None else 0
+    dispatch_writes = bus.dispatch_writes if runtime.controller is not None else 0
     output["modbus_calls"] = {
         "poll_reads": bus.sequence,
-        "dispatch_reads": bus.dispatch_reads,
-        "dispatch_writes": bus.dispatch_writes,
-        "total": bus.sequence + bus.dispatch_reads + bus.dispatch_writes,
+        "dispatch_reads": dispatch_reads,
+        "dispatch_writes": dispatch_writes,
+        "total": bus.sequence + dispatch_reads + dispatch_writes,
     }
-    output["identity_waits"] = runtime.controller.identity_waits
-    output["dispatch_failures"] = runtime.controller.dispatch_failures
-    output["last_failure_stage"] = runtime.controller.last_failure_stage
     stamps = list(bus.ac_receipts)
     output["ac_poll"] = {
         "target_ms": round(runtime.readings._period * 1000),

@@ -1,8 +1,16 @@
 # VitaPower NL installeren en herstellen
 
-VitaPower NL is de standaarddriver van de begeleide installatie voor de AlphaESS VitaPower 3600 AC. De driver bouwt voort op **onsmam 0.4.0** en gebruikt de gedeelde Modbus-verbinding van Home Assistant. Met de volledige updater gaat een herkende, door het project beheerde driver automatisch mee. Je kunt het dashboard ook eerst zonder accu verkennen.
+VitaPower NL is de standaarddriver voor de AlphaESS VitaPower 3600 AC. De driver bouwt voort op **onsmam 0.4.0** en gebruikt de gedeelde Modbus-verbinding van Home Assistant.
 
-## Voordat je de driver plaatst
+## Alleen uitlezen
+
+Kies bij een nieuwe installatie [Alleen uitlezen zonder EMHASS](installatie.md#alleen-uitlezen-zonder-emhass). Vul het lokale IP-adres van de accu in en bevestig dat de Modbus-verbinding vrij is. De wizard gebruikt poort 502 en unit 85. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. De driver leest de metingen uit en stuurt ook bij starten en stoppen geen opdrachten naar de accu.
+
+Heb je al een lokale koppeling? Kies **Meekijken met een statusdashboard** om de beschikbare metingen te tonen. Je bestaande koppeling behoudt haar instellingen.
+
+Voor alleen uitlezen ben je hiermee klaar. De volgende stappen gelden als je Home Assistant ook de accu wilt laten aansturen. Daarvoor moet je een accu die alleen wordt uitgelezen opnieuw koppelen met sturing.
+
+## Voordat je sturing instelt
 
 Sluit de VitaPower aan via haar **LAN-poort**, zoek haar lokale IP-adres op en kies in Energy Life **Eigen gebruik**. Laat voor automatische sturing de [energiezuinige modus](installatie.md#laat-de-energiezuinige-modus-uit) op **Uit** staan. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je **Sturing** op `auto`, **Dispatch op afstand** op `off` en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.
 
@@ -17,7 +25,7 @@ Bij het starten controleert de driver de identiteit van de accu. Hij wacht op tw
 3. Controleer de configuratie onder **Hulpmiddelen → YAML**. Herstart **Home Assistant Core** als deze slaagt. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL**. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.
 4. Zoek **Vermogen setpoint** op bij dit apparaat in **Hulpmiddelen → Statussen**. Het attribuut **opstartbeveiliging** moet **1** zijn. Controleer de meetkoppelingen en volg daarna de instructies voor [de eerste fysieke proef](hardware.md).
 
-Controleer ook het attribuut `driver` op **VitaPower NL 0.6.1**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via [Energy Life op het dashboard](dashboard.md#energy-life).
+Controleer ook het attribuut `driver` op **VitaPower NL 0.6.2**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via [Energy Life op het dashboard](dashboard.md#energy-life).
 
 ## Herstel en geavanceerd beheer vanuit de bronbestanden
 

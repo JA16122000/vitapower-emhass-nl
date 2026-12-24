@@ -8,8 +8,9 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers import entity_registry as er
-from .const import DOMAIN, GUARDS, LIMITS
+from .const import DOMAIN, DRIVER, GUARDS, LIMITS
 from .setup_files import read_settings
+from .release_files import read_only_driver
 
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.UPDATE]
 
@@ -28,6 +29,39 @@ def async_invalidate_profile(hass, entry):
         hass.states.async_set(entity_id, "wachten", {**state.attributes, "confirmed_profile": None,
                                                      "summary": "De installatiehulp verwerkt de profielwijziging."})
     return revision
+
+
+async def _async_pair_reader(hass, entry):
+    """Consume a single user-approved import at startup, with no retry loop."""
+    host = entry.data.get("read_only_pending")
+    if (not host or entry.data.get("read_only") is not True
+            or entry.data.get("installation_mode") != "monitor"):
+        return
+    reason = "cannot_connect"
+    try:
+        current = await hass.async_add_executor_job(read_only_driver, Path(hass.config.path()))
+        if entry.data.get("read_only_pending") != host:
+            return
+        if current == "afwezig":
+            reason = "driver_missing"
+        elif hass.config_entries.async_entries(DRIVER):
+            reason = "already_configured"
+        else:
+            result = await hass.config_entries.flow.async_init(
+                DRIVER, context={"source": "import"},
+                data={"host": host, "port": 502, "unit_id": 85, "read_only": True})
+            if result["type"] == "create_entry":
+                reason = None
+            elif result.get("reason") == "not_a_vitapower":
+                reason = "not_a_vitapower"
+    except (HomeAssistantError, OSError, ValueError, ImportError, TimeoutError):
+        # No external exception text or IP address in the status entity.
+        reason = "cannot_connect"
+    finally:
+        if entry.data.get("read_only_pending") == host:
+            data = dict(entry.data)
+            data.pop("read_only_pending", None)
+            hass.config_entries.async_update_entry(entry, data={**data, "read_only_error": reason})
 
 
 async def async_setup_entry(hass, entry):
@@ -84,12 +118,20 @@ async def async_setup_entry(hass, entry):
         if entry.data.get("pending_helpers"):
             entry.async_create_background_task(hass, sync(), "VitaPower-installatie afronden")
 
-    if entry.data.get("pending_helpers"):
+    if entry.data.get("pending_helpers") and not entry.data.get("read_only"):
         ids = [*GUARDS, *entry.data["pending_helpers"]]
         entry.async_on_unload(async_track_state_change_event(hass, ids, changed))
         entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STARTED, changed))
         await sync()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Do not load freshly placed Python in a running Core. A new process sees
+    # the driver at normal integration discovery time, before this event fires.
+    if entry.data.get("read_only_pending") and not hass.is_running:
+        @callback
+        def pair_reader(_):
+            entry.async_create_background_task(hass, _async_pair_reader(hass, entry), "VitaPower uitlezen")
+
+        entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, pair_reader))
     updater.start()
     return True
 

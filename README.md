@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.2**.
+Huidige pakketversie: **0.6.3**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -10,7 +10,7 @@ Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren 
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
 
-**Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
+**Wil je alleen de accu volgen in Home Assistant 2026.11.3 of hoger?** Kies [Alleen uitlezen zonder EMHASS](docs/installatie.md#alleen-uitlezen-zonder-emhass). Met het lokale IP-adres van je VitaPower en een vrije Modbus-verbinding kun je direct beginnen. Is je accu al gekoppeld? Kies dan **Meekijken met een statusdashboard**.
 
 ## Zo ziet het dashboard eruit
 
@@ -29,15 +29,19 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 </details>
 
-Wil je eerst alleen je accu volgen? Kies dan **Meekijken met een statusdashboard**. Je kunt later overstappen op de volledige weergave.
-
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
 
-## Nieuw in 0.6.2
+## Nieuw in 0.6.3
+
+Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.2 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
+
+[Aan de slag met alleen uitlezen](docs/installatie.md#alleen-uitlezen-zonder-emhass) · [Wijzigingen in 0.6.3](docs/releases/0.6.3.md)
+
+## Sinds 0.6.2
 
 **Laat EMHASS rekenen met je instellingen uit Energy Life.** Op het dashboard onder **Prijsbron en regeling → Energy Life** kun je nu apart invullen hoeveel watt de accu mag laden en ontladen volgens de app. Je kunt beide velden op **0** laten staan. Dan blijft de planning werken zoals je gewend bent.
 
-Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft gelden. Je hoeft de accu niet opnieuw te koppelen. De lokale driver blijft op 0.6.1.
+Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft gelden. Je hoeft de accu hiervoor niet opnieuw te koppelen.
 
 [Wat is er nieuw in 0.6.2?](docs/releases/0.6.2.md) · [De appgrenzen invullen](docs/dashboard.md#energy-life) · [Bijwerken en controleren](docs/bijwerken.md)
 
@@ -69,8 +73,8 @@ Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft ge
 > Laat in Energy Life bij **Master → Instellingen** de **Energiezuinige modus** op **Uit** staan. Staat die optie aan en is er 30 minuten geen belasting en geen laad- of ontlaadvraag, dan kan de accu in de spaarstand gaan. Home Assistant kan de accu dan niet met een geplande opdracht wekken. [Bekijk de stappen en de gevolgen voor de back-upuitgang](docs/installatie.md#laat-de-energiezuinige-modus-uit)
 
 1. Open de **Marktplaats** van je eigen Home Assistant via de knop hieronder. Kies je eigen Home Assistant-adres als daarom wordt gevraagd. Voeg deze repository toe. Bij de eerste keer koppelt de Marktplaats je eigen GitHub-account.
-2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.2 mag **Pre-release** uit blijven staan.
-3. Open **VitaPower installatiehulp** via de tweede link hieronder. Kies **Meekijken met een statusdashboard** om in de zijbalk te beginnen. Kies **Planning en lokale sturing voorbereiden** voor de prijsplanning, de pakketten en het volledige dashboard. De wizard toont de voorgestelde bestanden voor je bevestigt. De fysieke accubediening begint uit.
+2. Open de projectpagina in de Marktplaats en kies **Installeren**. Laat **Pre-release** uit voor de stabiele versie.
+3. Open **VitaPower installatiehulp** via de tweede link hieronder. Kies **Alleen uitlezen zonder EMHASS** voor een nieuwe koppeling of **Meekijken met een statusdashboard** voor een bestaande koppeling. Wil je de accu laten regelen? Kies **Planning en lokale sturing voorbereiden** voor de prijsplanning en het volledige dashboard. De fysieke accubediening begint uit.
 
 [![Open de VitaPower-repository in de Marktplaats](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)
 

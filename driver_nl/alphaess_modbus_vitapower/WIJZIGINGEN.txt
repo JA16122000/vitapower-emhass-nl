@@ -1,4 +1,4 @@
-VitaPower NL 0.6.1 voor Home Assistant
+VitaPower NL 0.6.2 voor Home Assistant
 24 december 2026
 
 Deze lokale driver is een door VitaPower met EMHASS NL onderhouden
@@ -15,6 +15,11 @@ ook voor de in deze map opgenomen Modbus-bibliotheek.
 
 Wijzigingen ten opzichte van de oorspronkelijke 0.4.0
 
+- Bij het toevoegen kun je voor alleen uitlezen kiezen, ook via de
+  installatiewizard. In deze modus gebruikt de driver uitsluitend
+  leesopdrachten en voegt hij alleen sensoren toe. De bedrijfsmodus
+  en eventuele lopende opdrachten van de accu blijven ongemoeid.
+  Een adreswijziging verandert deze keuze niet.
 - De configuratie en bestaande unieke entiteitsnamen blijven bruikbaar.
   De opstart controleert het serienummer en twee neutrale terugmeldingen
   vóór de bediening beschikbaar komt. Een onbekende externe opdracht
@@ -48,3 +53,6 @@ select.py, diagnostics.py, vertalingen, pictogrammen en de ingesloten
 device.py en dispatch.py. Nieuwe modules verzorgen onder meer de
 verbinding, profielbewaking, firmwarecontrole en meetdiagnostiek.
 Meld problemen met deze variant bij JA16122000/vitapower-emhass-nl.
+
+0.6.2 biedt bij het koppelen de keuze om de accu alleen uit te lezen.
+In die modus ontbreken de bediening en de schrijfacties via Modbus.

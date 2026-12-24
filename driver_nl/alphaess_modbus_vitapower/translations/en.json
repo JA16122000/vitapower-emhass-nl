@@ -4,7 +4,10 @@
       "already_configured": "Device is already configured",
       "reconfigure_successful": "Reconfiguration was successful",
       "unique_id_mismatch": "Please reconfigure the same battery you originally set up.",
-      "offline_only": "This offline test does not support device connections."
+      "offline_only": "This offline test does not support device connections.",
+      "invalid_import": "Check the LAN address, Modbus port and unit ID in the setup wizard.",
+      "cannot_connect": "Could not reach the VitaPower. Check the LAN cable and make sure the Modbus connection is free.",
+      "not_a_vitapower": "The device answered, but did not report a VitaPower serial number."
     },
     "error": {
       "cannot_connect": "Failed to connect: {error}",
@@ -28,6 +31,21 @@
         "data": {
           "host": "Host",
           "port": "Port",
+          "unit_id": "Modbus unit ID",
+          "read_only": "Read only"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of the battery's LAN port. Modbus TCP is not served over Wi-Fi.",
+          "port": "The Modbus TCP port to connect to.",
+          "unit_id": "The battery's Modbus unit ID. A VitaPower answers on 85.",
+          "read_only": "Only add sensors. The driver sends no commands to the battery. EMHASS is optional."
+        },
+        "description": "Set up an AlphaESS VitaPower reached over its LAN port. The battery accepts a single Modbus client, so stop any other software that polls it first."
+      },
+      "monitor": {
+        "data": {
+          "host": "Host",
+          "port": "Port",
           "unit_id": "Modbus unit ID"
         },
         "data_description": {
@@ -35,7 +53,8 @@
           "port": "The Modbus TCP port to connect to.",
           "unit_id": "The battery's Modbus unit ID. A VitaPower answers on 85."
         },
-        "description": "Set up an AlphaESS VitaPower reached over its LAN port. The battery accepts a single Modbus client, so stop any other software that polls it first."
+        "description": "You chose read-only monitoring in the setup wizard. The driver only adds sensors and sends no commands. Use the LAN port and make sure no other app is connected to this battery via Modbus.",
+        "title": "Read VitaPower sensors only"
       }
     }
   },
