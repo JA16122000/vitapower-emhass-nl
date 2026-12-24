@@ -25,7 +25,7 @@ class CompleteRelease(UpdateEntity):
         if not release or release.get("tag_name") != self.latest_version:
             return None
         body = release.get("body")
-        return body.strip() or None if isinstance(body, str) else None
+        return (body.strip() or None) if isinstance(body, str) else None
 
     def __init__(self, manager):
         self.manager = manager

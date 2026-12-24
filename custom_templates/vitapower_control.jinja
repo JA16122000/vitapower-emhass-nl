@@ -13,11 +13,12 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro sample(id, unit, age, now_s, normalized, returns) -%}
+{% macro sample(id, unit, age, now_s, normalized, returns, require_report=false) -%}
   {% set s = states[id] %}
   {% set t = (sample_time|as_function)(s, normalized) %}
   {% set ok = s is not none and unit == s.attributes.get('unit_of_measurement')
-      and is_number(s.state) and 0 <= now_s-t <= age %}
+      and is_number(s.state) and 0 <= now_s-t <= age
+      and (not require_report or 0 <= now_s-as_timestamp(s.last_reported,0) <= age) %}
   {% do returns(dict(value=s.state|float, at=t) if ok else none) %}
 {%- endmacro %}
 
@@ -27,11 +28,19 @@
   {% do returns(s.state if s is not none and 0 <= now_s-t <= age and s.state in ['on','off'] else none) %}
 {%- endmacro %}
 
+{% macro nl_driver(hw, returns) -%}
+  {% set driver = state_attr(hw.writer_number,'driver') if hw.get('writer_number') else none %}
+  {% do returns(driver is string and driver.startswith('VitaPower NL ')) %}
+{%- endmacro %}
+
 {% macro p1(hw, now_s, returns) -%}
+  {# Apply the active driver's freshness checks before claiming control or recovering. #}
+  {% set nl = (nl_driver|as_function)(hw) %}
+  {% set age = 5 if nl else 10 %}
   {% set get = sample|as_function %}
-  {% set w = get('sensor.vp_grid_power', 'W', 10, now_s, true) %}
-  {% set v = get('sensor.vp_voltage', 'V', 10, now_s, true) %}
-  {% set a = get('sensor.vp_grid_current', 'A', 10, now_s, true) %}
+  {% set w = get('sensor.vp_grid_power', 'W', age, now_s, true, require_report=nl) %}
+  {% set v = get('sensor.vp_voltage', 'V', age, now_s, true, require_report=nl) %}
+  {% set a = get('sensor.vp_grid_current', 'A', age, now_s, true, require_report=nl) %}
   {% if none in [w,v,a] %}
     {% do returns(none) %}
   {% else %}
@@ -502,7 +511,8 @@
     {% set band = 'middle' %}
   {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
-  {% if not gate or not band or (charging and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
+  {% set nl = (nl_driver|as_function)(hw) %}
+  {% if not gate or not band or ((charging or nl) and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
         or meter is none or fb is none or not val.healthy or none in [soc,ac,ack,remote,requested]
         or not active_ok or not is_number(requested.state) or requested.attributes.get('restored',false)
         or requested.attributes.get('unit_of_measurement') != 'W'
@@ -515,6 +525,10 @@
   {% else %}
     {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
     {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
+    {# setpoint already applies the P1 branch limit. NL also checks the voltage at the inverter. #}
+    {% if nl %}
+      {% set discharge_cap = [discharge_cap, [16,branch]|min * inverter_v.value]|min %}
+    {% endif %}
     {% set minimum = [10,val.caps[4]]|max %}
     {% if band == 'peak' %}{% set minimum = [minimum,row.get('peak_min_soc_pct',minimum)]|max %}{% endif %}
     {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}

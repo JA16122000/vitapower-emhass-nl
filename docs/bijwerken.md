@@ -11,6 +11,10 @@ Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.1 kan *
 
 Controleer na afloop of **VitaPower volledige installatie** versie **0.6.1** toont. Kijk bij de bijgewerkte driver onder **Vermogen setpoint** naar `driver: VitaPower NL 0.6.1`. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
 
+**Gebruik je eigen tussensensoren?** Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. [De juiste bronnen kiezen](compatibiliteit.md)
+
+Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de volledige update inschakelt voor een gestuurde installatie. Meekijken kan zonder deze koppeling.
+
 ## De volledige installatie automatisch bijwerken
 
 Vanaf **0.5.0b25** kun je bij de entiteiten van **VitaPower installatiehulp** de schakelaar **VitaPower automatisch bijwerken** aanzetten. Deze staat bij een nieuwe installatie uit. De installatie controleert GitHub iedere vijf minuten op gepubliceerde VitaPower-uitgaven die de projectcontroles hebben doorstaan. Bij het inschakelen vanaf een bèta worden ook volgende bèta-uitgaven gevolgd. Losse commits op `main` worden niet geïnstalleerd.
@@ -35,7 +39,7 @@ Vanaf **0.5.0b21** gebruikt de planningsgrafiek Statistics Graph Chart Card. De 
 
 ## Hoe komen verbeteringen van onsmam en EMHASS hier terecht?
 
-Het project plant elke vijf minuten een GitHub-controle van de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe driver combineert het pakket de verbeteringen met de lokale opstartbeveiliging. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.
+Het project plant elke vijf minuten een GitHub-controle van de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe versie van de oorspronkelijke driver wordt de referentie met opstartbeveiliging gecontroleerd. Wijzigingen voor de eigen driver VitaPower NL worden afzonderlijk beoordeeld en getest. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.
 
 De VitaPower-release verschijnt op GitHub. Je kunt deze handmatig installeren of volledige automatische updates inschakelen zoals hierboven. Zonder die schakelaar werk je een door VitaPower beheerde driver via de installatiehulp bij. Laat automatisch bijwerken van de oorspronkelijke onsmam-driver uit zolang je deze aangepaste variant gebruikt. EMHASS zelf werk je bij via de app van Home Assistant OS of op je eigen EMHASS-server.
 

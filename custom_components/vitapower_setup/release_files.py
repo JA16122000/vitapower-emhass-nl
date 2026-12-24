@@ -16,6 +16,12 @@ def preview_release(root, mode):
     if assets["conflicts"]:
         raise ValueError("Afwijkende pakketbestanden: " + ", ".join(assets["conflicts"]))
     registration = prepare_config(root, mode=mode)
+    driver = release_driver(root, mode)
+    return assets, registration, driver
+
+
+def release_driver(root, mode):
+    """Both initial preflight and final activation require an identified managed driver."""
     driver = check_guarded_driver(root) if mode == "guided" else None
     # A pending install or restore describes its target, not the active driver.
     # Only the wizard may finish that separately reviewed transaction.
@@ -26,7 +32,7 @@ def preview_release(root, mode):
     if driver is not None and not any(marker in driver for marker in (
             "met opstartbeveiliging", "referentie met beveiliging")):
         raise ValueError("Werk de bewaakte driver eerst bij via de installatiehulp.")
-    return assets, registration, driver
+    return driver
 
 
 def _restore_registration(root, before, desired):

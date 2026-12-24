@@ -126,7 +126,10 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.entry = SimpleNamespace(entry_id="test", data={"installation_mode": "guided", "auto_update_enabled": True},
                                      runtime_data={"hardware": {"writer_select": "select.real", "remote_active": "binary_sensor.real"}})
         self.hass = Mock(data={}, loop=asyncio.get_running_loop())
-        self.hass.states.get.return_value = None
+        self.hass.states.get.return_value = SimpleNamespace(state="off", attributes={})
+        drivers = patch.object(updater, "release_driver", return_value="managed")
+        self.driver_preflight = drivers.start()
+        self.addCleanup(drivers.stop)
         self.hass.states.is_state.side_effect = lambda entity, value: value == "on" or value == "Automatisch"
         self.hass.config.path.return_value = "/config"
         self.hass.config_entries.async_update_entry.side_effect = lambda entry, *, data: setattr(entry, "data", data)
@@ -140,6 +143,28 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         boundary = patch.dict(sys.modules, {"homeassistant.components": stubs["homeassistant.components"]})
         boundary.start()
         self.addCleanup(boundary.stop)
+
+    async def test_incomplete_setup_does_not_lock_wizard_or_disarm(self):
+        self.hass.states.get.return_value = None
+        await self.manager.check(install=True)
+        self.assertIsNone(self.manager.pending)
+        self.assertIn("installatiehulp", self.manager.error)
+        self.driver_preflight.assert_not_called()
+        self.manager.release_control.assert_not_awaited()
+        self.hass.states.get.return_value = SimpleNamespace(state="off", attributes={})
+        self.driver_preflight.side_effect = ValueError("private folder")
+        await self.manager.check()
+        self.assertIsNone(self.manager.pending)
+        self.assertIn("installatiehulp", self.manager.error)
+        self.assertNotIn("private", self.manager.error)
+        self.manager.release_control.assert_not_awaited()
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_preflight_leaves_monitor_independent_of_battery(self):
+        self.entry.data["installation_mode"] = "monitor"
+        self.hass.states.get.return_value = None
+        await self.manager.check_setup()
+        self.driver_preflight.assert_not_called()
 
     async def test_resume_waits_for_pending_helper_changes(self):
         self.entry.data.update(release_update_resume=True, pending_helpers={"local": 1200})
