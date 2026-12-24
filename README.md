@@ -61,6 +61,12 @@ Bij een bestaande installatie geldt het oude plafond totdat je het profiel opnie
 
 Ontbreekt er iets? De installatiecontrole opent de volgende stap voor jouw meter of prijsbron. Op Home Assistant OS kan de wizard na jouw bevestiging ook EMHASS installeren. Je koppelt zelf je meter en accounts en start de app na het instellen. [Onderdelen koppelen](docs/onderdelen.md)
 
+### Moet ik de laadgrens uit de app ook in Home Assistant invullen?
+
+**Nee, je hoeft de waarde uit Energy Life niet over te nemen.** Bij een [praktijkproef met VitaPower NL](docs/hardware.md#laadgrens-in-energy-life) bevestigde de accu een opdracht van 3.680 W. Met de appgrens op 3.200 W bleef het gemeten laadvermogen na het opbouwen tussen 3.198 en 3.202 W.
+
+De planner kan de appinstelling niet uitlezen. Wil je dat hij ook met het lagere vermogen rekent, dan kun je in Home Assistant dezelfde of een lagere grens kiezen. Houd altijd de grenzen van je eigen installatie aan.
+
 ## Wat zie je op het dashboard?
 
 | Onderdeel | Waar dient het voor? |
