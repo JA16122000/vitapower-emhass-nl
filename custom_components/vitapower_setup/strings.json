@@ -85,7 +85,7 @@
       },
       "planner": {
         "title": "3 · EMHASS and forecasts",
-        "description": "Use the direct EMHASS server address and enter your tokens, if available. Leave token fields empty to keep the existing credentials. The chosen installation determines capacity and maximum power. Smaller model limits are retained. Physical limits follow in the last step. [Setup guide](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}. [Find your API tokens](/local/vitapower-hulp/index.html#start)",
+        "description": "Use the direct EMHASS server address and enter your tokens, if available. Leave token fields empty to keep the existing credentials. The chosen installation determines capacity and maximum power. Smaller model limits are retained. Physical limits follow in the last step. You can enter optional app limits for planning later on the dashboard under Prijsbron en regeling → Energy Life. [Setup guide](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}. [Find your API tokens](/local/vitapower-hulp/index.html#start)",
         "data": {
           "ha_url": "Home Assistant URL reachable from Core",
           "ha_token": "New Home Assistant access token",

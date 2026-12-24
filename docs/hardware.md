@@ -67,7 +67,7 @@ De omvormer meldde tegen het einde 229 V. Met de ingestelde groepsgrens van 16 A
 
 **Gevolg voor de planning.** Je hoeft de laadgrens uit de app niet dubbel in te vullen. VitaPower NL leest de appinstelling zelf niet uit. De sensoren voor het maximale laadvermogen van het batterijbeheersysteem (BMS) en de lokaal toegepaste AC-laadgrens geven andere waarden weer. Daardoor kan de planner meer energie in een kwartier verwachten dan de accu opneemt. Bij constant 3.680 W is dat 0,92 kWh per kwartier, bij 3.200 W is het 0,80 kWh.
 
-Wil je de planning hierop afstemmen, kies dan ook in Home Assistant een passende lagere laadgrens. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.
+Wil je de planning hierop afstemmen, vul dan op het dashboard onder [Energy Life](dashboard.md#energy-life) het veld **Laden** in. De fysieke laadgrens in Home Assistant kan blijven staan. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.
 
 ## De eerste proef
 

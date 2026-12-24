@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.1**.
+Huidige pakketversie: **0.6.2**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -12,7 +12,15 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 
 **Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
 
-## Nieuw in 0.6.1
+## Nieuw in 0.6.2
+
+**Laat EMHASS rekenen met je instellingen uit Energy Life.** Op het dashboard onder **Prijsbron en regeling → Energy Life** kun je nu apart invullen hoeveel watt de accu mag laden en ontladen volgens de app. Je kunt beide velden op **0** laten staan. Dan blijft de planning werken zoals je gewend bent.
+
+Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft gelden. Je hoeft de accu niet opnieuw te koppelen. De lokale driver blijft op 0.6.1.
+
+[Wat is er nieuw in 0.6.2?](docs/releases/0.6.2.md) · [De appgrenzen invullen](docs/dashboard.md#energy-life) · [Bijwerken en controleren](docs/bijwerken.md)
+
+## Sinds 0.6.1
 
 **VitaPower NL is de nieuwe standaarddriver.** De lokale driver volgt het vermogen aan de huiszijde ongeveer iedere 0,9 seconde. Je ziet afzonderlijk wat de planner vraagt, welke opdracht de accu bevestigt en wat de omvormer werkelijk levert. De driver gebruikt je bevestigde installatieprofiel en controleert de accufase en actuele grenzen voor hij een opdracht verstuurt.
 
@@ -36,7 +44,7 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 ## Installeren via de Marktplaats
 
 1. Open de **Marktplaats** van je eigen Home Assistant via de knop hieronder. Kies je eigen Home Assistant-adres als daarom wordt gevraagd. Voeg deze repository toe. Bij de eerste keer koppelt de Marktplaats je eigen GitHub-account.
-2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.1 mag **Pre-release** uit blijven staan.
+2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.2 mag **Pre-release** uit blijven staan.
 3. Open **VitaPower installatiehulp** via de tweede link hieronder. Kies **Meekijken met een statusdashboard** om in de zijbalk te beginnen. Kies **Planning en lokale sturing voorbereiden** voor de prijsplanning, de pakketten en het volledige dashboard. De wizard toont de voorgestelde bestanden voor je bevestigt. De fysieke accubediening begint uit.
 
 [![Open de VitaPower-repository in de Marktplaats](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)
@@ -65,7 +73,7 @@ Ontbreekt er iets? De installatiecontrole opent de volgende stap voor jouw meter
 
 **Nee, je hoeft de waarde uit Energy Life niet over te nemen.** Bij een [praktijkproef met VitaPower NL](docs/hardware.md#laadgrens-in-energy-life) bevestigde de accu een opdracht van 3.680 W. Met de appgrens op 3.200 W bleef het gemeten laadvermogen na het opbouwen tussen 3.198 en 3.202 W.
 
-De planner kan de appinstelling niet uitlezen. Wil je dat hij ook met het lagere vermogen rekent, dan kun je in Home Assistant dezelfde of een lagere grens kiezen. Houd altijd de grenzen van je eigen installatie aan.
+De planner kan de appinstelling niet uitlezen. Wil je dat hij ook met het lagere vermogen rekent, vul dan op het dashboard de [optionele Energy Life-velden](docs/dashboard.md#energy-life) in. Pas de waarde daar zelf aan als je de appinstelling wijzigt.
 
 ## Wat zie je op het dashboard?
 

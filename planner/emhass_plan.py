@@ -35,6 +35,11 @@ PLAN_BINDINGS = (
     "input_number.vp_branch_limit_a", "input_number.vp_charge_limit_w",
     "input_number.vp_discharge_limit_w",
 )
+# Optional planning hints from Energy Life, independent of physical controls.
+APP_LIMITS = {
+    "input_number.vp_app_charge_limit_w": "charge_w",
+    "input_number.vp_app_discharge_limit_w": "discharge_w",
+}
 PLAN_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError,
                AttributeError, OverflowError, sqlite3.Error)
 
@@ -57,6 +62,10 @@ INSTALLATION_PROFILES.update({
 
 class PlanError(ValueError):
     pass
+
+
+class MissingState(PlanError):
+    """A state endpoint returned 404, e.g. before the new helpers are installed."""
 
 
 def number(value, label, lo=-math.inf, hi=math.inf):
@@ -107,6 +116,8 @@ class Client:
             with urlopen(req, timeout=timeout) as response:
                 return json.load(response)
         except HTTPError as exc:
+            if exc.code == 404 and path.startswith("/api/states/"):
+                raise MissingState(f"{self.label}: HTTP 404 bij {path}") from None
             raise PlanError(f"{self.label}: HTTP {exc.code} bij {path.split('?')[0]}") from None
         except (URLError, TimeoutError, OSError, ValueError):
             raise PlanError(f"{self.label}: geen geldig antwoord") from None
@@ -475,6 +486,34 @@ def model_config(ha, cfg, control_enabled=False):
     return m
 
 
+def app_bindings(ha):
+    """Include both the value and change time in the plan validity check."""
+    bindings = {}
+    for entity in APP_LIMITS:
+        try:
+            state = ha.state(entity)
+        except MissingState:
+            # Existing installations may still have the previous YAML loaded.
+            continue
+        if state.get("attributes", {}).get("restored"):
+            raise PlanError("Wachten op actuele Energy Life-invoer")
+        watts = number(state.get("state"), entity, 0, 3680)
+        if not watts.is_integer():
+            raise PlanError("Vul het vermogen in hele watt in")
+        bindings[entity] = {"state": int(watts), "changed": timestamp(state["last_changed"])}
+    return bindings
+
+
+def planning_model(model, bindings):
+    """Narrow only the optimizer model. Zero leaves that direction unchanged."""
+    result = dict(model)
+    for entity, key in APP_LIMITS.items():
+        watts = bindings.get(entity, {}).get("state", 0)
+        if watts:
+            result[key] = min(result[key], watts)
+    return result
+
+
 def reserve_credit(previous, model, soc, at, automatic_since):
     """Credit measured extra charging and spend it on demand beyond the last ordinary plan."""
     if not previous or previous["profile"] != model.get("installation_profile") or previous["cap"] != model["capacity_wh"]:
@@ -788,7 +827,7 @@ def update_current_net_load(row, grid, battery, now):
     row["load_estimate"] = "actueel netto huisvermogen"
 
 
-def run(config_path, *, reserve_updates=None):
+def run(config_path, *, reserve_updates=None, bindings=None):
     cfg = json.loads(config_path.read_text())
     ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
     emhass = Client(cfg["emhass_url"], cfg["emhass_token"], "EMHASS")
@@ -819,7 +858,8 @@ def run(config_path, *, reserve_updates=None):
     rows = enrich(ha, cfg, rows, tz, start, config_path.parent)
     control = ha.state("input_boolean.vp_control_enabled")
     enabled = control["state"] == "on"
-    model = model_config(ha, cfg["model"], enabled)
+    model = planning_model(model_config(ha, cfg["model"], enabled),
+                           app_bindings(ha) if bindings is None else bindings)
     lookahead = ha.state("input_select.vp_strategy")["state"] == "Vooruit plannen"
     forecast_net = rows[0]["load_w"] - rows[0]["pv_w"]
     if lookahead and enabled:
@@ -892,6 +932,7 @@ def run(config_path, *, reserve_updates=None):
                 except (OSError, sqlite3.Error):
                     first["reserve_status"] = "reservemeting niet opgeslagen"
     result.update(session_id=session_id, price_source=source, prices_updated_at=prices["last_updated"],
+                  planned_charge_limit_w=model["charge_w"], planned_discharge_limit_w=model["discharge_w"],
                   installation_profile=model.get("installation_profile"))
     return result
 
@@ -909,6 +950,7 @@ def plan_context(config_path):
             raise PlanError("Planinstelling is niet beschikbaar: " + entity)
         changed = timestamp(state["last_changed"])
         bindings[entity] = {"state": state["state"], "changed": changed}
+    bindings.update(app_bindings(ha))
     session = bindings["input_text.vp_plan_session"]["state"]
     if session in ("pending", "stopped") or timestamp(session) <= 0:
         raise PlanError("Wachten op de startsessie van Home Assistant")
@@ -1019,7 +1061,7 @@ def published_plan(config_path):
     try:
         context = plan_context(config_path)
         reserve_updates = []
-        candidate = run(config_path, reserve_updates=reserve_updates)
+        candidate = run(config_path, reserve_updates=reserve_updates, bindings=context["bindings"])
         if plan_context(config_path) != context:
             raise PlanError("Sessie, tarieven of instellingen zijn tijdens de berekening veranderd")
         now = datetime.now(UTC).timestamp()

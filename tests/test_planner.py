@@ -46,7 +46,7 @@ class ActivePlanTests(unittest.TestCase):
     quarter = 1800000000  # UTC quarter boundary, independent of wall-clock test time.
 
     def context(self):
-        states = {entity: {"state": "on", "changed": self.quarter - 5} for entity in plan.PLAN_BINDINGS}
+        states = {entity: {"state": "on", "changed": self.quarter - 5} for entity in (*plan.PLAN_BINDINGS, *plan.APP_LIMITS)}
         states["input_text.vp_plan_session"]["state"] = plan.iso(self.quarter - 10)
         return {"config_revision": "a" * 64, "bindings": states,
                 "session_id": plan.iso(self.quarter - 10), "price_source": "Test",
@@ -103,7 +103,7 @@ class ActivePlanTests(unittest.TestCase):
 
     def test_context_change_revokes_fallback_even_if_state_later_returns_to_same_value(self):
         record = {"context": self.context(), "plan": self.candidate(self.quarter + 100)}
-        for entity in plan.PLAN_BINDINGS:
+        for entity in (*plan.PLAN_BINDINGS, *plan.APP_LIMITS):
             changed = self.context()
             changed["bindings"][entity]["changed"] = self.quarter + 120
             with self.subTest(entity=entity):
@@ -159,7 +159,8 @@ class ActivePlanTests(unittest.TestCase):
                     after["config_revision"] = "b" * 64
                 if scenario == "superseded":
                     plan.activate_plan(config.with_name("plan_actief.sqlite3"), self.candidate(self.quarter + 200), context, self.quarter + 202)
-                def solve(_path, *, reserve_updates):
+                def solve(_path, *, reserve_updates, bindings):
+                    self.assertEqual(bindings, context["bindings"])
                     reserve_updates.append((Path(tmp) / "reserve.sqlite3", {"credit": 500, "started": self.quarter + 100}))
                     return self.candidate(self.quarter + 100)
                 with self.clock(self.quarter + 300), patch.object(plan, "plan_context", side_effect=[context, after, after]), patch.object(plan, "run", side_effect=solve), patch.object(plan, "reserve_record") as reserve:
@@ -537,6 +538,7 @@ class PlannerTests(unittest.TestCase):
         prices = day_prices(today) + day_prices(today + timedelta(days=1))
         start = int(now // 900) * 900
         seen = []
+        requests = []
         scenario = {"solve": "ok", "solved": False}
         session = plan.iso(now - 10)
         price_revision = plan.iso(now - 2)
@@ -552,6 +554,7 @@ class PlannerTests(unittest.TestCase):
                 states = {"/api/config": {"time_zone": "Europe/Amsterdam"},
                           "/api/states/input_text.vp_plan_session": {
                               "state": "stopped" if switched and scenario["solve"] == "shutdown" else session},
+                          "/api/states/input_number.vp_app_charge_limit_w": {"state": "675.0", "last_changed": session},
                           "/api/states/input_boolean.vp_control_enabled": {"state": "off"},
                           "/api/states/input_select.vp_strategy": {"state": "Prijsbanden"},
                           "/api/states/sensor.vp_soc": {"state":"50","attributes":{"source_reported_ts":now}},
@@ -560,11 +563,15 @@ class PlannerTests(unittest.TestCase):
                               "attributes":{
                               "source":"Testbron", "status":"ok", "slots":prices}},
                           "/api/states/input_select.vp_price_source": {"state":"Testbron"}}
+                if self.path == "/api/states/input_number.vp_app_discharge_limit_w":
+                    self.send_error(404)
+                    return
                 self.send(states[self.path])
             def do_POST(self):
                 scenario["solved"] = True
                 seen.append(self.path)
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append(data)
                 reply = {"action": plan.ACTION, "dry_run": True, "status": "ok", "plan": [],
                          "timestamp": datetime.now(plan.UTC).isoformat()}
                 for i in range(data["prediction_horizon"]):
@@ -593,6 +600,13 @@ class PlannerTests(unittest.TestCase):
                 server.shutdown()
                 th.join(timeout=2)
         self.assertTrue(answer["valid"])
+        self.assertEqual((answer["planned_charge_limit_w"], answer["planned_discharge_limit_w"]), (675, 800))
+        self.assertEqual(requests[0]["battery_charge_power_max"], 675)
+        self.assertEqual(requests[0]["inverter_ac_input_max"], 675)
+        # EMHASS scales its virtual battery limit inversely to the availability
+        # factor. The separate inverter limit below is already in AC watts.
+        self.assertAlmostEqual(requests[0]["battery_discharge_power_max"] * MODEL["charge_efficiency"], 800)
+        self.assertEqual(requests[0]["inverter_ac_output_max"], 800)
         self.assertEqual(answer["installation_profile"], "plug_4")
         package = planner_package()
         self.assertIn("installation_profile", package["command_line"][0]["sensor"]["json_attributes"])
@@ -604,6 +618,48 @@ class PlannerTests(unittest.TestCase):
         self.assertLessEqual(plan.timestamp(answer["solve_started_at"]), plan.timestamp(answer["generated_at"]))
         self.assertEqual(answer["valid_until"], plan.iso(start + 900))
         self.assertEqual(seen, ["/api/v1/dry-run/naive-mpc-optim"] * 3)
+
+    def test_app_limits_are_optional_and_never_raise_a_limit(self):
+        model = dict(MODEL, charge_w=3680, discharge_w=3565)
+        charge, discharge = plan.APP_LIMITS
+        self.assertEqual(plan.planning_model(model, {}), model)
+        for given, expected in [((0, 0), (3680, 3565)), ((3200, 0), (3200, 3565)),
+                                ((0, 1800), (3680, 1800)), ((3200, 3680), (3200, 3565)),
+                                ((800, 900), (800, 900))]:
+            with self.subTest(given=given):
+                seen = {charge: {"state": given[0]}, discharge: {"state": given[1]}}
+                use = plan.planning_model(model, seen)
+                self.assertEqual((use["charge_w"], use["discharge_w"]), expected)
+                self.assertEqual((model["charge_w"], model["discharge_w"]), (3680, 3565))
+                row = dict(band="low", load_w=500, pv_w=0, price=.2, sell=.04)
+                body = plan.solve_body([row], use, 50, True)
+                self.assertEqual((body["inverter_ac_input_max"], body["inverter_ac_output_max"]), expected)
+                plug = plan.model_config(None, dict(model, installation_profile="plug_8"))
+                self.assertEqual(plan.planning_model(plug, seen), plug)
+
+    def test_app_inputs_distinguish_missing_from_failed_reads(self):
+        def read(value, restored=False):
+            def state(entity):
+                if isinstance(value, Exception):
+                    raise value
+                return {"state": value, "attributes": {"restored": restored}, "last_changed": plan.iso(1234)}
+            return plan.app_bindings(SimpleNamespace(state=state))
+        self.assertEqual(read(plan.MissingState("404")), {})
+        self.assertEqual(read("3200.0")["input_number.vp_app_charge_limit_w"], {"state": 3200, "changed": 1234})
+        for value in (None, True, "unknown", "unavailable", "nan", "0.5", -1, 3681, plan.PlanError("timeout")):
+            with self.subTest(value=value), self.assertRaises(plan.PlanError):
+                read(value)
+        with self.assertRaises(plan.PlanError):
+            read("0", restored=True)
+
+    def test_app_limits_trigger_new_plan_and_expose_effective_watts(self):
+        package = planner_package()
+        routine = next(a for a in package["automation"] if "inhalen" in str(a["triggers"]))
+        for entity in plan.APP_LIMITS:
+            self.assertTrue(any(entity in t.get("entity_id", []) for t in routine["triggers"]))
+            self.assertIn(entity, str(routine["conditions"]))
+        for field in ("planned_charge_limit_w", "planned_discharge_limit_w"):
+            self.assertIn(field, package["command_line"][0]["sensor"]["json_attributes"])
 
     def test_enabled_physical_control_always_caps_model(self):
         class Limits:

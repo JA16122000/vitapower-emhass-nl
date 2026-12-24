@@ -85,7 +85,7 @@
       },
       "planner": {
         "title": "3 · EMHASS en je huisprofiel",
-        "description": "Vul het rechtstreekse EMHASS-adres en eventueel je tokens in. Laat tokenvelden leeg om je bestaande gegevens te behouden. Je opstelling bepaalt de capaciteit en het maximale vermogen. Kleinere plannerlimieten blijven behouden. De fysieke grenzen volgen in de laatste stap. [Handleiding](/local/vitapower-hulp/index.html#installatie)\n\nTokenstatus: {tokens}. [Waar vind ik mijn tokens?](/local/vitapower-hulp/index.html#start)",
+        "description": "Vul het rechtstreekse EMHASS-adres en eventueel je tokens in. Laat tokenvelden leeg om je bestaande gegevens te behouden. Je opstelling bepaalt de capaciteit en het maximale vermogen. Kleinere plannerlimieten blijven behouden. De fysieke grenzen volgen in de laatste stap. Appgrenzen voor de planning kun je later op het dashboard invullen onder Prijsbron en regeling → Energy Life. [Handleiding](/local/vitapower-hulp/index.html#installatie)\n\nTokenstatus: {tokens}. [Waar vind ik mijn tokens?](/local/vitapower-hulp/index.html#start)",
         "data": {
           "ha_url": "Home Assistant-URL bereikbaar vanuit Core",
           "ha_token": "Nieuw Home Assistant-toegangstoken",

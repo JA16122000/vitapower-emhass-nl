@@ -5,6 +5,25 @@ input_text:
     initial: pending
     max: 64
 
+# Zonder initial herstelt HA de invoer. Bij de eerste start betekent 0 geen opgave.
+input_number:
+  vp_app_charge_limit_w:
+    name: VP Energy Life laden voor planning
+    icon: mdi:battery-arrow-up-outline
+    min: 0
+    max: 3680
+    step: 1
+    mode: box
+    unit_of_measurement: W
+  vp_app_discharge_limit_w:
+    name: VP Energy Life ontladen voor planning
+    icon: mdi:battery-arrow-down-outline
+    min: 0
+    max: 3680
+    step: 1
+    mode: box
+    unit_of_measurement: W
+
 command_line:
   - sensor:
       name: VP plan
@@ -23,6 +42,8 @@ command_line:
         - reason
         - price_source
         - installation_profile
+        - planned_charge_limit_w
+        - planned_discharge_limit_w
         - slots
         - plan_revision
         - candidate_status
@@ -183,6 +204,8 @@ automation:
           - input_number.vp_main_limit_a
           - input_number.vp_branch_limit_a
           - input_number.vp_charge_limit_w
+          - input_number.vp_app_charge_limit_w
+          - input_number.vp_app_discharge_limit_w
           - input_number.vp_discharge_limit_w
           - input_select.vp_strategy
           - input_number.vp_avondbuffer_kwh
@@ -206,6 +229,7 @@ automation:
             {% set needed = namespace(after=(now_s // 900)*900) %}
             {% for entity in ['input_text.vp_plan_session','sensor.vp_prices','input_select.vp_price_source',
                              'input_number.vp_main_limit_a','input_number.vp_branch_limit_a',
+                             'input_number.vp_app_charge_limit_w','input_number.vp_app_discharge_limit_w',
                              'input_number.vp_charge_limit_w','input_number.vp_discharge_limit_w',
                              'input_select.vp_strategy','input_number.vp_avondbuffer_kwh'] %}
               {% set s = states[entity] %}
