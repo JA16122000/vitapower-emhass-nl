@@ -23,6 +23,23 @@ from .marketplace_config import ConfigConflict as MarketplaceConfigError, apply_
 from .setup_files import FUSE_RATINGS, INSTALLATION_PROFILES, ConfigConflict, apply_settings, preview_settings, read_settings
 
 
+FORM_LINKS = {
+    "user": {
+        "guide_url": "https://github.com/JA16122000/vitapower-emhass-nl#readme"
+    },
+    "forecasts": {
+        "solcast_url": "https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration",
+        "solcast_account_url": "https://toolkit.solcast.com.au/account"
+    },
+    "installed": {
+        "tools_url": "https://my.home-assistant.io/redirect/tools_yaml/"
+    },
+    "emhass_confirm": {
+        "emhass_url": "https://github.com/davidusb-geek/emhass-add-on"
+    }
+}
+
+
 def choice(options):
     items = [{"value": k, "label": v} for k, v in options.items()] if isinstance(options, dict) else options
     return sel.SelectSelector({"options": items, "mode": "dropdown"})
@@ -146,7 +163,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
 
     def _form(self, step, fields, errors=None, **notes):
         return self.async_show_form(step_id=step, data_schema=vol.Schema(fields),
-                                    errors=errors or {}, description_placeholders=notes)
+                                    errors=errors or {}, description_placeholders={**FORM_LINKS.get(step, {}), **notes})
 
     def _finish(self, entry_data=None):
         editing = self._editing()

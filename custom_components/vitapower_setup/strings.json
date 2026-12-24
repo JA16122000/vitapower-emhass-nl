@@ -11,7 +11,7 @@
       },
       "user": {
         "title": "Set up VitaPower",
-        "description": "Choose what to install. The status dashboard shows checks. Guided setup adds the planner and prepares local control for one VitaPower 3600 AC and a metered single-phase connection. The installation check alone creates a diagnostic sensor. With an existing package you can configure your own meters and tariffs, or review updates. [Installation guide](https://github.com/JA16122000/vitapower-emhass-nl#readme)\n\n{checks}",
+        "description": "Choose what to install. The status dashboard shows checks. Guided setup adds the planner and prepares local control for one VitaPower 3600 AC and a metered single-phase connection. The installation check alone creates a diagnostic sensor. With an existing package you can configure your own meters and tariffs, or review updates. [Installation guide]({guide_url})\n\n{checks}",
         "data": {
           "route": "Setup route"
         }
@@ -107,7 +107,7 @@
       },
       "forecasts": {
         "title": "Connect forecasts",
-        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.For Solcast, enable half-hour detail and the central estimate, then select the aggregate daily forecasts. [Open Solcast in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration) · [My Solcast API key](https://toolkit.solcast.com.au/account)",
+        "description": "Use a load measurement in watts that excludes battery charging. A new installation can start with 24 of your own hourly values in watts beginning at midnight, separated by spaces. External forecasts supply 15-minute slots.For Solcast, enable half-hour detail and the central estimate, then select the aggregate daily forecasts. [Open Solcast in Marketplace]({solcast_url}) · [My Solcast API key]({solcast_account_url})",
         "data": {
           "load_entity": "Household meter or load forecast entity",
           "hourly_w": "Your 24 hourly watt values",
@@ -155,7 +155,7 @@
       },
       "installed": {
         "title": "Finish the installation",
-        "description": "Changed files: {changed}. Configuration backups: {backups}. Storage notices: {warnings}. Driver action result: {driver}. Driver recovery reference: {recovery}.\n\nWhen you have finished, open [Settings → Tools → YAML](https://my.home-assistant.io/redirect/tools_yaml/) and select **Check configuration**. If the check succeeds after any file changes, open [Settings → System](/config/system), select the power menu, then **Restart Home Assistant**. Refresh your browser and open [VitaPower](/vitapower-accu).\n\nFor guided setup, use **Settings → Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure** to select meters, tariffs and limits. Local control starts off with 0 W limits on a new installation.",
+        "description": "Changed files: {changed}. Configuration backups: {backups}. Storage notices: {warnings}. Driver action result: {driver}. Driver recovery reference: {recovery}.\n\nWhen you have finished, open [Settings → Tools → YAML]({tools_url}) and select **Check configuration**. If the check succeeds after any file changes, open [Settings → System](/config/system), select the power menu, then **Restart Home Assistant**. Refresh your browser and open [VitaPower](/vitapower-accu).\n\nFor guided setup, use **Settings → Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure** to select meters, tariffs and limits. Local control starts off with 0 W limits on a new installation.",
         "data": {
           "next": "Next step"
         }
@@ -199,7 +199,7 @@
       },
       "emhass_confirm": {
         "title": "Install EMHASS here?",
-        "description": "After you confirm, Home Assistant will add the [official EMHASS app repository](https://github.com/davidusb-geek/emhass-add-on) if needed and install the stable app. This can take a few minutes. You then configure and start the app yourself.",
+        "description": "After you confirm, Home Assistant will add the [official EMHASS app repository]({emhass_url}) if needed and install the stable app. This can take a few minutes. You then configure and start the app yourself.",
         "data": {
           "confirm": "Yes, add the official app repository if needed and install the stable EMHASS app",
           "back": "Return to the options"
@@ -314,7 +314,7 @@
       "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step."
     },
     "create_entry": {
-      "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use [Check configuration](https://my.home-assistant.io/redirect/tools_yaml/) before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure."
+      "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use **Check configuration** before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure."
     },
     "progress": {
       "install_emhass": "Home Assistant is installing the official EMHASS app. This can take a few minutes."
@@ -414,6 +414,9 @@
   },
   "entity": {
     "sensor": {
+      "ac_cycle_efficiency": {
+        "name": "AC round-trip efficiency"
+      },
       "ac_power_w": {
         "name": "Measured AC power (discharge positive)"
       },

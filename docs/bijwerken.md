@@ -1,5 +1,15 @@
 # VitaPower bijwerken
 
+## Van 0.5.0b37 of 0.5.0b38 naar 0.6.0
+
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.0 hoeft **Pre-release** niet aan.
+
+- **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
+- **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). De correctie voor het laadvermogen staat in een sjabloon buiten de installatiehulp.
+- **Je hebt zelf pakketbestanden aangepast.** Controleer een eventuele conflictmelding en bewaar je aanpassingen. De updater vervangt onbekende versies van beheerde bestanden niet.
+
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.0** toont. Kijk bij automatische sturing of de actuele metingen en het nieuwe kwartierplan beschikbaar zijn. Je instellingen blijven bij een standaardupdate behouden. Een eerdere handmatige laad- of ontlaadopdracht moet je zo nodig opnieuw starten.
+
 ## De volledige installatie automatisch bijwerken
 
 Vanaf **0.5.0b25** kun je bij de entiteiten van **VitaPower installatiehulp** de schakelaar **VitaPower automatisch bijwerken** aanzetten. Deze staat bij een nieuwe installatie uit. De installatie controleert GitHub iedere vijf minuten op gepubliceerde VitaPower-uitgaven die de projectcontroles hebben doorstaan. Bij het inschakelen vanaf een bèta worden ook volgende bèta-uitgaven gevolgd. Losse commits op `main` worden niet geïnstalleerd.

@@ -1,0 +1,223 @@
+"""Read-only round-trip tests with synthetic paired reports and no HA runtime."""
+from datetime import datetime, timezone
+from importlib import import_module
+from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = ROOT / "custom_components/vitapower_setup"
+
+
+def module(name, **attrs):
+    result = ModuleType(name)
+    result.__dict__.update(attrs)
+    return result
+
+
+class Restore:
+    async def async_added_to_hass(self):
+        pass
+
+    async def async_get_last_extra_data(self):
+        return getattr(self, "saved", None)
+
+
+def load():
+    registry = module("homeassistant.helpers.entity_registry", async_get=lambda hass: hass.registry)
+    events = module("homeassistant.helpers.event", async_track_time_interval=Mock(),
+                    async_track_state_change_event=Mock())
+    imports = [
+        module("cycle_test_package", __path__=[str(COMPONENT)]),
+        module("homeassistant"), module("homeassistant.components"),
+        module("homeassistant.components.sensor", SensorEntity=type("Sensor", (), {})),
+        module("homeassistant.core", callback=lambda f: f),
+        module("homeassistant.helpers", entity_registry=registry), registry, events,
+        module("homeassistant.helpers.device_registry", DeviceInfo=dict),
+        module("homeassistant.helpers.restore_state", ExtraStoredData=object, RestoreEntity=Restore),
+        module("homeassistant.util", dt=Mock()),
+    ]
+    with patch.dict(sys.modules, {item.__name__: item for item in imports}):
+        return import_module("cycle_test_package.cycle_entity")
+
+
+class Efficiency(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load()
+
+    def setUp(self):
+        self.now = 1800000000
+        self.ids = ("sensor.power", "sensor.charge")
+        self.registry = {eid: SimpleNamespace(platform=self.mod.DRIVER, disabled_by=None,
+                          device_id="device", config_entry_id="driver", unique_id="tower_" + key)
+                         for eid, key in zip(self.ids, ("ac_power", "state_of_charge"))}
+        self.hass = SimpleNamespace(states={}, registry=SimpleNamespace(async_get=self.registry.get))
+        meters = dict(battery={"entity": self.ids[0]}, soc={"entity": self.ids[1]})
+        self.entry = SimpleNamespace(entry_id="setup", runtime_data={"meters": meters}, data={})
+        self.m = self.mod.CycleMeter()
+
+    def feed(self, seconds, power, start_soc, end_soc=None):
+        for elapsed in range(0, seconds, 5):
+            soc = start_soc if end_soc is None else start_soc + (end_soc-start_soc)*elapsed/seconds
+            self.m.feed(self.now, power, soc)
+            self.now += 5
+
+    def discharge(self, watts=2400, low=70):
+        self.feed(15, -15, 100)
+        self.feed(2700, watts, 100, low)
+        self.feed(3600, -15, low)
+
+    def recharge(self, incoming=-3000, low=70):
+        self.feed(2700, incoming, low, 100)
+        self.feed(10, -15, 100)
+
+    def test_idle_only_counted_inside_the_cycle(self):
+        self.feed(7200, -15, 100)
+        self.feed(100, -190, 99.6)
+        self.discharge()
+        self.recharge()
+        self.assertEqual(self.m.last, dict(efficiency_pct=79.47, in_kwh=2.265021, out_kwh=1.8,
+                                           duration_s=9005, min_soc=70, ended_at=self.now-5))
+        self.assertEqual(self.m.status, "ready")
+
+    def test_both_minima_and_physics(self):
+        for low, out, incoming in [(81, 2400, -3000), (80, 1200, -3000),
+                                   (70, 2600, -2000), (70, 2400, -15)]:
+            self.discharge(out, low)
+            self.recharge(incoming, low)
+            self.assertIsNone(self.m.last)
+
+    def test_no_partial_cycle_after_boot_or_gap(self):
+        self.feed(2700, 2400, 85, 55)
+        self.recharge()
+        self.assertIsNone(self.m.last)
+        for delta in [0, -1, 8.01]:
+            self.discharge()
+            self.now += delta - 5
+            self.recharge()
+            self.assertIsNone(self.m.last)
+        self.discharge()
+        self.m.gap()
+        self.recharge()
+        self.assertIsNone(self.m.last)
+
+    def test_invalid_sample_aborts_without_losing_previous_result(self):
+        self.discharge()
+        self.recharge()
+        old = self.m.last.copy()
+        for ac, soc in [(None, 42), (False, 50), (100, 101), (0, -1), (float("nan"), 80),
+                        (float("inf"), 99), (5000, 70), (0, "unknown")]:
+            self.discharge(2100)
+            self.m.feed(self.now, ac, soc)
+            self.assertEqual(self.m.status, "waiting_full")
+            self.recharge()
+            self.assertEqual(self.m.last, old)
+
+    def test_confirm_recharged_full_after_taper(self):
+        self.discharge()
+        self.feed(2700, -3000, 70, 100)
+        self.feed(10, -160, 100)
+        self.feed(5, -12, 100)
+        self.assertEqual(self.m.status, "confirming_full")
+        self.assertIsNone(self.m.last)
+        self.feed(5, -15, 100)
+        self.assertIsNotNone(self.m.last)
+
+    def test_no_cross_device_fallback_wrong_polarity_or_virtual_sources(self):
+        add = Mock()
+        power = self.registry[self.ids[0]]
+        for field, value in [("device_id", "other"), ("config_entry_id", "other"),
+                             ("platform", "template"), ("unique_id", "other_ac_power"),
+                             ("unique_id", "tower_battery_power"), ("disabled_by", "user")]:
+            with patch.object(power, field, value):
+                self.mod.setup_cycle(self.hass, self.entry, add)
+        self.entry.runtime_data["meters"]["battery"]["polarity"] = -1
+        self.mod.setup_cycle(self.hass, self.entry, add)
+        self.entry.data = {"observations": {"soc": self.ids[1]}}
+        self.mod.setup_cycle(self.hass, self.entry, add)
+        add.assert_not_called()
+        self.entry.data["observations"]["battery"] = self.ids[0]
+        self.mod.setup_cycle(self.hass, self.entry, add)
+        add.assert_called_once()
+        self.assertFalse(add.call_args.args[0][0]._attr_entity_registry_enabled_default)
+
+    def entity(self):
+        obj = self.mod.CycleEfficiency(self.entry, self.mod.sources(self.hass.registry, self.entry))
+        obj.hass = self.hass
+        obj.async_write_ha_state = Mock()
+        obj.async_on_remove = Mock()
+        return obj
+
+    def sample(self, ac, soc, skew=0, unit="W"):
+        def signal(value, unit, ts):
+            return SimpleNamespace(state=str(value), attributes={"unit_of_measurement": unit},
+                                   last_reported=datetime.fromtimestamp(ts, timezone.utc))
+        self.hass.states = {self.ids[0]: signal(ac, unit, self.now),
+                            self.ids[1]: signal(soc, "%", self.now-skew)}
+        self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now, timezone.utc)
+
+    def added(self, obj):
+        # All HA boundary calls are in-memory doubles and resolve synchronously.
+        with self.assertRaises(StopIteration):
+            obj.async_added_to_hass().send(None)
+
+    def test_paired_freshness_repeated_readings_and_cleanup(self):
+        obj = self.entity()
+        self.sample(-15, 100)
+        self.added(obj)
+        self.assertEqual(obj.async_on_remove.call_count, 2)
+        self.assertIsNone(obj.native_value)
+        self.now += 5
+        self.sample(1.6, 99.6, unit="kW")
+        obj._refresh(None)
+        obj._refresh(None)
+        self.now += 5.2
+        self.sample(1.6, 99.6, unit="kW")
+        obj._refresh(None)
+        self.assertAlmostEqual(obj._meter._out_ws, 1600*5.2, places=3)
+        self.assertEqual(obj.async_write_ha_state.call_count, 1)
+        self.now += 9
+        self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now, timezone.utc)
+        obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+        for options in [dict(skew=2), dict(unit="kWh")]:
+            self.sample(700, 100, **options)
+            obj._refresh(None)
+            self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+        self.sample(-10, 100)
+        obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes["status"], "ready")
+        obj._changed(SimpleNamespace(data={"new_state": None}))
+        self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+
+    def test_restore_completed_only_for_same_device(self):
+        self.discharge()
+        self.recharge()
+        first = self.entity()
+        first._meter = self.m
+        self.discharge()
+        self.sample(-10, 70)
+        later = self.entity()
+        later.saved = first.extra_restore_state_data
+        self.added(later)
+        self.assertEqual(later.native_value, 79.47)
+        self.assertEqual(later.extra_state_attributes["status"], "waiting_full")
+        for key, bad in [("min_soc", 90), ("out_kwh", 100), ("efficiency_pct", 101),
+                         ("duration_s", 4), ("ended_at", self.now+1), ("in_kwh", float("nan"))]:
+            other = self.entity()
+            other.saved = first.extra_restore_state_data
+            other.saved.result = {**other.saved.result, key: bad}
+            self.added(other)
+            self.assertIsNone(other.native_value)
+        wrong = self.entity()
+        wrong.saved = first.extra_restore_state_data
+        wrong.saved.device = "another"
+        self.added(wrong)
+        self.assertIsNone(wrong.native_value)
+
+
+if __name__ == "__main__":
+    unittest.main()

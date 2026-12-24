@@ -77,8 +77,8 @@ def render():
         src = (ROOT / "docs" / (key + ".md")).read_text(encoding="utf-8")
         tokens = md.parse(src)
         rewrite_links(tokens)
-        # De kaartentabel linkt naar hoofdstuktitels in dezelfde HTML-pagina.
-        if key == "dashboard":
+        # Behoud de interne links van de kaartentabel en de bijwerkinstructies.
+        if key in {"dashboard", "bijwerken"}:
             for index, token in enumerate(tokens[:-1]):
                 if token.type == "heading_open" and token.tag != "h1":
                     token.attrSet("id", "-".join(tokens[index + 1].content.lower().split()))

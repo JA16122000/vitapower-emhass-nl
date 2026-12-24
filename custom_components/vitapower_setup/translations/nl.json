@@ -11,7 +11,7 @@
       },
       "user": {
         "title": "VitaPower instellen",
-        "description": "Kies wat je wilt installeren. Het statusdashboard laat de installatiechecks zien. Bij de begeleide installatie krijg je ook de planner en kun je later de lokale sturing instellen voor één VitaPower 3600 AC op één bemeten netfase. De losse installatiecheck voegt een diagnosesensor toe. Heb je het pakket al, dan kun je de eigen meters en tarieven instellen of updates bekijken. [Installatiehandleiding](https://github.com/JA16122000/vitapower-emhass-nl#readme)\n\n{checks}",
+        "description": "Kies wat je wilt installeren. Het statusdashboard laat de installatiechecks zien. Bij de begeleide installatie krijg je ook de planner en kun je later de lokale sturing instellen voor één VitaPower 3600 AC op één bemeten netfase. De losse installatiecheck voegt een diagnosesensor toe. Heb je het pakket al, dan kun je de eigen meters en tarieven instellen of updates bekijken. [Installatiehandleiding]({guide_url})\n\n{checks}",
         "data": {
           "route": "Wat wil je nu doen?"
         }
@@ -107,7 +107,7 @@
       },
       "forecasts": {
         "title": "Prognoses koppelen",
-        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots. Kies bij Solcast de totale prognose voor vandaag en morgen. Zet halfuurdetails en de centrale schatting aan in Solcast PV Forecast. [Open Solcast in de Marktplaats](https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration) · [Mijn Solcast API Key](https://toolkit.solcast.com.au/account)",
+        "description": "Gebruik een huismeter in watt waarop het laden van de accu niet als extra huisverbruik wordt meegeteld. Heb je gisteren Home Assistant geïnstalleerd, dan kun je zelf 24 uurwaarden in W opgeven vanaf 00.00 uur, gescheiden met spaties, bijvoorbeeld je eigen nacht-, dag- en avondverbruik. Een externe prognose-entiteit levert kwartieren in het attribuut slots. Kies bij Solcast de totale prognose voor vandaag en morgen. Zet halfuurdetails en de centrale schatting aan in Solcast PV Forecast. [Open Solcast in de Marktplaats]({solcast_url}) · [Mijn Solcast API Key]({solcast_account_url})",
         "data": {
           "load_entity": "Huismeter of gekozen verbruiksprognose",
           "hourly_w": "24 eigen uurwaarden in watt",
@@ -155,7 +155,7 @@
       },
       "installed": {
         "title": "Installatie afronden",
-        "description": "Gewijzigde bestanden: {changed}. Kopieën van de configuratie: {backups}. Opslagmeldingen: {warnings}. Resultaat driveractie: {driver}. Herstelnummer driver: {recovery}.\n\nOpen na het afronden [Instellingen → Hulpmiddelen → YAML](https://my.home-assistant.io/redirect/tools_yaml/) en kies **Configuratie controleren**. Zijn er bestanden gewijzigd en slaagt de controle? Ga naar [Instellingen → Systeem](/config/system), open rechtsboven het aan/uitmenu en kies **Home Assistant opnieuw starten**. Vernieuw je browser en open [VitaPower](/vitapower-accu).\n\nVoor begeleid instellen ga je daarna naar **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Daar kies je meters, tarieven en limieten. Op een nieuwe installatie start de lokale sturing uit en staan beide vermogenslimieten op 0 W.",
+        "description": "Gewijzigde bestanden: {changed}. Kopieën van de configuratie: {backups}. Opslagmeldingen: {warnings}. Resultaat driveractie: {driver}. Herstelnummer driver: {recovery}.\n\nOpen na het afronden [Instellingen → Hulpmiddelen → YAML]({tools_url}) en kies **Configuratie controleren**. Zijn er bestanden gewijzigd en slaagt de controle? Ga naar [Instellingen → Systeem](/config/system), open rechtsboven het aan/uitmenu en kies **Home Assistant opnieuw starten**. Vernieuw je browser en open [VitaPower](/vitapower-accu).\n\nVoor begeleid instellen ga je daarna naar **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Daar kies je meters, tarieven en limieten. Op een nieuwe installatie start de lokale sturing uit en staan beide vermogenslimieten op 0 W.",
         "data": {
           "next": "Volgende stap"
         }
@@ -199,7 +199,7 @@
       },
       "emhass_confirm": {
         "title": "EMHASS hier installeren?",
-        "description": "Na je bevestiging voegt Home Assistant zo nodig de [officiële EMHASS-appbron](https://github.com/davidusb-geek/emhass-add-on) toe en installeert de stabiele app. Dit kan enkele minuten duren. Je configureert en start de app vervolgens zelf.",
+        "description": "Na je bevestiging voegt Home Assistant zo nodig de [officiële EMHASS-appbron]({emhass_url}) toe en installeert de stabiele app. Dit kan enkele minuten duren. Je configureert en start de app vervolgens zelf.",
         "data": {
           "confirm": "Ja, voeg de officiële bron zo nodig toe en installeer de stabiele EMHASS-app",
           "back": "Terug naar de keuze"
@@ -314,7 +314,7 @@
       "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap."
     },
     "create_entry": {
-      "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan [Configuratie controleren](https://my.home-assistant.io/redirect/tools_yaml/) en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren."
+      "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan **Configuratie controleren** en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren."
     },
     "progress": {
       "install_emhass": "Home Assistant installeert de officiële EMHASS-app. Dit kan enkele minuten duren."
@@ -414,6 +414,9 @@
   },
   "entity": {
     "sensor": {
+      "ac_cycle_efficiency": {
+        "name": "AC-cyclusrendement"
+      },
       "ac_power_w": {
         "name": "Gemeten AC-vermogen (ontladen positief)"
       },

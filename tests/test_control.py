@@ -176,6 +176,21 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.advice("manual_charge", house_amps=10, amps=12), 0)
         self.assertEqual(self.advice("manual_charge", house_amps=10, amps=12, grid_w=2700), 0)
 
+    def test_charge_takeover_uses_the_writer_step_for_every_integer_plan(self):
+        # Issue 47. Re-evaluate while dispatch is still off and the accepted
+        # setpoint is still zero, including after the number has been written.
+        for watts in range(3681):
+            previous = 0
+            for _ in range(2):
+                fb = self.feedback(previous=previous, accepted=0, remote=False)
+                previous = self.advice("economic_charge", plan_w=watts, charge_setting=3680,
+                                       charge_cap=3680, feedback=fb)
+                self.assertEqual(previous, watts // 10 * 10, watts)
+        fb = self.feedback(previous=70, accepted=0, remote=False)
+        self.assertEqual(self.advice("economic_charge", plan_w=80, feedback=fb), 0)
+        self.assertEqual(self.advice("economic_charge", plan_w=78, charge_cap=69, feedback=fb), 60)
+        self.assertEqual(self.advice("economic_charge", plan_w=78, soc=95, feedback=fb), 0)
+
     def test_charge_reduction_is_not_reversed_by_an_older_ac_sample(self):
         # A load step was followed by a 3220 W command. P1 already sees the
         # reduction, while the five-second AC sample still says 3590 W charge.
@@ -645,6 +660,48 @@ class CommissioningTest(unittest.TestCase):
         self.assertEqual(self.current(self.hw,self.now_s,physical=True),0)
         self.assertTrue(self.permitted(self.hw,self.now_s,"Automatisch",stamp.isoformat(),0,self.now_s))
         self.states[self.status_id].attributes["confirmed_profile"] = None
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+
+    def test_issue_47_takeover_for_a_fixed_16_kwh_profile_on_l3(self):
+        profile = "fixed_16@L3-25"
+        self.hw["installation_profile"] = profile
+        self.states[self.status_id].attributes["confirmed_profile"] = profile
+        sources = {"grid": "sensor.test_power_l3", "voltage": "sensor.test_voltage_l3",
+                   "current": "sensor.test_current_l3"}
+        self.states[self.status_id].attributes["phase_sources"] = sources
+        for key, sensor in (("grid", "grid_power"), ("voltage", "voltage"), ("current", "grid_current")):
+            self.states["sensor.vp_" + sensor].attributes.update(source_entity=sources[key], source_polarity=1)
+        for key, value in (("charge_limit_w", 3680), ("branch_limit_a", 16), ("main_limit_a", 22.5)):
+            self.states["input_number.vp_" + key].state = str(value)
+        self.states["input_select.vp_mode"].state = "Automatisch"
+        self.add("input_select.vp_strategy", "Vooruit plannen")
+        self.add("input_select.vp_price_source", "Test")
+        self.add("sensor.vp_prices", 96, source="Test")
+        dt = lambda t: datetime.fromtimestamp(t, timezone.utc)
+        self.states["sensor.vp_prices"].last_updated = dt(self.now_s - 35)
+        edge = self.now_s // 900 * 900
+        for entity in self.states.values():
+            entity.last_changed = dt(self.now_s - 38)
+        for plan, expected in ((70, 70), (78, 70), (2090, 2090), (2097, 2090)):
+            with self.subTest(plan=plan):
+                self.add("sensor.vp_plan", "ready", valid=True, installation_profile=profile,
+                         session_id=self.states("input_text.vp_plan_session"), price_source="Test",
+                         prices_updated_at=dt(self.now_s - 35).isoformat(),
+                         solve_started_at=dt(self.now_s - 30).isoformat(),
+                         generated_at=dt(self.now_s - 29).isoformat(),
+                         valid_until=dt(edge + 900).isoformat(),
+                         slots=[dict(start=edge, end=edge+900, band="low", power_w=plan, lookahead=True)])
+                writer = self.states[self.hw["writer_number"]]
+                writer.state = "0"
+                for _ in range(4):
+                    request = self.current(self.hw, self.now_s, physical=True)
+                    self.assertEqual(request, expected)
+                    writer.state = str(request)
+                    writer.last_changed = dt(self.now_s - 1)
+                    plan_id = self.states.attr("sensor.vp_plan", "solve_started_at")
+                    self.assertTrue(self.permitted(self.hw, self.now_s, "Automatisch", plan_id, request, self.now_s))
+
+        self.states["sensor.vp_grid_current"].attributes["source_entity"] = "sensor.test_current_l1"
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 
     def test_physical_handover_preserves_charge_discharge_and_rest_with_live_guards(self):

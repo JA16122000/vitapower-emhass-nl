@@ -1,12 +1,24 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.5.0b38**.
+Huidige pakketversie: **0.6.0**.
+
+[![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
+[![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
+[![Steun de ontwikkeling via Tikkie](https://img.shields.io/badge/Steun%20via%20Tikkie-007f76?logo=githubsponsors&logoColor=white)](https://tikkie.me/pay/u23194hdu4596oe647vk)
 
 Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren kan de accu het gemeten huisverbruik volgen. Het dashboard laat zien wat EMHASS plant, wat de accu werkelijk doet en hoeveel vermogen er nog door je P1-meter gaat.
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
 
 **Begin met meekijken in Home Assistant 2026.11.3 of hoger.** Heb je al een gekoppelde VitaPower, dan toont het statusdashboard de beschikbare metingen. Voor laden en ontladen kies je eerst het profiel van je woning en accu, en koppel je je eigen meter, prijsbron en EMHASS. [Benodigdheden](docs/vereisten.md)
+
+## Nieuw in 0.6.0
+
+**Vooruit plannen** houdt het laadvermogen bij de start stabiel als het plan tussen twee stappen van 10 W valt. Zo blijft een plan van 78 W op 70 W staan zolang de metingen en grenzen dat toelaten. [Alle wijzigingen en testresultaten](docs/releases/0.6.0.md)
+
+De optionele sensor [AC-cyclusrendement](docs/dashboard.md#ac-cyclusrendement) laat zien hoeveel van de opgenomen energie je accu bij een volledige cyclus weer levert.
+
+**Gebruik je al b37 of b38?** Laat de volledige updater zijn werk doen of kies **VitaPower volledige installatie** bij de updates. Je hoeft je meter, tarieven en vermogensgrenzen normaal niet opnieuw in te stellen. [Zo controleer je de update](docs/bijwerken.md)
 
 ## Net een accu gekocht?
 
@@ -22,7 +34,7 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 ## Installeren via de Marktplaats
 
 1. Open de **Marktplaats** van je eigen Home Assistant via de knop hieronder. Kies je eigen Home Assistant-adres als daarom wordt gevraagd. Voeg deze repository toe. Bij de eerste keer koppelt de Marktplaats je eigen GitHub-account.
-2. Open de projectpagina in de Marktplaats en kies **Installeren**. Kies voor deze bèta zo nodig de optie **Pre-release**.
+2. Open de projectpagina in de Marktplaats en kies **Installeren**. Voor versie 0.6.0 mag **Pre-release** uit blijven staan.
 3. Open **VitaPower installatiehulp** via de tweede link hieronder. Kies **Meekijken met een statusdashboard** om in de zijbalk te beginnen. Kies **Planning en lokale sturing voorbereiden** voor de prijsplanning, de pakketten en het volledige dashboard. De wizard toont de voorgestelde bestanden voor je bevestigt. De fysieke accubediening begint uit.
 
 [![Open de VitaPower-repository in de Marktplaats](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)

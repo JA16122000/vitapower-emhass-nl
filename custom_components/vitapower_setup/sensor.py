@@ -22,6 +22,10 @@ async def async_setup_entry(
     async_add_entities([SetupStatus(entry)], True)
     setup_observations(hass, entry, async_add_entities)
 
+    # No entities or subscriptions for unsupported meter combinations.
+    from .cycle_entity import setup_cycle
+    setup_cycle(hass, entry, async_add_entities)
+
 
 class SetupStatus(SensorEntity):
     _attr_name = "VP installatiestatus"

@@ -25,7 +25,7 @@ TESTS = (
     "test_appliance_cycles.py", "test_release_update.py",
     "core_smoke.py", "dashboard.mjs", "test_cards.py", "test_control.py", "test_driver_control.py", "test_driver_install.py", "test_driver_timing.py",
     "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py", "test_history_transition.py",
-    "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py", "test_observations.py",
+    "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py", "test_observations.py", "test_cycle.py",
     "marketplace_core_smoke.py", "test_marketplace_bundle.py", "test_marketplace_config.py", "test_dependency_onboarding.py", "test_emhass_app.py",
     "test_upstream_driver.py", "test_upstream_release.py", "test_upstream_releases.py", "test_upstream_candidate.py",
 )
@@ -34,7 +34,7 @@ TESTS = (
 def source_files(root):
     """Gebruik voor de bron-ZIP dezelfde publieke runtimebestanden als de installatie."""
     source = {path for path, _ in files(root, tibber=True, nordpool=True)}
-    source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".gitignore", ".gitattributes",
+    source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".github/FUNDING.yml", ".gitignore", ".gitattributes",
                                            ".github/workflows/controle.yml", ".github/workflows/upstream.yml"))
     source.update(root / "docs" / f"{chapter}.md" for chapter in CHAPTERS)
     source.add(root / "docs" / "releases" / (VERSION + ".md"))
