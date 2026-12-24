@@ -219,3 +219,11 @@ views:
                   name: Gevraagd vermogen (+ laden)
               - entity: sensor.vp_confirmed_setpoint
                 name: Bevestigd setpoint (+ laden)
+              - type: section
+                label: Energy Life · alleen voor planning
+              - entity: input_number.vp_app_charge_limit_w
+                name: Laden
+              - entity: input_number.vp_app_discharge_limit_w
+                name: Ontladen
+              - type: section
+                label: Handmatige invoer · 0 = niet ingevuld

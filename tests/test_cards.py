@@ -55,6 +55,22 @@ class DashboardCards(unittest.TestCase):
         for key in ("tap_action", "hold_action", "double_tap_action"):
             self.assertEqual(master[key], {"action": "none"})
 
+    def test_energy_life_planning_fields_allow_zero_and_restore_after_restart(self):
+        class Loader(yaml.SafeLoader):
+            pass
+        Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
+        config = yaml.load((ROOT / "packages/vitapower_planner.yaml").read_text(), Loader=Loader)
+        rows = read_card("prijs-en-status")["entities"]
+        for direction, name in (("charge", "Laden"), ("discharge", "Ontladen")):
+            with self.subTest(direction=direction):
+                key = f"vp_app_{direction}_limit_w"
+                row, = [r for r in rows if r.get("entity") == f"input_number.{key}"]
+                self.assertEqual(row["name"], name)
+                helper = config["input_number"][key]
+                self.assertEqual((helper["min"], helper["max"], helper["step"]), (0, 3680, 1))
+                self.assertEqual((helper["mode"], helper["unit_of_measurement"]), ("box", "W"))
+                self.assertNotIn("initial", helper)
+
     def test_requested_power_row_tracks_the_measurement(self):
         rows = read_card("prijs-en-status")["entities"]
         advice = "sensor.vp_control_advice"

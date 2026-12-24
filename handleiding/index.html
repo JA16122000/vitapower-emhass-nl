@@ -531,6 +531,34 @@ content: |-
 </code></pre>
 <h2 id="prijsbron-en-actieve-stand">Prijsbron en actieve stand</h2>
 <p>Kies het merk op je contract of <strong>Overige leverancier</strong>. Hier zie je ook de gekozen accustand, toestemming voor fysieke sturing en het verschil tussen gevraagd en bevestigd vermogen. De hoofdschakelaar staat als alleen-lezen status op deze kaart. Voor de eerste inschakeling staan de stappen in de <a href="#hardware">hardwarehandleiding</a>. <a href="#prijzen">Prijsbron koppelen</a></p>
+<h3 id="energy-life">Energy Life</h3>
+<p>Open <strong>Thuisaccu → Prijsbron en regeling → Energy Life</strong>. Neem de maximale vermogens uit de app over in hele watt. Geef alleen de richting op die je wilt meenemen. Je kunt dit op elk moment wijzigen.</p>
+<table>
+<thead>
+<tr>
+<th>Veld</th>
+<th>Betekenis</th>
+<th>Voorbeeld</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Laden</td>
+<td>Maximaal laadvermogen voor de planning</td>
+<td>3200 W</td>
+</tr>
+<tr>
+<td>Ontladen</td>
+<td>Maximaal ontlaadvermogen voor de planning</td>
+<td>3680 W</td>
+</tr>
+</tbody>
+</table>
+<p><strong>0 betekent geen opgave.</strong> Met 0 schakel je laden of ontladen dus niet uit. Beide velden staan bij de eerste start op 0. Home Assistant bewaart je invoer bij een herstart. De koppeling leest deze instellingen niet uit Energy Life en schrijft niets terug naar de app. Pas je de app aan, werk dan desgewenst deze velden bij.</p>
+<p>De planner rekent na een wijziging opnieuw. Hij kiest per richting de laagste toepasselijke grens van het rekenmodel, het installatieprofiel, de actieve lokale limieten en de opgegeven appwaarde. Staat je model voor ontladen op 2.500 W en voer je 3.680 W in, dan blijft het plan op maximaal 2.500 W. Je fysieke bediening en beveiligingen behouden hun eigen instellingen.</p>
+<p>Controleer het resultaat bij de kenmerken van <code>sensor.vp_plan</code>. De waarden <code>planned_charge_limit_w</code> en <code>planned_discharge_limit_w</code> geven de maxima van het berekende plan in watt aan. Wat de accu op dit moment doet, zie je bij <strong>Accuvermogen</strong>.</p>
+<p>Heb je een eigen dashboard? Zoek bij het toevoegen van entiteiten naar <strong>VP Energy Life</strong> of gebruik <code>input_number.vp_app_charge_limit_w</code> en <code>input_number.vp_app_discharge_limit_w</code>. De velden horen bij de installatie met planner. Het dashboard voor alleen meekijken blijft ongewijzigd.</p>
+<h3 id="kaart-voor-prijsbron-en-regeling">Kaart voor prijsbron en regeling</h3>
 <pre><code class="language-yaml">type: entities
 title: Prijsbron en regeling
 show_header_toggle: false
@@ -591,6 +619,14 @@ entities:
       name: Gevraagd vermogen (+ laden)
   - entity: sensor.vp_confirmed_setpoint
     name: Bevestigd setpoint (+ laden)
+  - type: section
+    label: Energy Life · alleen voor planning
+  - entity: input_number.vp_app_charge_limit_w
+    name: Laden
+  - entity: input_number.vp_app_discharge_limit_w
+    name: Ontladen
+  - type: section
+    label: Handmatige invoer · 0 = niet ingevuld
 </code></pre>
 <h2 id="planningsgrafiek">Planningsgrafiek</h2>
 <p>De volledige installatiewizard installeert <strong><a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card van cataseven</a></strong> via de Home Assistant-Marktplaats. Een bestaande installatie wordt hergebruikt; de Marktplaats verzorgt de updates. Dezelfde grafiek komt mee bij nieuwe installaties en bij het bijwerken van de pakketbestanden. Bij een losse YAML-installatie kan de eerste beheerder die het VitaPower-dashboard opent deze stap afronden. Accepteer zo nodig de eerste Marktplaatsmelding en kies <strong>Grafiek opnieuw laden</strong>. Als de grafiekkaart tijdelijk ontbreekt, blijven de kwartierprijzen, planning en schuifregelaar beschikbaar in de eenvoudige lokale weergave.</p>
@@ -619,15 +655,17 @@ plan: sensor.vp_plan
 <p>Voor een geldig resultaat moet de laadstatus tot 80% of lager zijn gedaald en moet de accu minstens 1 kWh hebben geleverd. Een plan dat nooit 100% haalt, levert geen volledige cyclus op. De sensor toont dan geen nieuwe uitslag. Je hoeft de laadgrenzen hiervoor niet te wijzigen.</p>
 <p>Het is een schatting op basis van de gemelde AC-vermogens en de tijd tussen de ontvangen metingen. Als metingen wegvallen, meer dan acht seconden uit elkaar liggen of de installatie opnieuw start, vervalt de lopende cyclus. De laatste geldige uitslag voor hetzelfde apparaat blijft staan. De attributen tonen de meetstatus, de energie in beide richtingen, de laagste laadstatus, de duur en het eindtijdstip.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
-<h2 id="van-0.6.0,-0.5.0b37-of-0.5.0b38-naar-0.6.1">Van 0.6.0, 0.5.0b37 of 0.5.0b38 naar 0.6.1</h2>
-<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.1 kan <strong>Pre-release</strong> uit blijven staan. De volledige updater vervangt de herkende, beheerde driver door <strong>VitaPower NL</strong>. De lokale limieten blijven staan.</p>
+<h2 id="bijwerken-naar-0.6.2">Bijwerken naar 0.6.2</h2>
+<p><strong>Vanaf 0.6.1</strong> krijg je twee <a href="#dashboard">optionele velden voor Energy Life</a> op het standaarddashboard met planner. Beide beginnen op 0. Je hoeft de installatiehulp niet opnieuw te doorlopen. De versie van de lokale driver blijft 0.6.1. Zie je de velden na de volledige update nog niet, vernieuw dan de dashboardpagina.</p>
+<p><strong>Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38</strong> omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.</p>
+<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.2 kan <strong>Pre-release</strong> uit blijven staan. De lokale limieten blijven staan.</p>
 <ul>
 <li><strong>VitaPower automatisch bijwerken staat aan.</strong> Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.</li>
 <li><strong>Je werkt zelf bij.</strong> Kies bij <strong>Instellingen → Updates</strong> de update <strong>VitaPower volledige installatie</strong>. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder <a href="#als-de-marktplaats-vitapower-al-beheert">Als de Marktplaats VitaPower al beheert</a>. Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.</li>
 <li><strong>Je kijkt alleen mee of gebruikt een andere driver.</strong> De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je <a href="#driver">VitaPower NL installeren of bijwerken</a>.</li>
 <li><strong>Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.</strong> Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.</li>
 </ul>
-<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.1</strong> toont. Kijk bij de bijgewerkte driver onder <strong>Vermogen setpoint</strong> naar <code>driver: VitaPower NL 0.6.1</code>. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
+<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.2</strong> toont. Kijk bij de bijgewerkte driver onder <strong>Vermogen setpoint</strong> naar <code>driver: VitaPower NL 0.6.1</code>. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
 <p><strong>Gebruik je eigen tussensensoren?</strong> Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. <a href="#compatibiliteit">De juiste bronnen kiezen</a></p>
 <p>Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de volledige update inschakelt voor een gestuurde installatie. Meekijken kan zonder deze koppeling.</p>
 <h2 id="de-volledige-installatie-automatisch-bijwerken">De volledige installatie automatisch bijwerken</h2>
@@ -965,7 +1003,7 @@ tarief:
 </tr>
 </tbody>
 </table>
-<p>De getallen uit het voorbeeld zijn een simulatiemodel. Neem de modelgrenzen van je eigen batterij en installatie over. De planner rekent voor de accugroep met de ingevulde amperes bij 230 V, tot maximaal 16 A. Voor de hoofdaansluiting past hij een stuurruimte van 0,5 A toe, op de laagste van de gekozen zekering per fase en de lokale stroomlimiet. Het oude profiel blijft begrensd op 24,5 A. De fysieke regelaar controleert daarnaast de actuele spanning, stroom, accugrenzen en het huisverbruik. Bij 222 V aan de omvormer geeft een accugroep met 16 A bijvoorbeeld maximaal ongeveer 3.550 W laadadvies, ook als 3.680 W gepland is. Een bestaande installatie behoudt de gekozen modelgrens en lokale instellingen. De planner kan de in Energy Life gekozen laadgrens niet uitlezen. Wie de planning met die lagere grens wil laten rekenen, kan die ook in Home Assistant instellen. <a href="#hardware">Praktijkmeting en rekenvoorbeeld</a> Bij een ontbrekende benodigde limiet geeft de planner <code>invalid</code>.</p>
+<p>De getallen uit het voorbeeld zijn een simulatiemodel. Neem de modelgrenzen van je eigen batterij en installatie over. De planner rekent voor de accugroep met de ingevulde amperes bij 230 V, tot maximaal 16 A. Voor de hoofdaansluiting past hij een stuurruimte van 0,5 A toe, op de laagste van de gekozen zekering per fase en de lokale stroomlimiet. Het oude profiel blijft begrensd op 24,5 A. De fysieke regelaar controleert daarnaast de actuele spanning, stroom, accugrenzen en het huisverbruik. Bij 222 V aan de omvormer geeft een accugroep met 16 A bijvoorbeeld maximaal ongeveer 3.550 W laadadvies, ook als 3.680 W gepland is. Een bestaande installatie behoudt de gekozen modelgrens en lokale instellingen. De planner kan de in Energy Life gekozen laadgrens niet uitlezen. Onder <a href="#dashboard">Energy Life op het dashboard</a> kun je de laad- en ontlaadgrens voor de planning doorgeven. <a href="#hardware">Praktijkmeting en rekenvoorbeeld</a> Bij een ontbrekende benodigde limiet geeft de planner <code>invalid</code>.</p>
 <p>De <strong>inkoopprijs</strong> komt uit de prijsbronselector op het dashboard. De planner controleert of de bron op <code>sensor.vp_prices</code> overeenkomt met de selectie. Hij deelt alleen een <strong>volledige lokale prijsdag</strong> in. Op een gewone dag vallen de 34 goedkoopste kwartieren in laag en de 29 duurste in hoog. De rest is midden. De aantallen passen zich aan bij zomer- en wintertijd. Bij een gelijke prijs telt het vroegste kwartier eerst. Bij een uurcontract rangschikt de planner de 23, 24 of 25 echte afrekenuren. Alle vier de kwartieren binnen zo’n uur krijgen dezelfde band. Als de prijs een hele uurprijsdag gelijk blijft, valt de dag in midden. Een onvolledige dag morgen verkort de horizon tot vannacht. Een onvolledige dag vandaag of nog maar één bekend rekenkwartier levert geen geldig schema op.</p>
 <p>Stel de <strong>terugleververgoeding</strong> afzonderlijk in. Het voorbeeld gebruikt expliciet € 0/kWh. Voor een vaste vergoeding wijzig je <code>export_price.eur_kwh</code>. Voor wisselende vergoedingen stel je <code>&quot;export_price&quot;: {&quot;mode&quot;: &quot;slots&quot;, &quot;entity&quot;: &quot;sensor.mijn_teruglevertarieven&quot;}</code> in. Die sensor bevat kwartieren met <code>price</code> in €/kWh. Gebruik de vergoeding die op jouw contract van toepassing is. De keuze van inkoopleverancier zet dit bedrag niet automatisch om.</p>
 <h2>3. Je huisverbruik en zonneproductie voorspellen</h2>
@@ -1086,7 +1124,7 @@ tarief:
 <li>Controleer de configuratie onder <strong>Hulpmiddelen → YAML</strong>. Herstart <strong>Home Assistant Core</strong> als deze slaagt. Ga naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL</strong>. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.</li>
 <li>Zoek <strong>Vermogen setpoint</strong> op bij dit apparaat in <strong>Hulpmiddelen → Statussen</strong>. Het attribuut <strong>opstartbeveiliging</strong> moet <strong>1</strong> zijn. Controleer de meetkoppelingen en volg daarna de instructies voor <a href="#hardware">de eerste fysieke proef</a>.</li>
 </ol>
-<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.1</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Kies desgewenst een lagere grens in Home Assistant om de planning erop af te stemmen.</p>
+<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.1</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via <a href="#dashboard">Energy Life op het dashboard</a>.</p>
 <h2>Herstel en geavanceerd beheer vanuit de bronbestanden</h2>
 <p>Het meegeleverde hulpprogramma draait op een computer met Python 3.10 of hoger die de HA-configuratiemap kan openen. Het werkt lokaal, ook via een gemounte netwerkshare. Het controleert de volledige inhoud van de drivermap en herkent de oorspronkelijke versies 0.3.0 en 0.4.0, de bekende referentievarianten met beveiliging 1 en de meegeleverde uitgave. Bij een onbekende versie of een eigen wijziging vermeldt het programma de map die je moet vergelijken. Houd Home Assistant op Eigen gebruik zoals hierboven beschreven en laat andere installaties of updates eerst afronden.</p>
 <p>Gebruik in de uitgepakte installatie-zip de onderstaande opdrachten. Werk je vanuit de GitHub-broncode, vervang dan de map <code>driver/nl</code> door <code>driver_nl</code>. In dit voorbeeld staat de configuratie in <code>/config</code>.</p>
@@ -1267,7 +1305,7 @@ py -3 .\driver\nl\beheer.py install H:\
 <p>De omvormer meldde tegen het einde 229 V. Met de ingestelde groepsgrens van 16 A rondde de regeling de opdracht toen omlaag naar 3.660 W. Het gemeten vermogen bleef rond 3.200 W. Na de proef keerde de regeling terug naar <strong>Automatisch</strong>.</p>
 <p><strong>Zo lees je de metingen.</strong> De teruggelezen opdracht laat zien welk doel de accu heeft geaccepteerd. Het AC-vermogen van de omvormer laat zien hoeveel vermogen de accu werkelijk opneemt. De tabel toont laden als een positief getal. In de ruwe AC-sensor heeft laden een minteken.</p>
 <p><strong>Gevolg voor de planning.</strong> Je hoeft de laadgrens uit de app niet dubbel in te vullen. VitaPower NL leest de appinstelling zelf niet uit. De sensoren voor het maximale laadvermogen van het batterijbeheersysteem (BMS) en de lokaal toegepaste AC-laadgrens geven andere waarden weer. Daardoor kan de planner meer energie in een kwartier verwachten dan de accu opneemt. Bij constant 3.680 W is dat 0,92 kWh per kwartier, bij 3.200 W is het 0,80 kWh.</p>
-<p>Wil je de planning hierop afstemmen, kies dan ook in Home Assistant een passende lagere laadgrens. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.</p>
+<p>Wil je de planning hierop afstemmen, vul dan op het dashboard onder <a href="#dashboard">Energy Life</a> het veld <strong>Laden</strong> in. De fysieke laadgrens in Home Assistant kan blijven staan. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.</p>
 <h2>De eerste proef</h2>
 <ol>
 <li>Controleer dat de native <strong>Sturing</strong> op <code>auto</code> staat en <strong>Dispatch op afstand</strong> uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native <code>off</code> houdt de driver actief 0 W vast.</li>

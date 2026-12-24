@@ -357,6 +357,18 @@ class SampleTest(unittest.TestCase):
         self.assertGreater(watts(row,55,10,at), 0)
         self.assertEqual(watts(row,55,10,at+86400), 0)
 
+    def test_energy_life_edit_invalidates_an_older_plan(self):
+        for direction in ("charge", "discharge"):
+            with self.subTest(direction=direction):
+                entity = f"input_number.vp_app_{direction}_limit_w"
+                self.frame[entity] = SimpleNamespace(state="0", last_changed=datetime.fromtimestamp(self.now_s-30, timezone.utc))
+                self.assertIsNotNone(self.row(self.now_s, physical=True))
+                self.frame[entity].state = "3200"
+                self.frame[entity].last_changed = datetime.fromtimestamp(self.now_s-1, timezone.utc)
+                self.assertIsNone(self.row(self.now_s, physical=True))
+                self.assertIsNone(self.row(self.now_s))
+                del self.frame[entity]
+
     def test_stale_future_and_half_open_plan_windows(self):
         self.assertEqual(self.row(self.now_s)["power_w"], 800)
         self.assertIsNone(self.row(self.now_s - 16))
@@ -766,6 +778,19 @@ class CommissioningTest(unittest.TestCase):
                     self.states["input_select.vp_mode"].state = mode
                     self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
                     self.assertFalse(self.permitted(self.hw, self.now_s, mode, None, 0, self.now_s))
+
+    def test_energy_life_planning_values_do_not_limit_manual_commands(self):
+        self.states[self.hw["remote_active"]].state = "on"
+        self.states[self.hw["writer_select"]].state = "on"
+        for entity in (self.hw["writer_number"], "sensor.vp_confirmed_setpoint"):
+            self.states[entity].last_changed = datetime.fromtimestamp(self.now_s-20, timezone.utc)
+        self.add("input_number.vp_app_charge_limit_w", 250, "W")
+        self.add("input_number.vp_app_discharge_limit_w", 300, "W")
+        for mode, expected in (("Laden", 1000), ("Ontladen", -800)):
+            with self.subTest(mode=mode):
+                self.states["input_select.vp_mode"].state = mode
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
+                self.assertTrue(self.permitted(self.hw, self.now_s, mode, None, expected, self.now_s))
 
     def test_profile_limits_manual_charge_and_discharge_with_raised_helpers(self):
         for key in ("charge_limit", "charge_ac_limit", "discharge_limit", "discharge_ac_limit"):

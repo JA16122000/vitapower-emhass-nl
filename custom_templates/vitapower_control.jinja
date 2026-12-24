@@ -291,6 +291,7 @@
   {% set settings = namespace(at=0) %}
   {% for id in ['input_select.vp_strategy','input_number.vp_avondbuffer_kwh',
                 'input_number.vp_main_limit_a','input_number.vp_branch_limit_a',
+                'input_number.vp_app_charge_limit_w','input_number.vp_app_discharge_limit_w',
                 'input_number.vp_charge_limit_w','input_number.vp_discharge_limit_w'] %}
     {% set s = states[id] %}
     {% if s is not none %}{% set settings.at = [settings.at,as_timestamp(s.last_changed,0)]|max %}{% endif %}

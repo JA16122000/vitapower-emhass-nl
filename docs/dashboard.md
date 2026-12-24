@@ -207,6 +207,25 @@ content: |-
 
 Kies het merk op je contract of **Overige leverancier**. Hier zie je ook de gekozen accustand, toestemming voor fysieke sturing en het verschil tussen gevraagd en bevestigd vermogen. De hoofdschakelaar staat als alleen-lezen status op deze kaart. Voor de eerste inschakeling staan de stappen in de [hardwarehandleiding](hardware.md). [Prijsbron koppelen](prijzen.md)
 
+### Energy Life
+
+Open **Thuisaccu → Prijsbron en regeling → Energy Life**. Neem de maximale vermogens uit de app over in hele watt. Geef alleen de richting op die je wilt meenemen. Je kunt dit op elk moment wijzigen.
+
+| Veld | Betekenis | Voorbeeld |
+|---|---|---|
+| Laden | Maximaal laadvermogen voor de planning | 3200 W |
+| Ontladen | Maximaal ontlaadvermogen voor de planning | 3680 W |
+
+**0 betekent geen opgave.** Met 0 schakel je laden of ontladen dus niet uit. Beide velden staan bij de eerste start op 0. Home Assistant bewaart je invoer bij een herstart. De koppeling leest deze instellingen niet uit Energy Life en schrijft niets terug naar de app. Pas je de app aan, werk dan desgewenst deze velden bij.
+
+De planner rekent na een wijziging opnieuw. Hij kiest per richting de laagste toepasselijke grens van het rekenmodel, het installatieprofiel, de actieve lokale limieten en de opgegeven appwaarde. Staat je model voor ontladen op 2.500 W en voer je 3.680 W in, dan blijft het plan op maximaal 2.500 W. Je fysieke bediening en beveiligingen behouden hun eigen instellingen.
+
+Controleer het resultaat bij de kenmerken van `sensor.vp_plan`. De waarden `planned_charge_limit_w` en `planned_discharge_limit_w` geven de maxima van het berekende plan in watt aan. Wat de accu op dit moment doet, zie je bij **Accuvermogen**.
+
+Heb je een eigen dashboard? Zoek bij het toevoegen van entiteiten naar **VP Energy Life** of gebruik `input_number.vp_app_charge_limit_w` en `input_number.vp_app_discharge_limit_w`. De velden horen bij de installatie met planner. Het dashboard voor alleen meekijken blijft ongewijzigd.
+
+### Kaart voor prijsbron en regeling
+
 ```yaml
 type: entities
 title: Prijsbron en regeling
@@ -268,6 +287,14 @@ entities:
       name: Gevraagd vermogen (+ laden)
   - entity: sensor.vp_confirmed_setpoint
     name: Bevestigd setpoint (+ laden)
+  - type: section
+    label: Energy Life · alleen voor planning
+  - entity: input_number.vp_app_charge_limit_w
+    name: Laden
+  - entity: input_number.vp_app_discharge_limit_w
+    name: Ontladen
+  - type: section
+    label: Handmatige invoer · 0 = niet ingevuld
 ```
 
 ## Planningsgrafiek
