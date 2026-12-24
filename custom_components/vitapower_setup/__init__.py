@@ -87,7 +87,7 @@ async def async_setup_entry(hass, entry):
     if entry.data.get("pending_helpers"):
         ids = [*GUARDS, *entry.data["pending_helpers"]]
         entry.async_on_unload(async_track_state_change_event(hass, ids, changed))
-        entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, changed))
+        entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STARTED, changed))
         await sync()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     updater.start()

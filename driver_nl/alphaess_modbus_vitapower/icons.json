@@ -1,0 +1,125 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "dispatch_active": {
+        "default": "mdi:cloud-outline",
+        "state": {
+          "on": "mdi:cloud-sync-outline"
+        }
+      }
+    },
+    "number": {
+      "power_setpoint": {
+        "default": "mdi:battery-sync-outline"
+      }
+    },
+    "select": {
+      "control_mode": {
+        "default": "mdi:remote",
+        "state": {
+          "on": "mdi:battery-sync",
+          "off": "mdi:battery-lock",
+          "auto": "mdi:battery-outline"
+        }
+      }
+    },
+    "sensor": {
+      "charge_cutoff_soc": {
+        "default": "mdi:battery-arrow-up-outline"
+      },
+      "discharge_cutoff_soc": {
+        "default": "mdi:battery-arrow-down-outline"
+      },
+      "dispatch_soc_target": {
+        "default": "mdi:battery-sync-outline"
+      },
+      "efficiency": {
+        "default": "mdi:percent-outline"
+      },
+      "max_feed_in": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "state_of_health": {
+        "default": "mdi:battery-heart-variant"
+      },
+      "battery_status_raw": {
+        "default": "mdi:information-outline"
+      },
+      "bms_version_raw": {
+        "default": "mdi:chip"
+      },
+      "cell_spread_mv": {
+        "default": "mdi:flash-outline"
+      },
+      "cell_temperature_spread": {
+        "default": "mdi:thermometer-lines"
+      },
+      "fault_mask": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "max_cell_temperature_location": {
+        "default": "mdi:map-marker-outline"
+      },
+      "max_cell_voltage_location": {
+        "default": "mdi:map-marker-outline"
+      },
+      "max_charge_voltage": {
+        "default": "mdi:battery-arrow-up-outline"
+      },
+      "min_cell_temperature_location": {
+        "default": "mdi:map-marker-outline"
+      },
+      "min_cell_voltage_location": {
+        "default": "mdi:map-marker-outline"
+      },
+      "min_discharge_voltage": {
+        "default": "mdi:battery-arrow-down-outline"
+      },
+      "module_count": {
+        "default": "mdi:battery-multiple"
+      },
+      "relay_status_raw": {
+        "default": "mdi:information-outline"
+      },
+      "warning_mask": {
+        "default": "mdi:alert-outline"
+      },
+      "inverter_work_mode": {
+        "default": "mdi:state-machine"
+      },
+      "dispatch_mode_raw": {
+        "default": "mdi:information-outline"
+      },
+      "inverter_fault_mask": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "system_fault_mask": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "inverter_version_0640": {
+        "default": "mdi:chip"
+      },
+      "inverter_version_0645": {
+        "default": "mdi:chip"
+      },
+      "ems_version_core": {
+        "default": "mdi:chip"
+      },
+      "dc_vi_power": {
+        "default": "mdi:flash-outline"
+      },
+      "dc_vi_delta": {
+        "default": "mdi:delta"
+      },
+      "dc_power_direction": {
+        "default": "mdi:swap-horizontal"
+      },
+      "dc_time_to_limit": {
+        "default": "mdi:timer-outline"
+      },
+      "energy_charged_today": {
+        "default": "mdi:battery-charging-outline"
+      }
+    }
+  }
+}

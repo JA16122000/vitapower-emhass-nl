@@ -201,6 +201,12 @@ async def check_complete_release_entity(hass, entry):
         manager.latest = {"tag_name": manager.running_version}
     manager.fetch_latest = local_release
     await local_release()
+    from custom_components.vitapower_setup.update import CompleteRelease, UpdateEntityFeature
+    dialog = CompleteRelease(manager)
+    assert UpdateEntityFeature.RELEASE_NOTES in dialog.supported_features
+    assert await dialog.async_release_notes() is None
+    manager.latest["body"] = "## VitaPower NL\n\nVolledige tekst bij deze versie."
+    assert await dialog.async_release_notes() == manager.latest["body"]
     manager.save()
     entity = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_complete_release")
     assert hass.states.is_state(entity, "on"), hass.states.get(entity)

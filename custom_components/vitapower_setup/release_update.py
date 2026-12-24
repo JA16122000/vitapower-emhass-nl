@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.template import Template
 
 from .const import DOMAIN, DRIVER
-from .release_files import apply_release, verify_release
+from .release_files import apply_release, release_driver, verify_release
 
 REPOSITORY = "JA16122000/vitapower-emhass-nl"
 REPOSITORY_ID = "1479289632"
@@ -68,6 +68,10 @@ def active_graph_revision(revision, urls):
     return None
 
 
+class SetupIncomplete(ValueError):
+    """Wait for the user to complete the wizard, without locking it."""
+
+
 class ReleaseUpdater:
     def __init__(self, hass, entry, running_version):
         self.hass, self.entry, self.running_version = hass, entry, running_version
@@ -109,7 +113,7 @@ class ReleaseUpdater:
         if self.hass.is_running:
             self.schedule()
         else:
-            self.entry.async_on_unload(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self.schedule))
+            self.entry.async_on_unload(self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STARTED, self.schedule))
 
     @callback
     def schedule(self, _event=None):
@@ -222,6 +226,9 @@ class ReleaseUpdater:
                     applied = self.entry.data.get("release_update_applied")
                     # Never downgrade an installed version or follow untagged main.
                     if (install or self.enabled) and version_key(target) >= version_key(self.running_version) and target != applied:
+                        await self.check_setup()
+                        if not install and not self.enabled:
+                            return
                         resume = (self.hass.states.is_state("input_boolean.vp_control_enabled", "on")
                                   and self.hass.states.is_state("input_select.vp_mode", "Automatisch"))
                         self.save(release_update_pending={"version": target, "stage": "download", "resume": resume})
@@ -238,6 +245,9 @@ class ReleaseUpdater:
                             "Home Assistant-fout" if isinstance(exc, HomeAssistantError) else
                             "verbindings- of bestandsfout")
                 self.error = f"VitaPower-update/herstel gestopt ({stage}: {category}); de controle wordt herhaald."
+                if isinstance(exc, SetupIncomplete):
+                    self.error = ("Volledige update nog niet gestart. Controleer de installatiehulp, "
+                                  "de beheerde driver en de koppeling met de accu.")
                 if self.enabled or self.pending:
                     _LOGGER.warning(self.error)
                     from homeassistant.components import persistent_notification
@@ -245,6 +255,23 @@ class ReleaseUpdater:
             finally:
                 self.busy = False
                 self.save()
+
+    async def check_setup(self):
+        """Leave onboarding accessible if an install cannot even start a release."""
+        mode = self.entry.data.get("installation_mode")
+        if mode == "monitor":
+            return
+        hw = self.entry.runtime_data.get("hardware", {})
+        if mode != "guided" or not hw.get("writer_select") or not hw.get("remote_active"):
+            raise SetupIncomplete
+        for key in ("writer_select", "remote_active"):
+            state = self.hass.states.get(hw[key])
+            if state is None or state.state in ("unknown", "unavailable") or state.attributes.get("restored"):
+                raise SetupIncomplete
+        try:
+            await self.hass.async_add_executor_job(release_driver, self.hass.config.path(), mode)
+        except (OSError, ValueError) as exc:
+            raise SetupIncomplete from exc
 
     async def release_control(self):
         config = self.entry.runtime_data
@@ -335,7 +362,7 @@ class ReleaseUpdater:
         persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
 
     async def maybe_resume(self):
-        if not self.entry.data.get("release_update_resume"):
+        if not self.entry.data.get("release_update_resume") or self.entry.data.get("pending_helpers"):
             return
         hw = self.entry.runtime_data.get("hardware", {})
         template = Template("{% from 'vitapower_control.jinja' import released, current, profile_confirmed %}"

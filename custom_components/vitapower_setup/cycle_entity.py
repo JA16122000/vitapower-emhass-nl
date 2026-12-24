@@ -71,6 +71,7 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
         self._meter = CycleMeter()
         self._seen = None
         self._reported = None
+        self._fast = None
         self._attr_unique_id = f"{entry.entry_id}_ac_cycle_efficiency"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id + "_observations")},
                                             name="VitaPower metingen en advies")
@@ -109,6 +110,10 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
         if not state or state.state in ("unknown", "unavailable") or state.attributes.get("restored"):
             self._gap()
             self._publish()
+        elif event.data.get("entity_id") == self._source[0][0] and (
+                state.attributes.get("vitapower_cadence") == "ac900_soc4500"):
+            self._sample()
+            self._publish()
 
     @callback
     def _refresh(self, _):
@@ -136,17 +141,30 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
             self._gap()
             return
         pair = (instant(power.last_reported), instant(soc.last_reported))
+        # Fast AC reports only update the inverter. Reuse the most recent
+        # SOC within one complete polling cycle, never as a fresh endpoint.
+        fast = power.attributes.get("vitapower_cadence") == "ac900_soc4500"
+        if self._fast != fast:
+            self._gap()
+            self._fast = fast
         if (None in pair or not all(0 <= now - ts <= MAX_GAP_S for ts in pair)
-                or abs(pair[0] - pair[1]) > 1):
+                or (fast and (now - pair[0] > 3 or not -1 <= pair[0] - pair[1] <= 6))
+                or (not fast and abs(pair[0] - pair[1]) > 1)):
             self._gap()
             return
         if pair == self._seen:
             return
-        if self._seen and any(a <= b for a, b in zip(pair, self._seen)):
-            self._gap()
-            return
+        if self._seen:
+            ac_gap, soc_gap = (a - b for a, b in zip(pair, self._seen))
+            if (ac_gap < 0 or soc_gap < 0 or soc_gap > MAX_GAP_S
+                    or (fast and ac_gap > 3) or (not fast and min(ac_gap, soc_gap) == 0)):
+                self._gap()
+                return
+            if ac_gap == 0:
+                return
+        fresh_soc = not self._seen or pair[1] > self._seen[1]
         self._seen = pair
-        self._meter.feed(pair[0], watts, pct)
+        self._meter.feed(pair[0], watts, pct, fresh_soc=fresh_soc)
 
 
 def setup_cycle(hass, entry, add):

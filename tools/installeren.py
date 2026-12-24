@@ -14,17 +14,22 @@ ROOT = Path(__file__).resolve().parents[1]
 PRIOR_HASHES = tuple(sorted(path.name for path in (ROOT / "tools").glob("distributie-*.json")))
 COMPONENT = Path("custom_components/vitapower_setup")
 DRIVER = Path("driver/alphaess_modbus_vitapower")
+DRIVER_NL = Path("driver_nl") / DRIVER.name
 
 
-def driver_files(root):
+def driver_files(root, driver=DRIVER):
     """Lever de bekende bewaakte driver mee, buiten de actieve integratiemap."""
-    hashes_path = root / "driver/vingerafdrukken.json"
+    if driver not in (DRIVER, DRIVER_NL):
+        raise ValueError("Onbekend driverpad.")
+    hashes_path = root / driver.parent / "vingerafdrukken.json"
     expected = json.loads(hashes_path.read_text(encoding="utf-8"))["guarded"]
-    paths = [Path("driver/vingerafdrukken.json"), Path("driver/beheer.py")]
+    paths = [driver.parent / name for name in ("vingerafdrukken.json", "beheer.py")]
+    if any((root / p).resolve(strict=True) != root.resolve() / p for p in paths):
+        raise ValueError("Omgeleid bestand in het driverbeheer.")
     for name, sha256 in sorted(expected.items()):
-        path = DRIVER / name
+        path = driver / name
         source = root / path
-        if (not path.is_relative_to(DRIVER) or ".." in path.parts
+        if (not path.is_relative_to(driver) or ".." in path.parts
                 or source.resolve() != root.resolve() / path or digest(source) != sha256):
             raise ValueError(f"Ongeldig bestand in de meegeleverde driver: {name}")
         paths.append(path)
@@ -47,6 +52,10 @@ def files(root, tibber=False, nordpool=False):
     relative = [Path(folder) / name for folder, names in assets.items() for name in names]
     relative.extend(driver_files(root))
     copies = [(root / path, path) for path in relative]
+    # Both trees are staged outside the active integration domain. The wizard
+    # or the reviewed update transaction performs the single, reversible swap.
+    copies.extend((root / path, Path("driver/nl") / path.relative_to(DRIVER_NL.parent))
+                  for path in driver_files(root, DRIVER_NL))
     copies.extend([
         (root / "LICENSE", Path("vitapower-LICENSE.txt")),
         (root / "dashboard/vitapower-monitor.yaml", Path("vitapower-monitor.yaml")),

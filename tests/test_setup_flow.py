@@ -479,6 +479,8 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         done = await self.wiz.async_step_driver({"confirm": True})
         self.assertEqual(done["step_id"], "installed")
         self.assertTrue((driver / "manifest.json").exists())
+        self.assertEqual((driver / "limits.py").read_bytes(),
+                         (ROOT / "driver_nl" / self.flow.DRIVER / "limits.py").read_bytes())
         self.assertRegex(done["description_placeholders"]["recovery"], r"^[0-9a-f]{32}$")
         restore = await self.wiz.async_step_installed({"next": "restore"})
         self.assertEqual(restore["step_id"], "driver_restore")

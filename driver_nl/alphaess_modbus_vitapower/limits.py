@@ -1,0 +1,381 @@
+"""Installation checks for one wizard, one measured phase and one local writer.
+
+The app's limits have no independently verified readback. Local limits only
+restrict the command. They are never evidence that the app authorizes it.
+"""
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from math import isfinite, sqrt
+import re
+from time import monotonic, time
+
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from .const import DOMAIN, MAX_CHARGE_W
+from .entity import source_available
+
+SETUP = "vitapower_setup"
+PROFILE = re.compile(r"(plug|fixed)_(4|8|12|16)(?:@(single|L[123])-(16|20|25|32|35|40|50|63))?")
+MAX_DISCHARGE_W = 3680
+P1 = {
+    "grid": ("sensor.vp_grid_power", "power", "W", 30000),
+    "voltage": ("sensor.vp_voltage", "voltage", "V", 253),
+    "current": ("sensor.vp_grid_current", "current", "A", 100),
+}
+HARDWARE = {
+    "writer_number": ("number", "power_setpoint"),
+    "writer_select": ("select", "control_mode"),
+    "remote_active": ("binary_sensor", "dispatch_active"),
+    "inverter_voltage": ("sensor", "grid_voltage"),
+    "charge_limit": ("sensor", "max_charge_power"),
+    "discharge_limit": ("sensor", "max_discharge_power"),
+    "soc_min": ("sensor", "discharge_cutoff_soc"),
+    "soc_max": ("sensor", "charge_cutoff_soc"),
+    **{key: ("binary_sensor", key) for key in
+       ("battery_fault", "battery_warning", "inverter_fault", "system_fault")},
+}
+BATTERY = {"battery": ("ac_power", 1), "soc": ("state_of_charge", 1),
+           "confirmed": ("dispatch_power", -1)}
+
+
+class CeasePower(HomeAssistantError):
+    """Normal end of an existing own transfer. Never authorizes another load."""
+
+
+def require(ok, reason):
+    if not ok:
+        raise HomeAssistantError("VitaPower: " + reason)
+
+
+def mapping(item):
+    require(isinstance(item, Mapping), "incomplete configuration")
+    return item
+
+
+def finite(n):
+    return type(n) in (int, float) and -1e15 < n < 1e15
+
+
+def timestamp(raw):
+    try:
+        dt = datetime.fromisoformat(raw) if isinstance(raw, str) else raw
+        if isinstance(dt, datetime) and dt.tzinfo:
+            return dt.timestamp()
+    except (ValueError, OverflowError, OSError):
+        pass
+    raise HomeAssistantError("VitaPower: invalid timestamp")
+
+
+def state(hass, name):
+    require(isinstance(name, str) and "." in name, "missing entity")
+    s = hass.states.get(name)
+    require(s is not None and not s.attributes.get("restored")
+            and s.state not in ("unknown", "unavailable", "", None), name)
+    return s
+
+
+def value(hass, name, maximum, age=None, unit=None):
+    s = state(hass, name)
+    try:
+        n = float(s.state)
+    except (ValueError, TypeError, OverflowError):
+        raise HomeAssistantError("VitaPower: invalid " + name) from None
+    require(not isinstance(s.state, bool) and isfinite(n) and abs(n) <= maximum, name)
+    if age is not None:
+        require(0 <= time() - timestamp(s.last_reported) <= age, "stale " + name)
+    if unit:
+        require(s.attributes.get("unit_of_measurement") == unit, "wrong unit " + name)
+    return n
+
+
+@dataclass(frozen=True)
+class Caps:
+    charge_w: int
+    discharge_w: int
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    kwh: int
+    phase: str
+    fuse_a: int
+    ceiling_w: int
+
+
+def parse_profile(name):
+    match = PROFILE.fullmatch(name) if isinstance(name, str) else None
+    require(match, "unsupported profile")
+    wiring, size, phase, fuse = match.groups()
+    kwh = int(size)
+    ceiling = 800 if wiring == "plug" else 2000 if kwh == 4 else 3680
+    # The wizard omits the suffix only for its original single-phase 25 A setup.
+    return Profile(name, kwh, phase or "single", int(fuse or 25), ceiling)
+
+
+def sole_entry(hass, domain):
+    entries = [e for e in hass.config_entries.async_entries(domain)
+               if not e.disabled_by and e.source != "ignore"]
+    require(len(entries) == 1 and entries[0].state.value == "loaded", "ambiguous installation")
+    return entries[0]
+
+
+def installation(hass):
+    """Use the registered status, even if renamed. Never infer a profile from defaults."""
+    wizard = sole_entry(hass, SETUP)
+    config = mapping(getattr(wizard, "runtime_data", None))
+    data = wizard.data
+    require(data.get("installation_mode") in (None, "guided")
+            and not (data.get("profile_change_pending") or data.get("release_update_pending")
+                     or data.get("pending_helpers") or config.get("profile_change_pending"))
+            and config.get("read_profile_revision") == data.get("profile_revision"), "profile pending")
+    profile = parse_profile(config.get("confirmed_profile"))
+    hw = mapping(config.get("hardware"))
+    model = mapping(mapping(config.get("planner")).get("model"))
+    require(profile.name == hw.get("installation_profile") == model.get("installation_profile")
+            and model.get("capacity_wh") == profile.kwh * 1000, "configuration mismatch")
+    registry = er.async_get(hass)
+    eid = registry.async_get_entity_id("sensor", SETUP, f"{wizard.entry_id}_installation_status")
+    row = registry.async_get(eid) if eid else None
+    require(row and row.config_entry_id == wizard.entry_id and not row.disabled_by
+            and not row.device_id and row.platform == SETUP, "missing wizard status")
+    status = state(hass, eid)
+    checks = status.attributes.get("checks")
+    session = timestamp(state(hass, "input_text.vp_plan_session").state)
+    at = timestamp(status.last_reported)
+    require(0 < session <= at and 0 <= time() - at <= 35
+            and status.attributes.get("confirmed_profile") == profile.name
+            and isinstance(checks, (list, tuple))
+            and [mapping(c).get("status") for c in checks if mapping(c).get("id") == "installation_profile"]
+            == ["ok"], "unconfirmed profile")
+    return wizard, profile, hw, mapping(config.get("meters")), status
+
+
+def profile_context(hass):
+    """Pin the profile revision across queued requests and identity waits."""
+    try:
+        wizard, profile, *_ = installation(hass)
+    except HomeAssistantError:
+        return None
+    return wizard.entry_id, wizard.data.get("profile_revision"), profile.name
+
+
+def verify_tower(ctrl, hw, meters):
+    entry = sole_entry(ctrl.hass, DOMAIN)
+    require(entry is ctrl.entry and hw.get("remote_option") == "on"
+            and hw.get("release_option") == "auto", "different writer")
+    registry = er.async_get(ctrl.hass)
+    owners = set()
+
+    def check(eid, domain, key):
+        require(isinstance(eid, str) and eid.startswith(domain + "."), "missing driver channel")
+        row = registry.async_get(eid)
+        require(row and row.platform == DOMAIN and not row.disabled_by and row.device_id
+                and row.config_entry_id == entry.entry_id
+                and row.unique_id == f"{entry.unique_id}_{key}", "different driver channel")
+        owners.add(row.device_id)
+
+    for key, (domain, suffix) in HARDWARE.items():
+        check(hw.get(key), domain, suffix)
+    for key, (suffix, sign) in BATTERY.items():
+        meter = mapping(meters.get(key))
+        require(finite(meter.get("polarity")) and meter["polarity"] == sign, "battery polarity")
+        check(meter.get("entity"), "sensor", suffix)
+    require(len(owners) == 1, "different battery devices")
+
+
+def p1(hass, profile, meters, status, session_start):
+    """Enforce the wizard mapping, channel identities and one coherent P1 sample."""
+    phase = profile.phase.lower()
+    expected = status.attributes.get("phase_sources")
+    registry = er.async_get(hass)
+    stamps, readings, owners, sources = [], [], set(), set()
+    for key, (eid, channel, unit, maximum) in P1.items():
+        saved = mapping(meters.get(key))
+        src, sign = saved.get("entity"), saved.get("polarity")
+        attrs = state(hass, eid).attributes
+        require(isinstance(src, str) and src.startswith("sensor.")
+                and finite(sign) and sign in (-1, 1)
+                and attrs.get("source_entity") == src and not isinstance(attrs.get("source_polarity"), bool)
+                and attrs.get("source_polarity") in (sign, str(int(sign))), "meter mapping")
+        sources.add(src)
+        if phase != "single":
+            row = registry.async_get(src)
+            require(mapping(expected).get(key) == src and sign == 1 and row
+                    and row.platform == "homewizard" and not row.disabled_by
+                    and row.device_id and row.config_entry_id and isinstance(row.unique_id, str)
+                    and row.unique_id.endswith(f"_active_{channel}_{phase}_{unit.lower()}"), "P1 channel")
+            owners.add((row.config_entry_id, row.device_id))
+        raw = attrs.get("source_reported_ts")
+        # Home Assistant can render the template attribute natively or as text.
+        try:
+            t = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            raise HomeAssistantError("VitaPower: invalid P1 timestamp") from None
+        require(not isinstance(raw, bool) and finite(t) and session_start <= t
+                and 0 <= time() - t <= 5, "stale P1 sample")
+        stamps.append(t)
+        readings.append(value(hass, eid, maximum, 5, unit))
+    if phase != "single":
+        require(len(owners) == 1, "mixed P1 meters")
+        entry_id, device_id = owners.pop()
+        dev = dr.async_get(hass).async_get(device_id)
+        require(dev and dev.model_id == "HWE-P1" and entry_id in dev.config_entries, "P1 device")
+    watts, volts, amps = readings
+    require(len(sources) == 3 and max(stamps) - min(stamps) <= 0.6 and volts >= 207
+            and amps >= 0 and abs(watts) <= (amps + 1) * volts, "inconsistent P1 sample")
+    return watts, volts, amps
+
+
+class LocalLimits:
+    revision = 2
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    def current(self, firmware):
+        if not firmware or not firmware.verified or firmware.wrong_device:
+            return None
+        try:
+            _, profile, *_ = installation(self.hass)
+            charge = value(self.hass, "input_number.vp_charge_limit_w", 3680)
+            discharge = value(self.hass, "input_number.vp_discharge_limit_w", 3680)
+        except HomeAssistantError:
+            return None
+        if min(charge, discharge) < 0:
+            return None
+        return Caps(min(int(charge), MAX_CHARGE_W, profile.ceiling_w),
+                    min(int(discharge), MAX_DISCHARGE_W, profile.ceiling_w))
+
+    def status(self, firmware):
+        if not firmware or not firmware.verified or firmware.wrong_device:
+            return "firmware_unknown"
+        return "local_only" if self.current(firmware) else "invalid"
+
+
+def validate_plan(hass, session, mode, profile):
+    """A regular plan or its original row during the bounded quarter handover."""
+    plan = state(hass, "sensor.vp_plan")
+    attrs = plan.attributes
+    require(plan.state == "ready" and attrs.get("valid") is True
+            and attrs.get("session_id") == session
+            and attrs.get("installation_profile") == profile.name, "plan")
+    now = time()
+    start, generated, end = (timestamp(attrs.get(k)) for k in
+                             ("solve_started_at", "generated_at", "valid_until"))
+    q = int(now // 900) * 900
+    require(timestamp(session) <= start <= generated <= now
+            and end - 900 <= start <= generated < end
+            and (end == q + 900 or (end == q and now < q + 60)), "plan expired")
+    source = state(hass, "input_select.vp_price_source")
+    prices = state(hass, "sensor.vp_prices")
+    require(prices.attributes.get("source") == source.state == attrs.get("price_source")
+            and timestamp(prices.last_updated) == timestamp(attrs.get("prices_updated_at")) <= start
+            and value(hass, "sensor.vp_prices", 100000) > 0, "price source changed")
+    for key in ("input_text.vp_release_session", "input_boolean.vp_control_enabled",
+                "input_select.vp_strategy", "input_select.vp_price_source",
+                "input_number.vp_main_limit_a", "input_number.vp_branch_limit_a",
+                "input_number.vp_charge_limit_w", "input_number.vp_discharge_limit_w"):
+        require(timestamp(state(hass, key).last_changed) <= start, "plan superseded")
+    if mode == "Automatisch":
+        require(timestamp(state(hass, "input_select.vp_mode").last_changed) <= start, "plan superseded")
+    buffer = hass.states.get("input_number.vp_avondbuffer_kwh")
+    if buffer:
+        require(timestamp(buffer.last_changed) <= start, "plan superseded")
+    strategy = state(hass, "input_select.vp_strategy").state
+    slots = attrs.get("slots")
+    require(strategy in ("Vooruit plannen", "Prijsbanden") and isinstance(slots, (list, tuple)), "plan")
+    # Only examine the operative row and, for a handover, its successor.
+    for edge in {end - 900, q}:
+        matches = [s for s in slots if isinstance(s, Mapping) and timestamp(s.get("start")) == edge]
+        require(len(matches) == 1 and timestamp(matches[0].get("end")) == edge + 900
+                and matches[0].get("band") in ("low", "middle", "high", "unknown")
+                and finite(matches[0].get("power_w"))
+                and matches[0].get("lookahead", False) is (strategy == "Vooruit plannen"), "plan")
+
+
+def permit(ctrl, power):
+    h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
+    cfg = ctrl.entry.runtime_data.settings
+    require(type(power) is int and not ctrl._stopping and ctrl._started and
+            not ctrl._release_pending and ctrl._duration() >= 1, "inactive grant")
+    require(all(source_available(rd, k) for k in ("battery", "inverter", "system", "dispatch"))
+            and source_available(cfg, "settings") and not rd.data.failed and not cfg.data.failed
+            and 0 <= monotonic() - cfg.data.captured_s["settings"] <= 360
+            and rd._link_errors == dev.modbus_unit.failures, "incomplete or old readings")
+    require(ctrl.entry.unique_id and dev.identity.serial_number == ctrl.entry.unique_id
+            and dev.serial_number == ctrl.entry.unique_id, "identity mismatch")
+    wizard, profile, hw, meters, status = installation(h)
+    verify_tower(ctrl, hw, meters)
+    caps = rd.ac_limits.current(rd.firmware)
+    require(caps and min(caps.charge_w, caps.discharge_w) > 0, "AC limits unavailable")
+    require(all(state(h, k).state == v for k, v in (
+        ("input_boolean.vp_control_enabled", "on"), ("input_boolean.vp_control_paused", "off"),
+        ("input_boolean.vp_remote_owned", "on"), ("automation.vp_control_watchdog", "on"),
+        ("automation.vp_regulate", "on"))), "regulator not available")
+    session = state(h, "input_text.vp_plan_session").state
+    release = state(h, "input_text.vp_release_session")
+    require(release.state == session and timestamp(session) <= timestamp(release.last_changed) <= time(),
+            "no release")
+    mode = state(h, "input_select.vp_mode").state
+    require(mode in ("Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen"), "mode")
+    if mode in ("Automatisch", "Verkopen"):
+        validate_plan(h, session, mode, profile)
+    if mode == "Verkopen" and power:
+        pressed = timestamp(state(h, "input_button.vp_netexport_kwartier").state)
+        require(state(h, "input_select.vp_netverkoop").state in ("Alleen met knop", "Automatisch na koken")
+                and timestamp(session) <= pressed <= time() and pressed // 900 == time() // 900,
+                "sale not requested")
+    # Revalidate after the firmware wait and again after the bus readback.
+    # Zero-power and release paths remain independent of a prior power grant.
+    if power:
+        grant, current = ctrl._grant_context, ctrl._request_context()
+        require(current[3][1] == (wizard.entry_id, wizard.data.get("profile_revision"), profile.name),
+                "profile changed")
+        if (mode == "Automatisch" and grant and len(grant) == len(current) == 13
+                and grant[:8] == current[:8] and grant != current
+                and all(finite(ctx[8]) for ctx in (grant, current))):
+            raise CeasePower("plan")
+        require(grant is not None and grant == current, "power request superseded")
+    b, inv = dev.battery, dev.inverter
+    require(type(b.module_count) is int and b.module_count * 4 == profile.kwh
+            and b.capacity == profile.kwh and inv.work_mode == 1
+            and b.warning == b.fault == inv.fault == dev.system.fault == 0, "hardware or alarm")
+    require(all(finite(v) for v in (b.soc, dev.settings.discharge_cutoff_soc,
+                                    dev.settings.charge_cutoff_soc, inv.ac_power, inv.grid_voltage,
+                                    b.max_charge_power, b.max_discharge_power))
+            and abs(inv.ac_power) <= 4500 and min(b.max_charge_power, b.max_discharge_power) >= 0,
+            "invalid battery data")
+    low = max(10, dev.settings.discharge_cutoff_soc)
+    high = dev.settings.charge_cutoff_soc
+    require(0 <= dev.settings.discharge_cutoff_soc <= low < high <= 100 and 0 <= b.soc <= 100, "SOC")
+    grid, volts, amps = p1(h, profile, meters, status, timestamp(session))
+    main = min(profile.fuse_a, value(h, "input_number.vp_main_limit_a", 63))
+    branch = min(16, value(h, "input_number.vp_branch_limit_a", 16))
+    require(207 <= inv.grid_voltage <= 253 and main > 0.5 and branch > 0, "AC supply")
+    if power == 0:
+        return
+    reactive = max(0, (amps * volts) ** 2 - grid ** 2)
+    budget_sq = ((main - 0.5) * volts) ** 2 - reactive
+    require(budget_sq > 0, "no grid headroom")
+    budget = sqrt(budget_sq)
+    base = grid + inv.ac_power
+    line = branch * min(volts, inv.grid_voltage)
+    if (power > 0 and b.soc >= high and mode in ("Automatisch", "Laden")) or (
+            power < 0 and b.soc <= low and mode in ("Automatisch", "Ontladen", "Verkopen")):
+        raise CeasePower("soc")
+    # Additional AC ceilings are optional, but a configured sensor is mandatory.
+    def optional(key):
+        return value(h, hw[key], 50000, 16, "W") if hw.get(key) else profile.ceiling_w
+    extra_in, extra_out = optional("charge_ac_limit"), optional("discharge_ac_limit")
+    require(min(extra_in, extra_out) >= 0, "invalid AC limits")
+    if power > 0:
+        require(b.soc < high and mode in ("Automatisch", "Laden")
+                and power <= min(caps.charge_w, extra_in, b.max_charge_power, line, budget - base),
+                "charge restricted")
+    else:
+        require(b.soc > low and mode in ("Automatisch", "Ontladen", "Verkopen")
+                and -power <= min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base),
+                "discharge restricted")

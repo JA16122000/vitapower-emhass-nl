@@ -1,0 +1,50 @@
+VitaPower NL 0.6.1 voor Home Assistant
+24 december 2026
+
+Deze lokale driver is een door VitaPower met EMHASS NL onderhouden
+afgeleide van de AlphaESS VitaPower Modbus-integratie. De eigen en de
+oorspronkelijke variant delen één Home Assistant-domein. Activeer steeds
+één driver en één regelaar voor dezelfde accu. De keuze van deze variant
+verandert de instellingen van de fabrikant niet.
+
+Oorspronkelijke bron: https://github.com/onsmam/HA-Alphaess-vitapower
+Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d5c987135a730438b934509ab3d1
+Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
+de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
+ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Wijzigingen ten opzichte van de oorspronkelijke 0.4.0
+
+- De configuratie en bestaande unieke entiteitsnamen blijven bruikbaar.
+  De opstart controleert het serienummer en twee neutrale terugmeldingen
+  vóór de bediening beschikbaar komt. Een onbekende externe opdracht
+  blijft ongemoeid. De controller hergebruikt geen eerdere opdrachten.
+- Eén gedeelde Modbus-verbinding leest tijdens normaal bedrijf het
+  omvormervermogen met een streefinterval van 900 ms. Elke vijfde ronde
+  komen de overige meetgroepen aan de beurt. Een onvolledige meting
+  vervalt. Een ontvangsttijd is geen door de accu opgegeven meettijd.
+- De regelaar controleert het bevestigde installatieprofiel, de gekozen
+  accufase, de actuele grenswaarden en de toestand van de accu.
+  Bij een stekker geldt maximaal 800 W. Bij een geschikte vaste
+  aansluiting geldt voor 4 kWh maximaal 2.000 W en vanaf 8 kWh
+  maximaal 3.680 W. Dit geldt in beide richtingen. Lagere ingestelde
+  grenzen blijven gelden. De app-limieten zijn onbekend.
+- Alleen een recente, expliciete vermogensaanvraag kan een opdracht
+  geven. De looptijd op de accu is maximaal 21 seconden. De watchdog
+  kan een opdracht intrekken en nooit zelf vermogen bijvragen.
+  De driver toetst de machtiging opnieuw voor het schrijven, controleert
+  de terugmelding en geeft uitsluitend eigen opdrachten vrij.
+- Extra diagnostiek toont firmware, celverschillen, leesintervallen,
+  meetkwaliteit en fouten zonder ruwe registers of lokale identificatie
+  in het diagnostiekbestand. De dagtellers kunnen een ontbrekende
+  beginstand terugvinden in bruikbare plaatselijke historie.
+- Het laatste stabiele omvormerrendement vergelijkt AC- en DC-energie in
+  een meetvenster van 30 seconden. De optionele meting van een hele
+  AC-cyclus blijft in de installatiehulp.
+
+Gewijzigde onderdelen omvatten onder meer __init__.py, control.py,
+coordinator.py, entity.py, sensor.py, binary_sensor.py, number.py,
+select.py, diagnostics.py, vertalingen, pictogrammen en de ingesloten
+device.py en dispatch.py. Nieuwe modules verzorgen onder meer de
+verbinding, profielbewaking, firmwarecontrole en meetdiagnostiek.
+Meld problemen met deze variant bij JA16122000/vitapower-emhass-nl.

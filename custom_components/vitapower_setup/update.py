@@ -15,7 +15,17 @@ class CompleteRelease(UpdateEntity):
     _attr_title = "VitaPower met EMHASS NL"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_should_poll = False
-    _attr_supported_features = UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+    _attr_supported_features = (
+        UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS | UpdateEntityFeature.RELEASE_NOTES
+    )
+
+    async def async_release_notes(self) -> str | None:
+        """Show the selected GitHub release in the full installation update dialog."""
+        release = self.manager.latest
+        if not release or release.get("tag_name") != self.latest_version:
+            return None
+        body = release.get("body")
+        return (body.strip() or None) if isinstance(body, str) else None
 
     def __init__(self, manager):
         self.manager = manager

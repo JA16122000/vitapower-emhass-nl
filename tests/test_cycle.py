@@ -193,6 +193,35 @@ class Efficiency(unittest.TestCase):
         obj._changed(SimpleNamespace(data={"new_state": None}))
         self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
 
+    def test_nl_keeps_independent_ac_and_soc_timestamps(self):
+        obj = self.entity()
+        def step(watts, age, delay=0.9):
+            self.now += delay
+            self.sample(watts, 100, skew=age)
+            self.hass.states[self.ids[0]].attributes["vitapower_cadence"] = "ac900_soc4500"
+            obj._refresh(None)
+        step(-10, 0)
+        for i in range(1, 5):
+            step(1000, round(self.now+0.9-self.hass.states[self.ids[1]].last_reported.timestamp(), 6))
+        self.assertAlmostEqual(obj._meter._out_ws, 2700, places=2)
+        step(1000, 0)
+        self.assertAlmostEqual(obj._meter._out_ws, 3600, places=2)
+        step(1000, 0, 4)
+        self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+        step(-10, 0)
+        step(1000, 7)
+        self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+
+    def test_repeated_full_soc_is_not_a_new_measurement(self):
+        self.discharge()
+        self.feed(3000, -2400, 70, 99)
+        self.m.feed(self.now, -10, 100)
+        for i in range(1, 6):
+            self.m.feed(self.now+i, -10, 100, fresh_soc=False)
+            self.assertIsNone(self.m.last)
+        self.m.feed(self.now+6, -10, 100)
+        self.assertIsNotNone(self.m.last)
+
     def test_restore_completed_only_for_same_device(self):
         self.discharge()
         self.recharge()

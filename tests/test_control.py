@@ -887,6 +887,54 @@ class CommissioningTest(unittest.TestCase):
         del self.states[self.status_id]
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 
+    def test_nl_discharge_uses_both_voltages_and_respects_lower_helper(self):
+        self.states["input_select.vp_mode"].state = "Ontladen"
+        writer = self.states[self.hw["writer_number"]]
+        writer.attributes.update(driver="VitaPower NL 0.6.1", min=-3680, max=3680)
+        writer.state = "-3680"
+        self.states["sensor.vp_battery_power"].state = "3680"
+        self.states["sensor.vp_confirmed_setpoint"].state = "-3680"
+        self.states[self.hw["remote_active"]].state = "on"
+        self.states[self.hw["writer_select"]].state = "on"
+        for key in ("discharge_limit", "discharge_ac_limit"):
+            self.states[self.hw[key]].state = "3680"
+        self.states["input_number.vp_discharge_limit_w"].state = "3680"
+        self.states["input_number.vp_branch_limit_a"].state = "16"
+        for grid_v, inverter_v, expected in ((230, 230, -3680), (230, 225, -3600), (222, 230, -3550)):
+            with self.subTest(grid_v=grid_v, inverter_v=inverter_v):
+                self.states["sensor.vp_voltage"].state = str(grid_v)
+                self.states[self.hw["inverter_voltage"]].state = str(inverter_v)
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
+                self.assertTrue(self.permitted(self.hw, self.now_s, "Ontladen", None, expected, self.now_s))
+        self.states["input_number.vp_discharge_limit_w"].state = "1250"
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), -1250)
+        self.states[self.hw["inverter_voltage"]].state = "unavailable"
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+        del writer.attributes["driver"]
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), -1250)
+
+    def test_nl_requires_five_second_p1_source_and_report_before_claim_and_recovery(self):
+        writer = self.states[self.hw["writer_number"]]
+        writer.attributes["driver"] = "VitaPower NL 0.6.1"
+        for key in ("grid_power", "voltage", "grid_current"):
+            self.states["sensor.vp_" + key].attributes["source_reported_ts"] = self.now_s - 5
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 1000)
+        self.assertTrue(self.permitted(self.hw, self.now_s, "Laden", None, 1000, self.now_s))
+        self.assertFalse(self.permitted(self.hw, self.now_s, "Laden", None, 1000, self.now_s + 0.01))
+        self.prepare_recovery()
+        self.assertTrue(self.recovery_healthy(self.hw, self.now_s))
+        self.assertFalse(self.recovery_healthy(self.hw, self.now_s + 0.01))
+        self.assertFalse(self.recovery_allowed(self.hw, self.now_s + 0.01))
+        for key in ("grid_power", "voltage", "grid_current"):
+            with self.subTest(channel=key):
+                sensor = self.states["sensor.vp_" + key]
+                previous = sensor.last_reported
+                sensor.last_reported = datetime.fromtimestamp(self.now_s - 6, timezone.utc)
+                self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+                sensor.last_reported = previous
+        del writer.attributes["driver"]
+        self.assertTrue(self.recovery_healthy(self.hw, self.now_s + 0.01))
+
     def test_missing_stale_and_restored_inverter_voltage_block_charge(self):
         state = self.states[self.hw["inverter_voltage"]]
         saved = state.last_reported

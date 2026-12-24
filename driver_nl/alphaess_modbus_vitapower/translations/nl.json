@@ -1,0 +1,326 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Apparaat is al geconfigureerd",
+      "reconfigure_successful": "Herconfiguratie geslaagd",
+      "unique_id_mismatch": "Herconfigureer dezelfde batterij die je oorspronkelijk hebt ingesteld.",
+      "offline_only": "Deze offline proef ondersteunt geen koppeling met een apparaat."
+    },
+    "error": {
+      "cannot_connect": "Verbinden mislukt: {error}",
+      "not_a_vitapower": "Het apparaat antwoordde, maar gaf geen VitaPower-serienummer."
+    },
+    "step": {
+      "reconfigure": {
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "unit_id": "Modbus unit-ID"
+        },
+        "data_description": {
+          "host": "Hostnaam of IP-adres van de LAN-poort van de batterij. Modbus TCP werkt niet via wifi.",
+          "port": "De Modbus TCP-poort om mee te verbinden.",
+          "unit_id": "Het Modbus unit-ID van de batterij. Een VitaPower antwoordt op 85."
+        },
+        "description": "Pas aan waar deze batterij bereikt wordt, bijvoorbeeld na een nieuw IP-adres. Het moet dezelfde batterij blijven: het serienummer dat antwoordt wordt vergeleken met dat van deze configuratie."
+      },
+      "user": {
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "unit_id": "Modbus unit-ID"
+        },
+        "data_description": {
+          "host": "Hostnaam of IP-adres van de LAN-poort van de batterij. Modbus TCP werkt niet via wifi.",
+          "port": "De Modbus TCP-poort om mee te verbinden.",
+          "unit_id": "Het Modbus unit-ID van de batterij. Een VitaPower antwoordt op 85."
+        },
+        "description": "Stel een AlphaESS VitaPower in via zijn LAN-poort. De batterij accepteert maar één Modbus-client: stop eerst alle andere software die hem uitleest (zoals een YAML `modbus:`-hub)."
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "battery_fault": {
+        "name": "Batterijfout"
+      },
+      "battery_warning": {
+        "name": "Batterijwaarschuwing"
+      },
+      "dispatch_active": {
+        "name": "Dispatch op afstand"
+      },
+      "inverter_fault": {
+        "name": "Omvormerfout"
+      },
+      "system_fault": {
+        "name": "Systeemfout"
+      }
+    },
+    "number": {
+      "power_setpoint": {
+        "name": "Vermogen setpoint"
+      }
+    },
+    "select": {
+      "control_mode": {
+        "name": "Sturing",
+        "state": {
+          "on": "Aan: setpoint volgen",
+          "off": "Uit: stilhouden op 0 W",
+          "auto": "Batterij zelf"
+        }
+      }
+    },
+    "sensor": {
+      "ac_current": {
+        "name": "AC-stroom"
+      },
+      "ac_power": {
+        "name": "AC-vermogen"
+      },
+      "battery_current": {
+        "name": "Batterijstroom"
+      },
+      "battery_power": {
+        "name": "Batterijvermogen"
+      },
+      "battery_voltage": {
+        "name": "Batterijspanning"
+      },
+      "capacity": {
+        "name": "Capaciteit"
+      },
+      "charge_cutoff_soc": {
+        "name": "Laadgrens SOC"
+      },
+      "discharge_cutoff_soc": {
+        "name": "Ontlaadgrens SOC"
+      },
+      "dispatch_duration": {
+        "name": "Dispatch-duur"
+      },
+      "dispatch_power": {
+        "name": "Dispatch-vermogen"
+      },
+      "dispatch_soc_target": {
+        "name": "Dispatch SOC-doel"
+      },
+      "stable_efficiency": {
+        "name": "Laatste stabiele omvormermeting"
+      },
+      "efficiency": {
+        "name": "Rendement"
+      },
+      "energy_charged": {
+        "name": "Energie geladen"
+      },
+      "energy_charged_from_grid": {
+        "name": "Energie geladen van net"
+      },
+      "energy_charged_from_grid_today": {
+        "name": "Energie geladen van net vandaag"
+      },
+      "energy_discharged": {
+        "name": "Energie ontladen"
+      },
+      "energy_discharged_today": {
+        "name": "Energie ontladen vandaag"
+      },
+      "grid_frequency": {
+        "name": "Netfrequentie"
+      },
+      "grid_voltage": {
+        "name": "Netspanning"
+      },
+      "inverter_temperature": {
+        "name": "Omvormertemperatuur"
+      },
+      "max_cell_temperature": {
+        "name": "Hoogste celtemperatuur"
+      },
+      "max_cell_voltage": {
+        "name": "Hoogste celspanning"
+      },
+      "max_charge_current": {
+        "name": "Maximale laadstroom"
+      },
+      "max_charge_power": {
+        "name": "Maximaal laadvermogen"
+      },
+      "max_discharge_current": {
+        "name": "Maximale ontlaadstroom"
+      },
+      "max_discharge_power": {
+        "name": "Maximaal ontlaadvermogen"
+      },
+      "max_feed_in": {
+        "name": "Maximale teruglevering"
+      },
+      "min_cell_temperature": {
+        "name": "Laagste celtemperatuur"
+      },
+      "min_cell_voltage": {
+        "name": "Laagste celspanning"
+      },
+      "state_of_health": {
+        "name": "Gezondheid (SOH)"
+      },
+      "battery_status_raw": {
+        "name": "Batterijstatus (ruwe code)"
+      },
+      "bms_version_raw": {
+        "name": "BMS-versie (ruwe code)"
+      },
+      "cell_spread_mv": {
+        "name": "Verschil in celspanning"
+      },
+      "cell_temperature_spread": {
+        "name": "Temperatuurverschil tussen cellen"
+      },
+      "fault_mask": {
+        "name": "Batterijfouten (bitmasker)"
+      },
+      "max_cell_temperature_location": {
+        "name": "Hoogste temperatuur (module / index)"
+      },
+      "max_cell_voltage_location": {
+        "name": "Hoogste celspanning (module / cel)"
+      },
+      "max_charge_voltage": {
+        "name": "BMS maximale laadspanning"
+      },
+      "min_cell_temperature_location": {
+        "name": "Laagste temperatuur (module / index)"
+      },
+      "min_cell_voltage_location": {
+        "name": "Laagste celspanning (module / cel)"
+      },
+      "min_discharge_voltage": {
+        "name": "BMS minimale ontlaadspanning"
+      },
+      "module_count": {
+        "name": "Aantal batterijmodules"
+      },
+      "relay_status_raw": {
+        "name": "Relaisstatus (ruwe code)"
+      },
+      "warning_mask": {
+        "name": "Batterijwaarschuwingen (bitmasker)"
+      },
+      "inverter_work_mode": {
+        "name": "Bedrijfsmodus omvormer",
+        "state": {
+          "waiting": "Wachten",
+          "online": "Online",
+          "ups": "Noodstroom",
+          "bypass": "Bypass",
+          "fault": "Storing",
+          "dc": "DC",
+          "self_test": "Zelftest",
+          "checking": "Controle",
+          "update_master": "Update hoofdmodule",
+          "update_slave": "Update tweede module",
+          "update_arm": "Update ARM"
+        }
+      },
+      "dispatch_mode_raw": {
+        "name": "Opdrachtmodus (code)"
+      },
+      "inverter_fault_mask": {
+        "name": "Omvormerfouten (bitmasker 1)"
+      },
+      "system_fault_mask": {
+        "name": "Systeemfouten (bitmasker)"
+      },
+      "inverter_version_0640": {
+        "name": "Firmware omvormer (0x0640)"
+      },
+      "inverter_version_0645": {
+        "name": "Tweede firmwareveld (0x0645)"
+      },
+      "ems_version_core": {
+        "name": "EMS-versie zonder achtervoegsel"
+      },
+      "dc_vi_power": {
+        "name": "DC-vermogen uit spanning en stroom"
+      },
+      "dc_vi_delta": {
+        "name": "Verschil berekend en gemeld DC-vermogen"
+      },
+      "dc_power_direction": {
+        "name": "Richting van het batterijvermogen (DC)",
+        "state": {
+          "charging": "Laden",
+          "discharging": "Ontladen",
+          "idle": "Rust"
+        }
+      },
+      "dc_time_to_limit": {
+        "name": "Geschatte tijd tot de gekozen SOC-grens"
+      },
+      "energy_charged_today": {
+        "name": "Energie geladen vandaag"
+      },
+      "mid_status": {
+        "name": "MID meetstatus"
+      },
+      "mid_ac_power": {
+        "name": "MID AC-vermogen"
+      },
+      "mid_delta_w": {
+        "name": "MID verschil in vermogen"
+      },
+      "mid_delta_pct": {
+        "name": "MID procentueel verschil"
+      },
+      "mid_import_wh": {
+        "name": "MID afname accugroep"
+      },
+      "mid_export_wh": {
+        "name": "MID teruglevering accugroep"
+      },
+      "charge_ac_limit_w": {
+        "name": "Toegepaste AC-laadgrens"
+      },
+      "discharge_ac_limit_w": {
+        "name": "Toegepaste AC-ontlaadgrens"
+      },
+      "ac_limit_status": {
+        "name": "Controle AC-grenzen",
+        "state": {
+          "no_source": "Geen bevestigde bron",
+          "firmware_unknown": "Firmware onbevestigd",
+          "review_firmware": "Firmware gewijzigd, controle vereist",
+          "review_increase": "Hogere grens wacht op controle",
+          "invalid": "Ongeldige grens",
+          "stale": "Meting verlopen",
+          "verified": "Bevestigd in simulator",
+          "local_only": "Lokale limieten · appwaarden onbekend"
+        }
+      },
+      "firmware_status": {
+        "name": "Firmwarecontrole",
+        "state": {
+          "unknown": "Onbevestigd",
+          "verified": "Bevestigd",
+          "changed": "Gewijzigd"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "modbus_error": {
+      "message": "Fout bij communicatie met de batterij."
+    },
+    "no_component_answered": {
+      "message": "Geen enkel onderdeel antwoordde."
+    },
+    "write_failed": {
+      "message": "De batterij nam het commando niet aan: {error}"
+    },
+    "wrong_device": {
+      "message": "Op dit adres antwoordt nu een andere batterij."
+    }
+  }
+}

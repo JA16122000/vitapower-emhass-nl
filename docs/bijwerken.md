@@ -1,14 +1,19 @@
 # VitaPower bijwerken
 
-## Van 0.5.0b37 of 0.5.0b38 naar 0.6.0
+## Van 0.6.0, 0.5.0b37 of 0.5.0b38 naar 0.6.1
 
-Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.0 hoeft **Pre-release** niet aan.
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.1 kan **Pre-release** uit blijven staan. De volledige updater vervangt de herkende, beheerde driver door **VitaPower NL**. De lokale limieten blijven staan.
 
 - **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
-- **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). De correctie voor het laadvermogen staat in een sjabloon buiten de installatiehulp.
-- **Je hebt zelf pakketbestanden aangepast.** Controleer een eventuele conflictmelding en bewaar je aanpassingen. De updater vervangt onbekende versies van beheerde bestanden niet.
+- **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.
+- **Je kijkt alleen mee of gebruikt een andere driver.** De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je [VitaPower NL installeren of bijwerken](driver.md).
+- **Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.** Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.
 
-Controleer na afloop of **VitaPower volledige installatie** versie **0.6.0** toont. Kijk bij automatische sturing of de actuele metingen en het nieuwe kwartierplan beschikbaar zijn. Je instellingen blijven bij een standaardupdate behouden. Een eerdere handmatige laad- of ontlaadopdracht moet je zo nodig opnieuw starten.
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.1** toont. Kijk bij de bijgewerkte driver onder **Vermogen setpoint** naar `driver: VitaPower NL 0.6.1`. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
+
+**Gebruik je eigen tussensensoren?** Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. [De juiste bronnen kiezen](compatibiliteit.md)
+
+Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de volledige update inschakelt voor een gestuurde installatie. Meekijken kan zonder deze koppeling.
 
 ## De volledige installatie automatisch bijwerken
 
@@ -34,7 +39,7 @@ Vanaf **0.5.0b21** gebruikt de planningsgrafiek Statistics Graph Chart Card. De 
 
 ## Hoe komen verbeteringen van onsmam en EMHASS hier terecht?
 
-Het project plant elke vijf minuten een GitHub-controle van de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe driver combineert het pakket de verbeteringen met de lokale opstartbeveiliging. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.
+Het project plant elke vijf minuten een GitHub-controle van de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe versie van de oorspronkelijke driver wordt de referentie met opstartbeveiliging gecontroleerd. Wijzigingen voor de eigen driver VitaPower NL worden afzonderlijk beoordeeld en getest. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.
 
 De VitaPower-release verschijnt op GitHub. Je kunt deze handmatig installeren of volledige automatische updates inschakelen zoals hierboven. Zonder die schakelaar werk je een door VitaPower beheerde driver via de installatiehulp bij. Laat automatisch bijwerken van de oorspronkelijke onsmam-driver uit zolang je deze aangepaste variant gebruikt. EMHASS zelf werk je bij via de app van Home Assistant OS of op je eigen EMHASS-server.
 

@@ -18,7 +18,7 @@ De VitaPower 3600 AC werkt op één fase. In een driefasenwoning met één VitaP
 | Onderdeel | Wat past bij dit pakket? |
 |---|---|
 | Accu en aansluiting | Voor fysieke bediening bevestig je de accufase, één VitaPower en het passende profiel uit de tabel. De lokale fase, aansluitwijze en vrijgave moeten bij jouw installatie horen. |
-| Lokale bediening | Het pakket gebruikt de meegeleverde beveiligde uitvoering van **onsmam/HA-Alphaess-vitapower 0.4.0**. De gemeten opdrachtduur en het kenmerk `opstartbeveiliging: 1` maken het verschil met de standaarduitgave zichtbaar. |
+| Lokale bediening | **VitaPower NL** bouwt voort op **onsmam/HA-Alphaess-vitapower 0.4.0**. Het attribuut `driver` op **Vermogen setpoint** toont de actieve variant. |
 | Home Assistant | De validatieworkflow van dit pakket gebruikt **Home Assistant Core 2026.11.3**. De driver zelf noemt **2026.10.0** als minimum. Zie de teststatus voor de reikwijdte van die controle. |
 | P1 | Netvermogen, spanning en stroom komen van dezelfde netfase en meetcyclus. Snelle, recente P1-telegrammen zijn nodig voor bijregelen richting nul op de meter. |
 | Andere accu's | De vereiste terugmeldingen, schrijfcommando's en vermogensrichting zijn modelspecifiek. De referentie dekt geen andere AlphaESS-series of andere accumerken. |
@@ -29,10 +29,10 @@ De software reserveert 0,5 A op de bemeten fase. Voor 25, 35 en 40 A is het maxi
 
 1. Verbind de **LAN-poort** van de VitaPower met het thuisnetwerk. Volgens de uitgever stelt dit model Modbus op de bedrade aansluiting beschikbaar en accepteert het één Modbus-TCP-client tegelijk. Controleer of er al een ander proces of een aparte YAML-Modbusverbinding met de accu verbonden is.
 2. Installeer de meegeleverde beveiligde driver volgens [Driver installeren en bijwerken](driver.md). Staat er een oudere driver, geef de accu eerst vrij en volg het pad voor een bestaande installatie.
-3. Open **Instellingen → Apparaten & diensten → Integratie toevoegen → AlphaESS VitaPower**. Gebruik het LAN-adres van je eigen accu. De standaardpoort is `502` en de standaard Unit ID is `85`.
+3. Open **Instellingen → Apparaten & diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL**. Gebruik het LAN-adres van je eigen accu. De standaardpoort is `502` en de standaard Unit ID is `85`.
 4. Kies in de **Energy Life-app van AlphaESS** op de VitaPower **Eigen gebruik**. Deze keuze hoort bij de accu en geldt bij iedere energieleverancier. De leverancier kies je in Home Assistant voor de prijsgegevens. Zorg dat één regelaar de schrijfbediening beheert. Controleer voor het inrichten dat de onderliggende Modbus-stand op `auto` staat als de accu aan de app is vrijgegeven.
 
-De standaarddriver wordt door onsmam onderhouden. Dit pakket levert de aangepaste uitvoering apart mee. [Installatie en entiteiten, versie 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/README.md) · [Versievereisten voor HACS](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/hacs.json) · [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
+VitaPower NL wordt binnen dit project onderhouden. De oorspronkelijke integratie van onsmam is de basis van de driver. [Installatie en entiteiten, versie 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/README.md) · [Versievereisten voor HACS](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/hacs.json) · [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
 
 Zie ook de [officiële AlphaESS-uitleg van de modusschakelaar](https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/modes-switch.html).
 
@@ -52,6 +52,6 @@ Voorbeeld bij stabiel laden met 300 W: de schrijfbare **Vermogen setpoint** toon
 
 ## Wat gebeurt er als Home Assistant stopt?
 
-De fysieke hoofdschakelaar van dit pakket begint na een Core-herstart uit. Het plan voor het nieuwe kwartier wordt automatisch opnieuw opgehaald. Zodra je de fysieke regeling weer inschakelt, controleert de regeling de vrijgave en de metingen. De beveiligde driver start op met vrijgeven van de omvormer en controleert de fysieke terugmelding. De oorspronkelijke driver gebruikt andere opstart- en vernieuwingsregels. Controleer daarom na een driver-update de installatiestatus en de eerste laadopdracht. [Werking en herstel van de driver](driver.md)
+Een nieuwe installatie begint met de fysieke regeling uit. Na een herstart wacht VitaPower NL op twee neutrale terugmeldingen. De driver neemt een onbekende opdracht niet over en herhaalt geen oude opdracht. De regeling wacht onder meer op verse metingen en een geldige planning. [Werking en herstel van de driver](driver.md)
 
 De energie-entiteiten uit 0.4.0 tellen geladen en ontladen kWh vanaf de eerste uitlezing. De laadteller meet de opname aan de AC-zijde, inclusief uit zonnepanelen afkomstige energie. [Dagtellers op je dashboard](dashboard.md#dagtellers)
