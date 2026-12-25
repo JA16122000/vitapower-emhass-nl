@@ -54,6 +54,25 @@
   {% endif %}
 {%- endmacro %}
 
+{# Report the confirmed discharge in watts only while fresh AC follows it.
+   A new request (including a small trim) changes the state, resetting its
+   last_changed anchor. Gaps, restarts and lost feedback break the run. #}
+{% macro peak_tracking(hw, now_s, prior, returns) -%}
+  {% set req = states[hw.writer_number] %}
+  {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
+  {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',8,now_s,true,require_report=true) %}
+  {% set tick = as_timestamp(prior.last_reported,0) if prior is defined and prior is not none else 0 %}
+  {% set ok = 0 < tick and 0 <= now_s-tick <= 2.5 and not prior.attributes.get('restored',false)
+       and req is not none and not req.attributes.get('restored',false)
+       and req.attributes.get('unit_of_measurement') == 'W' and is_number(req.state)
+       and -3680 <= req.state|float <= -50
+       and (flag|as_function)(hw.remote_active,16,now_s)=='on'
+       and ack is mapping and ac is mapping
+       and [ack.at,ac.at]|min >= as_timestamp(req.last_changed,0)
+       and (ack.value - req.state|float)|abs <= 1 and (ac.value + req.state|float)|abs <= 45 %}
+  {% do returns(-(req.state|float) if ok else 0) %}
+{%- endmacro %}
+
 {% macro feedback_context(hw, meter, ac, now_s, returns, start=0) -%}
   {# The actor and peak observer must use the same fresh command/ACK context. #}
   {% set requested = states[hw.writer_number] %}
@@ -76,14 +95,25 @@
     {% set since = [as_timestamp(observer.last_changed),as_timestamp(remote_state.last_changed)]|max
         if observer is not none and observer.state=='on' and not observer.attributes.get('restored',false)
         and now_s-meter.at <= 3 else none %}
+    {% set track = states['sensor.vp_peak_tracking'] %}
+    {% set anchor = as_timestamp(track.last_changed,0) if track is not none else 0 %}
+    {% set tracked = track is not none and not track.attributes.get('restored',false)
+        and track.attributes.get('unit_of_measurement') == 'W' and is_number(track.state)
+        and track.state|float >= 50 and track.state|float == -(requested.state|float)
+        and 0 <= now_s-as_timestamp(track.last_reported,0) <= 2.5
+        and as_timestamp(track.last_reported,0) >= ac.at
+        and 0 < anchor <= now_s and anchor >= start
+        and anchor >= as_timestamp(requested.last_changed,0)
+        and anchor >= as_timestamp(remote_state.last_changed,0) %}
     {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
-        ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since)) %}
+        ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
+        tracking_since=anchor if tracked else none,ack_at=ack.at)) %}
   {% endif %}
 {%- endmacro %}
 
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
-{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none) -%}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false) -%}
   {% set previous_w = [0, -fb.previous] | max %}
   {% set hold = [previous_w, ceiling] | min %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
@@ -92,7 +122,20 @@
   {# A P1 telegram lagged its poll by ~2.7 s in the measured reversal. After a
      long-held confirmed target, fresh AC at the target permits an immediate load step. #}
   {% set meter_caught_up = fb.meter_at >= fb.accepted_at + 3.2 and (fb.meter_at >= fb.ac_at + 3.2 or fb.meter_at - fb.command_at >= 15) %}
-  {% set settled = ack and previous_settled and usable_ac and meter_caught_up %}
+  {# A rolling AC clock can never be 3.2 seconds behind P1. For a substantial
+     change in automatic house support, measure that same guard from the
+     beginning of a continuously verified AC plateau instead. Require a
+     subsequent AC sample and an independently fresh P1 telegram. Never
+     shorten the guard for a pending transition, sale or charge reversal. #}
+  {% set since = fb.get('tracking_since') %}
+  {% set ack_at = fb.get('ack_at') %}
+  {% set plateau = fast_follow and fb.previous <= -50 and ack and previous_settled
+      and (ac + fb.previous)|abs <= 45 and since is number and ack_at is number and grid|abs >= 100
+      and 0 <= fb.now_s-ack_at <= 8 and ack_at >= fb.command_at
+      and 0 <= fb.now_s-fb.meter_at <= 2.5 and 0 <= fb.now_s-fb.ac_at <= 2.5
+      and (fb.ac_at-fb.meter_at)|abs <= 2.0
+      and [fb.meter_at,fb.ac_at]|min >= [since,fb.accepted_at,fb.command_at]|max + 3.2 %}
+  {% set settled = ack and previous_settled and usable_ac and (meter_caught_up or plateau) %}
   {% if not fb.remote or (not ack and fb.now_s - fb.command_at >= 12) %}
     {% do returns(0) %}
   {% elif fb.previous > 0 %}
@@ -125,7 +168,7 @@
        15-second bound and the live hardware ceiling always remain in force. #}
     {% set mixed_ramp = fb.ac_at > fb.command_at + 0.2
         and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15 %}
-    {% do returns(hold if mixed_ramp else [hold, target]|min) %}
+    {% do returns(hold if mixed_ramp and not plateau else [hold, target]|min) %}
   {% elif not settled and ack and usable_ac and fb.meter_at >= fb.ac_at + 3.2 and ac + 60 < previous_w and target < previous_w - [100, previous_w * 0.10]|max
         and (not observe_rise or fb.ac_at >= fb.accepted_at + 3.2 or fb.now_s - fb.command_at >= 15) %}
     {# A fresh, time-aligned decrease in house demand can cancel an unfinished rise
@@ -182,7 +225,8 @@
          as ordinary discharge. A mixed AC/P1 pair must not turn the peak off
          before this observation, or become a second, artificial power cap. #}
       {% set error = grid.value - [0,row.forecast_net_w]|max %}
-      {% do returns((discharge_request|as_function)(target,3680,error,ac.value,feedback,stop=target==0,observe_rise=true,physical_grid=grid.value)) %}
+      {% do returns((discharge_request|as_function)(target,3680,error,ac.value,feedback,stop=target==0,observe_rise=true,physical_grid=grid.value,
+          fast_follow=row.power_w==0)) %}
     {% else %}
       {% do returns(target) %}
     {% endif %}
@@ -220,7 +264,8 @@
     {% if feedback is not none and band != 'peak' %}
       {% set house_follow = band in ['high','economic_house'] %}
       {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback,
-          observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10) %}
+          observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10,
+          fast_follow=band=='economic_house') %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
   {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}

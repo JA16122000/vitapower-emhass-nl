@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.3**.
+Huidige pakketversie: **0.6.4**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -31,7 +31,13 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
 
-## Nieuw in 0.6.3
+## Nieuw in 0.6.4
+
+**De accu kan sneller bijspringen én terugregelen.** Denk aan een koffieapparaat dat twee keer kort opwarmt. Bij **Automatisch** met **Vooruit plannen** kijkt Home Assistant of de accu de vorige opdracht al stabiel uitvoert. Als ook de P1-meter die verandering heeft kunnen meten, kan de regeling eerder reageren op de volgende piek of op het uitvallen van de belasting.
+
+[Hoe de piekregeling werkt](docs/planner.md#sneller-reageren-op-korte-verbruikspieken) · [Changelog 0.6.4](docs/releases/0.6.4.md) · [Bijwerken en controleren](docs/bijwerken.md)
+
+## Sinds 0.6.3
 
 Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.2 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
 
