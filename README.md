@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.3**.
+Huidige pakketversie: **0.6.4**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)

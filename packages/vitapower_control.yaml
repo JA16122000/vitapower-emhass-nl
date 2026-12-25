@@ -183,6 +183,19 @@ template:
           {% set number = states(hw.writer_number) %}
           {{ (flag|as_function)(hw.remote_active,16,sample_ts) == 'on' and is_number(number)
               and ack is not none and (ack.value-number|float)|abs <= 1 }}
+  - triggers:
+      - trigger: state
+        entity_id: sensor.vp_battery_power
+    variables:
+      hw: !include ../vitapower/hardware.yaml
+    sensor:
+      - name: VP peak tracking
+        default_entity_id: sensor.vp_peak_tracking
+        unique_id: vp_bundle_peak_tracking
+        unit_of_measurement: W
+        state: >-
+          {% from 'vitapower_control.jinja' import peak_tracking %}
+          {{ (peak_tracking|as_function)(hw, as_timestamp(now()), this) }}
 
 script:
   vp_netexport_kwartier:
