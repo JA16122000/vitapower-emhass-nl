@@ -35,7 +35,7 @@ def load(t):
     return 600
 
 
-def simulate(module, clocks, *, tracking=True, interlocks=False, shutdown=False):
+def simulate(module, clocks, *, tracking=True, interlocks=False, shutdown=False, house_follow=False):
     """Model AC tracking and delayed P1 from the plant, never recorded future AC.
 
     The model isolates the peak + setpoint macros. The actor evaluates each
@@ -82,7 +82,8 @@ def simulate(module, clocks, *, tracking=True, interlocks=False, shutdown=False)
             soc = 10 if interlocks and 25 <= t < 28 else 80
             amps = 30 if interlocks and 28 <= t < 32 else abs(grid) / 230
             desired = -setpoint(
-                "peak" if watts > 0 else "standby", 0, grid, ac, 230, amps,
+                "economic_house" if house_follow else ("peak" if watts > 0 else "standby"),
+                -500 if house_follow else 0, grid, ac, 230, amps,
                 3200, cap, 3200, 16, 25, soc, 10, 100,
                 feedback=feedback, inverter_volts=230, peak_w=watts,
             )
@@ -142,3 +143,21 @@ class CoffeeLoopTest(unittest.TestCase):
                 def export(rows):
                     return sum(max(0, -r["physical"]) for r in rows)
                 self.assertLess(export(new), export(old))
+
+
+    def test_follow_house_when_already_discharging(self):
+        for clocks in CLOCKS:
+            with self.subTest(clocks=clocks):
+                rows = simulate(self.module, clocks, house_follow=True)
+                first = next(r for r in rows if r["t"] >= 76 and r["p1"] > 1000)
+                self.assertGreater(first["request"], 1500)
+                for row in rows:
+                    self.assertIn(row["request"], range(0, 3681, 10))
+                    if row["request"] > row["previous"]:
+                        self.assertEqual(row["ack"], row["previous"])
+                        self.assertLessEqual(row["request"]-row["previous"], row["p1"])
+                self.assertTrue(all(abs(r["physical"]) < 45 for r in rows[-15:]))
+                self.assertTrue(all(r["request"] > 0 for r in rows if r["t"] > 20))
+                clipped = simulate(self.module, clocks, house_follow=True, interlocks=True)
+                self.assertTrue(all(r["request"] <= 250 for r in clipped if 20 <= r["t"] < 25))
+                self.assertTrue(all(r["request"] == 0 for r in clipped if 25 <= r["t"] < 32))

@@ -8,9 +8,31 @@ Tijdens een berekening blijft het bestaande geldige plan actief. De nieuwe uitko
 
 De driver geeft iedere expliciete opdracht een korte looptijd van maximaal 25 seconden, met 3 seconden transportmarge. De klokwisseling naar een nieuw kwartier maakt die opdracht niet meer ongeldig. Laden blijft laden, ontladen blijft de actuele huisvraag volgen en rust blijft 0 W tijdens het rekenen. Er is geen tussentijdse verplichte rust of fabrieksmodus. Een nieuwe gecontroleerde planrij mag de richting op het bedoelde tijdstip veranderen. Zonder nieuwe expliciete opdrachten, bij een fout, handmatig uit of na een herstart blijft de bestaande vrijgavebeveiliging gelden. De fysieke grenzen en Modbus-wachttijden zijn niet verhoogd.
 
-De snelle vermogensregeling draait los van EMHASS. Een gewijzigde vermogensopdracht wordt binnen de serviceaanroep verstuurd; de normale accupoll loopt ongeveer iedere vijf seconden. De eerste poll na een opdracht kan de nieuwe dispatch al bevestigen terwijl het gemeten AC-vermogen de fysieke opbouw nog niet bevat. Een latere P1-meting kan die reactie al wel tonen. Daarom gebruiken zowel piekondersteuning als gewoon ontladen naar huis dezelfde begrensde bewaking van een nog oplopende opdracht. Een dalende netafname tijdens die opbouw bewijst op zichzelf niet dat de huisvraag is weggevallen. De bewaking wordt niet opnieuw verlengd door nieuwe metingen, en gemeten netexport, een nieuwe ruststand, de SOC-grens en elektrische plafonds blijven hun bestaande werking houden. Deze correctie versnelt het ontvangen van metingen niet; zij voorkomt onnodige tegenopdrachten tijdens de reactie.
+De snelle vermogensregeling draait los van EMHASS. Een bevestigde opdracht geeft aan welk vermogen de omvormer heeft geaccepteerd. Het gemeten AC-vermogen laat zien wat de accu op dat moment werkelijk levert. Dat kan nog enkele seconden achterlopen. Ook de P1-meter heeft een eigen meetritme. Als een meting nog de oude situatie laat zien, kan te vroeg bijsturen dezelfde verandering twee keer meetellen.
 
 Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.
+
+## Sneller reageren op korte verbruikspieken
+
+Vanaf **0.6.4** werkt dit vanzelf als je **Automatisch** en **Vooruit plannen** gebruikt met een geldige planning en actieve sturing. Er zijn geen nieuwe instellingen nodig.
+
+Stel dat je koffieapparaat twee keer kort opwarmt. Tijdens de eerste piek verhoogt de accu het vermogen. Zodra het verwarmingselement uitschakelt, kan de netmeter kort teruglevering tonen. De regeling kan nu eerder terugschakelen en bij de tweede piek eerder weer opschakelen.
+
+| Situatie | Wat de regeling probeert te doen |
+| --- | --- |
+| Gepland rustkwartier | De extra vraag boven de prognose opvangen. De piek begint vanaf 500 W extra vraag en eindigt bij 100 W of minder zodra de metingen de daling bevestigen. |
+| Gepland ontladen voor het huis | De gemeten huisvraag volgen en het vermogen aanpassen als de netafname of teruglevering verandert. |
+| Laden, handmatige bediening, verkoop aan het net of alleen uitlezen | De bestaande werkwijze blijft gelden. |
+
+**Wanneer mag de accu eerder bijsturen?**
+
+1. De omvormer bevestigt de huidige ontlaadopdracht van minstens 50 W. Het gemeten AC-vermogen volgt die opdracht met een afwijking van maximaal 45 W.
+2. Home Assistant onthoudt sinds wanneer het vermogen stabiel is. De P1-meter en de omvormer moeten elk een actuele meting leveren van minstens 3,2 seconden na het begin van die periode, de opdracht én de bevestiging. Een nieuwe opdracht start deze controle opnieuw.
+3. Bij een afwijking van minstens 100 W ten opzichte van het netdoel kan de regeling dan al bijsturen. De controle op de acculading, de grenzen van de accu en de omvormer en de stroomgrenzen van groep en aansluiting blijven actief.
+
+De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd stabiel levert, hoeft de regeling bij een nieuwe piek die tijd niet opnieuw af te wachten. Bij een meetgat, een ontbrekende bevestiging of een nog veranderend vermogen blijft de bestaande bewaking gelden. De oude tijdgrens van 15 seconden voor het beoordelen van een opdracht blijft beschikbaar. Die grens geeft op zichzelf geen toestemming om te ontladen.
+
+**Zelf controleren.** Bekijk in Home Assistant de geschiedenis van `sensor.vp_grid_power` (netafname positief), `sensor.vp_confirmed_setpoint` (ontladen negatief) en `sensor.vp_battery_power` (werkelijke afgifte positief). `sensor.vp_peak_tracking` toont het gevolgde ontlaadvermogen in watt zodra de metingen overeenkomen. Een waarde van 0 W betekent dat de regeling op dat moment geen stabiele ontlading bevestigt. Dit is geen vermogensopdracht. Korte netafname of teruglevering blijft mogelijk tijdens het op- en afregelen.
 
 ## Vooruit plannen en een avondoverschot verkopen
 
@@ -87,7 +109,7 @@ Per periode tot een volgende laadkans begint de berekening bij 0,5 kWh extra hui
 
 Een nieuwe installatie of overstap begint met 0 kWh apart opgebouwde reserve. Bij volgende berekeningen telt alleen de gemeten accutoename boven de gewone laadbeurt mee, begrensd door het geplande extra vermogen en de verstreken tijd. Onverwacht extra verbruik kan deze energie weer aanspreken. De planner bewaart één lokale meting in `planner/piekreserve.sqlite3` zodat een herstart geen bestaande lading als nieuw opgebouwde reserve boekt.
 
-Bij geplande rust controleert Automatisch elke twee seconden de netmeter en het accuvermogen. Vanaf 500 W boven de oorspronkelijke netto huisprognose kan de accu de extra huisvraag leveren. Zodra het verschil tot 100 W of minder daalt stopt die ingreep. Vier seconden na het einde van de gemeten piek vraagt Home Assistant een nieuw plan aan. De sensor **VP huispiek** toont wanneer de regeling zo'n afwijking ziet. Handmatige Rust heeft voorrang.
+Bij geplande rust beoordeelt de pieksensor elke twee seconden de netmeter en het accuvermogen. Met een geldig automatisch plan kan de vermogensregeling elke seconde rekenen. Vanaf 500 W boven de oorspronkelijke netto huisprognose kan de accu de extra huisvraag leveren. Zodra het verschil tot 100 W of minder daalt stopt die ingreep. Vier seconden na het einde van de gemeten piek vraagt Home Assistant een nieuw plan aan. De sensor **VP huispiek** toont wanneer de regeling zo'n afwijking ziet. Handmatige Rust heeft voorrang.
 
 De pieksensor en de vermogensregeling beoordelen hiervoor dezelfde terugkoppeling. Tijdens een recente vermogensverandering kan de accumeting al de nieuwe afgifte tonen terwijl de netmeter nog de vorige situatie beschrijft, of andersom. Een schijnbare daling onder de piekdrempel mag de lopende opdracht dan niet voortijdig afbreken. De bestaande begrensde meetbewaking bepaalt eerst of de verandering bruikbaar is. Daarna gelden steeds de actuele SOC-, accu-, groep- en hoofdzekeringgrenzen. Zodra de metingen een echte beëindiging van de extra vraag ondersteunen, stopt de piekondersteuning.
 
