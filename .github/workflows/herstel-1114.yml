@@ -1,0 +1,37 @@
+name: Eenmalig herstel geblokkeerde broncontrole
+on:
+  push:
+    branches: ['onderhoud/bronbewaking-vp-nl']
+    paths: ['.github/workflows/herstel-1114.yml']
+permissions:
+  actions: write
+jobs:
+  herstel:
+    if: github.repository == 'JA16122000/vitapower-emhass-nl' && github.ref == 'refs/heads/onderhoud/bronbewaking-vp-nl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Annuleer uitsluitend de lege wachtrijopdracht uit december
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          path="repos/JA16122000/vitapower-emhass-nl/actions/runs/47900216346"
+          check() {
+            row="$(gh api "$path")"
+            jq -e '.id == 47900216346 and .workflow_id == 437247710 and .head_branch=="main" and .path==".github/workflows/upstream.yml" and .event=="workflow_dispatch" and .created_at=="2026-12-07T19:21:57Z" and .head_sha=="9a0b1915bc8d2acc737a5abcae60f6eac6646d5c" and .run_attempt==1' <<< "$row" >/dev/null
+            jq '{id,status,conclusion,created_at}' <<< "$row"
+            if jq -e '.status=="completed"' <<< "$row" >/dev/null; then exit 0; fi
+            jq -e '.status=="queued"' <<< "$row" >/dev/null
+            gh api "$path/jobs" | jq -e '.total_count==0' >/dev/null
+            gh api "$path/artifacts" | jq -e '.total_count==0' >/dev/null
+          }
+          check
+          gh api -X POST "$path/cancel" || echo 'Normale annulering niet bevestigd.'
+          sleep 10
+          check
+          gh api -X POST "$path/force-cancel" || echo 'Geforceerde annulering niet bevestigd.'
+          sleep 20
+          check
+          echo "::warning::De lege uitvoering staat nog in de wachtrij."
+          exit 1
