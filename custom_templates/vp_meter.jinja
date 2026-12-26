@@ -22,3 +22,20 @@
   {% set st = states[source.entity] %}
   {{ as_timestamp(st.last_reported, none) if st is defined and st is not none and not st.attributes.get('restored') else none }}
 {%- endmacro %}
+
+{# Only wake the regular sampler on a complete NEW report after a fault.
+   Never call update_entity or advance timestamps when the device is silent.
+   The clock remains necessary for reports with unchanged state values. #}
+{% macro p1_retry(now_s, returns) -%}
+  {% set pending = namespace(stamps=[]) %}
+  {% for eid in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current'] %}
+    {% set src = state_attr(eid,'source_entity') %}
+    {% set st = states[src] if src is string and src.startswith('sensor.') else none %}
+    {% set stamp = as_timestamp(st.last_reported,0) if st is not none else 0 %}
+    {% if st is not none and not st.attributes.get('restored',false) and is_number(st.state)
+          and 0 <= now_s-stamp <= 5 and stamp > state_attr(eid,'source_reported_ts')|float(0) %}
+      {% set pending.stamps = pending.stamps + [stamp] %}
+    {% endif %}
+  {% endfor %}
+  {% do returns(pending.stamps|length == 3 and pending.stamps|max-pending.stamps|min <= 0.6) %}
+{%- endmacro %}

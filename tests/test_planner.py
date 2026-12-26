@@ -563,7 +563,7 @@ class PlannerTests(unittest.TestCase):
                               "attributes":{
                               "source":"Testbron", "status":"ok", "slots":prices}},
                           "/api/states/input_select.vp_price_source": {"state":"Testbron"}}
-                if self.path == "/api/states/input_number.vp_app_discharge_limit_w":
+                if self.path in ("/api/states/input_number.vp_app_discharge_limit_w","/api/states/sensor.vp_bediening"):
                     self.send_error(404)
                     return
                 self.send(states[self.path])
@@ -618,6 +618,15 @@ class PlannerTests(unittest.TestCase):
         self.assertLessEqual(plan.timestamp(answer["solve_started_at"]), plan.timestamp(answer["generated_at"]))
         self.assertEqual(answer["valid_until"], plan.iso(start + 900))
         self.assertEqual(seen, ["/api/v1/dry-run/naive-mpc-optim"] * 3)
+
+    def test_dashboard_minimum_never_relaxes_a_stricter_model(self):
+        model = dict(MODEL, soc_min=12, soc_max=90)
+        for value, expected in ((10,12),(15,15),(20,20)):
+            result = plan.planning_model(model, {"sensor.vp_bediening": {"state": value}})
+            self.assertEqual(result["soc_min"], expected)
+        self.assertEqual(model["soc_min"], 12)
+        with self.assertRaises(plan.PlanError):
+            plan.planning_model(model, {"sensor.vp_bediening": {"state": 90}})
 
     def test_app_limits_are_optional_and_never_raise_a_limit(self):
         model = dict(MODEL, charge_w=3680, discharge_w=3565)

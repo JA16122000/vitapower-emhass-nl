@@ -159,8 +159,8 @@ def _full_price_day(entity, supplier, now, zone):
     return sorted(times) == list(range(first, after, 900))
 
 
-def _meter_problem(hass, fields, now, age_override=None, since=None):
-    missing, stale = [], []
+def _meter_problem(hass, fields, now, age_override=None, since=None, require_report=False):
+    missing, stale, not_reported = [], [], []
     for field in fields:
         entity_id, label, unit, age = METER_FIELDS[field]
         state = hass.states.get(entity_id)
@@ -172,10 +172,21 @@ def _meter_problem(hass, fields, now, age_override=None, since=None):
         at = timestamp(state.attributes.get("source_reported_ts"))
         if at is None or (since is not None and at < since) or not 0 <= now - at <= (age_override or age):
             stale.append(label)
+        elif require_report:
+            reported = timestamp(getattr(state, "last_reported", None))
+            if reported is None or not 0 <= now - reported <= (age_override or age):
+                not_reported.append(label)
     if missing:
         return "ontbreekt", "Koppel of controleer " + ", ".join(missing) + " in de wizard bij Meetbronnen."
-    if stale:
-        return "wachten", "Controleer of de meetbron nieuwe berichten geeft voor " + ", ".join(stale) + "."
+    if stale or not_reported:
+        problems = []
+        if stale:
+            problems.append("Geen geldige recente brontijd voor " + ", ".join(stale) + ".")
+        if not_reported:
+            problems.append("Home Assistant mist een recente melding voor " + ", ".join(not_reported) + ".")
+        if age_override:
+            problems.append(f"Maximale leeftijd {age_override} seconden.")
+        return "wachten", " ".join(problems)
     return "ok", "De gekoppelde bronnen geven actuele metingen."
 
 
@@ -432,7 +443,12 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
                         ("Controleer de bestaande VitaPower-koppeling bij Apparaten & diensten."
                          if entries else "Open de installatiehulp en kies de beveiligde Modbus-driver als je de accubediening wilt overdragen."),
                         f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower" if entries else DRIVER))
-    state, action = _meter_problem(hass, ["grid", "voltage", "current"], now, since=start)
+    writer_id = hardware.get("writer_number")
+    writer = get(writer_id) if isinstance(writer_id, str) and writer_id else None
+    driver = writer.attributes.get("driver") if writer is not None else None
+    nl = isinstance(driver, str) and driver.startswith("VitaPower NL ")
+    state, action = _meter_problem(hass, ["grid", "voltage", "current"], now, since=start,
+                                   age_override=5 if nl else 10, require_report=nl)
     if state == "ok":
         power, voltage, current = (get(METER_FIELDS[field][0]) for field in ("grid", "voltage", "current"))
         stamps = [timestamp(s.attributes.get("source_reported_ts")) for s in (power, voltage, current)]
@@ -441,7 +457,9 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
             state, action = "wachten", "De drie P1-berichten liggen meer dan 0,6 seconde uiteen. Kies metingen uit hetzelfde telegram."
         elif not 207 <= v <= 253:
             state, action = "wachten", "De P1-spanning valt buiten 207–253 V. Controleer de spanning en de geselecteerde accufase."
-        elif not (a >= 0 and abs(w) <= (a + 1) * v):
+        elif a < 0 or (nl and a > 100):
+            state, action = "wachten", "De gemeten fasestroom valt buiten het bereik van de P1-controle."
+        elif abs(w) > (a + 1) * v:
             state = "wachten"
             action = ("Het P1-vermogen past niet bij stroom en spanning. Ook één API-respons kan kanalen uit "
                       "verschillende meetmomenten bevatten. Kies vermogen, stroom en spanning van dezelfde accufase; "
@@ -459,8 +477,6 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     checks.append(check("battery", "Accuvermogen en terugmelding", state, action))
     advice = get("sensor.vp_control_advice")
     advice_ok = alive(advice) and number(advice.state) is not None
-    writer_id = hardware.get("writer_number")
-    writer = get(writer_id) if isinstance(writer_id, str) and writer_id else None
     marker = writer.attributes.get("opstartbeveiliging") if alive(writer) else None
     guarded = type(marker) in (int, float) and marker == 1 and number(writer.state) is not None
     checks.append(check("driver_guard", "Opstartbeveiliging van de driver", "ok" if guarded else "ontbreekt",

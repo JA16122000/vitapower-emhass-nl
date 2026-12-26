@@ -1,0 +1,72 @@
+opdracht:
+  name: Accubediening
+  description: Beheer de reserve of start en stop een tijdelijke opdracht via het VitaPower-dashboard.
+  fields:
+    action:
+      name: Actie
+      required: true
+      selector:
+        select:
+          options: [settings, start, stop]
+    kind:
+      name: Richting
+      selector:
+        select:
+          options: [charge, sell]
+    source:
+      name: Bron of verkoopwijze
+      selector:
+        select:
+          options: [mixed, grid, solar, surplus, fixed, max]
+    power_w:
+      name: Vermogen in watt
+      selector:
+        number: {min: 0, max: 3680, step: 10, mode: box}
+    minutes:
+      name: Looptijd in minuten
+      selector:
+        number: {min: 1, max: 1440, step: 1, mode: box}
+    end_time:
+      name: Eindtijd in uu:mm
+      selector:
+        text:
+    quarter_end:
+      name: Stop bij einde kwartier
+      selector:
+        boolean:
+    energy_kwh:
+      name: Hoeveelheid in kWh
+      selector:
+        number: {min: 0.01, max: 100, step: 0.01, mode: box}
+    target_pct:
+      name: Doelpercentage
+      selector:
+        number: {min: 10, max: 100, step: 0.1, mode: box}
+    override:
+      name: Ik accepteer verkoop zonder gegarandeerde marge of huisreserve
+      selector:
+        boolean:
+    minimum_pct:
+      name: Minimumreserve in procent
+      selector:
+        number: {min: 10, max: 95, step: 1, mode: box}
+    enabled:
+      name: Reserve automatisch aanvullen
+      selector:
+        boolean:
+    margin_pct:
+      name: Herstelmarge in procentpunten
+      selector:
+        number: {min: 0.4, max: 5, step: 0.1, mode: box}
+    recovery_limit_w:
+      name: Maximaal herstelvermogen
+      selector:
+        number: {min: 100, max: 3680, step: 10, mode: box}
+    delay_s:
+      name: Wachttijd in seconden
+      selector:
+        number: {min: 0, max: 300, step: 1, mode: box}
+    wait_min:
+      name: Maximaal wachten op goedkopere laadbeurt in minuten
+      selector:
+        number: {min: 0, max: 120, step: 1, mode: box}

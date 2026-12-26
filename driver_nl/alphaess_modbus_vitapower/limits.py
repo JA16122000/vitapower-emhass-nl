@@ -6,7 +6,7 @@ restrict the command. They are never evidence that the app authorizes it.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from math import isfinite, sqrt
+from math import ceil, floor, isfinite, sqrt
 import re
 from time import monotonic, time
 
@@ -288,12 +288,102 @@ def validate_plan(hass, session, mode, profile):
     slots = attrs.get("slots")
     require(strategy in ("Vooruit plannen", "Prijsbanden") and isinstance(slots, (list, tuple)), "plan")
     # Only examine the operative row and, for a handover, its successor.
+    operative = None
     for edge in {end - 900, q}:
         matches = [s for s in slots if isinstance(s, Mapping) and timestamp(s.get("start")) == edge]
         require(len(matches) == 1 and timestamp(matches[0].get("end")) == edge + 900
                 and matches[0].get("band") in ("low", "middle", "high", "unknown")
                 and finite(matches[0].get("power_w"))
                 and matches[0].get("lookahead", False) is (strategy == "Vooruit plannen"), "plan")
+        if edge == end - 900:
+            operative = matches[0]
+    return operative
+
+
+def _operation(hass, wizard, session, mode):
+    """Read a live, non-restored authorization from the local control service."""
+    eid = "sensor.vp_bediening"
+    if not wizard.runtime_data.get("vp_bediening") and hass.states.get(eid) is None:
+        return {}  # Compatibility with a previous installation without timed operation.
+    item = state(hass, eid)
+    op = item.attributes
+    now = time()
+    at = timestamp(item.last_reported)
+    require(session <= at and 0 <= now-at <= 5 and type(op.get("active")) is bool
+            and finite(op.get("minimum_pct")) and 10 <= op["minimum_pct"] <= 99
+            and finite(op.get("recovery_w")) and 0 <= op["recovery_w"] <= 3680,
+            "invalid operation")
+    if op["active"]:
+        require(isinstance(op.get("id"), str) and op["id"]
+                and finite(op.get("started_ts")) and session <= op["started_ts"] <= now
+                and finite(op.get("until_ts")) and now < op["until_ts"]
+                and finite(op.get("power_w")) and 10 <= op["power_w"] <= 3680
+                and finite(op.get("target_pct")) and 10 <= op["target_pct"] <= 100
+                and type(op.get("override")) is bool
+                and ((mode == "Laden" and op.get("kind") == "charge"
+                      and op.get("source") in ("mixed", "grid", "solar"))
+                     or (mode == "Verkopen" and op.get("kind") == "sell"
+                         and op.get("source") in ("fixed", "max", "surplus", "solar"))),
+                "invalid operation")
+    else:
+        require(mode != "Laden", "charge not requested")
+    return op
+
+
+def _sale_limits(hass, op, row, low, soc):
+    """Return maximum net export and protected SOC. Solar never needs battery power."""
+    policy = state(hass, "input_select.vp_netverkoop")
+    now = time()
+    require(op.get("sale_hold", False) is False and policy.state in ("Alleen met knop", "Automatisch na koken")
+            and timestamp(policy.last_changed) <= op["started_ts"]
+            and row.get("lookahead") is True and timestamp(row["end"]) > now
+            and op["source"] != "solar", "sale not requested")
+    cooker = hass.states.get("input_text.vp_kookstatus")
+    require(cooker and not cooker.attributes.get("restored") and isinstance(cooker.state, str),
+            "cooker unknown")
+    name = cooker.state.strip()
+    if name:
+        require(name.startswith("binary_sensor."), "cooker unknown")
+        off = state(hass, name)
+        require(off.state == "off" and timestamp(off.last_changed) <= min(op["started_ts"], now-300),
+                "cooker active")
+    end = max(low, op["target_pct"])
+    if op["override"] and op["source"] in ("fixed", "max"):
+        return op["power_w"], end
+    sale = mapping(row.get("sale"))
+    require(row["power_w"] <= 0 and finite(sale.get("floor_pct")) and 0 <= sale["floor_pct"] < 100
+            and finite(sale.get("house_reserve_pct")) and sale["house_reserve_pct"] >= 0
+            and finite(sale.get("ac_wh_per_pct")) and sale["ac_wh_per_pct"] > 0, "sale unavailable")
+    reserve = max(sale["floor_pct"], low + sale["house_reserve_pct"])
+    return min(op["power_w"], (soc-reserve) * sale["ac_wh_per_pct"] * 4), max(end, reserve)
+
+
+def _operation_limits(hass, op, row, mode, low, high, soc, power, base):
+    """Further restrict the power permission using both the plan and live data."""
+    if not op:
+        return low, high
+    low = max(low, op["minimum_pct"])
+    if op["active"]:
+        if op["kind"] == "sell":
+            export, low = _sale_limits(hass, op, row, low, soc)
+            require(power < 0 and export >= 10 and -power <= base + export, "export restricted")
+        else:
+            # "grid" limits the grid contribution, "mixed" the AC total.
+            # Solar uses the same 25 W margin as the HA controller.
+            solar = max(0, -base-25)
+            cap = op["power_w"]
+            if op["source"] == "solar":
+                cap = min(cap, solar)
+            elif op["source"] == "grid":
+                cap += solar
+            require(0 < power <= cap, "charge restricted")
+            high = min(high, ceil(op["target_pct"]*2.5)/2.5)
+    elif mode == "Automatisch" and power > 0 and op["recovery_w"] > 0:
+        scheduled = row["power_w"] > 0 and (row.get("lookahead") or row["band"] == "low")
+        if not scheduled:
+            require(power <= op["recovery_w"], "charge restricted")
+            high = min(high, ceil(low*2.5)/2.5)
+    return ceil(low*2.5)/2.5, floor(high*2.5)/2.5
 
 
 def _continues_house_load(ctrl, grant, current, power):
@@ -347,9 +437,9 @@ def permit(ctrl, power):
             "no release")
     mode = state(h, "input_select.vp_mode").state
     require(mode in ("Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen"), "mode")
-    if mode in ("Automatisch", "Verkopen"):
-        validate_plan(h, session, mode, profile)
-    if mode == "Verkopen" and power:
+    row = validate_plan(h, session, mode, profile) if mode in ("Automatisch", "Verkopen") else None
+    op = _operation(h, wizard, timestamp(session), mode) if power else {}
+    if mode == "Verkopen" and power and not op.get("active"):
         pressed = timestamp(state(h, "input_button.vp_netexport_kwartier").state)
         require(state(h, "input_select.vp_netverkoop").state in ("Alleen met knop", "Automatisch na koken")
                 and timestamp(session) <= pressed <= time() and pressed // 900 == time() // 900,
@@ -393,6 +483,7 @@ def permit(ctrl, power):
     budget = sqrt(budget_sq)
     base = grid + inv.ac_power
     line = branch * min(volts, inv.grid_voltage)
+    low, high = _operation_limits(h, op, row, mode, low, high, b.soc, power, base)
     if (power > 0 and b.soc >= high and mode in ("Automatisch", "Laden")) or (
             power < 0 and b.soc <= low and mode in ("Automatisch", "Ontladen", "Verkopen")):
         raise CeasePower("soc")
@@ -418,3 +509,4 @@ def permit(ctrl, power):
         require(b.soc > low and mode in ("Automatisch", "Ontladen", "Verkopen")
                 and -power <= min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base),
                 "discharge restricted")
+    return floor(high*2.5)/2.5 if power > 0 else ceil(low*2.5)/2.5

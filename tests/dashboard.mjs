@@ -21,7 +21,7 @@ class Element {
     this.shadowRoot = { querySelector:s => elements[s], querySelectorAll:() => [el(),el(),el()] };
   }
 }
-let Card;
+let Card, Controls;
 const rangeEvents = [];
 const clockNow = Date.parse("2026-11-30T00:05:00+01:00");
 class TestDate extends Date { static now() { return clockNow; } }
@@ -31,7 +31,7 @@ const world = { HTMLElement: Element, Date: TestDate, Intl, queueMicrotask,
   window:{devicePixelRatio:1, dispatchEvent:event => rangeEvents.push(event)},
   getComputedStyle: () => ({getPropertyValue:() => "#777"}),
   requestAnimationFrame:() => 1, cancelAnimationFrame() {},
-  customElements:{get:()=>null,define:(_, c)=>{Card=c;}} };
+  customElements:{get:()=>null,define:(tag, c)=>{if (tag==='vitapower-plan-card') Card=c; if (tag==='vitapower-bediening') Controls=c;}} };
 vm.createContext(world);
 // Only import.meta is supplied by this VM boundary; the actual shipped code runs below.
 const testRevision = "1234567890abcdef";
@@ -290,10 +290,146 @@ assert.equal(reloads,1);
 // module requests one safe reload instead of silently keeping the old class.
 const legacy = class {};
 const legacyDeferred = [];
-const legacyWorld = {...world,customElements:{get:name=>name==="vitapower-plan-card"?legacy:undefined,define(){assert.fail("redefinition");}},
+const legacyWorld = {...world,customElements:{get:name=>name==="vitapower-plan-card"?legacy:Controls,define(){assert.fail("redefinition");}},
   setTimeout:fn=>{legacyDeferred.push(fn);return 1;}};
 legacyWorld.window.sessionStorage.getItem = key=>stored.get(key);
 vm.runInNewContext(code.replaceAll("import.meta.url",JSON.stringify("https://ha.example.test/local/vitapower-plan-card.js?vp_rev="+testRevision)),legacyWorld);
 assert.equal(legacyDeferred.length,1);
 legacyDeferred.shift()();
 assert.equal(reloads,2);
+
+// A second element in the same module handles temporary instructions. Exercise
+// the shipped form logic without contacting a running Home Assistant instance.
+const request = vm.runInContext("vpRequest", world);
+const shortcuts = vm.runInContext("vpShortcuts", world);
+const standard = vm.runInContext("VP_SHORTCUTS", world);
+const json = data => JSON.parse(JSON.stringify(data));
+for (const [, init] of standard) {
+  assert.deepEqual(json(request(init.kind,init)), json(init));
+}
+const mixed = {kind:"charge", source:"mixed", power_w:1500, minutes:30, target_pct:15, energy_kwh:.5, end_time:"17:30"};
+assert.deepEqual(json(request("charge",mixed)), mixed);
+for (const changed of [{power_w:15},{power_w:3690},{power_w:NaN},{power_w:""},{minutes:0},{minutes:1441},
+  {target_pct:101},{energy_kwh:0},{end_time:"24:00"},{source:"surplus"},{source:"toString"}]) {
+  assert.throws(() => request("charge",{...mixed,...changed}));
+}
+assert.throws(() => request("sell",{source:"fixed",power_w:0,minutes:15}));
+assert.throws(() => request("sell",{source:"solar",power_w:0,target_pct:10}));
+assert.throws(() => request("charge",{source:"mixed",power_w:0}));
+assert.deepEqual(json(request("sell",{source:"solar",power_w:3000,quarter_end:true,target_pct:45})),
+  {kind:"sell",source:"solar",power_w:0,quarter_end:true});
+assert.deepEqual(json(shortcuts("!")), []);
+const forced = {kind:"sell",source:"fixed",power_w:1200,minutes:20};
+assert.deepEqual(json(shortcuts(JSON.stringify([["Thuis", {...forced, action:"start",override:true}]]))), [["Thuis",forced]]);
+
+class Field {
+  constructor() { this.value=""; this.checked=false; this.disabled=false; this.children=[]; this.options=[]; }
+  setAttribute(key,value) {this[key]=value;}
+  removeAttribute(key) {delete this[key];}
+  prepend(child) {this.children.unshift(child);}
+  append(...parts) {this.children.push(...parts);}
+  replaceChildren(...options) {this.children=options; this.options=options;}
+  reset() {for(const item of Object.values(this.elements)){item.value=""; item.checked=false;}}
+  reportValidity() {return true;}
+  showModal() {this.open=true;}
+  close() {this.open=false;}
+  querySelectorAll() {return [];}
+}
+const markup = vm.runInContext("VP_FORM",world);
+const nodes = new Map(["form","dialog",".modes","progress",...Array.from(
+  markup.matchAll(/ id="([\w-]+)"/g), m => "#"+m[1])].map(key => [key,new Field()]));
+const fields = Object.fromEntries(Array.from(markup.matchAll(/ name="([\w-]+)"/g), m => [m[1],new Field()]));
+nodes.get("form").elements = fields;
+const get = key => { assert.ok(nodes.has(key),key); return nodes.get(key); };
+world.Option = class {constructor(text,value){this.value=value;this.text=text;}};
+world.document.createElement = () => new Field();
+const choices = new Map();
+world.window.localStorage = {getItem:key=>choices.get(key),setItem:(key,data)=>choices.set(key,data)};
+Controls.prototype.attachShadow = function() {this.shadowRoot={querySelector:get};};
+const actions = [];
+const attrs = {soc_pct:48,minimum_pct:15,configured_pct:14,delay_s:30,wait_min:60,margin_pct:1,
+  enabled:true,recovery_limit_w:800,active:false,sale_ok:false,sale_available_kwh:0,sale_price:.13,buy_price:.24};
+const controlHass = extra => ({user:{id:"a"},config:{time_zone:"Europe/Amsterdam"},
+  callService:async(...args)=>{actions.push(json(args));},
+  states:{...states,"sensor.vp_bediening":{state:"gereed",attributes:{...attrs,...extra}}}});
+const controls = new Controls();
+controls.hass = controlHass();
+assert.deepEqual(Array.from(controls.modes.keys()),["Automatisch","charge","Ontladen","Stand-by","sell","settings"]);
+controls.modes.get("charge").onclick();
+assert.equal(get("dialog").open,true);
+assert.equal(actions.length,0);
+assert.equal(fields.watts.value,"800");
+fields.target_pct.value="60";
+fields.watts.value="custom";
+fields.power_w.value="760";
+controls.form.oninput({target:fields.watts});
+controls.hass = controlHass({soc_pct:48.4});
+assert.equal(fields.power_w.value,"760");
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",
+  power_w:760,minutes:15,target_pct:60}]);
+assert.equal(get("dialog").open,false);
+controls.choose("sell");
+assert.equal(fields.quarter_end.checked,true);
+fields.source.value="fixed";
+controls.form.oninput({target:fields.source});
+assert.equal(get("#consent").hidden,false);
+assert.equal(fields.watts.value,"1000");
+await controls.submit();
+assert.equal(actions.length,0);
+assert.match(get("#notice").textContent,/risico/);
+fields.override.checked=true;
+fields.minutes.value="10";
+controls.form.oninput({target:fields.minutes});
+assert.equal(fields.override.checked,false);
+fields.override.checked=true;
+get("#presetName").value="Mijn 1 kW";
+controls.savePreset();
+assert.equal(actions.length,0);
+assert.doesNotMatch([...choices.values()][0],/override|action/);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"sell",source:"fixed",power_w:1000,
+  quarter_end:true,minutes:10,override:true}]);
+get("#presets").children[0].children[0].onclick();
+assert.equal(fields.override.checked,false);
+assert.equal(actions.length,0);
+get("#cancel").onclick();
+controls.hass={...controlHass(),user:{id:"b"}};
+assert.equal(controls.personal.length,0);
+controls.choose("settings");
+assert.equal(fields.minimum_pct.value,14);
+fields.minimum_pct.value=15;
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"settings",minimum_pct:15,enabled:true,
+  wait_min:60,delay_s:30,recovery_limit_w:800,margin_pct:1}]);
+const job={...forced, active:true,id:"job1", actual_w:1032, started_ts:clockNow/1000-60,
+  until_ts:clockNow/1000+1140, amount_eur:.02, progress_kwh:.14,eta_min:13.4};
+controls.hass=controlHass(job);
+assert.equal(get("#live").hidden,false);
+assert.equal(get("#actual").textContent,"1.032 W");
+assert.equal(get("#remaining").textContent,"14 min");
+assert.equal(get("progress").value,5);
+assert.match(get("#reading").textContent,/P1/);
+get("#edit").onclick();
+assert.equal(get("#change").hidden,false);
+assert.equal(fields.power_w.value,1200);
+controls.hass=controlHass({...job,id:"job2"});
+await controls.submit();
+assert.equal(actions.length,0);
+assert.match(get("#notice").textContent,/gewijzigd/);
+get("#cancel").onclick();
+await get("#stop").onclick();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"stop"}]);
+controls.hass = controlHass({last_result:{kind:"sell",finished_ts:clockNow/1000,reason:"Gestopt",progress_kwh:.24,amount_eur:.01}});
+assert.match(get("#result").textContent,/Gestopt.*0,24 kWh/);
+controls.hass={...controlHass(), callService:async()=>{throw Error("Beveiliging actief");}};
+controls.choose("charge");
+await controls.submit();
+assert.equal(get("dialog").open,true);
+assert.match(get("#notice").textContent,/Beveiliging actief/);
+get("#cancel").onclick();
+controls.hass={...controlHass(),states};
+assert.equal(controls.modes.get("sell").disabled,true);
+assert.match(get("#state").textContent,/niet beschikbaar/);
+await controls.choose("Stand-by");
+assert.deepEqual(actions.pop(),["input_select","select_option",{entity_id:"input_select.vp_mode",option:"Stand-by"}]);

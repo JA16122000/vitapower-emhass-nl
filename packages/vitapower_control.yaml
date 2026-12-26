@@ -105,6 +105,8 @@ template:
       - trigger: state
         entity_id:
           - input_select.vp_mode
+          - input_boolean.vp_remote_owned
+          - sensor.vp_confirmed_setpoint
           - input_select.vp_price_source
           - input_select.vp_netverkoop
           - input_button.vp_netexport_kwartier
@@ -121,6 +123,9 @@ template:
           advice: >-
             {% from 'vitapower_control.jinja' import current %}
             {{ (current|as_function)(hw, sample_ts) }}
+          dispatch: >-
+            {% from 'vitapower_control.jinja' import dispatch_status %}
+            {{ (dispatch_status|as_function)(hw, sample_ts) }}
     sensor:
       - name: VP control advice
         default_entity_id: sensor.vp_control_advice
@@ -128,6 +133,12 @@ template:
         unit_of_measurement: W
         availability: '{{ advice is number }}'
         state: '{{ advice }}'
+      - name: VP opdrachtstatus
+        default_entity_id: sensor.vp_opdrachtstatus
+        unique_id: vp_bundle_dispatch_status
+        state: '{{ dispatch.label }}'
+        attributes:
+          confirmed_w: '{{ dispatch.confirmed_w }}'
     binary_sensor:
       - name: VP control recovery ready
         default_entity_id: binary_sensor.vp_control_recovery_ready
@@ -177,12 +188,25 @@ template:
       - name: VP dispatch confirmed
         default_entity_id: binary_sensor.vp_dispatch_confirmed
         unique_id: vp_bundle_dispatch_confirmed
+        state: '{{ dispatch.confirmed_w is number }}'
+  # De stroom is het laatste P1-kanaal in de gezamenlijke meetset. Ook bij
+  # volledige radiostilte moet de ouderdomscontrole blijven lopen.
+  - triggers:
+      - trigger: state
+        entity_id: sensor.vp_grid_current
+      - trigger: time_pattern
+        seconds: '*'
+      - trigger: homeassistant
+        event: start
+    variables:
+      hw: !include ../vitapower/hardware.yaml
+    sensor:
+      - name: VP P1 status
+        default_entity_id: sensor.vp_p1_status
+        unique_id: vp_bundle_p1_status
         state: >-
-          {% from 'vitapower_control.jinja' import sample, flag %}
-          {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',16,sample_ts,true) %}
-          {% set number = states(hw.writer_number) %}
-          {{ (flag|as_function)(hw.remote_active,16,sample_ts) == 'on' and is_number(number)
-              and ack is not none and (ack.value-number|float)|abs <= 1 }}
+          {% from 'vitapower_control.jinja' import p1 %}
+          {{ (p1|as_function)(hw,as_timestamp(now()),explain=true) }}
   - triggers:
       - trigger: state
         entity_id: sensor.vp_battery_power
@@ -373,8 +397,13 @@ automation:
           {% set t = as_timestamp(now()) %}
           {% set mode_at = as_timestamp(states['input_select.vp_mode'].last_changed) %}
           {% set press = as_timestamp(states('input_button.vp_netexport_kwartier'),0) %}
+          {% set session = states['sensor.vp_bediening'] %}
+          {% set timed = session is not none and not session.attributes.get('restored', false)
+             and session.attributes.get('active') is true and session.attributes.get('kind') == 'sell'
+             and 0 <= t-as_timestamp(session.last_reported,0) <= 5
+             and session.attributes.get('until_ts')|float(0) > t %}
           {{ is_state('input_select.vp_netverkoop','Uit') or
-             (t-mode_at > 2 and (press < mode_at or press//900 != t//900)) }}
+             (not timed and t-mode_at > 2 and (press < mode_at or press//900 != t//900)) }}
     actions:
       - action: input_select.select_option
         target: {entity_id: input_select.vp_mode}
@@ -417,6 +446,12 @@ automation:
       - trigger: time_pattern
         seconds: '/5'
         id: normal
+      # Herbeoordeel een herstelde meetset direct, met dezelfde voorwaarden
+      # en de dubbele controle van vp_apply_control als bij een kloktik.
+      - trigger: state
+        entity_id: sensor.vp_p1_status
+        to: 'ok'
+        id: p1_recovered
       - trigger: state
         entity_id: input_boolean.vp_control_enabled
         to: 'on'
@@ -443,7 +478,8 @@ automation:
           {% from 'vitapower_control.jinja' import plan_row %}
           {% set selected = states('input_select.vp_mode') %}
           {% set row = (plan_row|as_function)(as_timestamp(now())) if selected=='Automatisch' else none %}
-          {% set fast = selected in ['Ontladen','Verkopen'] or row is mapping %}
+          {% set fast = selected in ['Ontladen','Verkopen'] or row is mapping or
+             (selected == 'Laden' and state_attr('sensor.vp_bediening','active') is true) %}
           {% set tick = trigger.id|default('') if trigger is defined else '' %}
           {{ tick not in ['nom','normal'] or (tick=='nom') == fast }}
     actions:

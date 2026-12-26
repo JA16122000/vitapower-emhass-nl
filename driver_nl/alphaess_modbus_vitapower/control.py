@@ -89,6 +89,7 @@ class VitaPowerController:
         self._release_pending = True
         self._epoch = 0
         self._expires = 0.0
+        self._operation_end = None
         self._issued_wall = 0.0
         self._listeners: list[Callable[[], None]] = []
 
@@ -116,6 +117,7 @@ class VitaPowerController:
         self._grant_context = None
         self.identity_finished()
         self._expires = 0.0
+        self._operation_end = None
         self._issued_wall = 0.0
         self.mode = MODE_AUTO
         self.setpoint = 0
@@ -146,9 +148,15 @@ class VitaPowerController:
             return (getattr(item, "state", None), getattr(item, "last_changed", None))
 
         mode = marker("input_select.vp_mode")
+        # Freeze only the authorization. Progress counters, prices shown in
+        # the card and the one-second heartbeat are not new requests.
+        operation = self.hass.states.get("sensor.vp_bediening")
+        intent = None if operation is None else tuple(operation.attributes.get(k) for k in (
+            "active", "id", "started_ts", "until_ts", "kind", "source", "power_w",
+            "target_pct", "override", "minimum_pct", "recovery_w"))
         base = (mode, marker("input_text.vp_plan_session"),
                 marker("input_text.vp_release_session"),
-                (marker("input_select.vp_strategy"), profile_context(self.hass)))
+                (marker("input_select.vp_strategy"), profile_context(self.hass), intent))
         if mode[0] not in ("Automatisch", "Verkopen"):
             return base
         plan = self.hass.states.get("sensor.vp_plan")
@@ -190,7 +198,10 @@ class VitaPowerController:
         age = wall - self._issued_wall
         if not 0 <= age < LEASE_SECONDS:
             return 0
-        return floor(min(self._expires - monotonic(), LEASE_SECONDS - age) - WRITE_TIMEOUT)
+        remaining = min(self._expires - monotonic(), LEASE_SECONDS - age)
+        if self._operation_end is not None:
+            remaining = min(remaining, self._operation_end - wall)
+        return floor(remaining - WRITE_TIMEOUT)
 
     async def _release(self) -> None:
         """Only release an owned or in-flight command, never an unknown one."""
@@ -228,7 +239,16 @@ class VitaPowerController:
         epoch = self._epoch
         context = self._request_context() if setpoint else None
         issued = time()
-        expires = monotonic() + LEASE_SECONDS
+        # A timed operation may narrow, never extend, a single short lease.
+        # Capture both clocks before any wait for the controller or the bus.
+        intent = context[3][2] if context else None
+        deadline = intent[3] if intent and intent[0] is True else None
+        if deadline is not None and (type(deadline) not in (int, float) or not 0 < deadline < 1e15):
+            raise HomeAssistantError("VitaPower: invalid operation deadline")
+        if deadline is not None and intent[4] == "sell":
+            # The next quarter must independently reauthorize net export.
+            deadline = min(deadline, (issued // 900 + 1) * 900)
+        expires = monotonic() + (min(LEASE_SECONDS, deadline - issued) if deadline else LEASE_SECONDS)
         async with self._lock:
             self._check_ready(epoch)
             if setpoint and (context[3][1] is None or context[3] != self._request_context()[3]):
@@ -237,6 +257,7 @@ class VitaPowerController:
                 await self._release()
                 raise HomeAssistantError("VitaPower: installation profile unavailable or changed")
             self._expires = expires
+            self._operation_end = deadline
             self._issued_wall = issued
             self._grant_context = context
             self.setpoint = setpoint
@@ -311,14 +332,15 @@ class VitaPowerController:
                 from .limits import permit, CeasePower
                 try:
                     substage = "first_permit"
-                    permit(self,power)
+                    target = permit(self,power)
                     substage = "build_command"
-                    if power>0:
-                        target=floor(self.device.settings.charge_cutoff_soc*2.5)/2.5
-                    elif power<0:
-                        target=ceil(max(10,self.device.settings.discharge_cutoff_soc)*2.5)/2.5
-                    else:
-                        target=self.device.battery.soc
+                    if target is None:
+                        if power > 0:
+                            target = floor(self.device.settings.charge_cutoff_soc*2.5)/2.5
+                        elif power < 0:
+                            target = ceil(max(10,self.device.settings.discharge_cutoff_soc)*2.5)/2.5
+                        else:
+                            target = self.device.battery.soc
                     command=DispatchCommand(power=-power,target_soc=target,duration=duration)
                     stage = "submission"
                     await self._submit(command)

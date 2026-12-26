@@ -1,0 +1,275 @@
+"""Replay the low-reserve observation and the HA command lifetime without I/O."""
+import importlib.util
+import sys
+import types
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components/vitapower_setup"
+Q = 1798288200 // 900 * 900
+NOW = Q + 450
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location("panel_fixture."+name, ROOT/(name+".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+r = load("reserve")
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, UTC).isoformat()
+
+
+def rows(q=Q, when=2):
+    return [dict(start=iso(q+i*900), end=iso(q+(i+1)*900), power_w=800 if i == when else 0,
+                 lookahead=True, price=.11 if i == when else .27, export_price=.09)
+            for i in range(6)]
+
+
+class ReserveTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = r.settings(dict(enabled=True, minimum_pct=15))
+        self.control = r.Recovery()
+
+    def sample(self, soc=14, t=NOW, plan=None, healthy=True):
+        return self.control.update(t,soc,self.cfg,15,10,rows() if plan is None else plan,healthy)
+
+    def stable(self):
+        for n in range(-360,0,5):
+            self.assertEqual(0,self.sample(14.4 if n < -30 else 14,NOW+n))
+
+    def test_real_low_charge_and_hysteresis(self):
+        for value in (2.4, 2.8, 9.6, 10.0):
+            self.assertEqual(self.sample(value),800)
+        for value in (10.4,14,14.8):
+            self.assertEqual(self.sample(value),800)
+        for value in (15.2,14.8,14.4):
+            self.assertEqual(self.sample(value),0)
+
+    def test_price_aware_wait_then_postponed_slot(self):
+        self.stable()
+        self.assertEqual(self.sample(),0)
+        self.assertEqual(self.control.deadline,Q+1800)
+        self.assertGreater(self.control.predicted,11)
+        self.assertEqual(self.sample(t=NOW+5,plan=rows(when=3)),800)
+
+    def test_acceleration_or_lost_plan_cancels_delay(self):
+        for cause in ("lost","drops","expensive","too_late","negative","bad_time","tiny"):
+            with self.subTest(cause=cause):
+                self.setUp()
+                self.stable()
+                self.assertEqual(0,self.sample())
+                plan = rows()
+                if cause == "lost": plan = []
+                if cause == "expensive": plan[2]["price"] = .31
+                if cause == "too_late": plan = rows(when=5)
+                if cause == "negative": plan[1]["power_w"] = -1
+                if cause == "bad_time": plan[1]["end"] = "missing"
+                if cause == "tiny": plan[2]["power_w"] = 1
+                self.assertEqual(800,self.sample(13.2 if cause=="drops" else 14,NOW+5,plan))
+
+    def test_no_history_no_delay_and_no_restart_latch(self):
+        self.assertEqual(0,self.sample())
+        self.assertEqual(0,self.sample(t=NOW+29))
+        self.assertEqual(800,self.sample(t=NOW+30))
+        self.assertEqual(0,self.sample(None,NOW+31))
+        self.assertEqual(0,self.sample(9,NOW+32,healthy=False))
+        self.cfg["enabled"]=False
+        self.assertEqual(0,self.sample(9,NOW+33))
+
+    def test_threshold_unreliable_and_higher_hardware_floor(self):
+        c = r.Recovery()
+        for n in range(-360,0,5):
+            c.update(NOW+n,11.2,self.cfg,15,10,rows(),True)
+        self.assertEqual(800,c.update(NOW,11.2,self.cfg,15,10,rows(),True))
+        self.assertEqual(800,c.update(NOW+1,14,self.cfg,15,14,rows(),True))
+
+    def test_handover_does_not_create_or_extend_wait(self):
+        self.stable()
+        self.assertEqual(0,self.sample())
+        self.assertEqual(0,self.control.update(NOW+5,14,self.cfg,15,10,None,True))
+        self.assertEqual(Q+1800,self.control.deadline)
+        self.assertEqual(800,self.control.update(NOW+10,13.2,self.cfg,15,10,None,True))
+        self.setUp()
+        self.stable()
+        self.assertEqual(800,self.control.update(NOW,14,self.cfg,15,10,None,True))
+
+    def test_variable_settings(self):
+        self.assertFalse(r.settings({})["enabled"])
+        for patch_ in ({"enabled":"yes"},{"unknown":1},{"minimum_pct":9},{"recovery_limit_w":-100},
+                       {"margin_pct":.01},{"delay_s":301},{"wait_min":121},{"delay_s":False},
+                       {"wait_min":float("nan")},{"recovery_limit_w":101}):
+            with self.assertRaises(ValueError):r.settings(patch_)
+
+
+class Sessions(unittest.TestCase):
+    def setUp(self):
+        self.t = datetime.fromtimestamp(NOW,ZoneInfo("Europe/Amsterdam"))
+
+    def job(self, kind="charge", source="mixed", floor=None, **kwargs):
+        return r.start(dict(kind=kind,source=source,**kwargs),self.t,60,15,100,floor)
+
+    def test_time_energy_and_goal(self):
+        for s in ("solar","grid","mixed"):
+            j = self.job(source=s,minutes=15,energy_kwh=.2,target_pct=85,quarter_end=True)
+            self.assertEqual(j["until_ts"],Q+900)
+            self.assertEqual(j["target_pct"],85.2)
+            self.assertEqual(j["energy_kwh"],.2)
+            self.assertTrue(j["quarter_end"])
+        self.assertEqual(self.job(target_pct=75)["until_ts"], NOW+86400)
+        self.assertEqual(self.job(minutes=2,end_time="23:00")["until_ts"],NOW+120)
+
+    def test_financial_exception_never_weakens_reserve(self):
+        for source in ("fixed","max"):
+            with self.assertRaises(ValueError):self.job("sell",source,minutes=4,power_w=800)
+            j = self.job("sell",source,minutes=4,power_w=800,override=True)
+            self.assertTrue(j["override"])
+            self.assertEqual(j["target_pct"],15.2)
+            with self.assertRaises(ValueError):self.job("sell",source,minutes=4,power_w=800,override=True,target_pct=10)
+        self.assertEqual(self.job("sell","surplus",floor=47,minutes=1)["target_pct"],47.2)
+        with self.assertRaises(ValueError):self.job("sell","surplus",minutes=5,override=True)
+        self.assertEqual(self.job("sell","solar",minutes=3)["source"],"solar")
+
+    def test_invalid_values(self):
+        for d in ({},{"minutes":0},{"end_time":"31:70"},{"minutes":.5},{"energy_kwh":-1},
+                  {"power_w":3690,"minutes":2},{"minutes":1,"override":"yes"},{"minutes":True},
+                  {"target_pct":float("inf")},{"target_pct":60},{"minutes":1,"extra":True}):
+            with self.assertRaises(ValueError):self.job(**d)
+
+    def test_dst_gap_never_turns_into_an_extra_hour(self):
+        when = datetime(2027,3,28,1,45,tzinfo=ZoneInfo("Europe/Amsterdam"))
+        with self.assertRaises(ValueError):r.deadline(dict(end_time="02:30"),when)
+        self.assertEqual(r.deadline(dict(minutes=30),when)-when.timestamp(),1800)
+
+    def test_accounting_and_gaps(self):
+        meter=r.Meter()
+        for t in range(3601):
+            meter.add(t,1000,.23,5)
+            meter.add(t,1000,.23,5)
+        self.assertAlmostEqual(meter.energy,1)
+        self.assertAlmostEqual(meter.money,.23)
+        with self.assertRaises(ValueError):meter.add(3610,1000,.23,5)
+        meter.add(3601,1000,None,5)
+        meter.add(3602,1000,.11,5)
+        self.assertIsNone(meter.money)
+
+    def test_sale_floor_tracks_higher_reserve(self):
+        row = rows()[0]
+        row["sale"]=dict(floor_pct=45,house_reserve_pct=35,ac_wh_per_pct=72)
+        self.assertEqual(r.sale_info(row,15,60),(50,.72))
+        row["power_w"]=500
+        self.assertEqual(r.sale_info(row,15,60),(None,0))
+
+
+class PanelTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        modules = {k:types.ModuleType(k) for k in (
+            "panel_fixture","homeassistant","homeassistant.auth","homeassistant.auth.permissions",
+            "homeassistant.auth.permissions.const","homeassistant.core","homeassistant.exceptions",
+            "homeassistant.helpers","homeassistant.helpers.event","homeassistant.util")}
+        modules["panel_fixture.const"]=load("const")
+        modules["panel_fixture.reserve"]=r
+        modules["homeassistant.core"].callback=lambda fn:fn
+        modules["homeassistant.auth.permissions.const"].POLICY_CONTROL="control"
+        modules["homeassistant.exceptions"].HomeAssistantError=RuntimeError
+        modules["homeassistant.exceptions"].Unauthorized=lambda **kwargs:PermissionError()
+        modules["homeassistant.helpers"].entity_registry=Mock()
+        modules["homeassistant.helpers.event"].async_track_time_interval=Mock()
+        modules["homeassistant.util"].dt=Mock()
+        with patch.dict(sys.modules,modules):
+            self.b=load("bediening")
+        self.hass = Mock()
+        entry=types.SimpleNamespace(entry_id="test",data={},runtime_data={})
+        self.p=self.b.Panel(self.hass,entry)
+        self.b.time=lambda:self.t
+        self.b.dt_util.now=lambda:datetime.fromtimestamp(self.t,UTC)
+        self.t=NOW
+        self.mode="Automatisch"
+        self.states={"input_select.vp_netverkoop":"Alleen met knop","input_text.vp_kookstatus":""}
+        self.p.value=lambda e:self.mode if e==self.b.MODE else self.states.get(e)
+        self.v=dict(soc=35,minimum=15,high=100,guard=10,healthy=True,grid=800,ac=-800,ta=NOW,tg=NOW,
+                    rows=rows(),sale_floor=None,available=0,buy=.25,sell=.12)
+        self.p.snapshot=lambda t:self.v
+        self.p.entity=lambda e:None
+        self.hass.services.async_call=AsyncMock(side_effect=self.change)
+        self.context=types.SimpleNamespace(user_id=None)
+
+    def change(self,domain,service,data,**kw):
+        self.assertEqual((domain,service),("input_select","select_option"))
+        self.mode=data["option"]
+
+    async def call(self,action="start",**data):
+        await self.p.handle(types.SimpleNamespace(data=dict(action=action,**data),context=self.context))
+
+    async def test_stops_first_limit_and_does_not_rearm(self):
+        await self.call(kind="charge",source="mixed",minutes=5,target_pct=40)
+        self.assertEqual(self.mode,"Laden")
+        self.v["soc"]=40
+        await self.p.tick(None)
+        self.assertEqual(self.mode,"Automatisch")
+        self.assertFalse(self.p.job)
+        self.assertEqual(self.p.final["reason"],"Laaddoel bereikt")
+        self.assertIsNone(self.b.Panel(self.hass,self.p.entry).job)
+
+    async def test_change_stop_deadline_and_interruption(self):
+        await self.call(kind="charge",source="solar",minutes=4)
+        old=self.p.job["id"]
+        await self.call(kind="charge",source="grid",minutes=2)
+        self.assertNotEqual(self.p.job["id"],old)
+        self.t+=121
+        await self.p.tick(None)
+        self.assertEqual(self.p.final["reason"],"Eindtijd bereikt")
+        await self.call(kind="charge",source="mixed",minutes=1)
+        self.v["healthy"]=False
+        await self.p.tick(None)
+        self.assertEqual(self.mode,"Automatisch")
+        self.assertFalse(self.p.job)
+
+    async def test_user_mode_wins(self):
+        await self.call(kind="charge",source="mixed",minutes=1)
+        self.mode="Stand-by"
+        await self.p.tick(None)
+        self.assertEqual(self.mode,"Stand-by")
+        self.assertIsNone(self.p.job)
+
+    async def test_sale_policy_has_priority_over_explicit_confirmation(self):
+        self.states["input_select.vp_netverkoop"]="Uit"
+        data=dict(kind="sell",source="fixed",power_w=1000,minutes=25,override=True)
+        with self.assertRaises(RuntimeError):await self.call(**data)
+        self.states["input_select.vp_netverkoop"]="Alleen met knop"
+        await self.call(**data)
+        self.assertEqual(self.mode,"Verkopen")
+        self.states["input_select.vp_netverkoop"]="Uit"
+        await self.p.tick(None)
+        self.assertEqual(self.mode,"Automatisch")
+
+    async def test_sale_waits_only_through_bounded_handover(self):
+        await self.call(kind="sell",source="fixed",power_w=1000,minutes=25,override=True)
+        self.p.last_progress=Q+899
+        self.t=Q+903
+        self.v.update(rows=[],tg=self.t)
+        self.p.entity=lambda e:types.SimpleNamespace(state="ready",attributes={"valid":True,"valid_until":iso(Q+900)})
+        await self.p.tick(None)
+        self.assertTrue(self.p.job["sale_hold"])
+        self.t+=3
+        self.v.update(rows=rows(Q+900),tg=self.t)
+        await self.p.tick(None)
+        self.assertFalse(self.p.job["sale_hold"])
+        await self.call(action="stop")
+        self.assertEqual(self.mode,"Automatisch")
+
+    async def test_user_permissions_before_mutations(self):
+        self.hass.auth.async_get_user=AsyncMock(return_value=None)
+        self.context.user_id="denied"
+        with self.assertRaises(PermissionError):await self.call(action="settings",enabled=True)
+        self.assertFalse(self.p.cfg["enabled"])
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        with self.assertRaises(PermissionError):await self.call(kind="charge",source="mixed",minutes=3)
+        self.assertIsNone(self.p.job)

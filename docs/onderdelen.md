@@ -26,6 +26,22 @@ De update herschrijft geen eigen REST-configuratie en wijzigt geen geselecteerde
 
 Je kunt de API-velden vergelijken met het [oorspronkelijke P1-telegram](https://api-documentation.homewizard.com/docs/v1/telegram/). Dat kan helpen onderscheid te maken tussen de slimme meter en de verwerking door de P1-lezer. Gebruik voor die vergelijking ook de telegramtijd; twee opeenvolgende HTTP-verzoeken kunnen een telegramgrens passeren. De [HomeWizard-kanaalbeschrijving](https://api-documentation.homewizard.com/docs/v1/measurement/) beschrijft de afzonderlijke meetvelden.
 
+### Een korte onderbreking terugzoeken
+
+Open de geschiedenis van **VP P1 status** (`sensor.vp_p1_status`). De sensor toont `ok` bij een bruikbare set. Tijdens een onderbreking vermeldt hij welke waarde ontbreekt of waarom de metingen niet samen bruikbaar zijn. W staat voor netvermogen, V voor spanning en A voor stroom.
+
+| Melding | Wat te controleren |
+|---|---|
+| W, V of A ontbreekt | Is de betreffende bronsensor beschikbaar en numeriek? Controleer bij eigen REST-sensoren ook het logboek op time-outs. |
+| Brontijd ongeldig | Controleer wanneer de bronsensor voor het laatst aan Home Assistant rapporteerde. Dit tijdstip hoeft niet samen te vallen met het fysieke meetmoment. |
+| HA-tijd ongeldig | Controleer of de bijbehorende VP-sensor recent aan Home Assistant rapporteerde. |
+| W/V/A meer dan 0,6 s uiteen | Kies drie metingen uit hetzelfde telegram en van dezelfde accufase. |
+| Spanning, stroom of samenhang ongeldig | Controleer de eenheden en fasekeuze. De regeling wacht bij een spanning buiten 207–253 V of bij een onmogelijke combinatie van vermogen, spanning en stroom. |
+
+Bij **VitaPower NL** controleert de installatiehulp vanaf 0.6.6 dezelfde maximale leeftijd van vijf seconden voor de bron en de VP-sensor als de driver. Bij de eerdere driver geldt tien seconden voor de bron.
+
+Tijdens een onderbreking let de regeling extra op de drie gekoppelde bronnen. Zodra alle drie een nieuwe numerieke waarde binnen één meetvenster melden, kan Home Assistant de set meteen verwerken. De gewone controle per seconde blijft actief, ook voor gelijkblijvende waarden. De regeling vraagt de meter hierbij niet vaker uit. Bij herstel voert ze alle gebruikelijke controles opnieuw uit. Tijdens een regelpauze blijft ook de wachttijd gelden.
+
 ## Tarief en zonnepanelen
 
 Kies de prijsbron van je eigen contract. Voor Tibber opent de installatiecheck de Tibber-koppeling. Voor het Nederlandse tariefblad kun je Nord Pool toevoegen en de kosten uit je eigen contract invullen. Zonneplan One kun je via de Marktplaats toevoegen. Een bestaande sensor met je volledige tariefreeks kun je direct selecteren. Gebruik je Solcast, volg dan de stappen voor je [account, dak en API-sleutel](start.md). Heb je Forecast.Solar gekozen, stel dan je eigen panelen in. Bij een eigen prognose of **Geen zonnepanelen** kun je die stap overslaan.

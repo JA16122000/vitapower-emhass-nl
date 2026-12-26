@@ -77,6 +77,10 @@ async def async_setup_entry(hass, entry):
     config["frontend_revision"] = await hass.async_add_executor_job(installed_graph_revision, Path(hass.config.path()))
     updater = config["release_updater"] = ReleaseUpdater(hass, entry, version)
     entry.runtime_data = config
+    if (not entry.data.get("read_only") and entry.data.get("installation_mode") != "monitor"
+            and (config.get("confirmed_profile") or entry.data.get("installation_mode") == "guided")):
+        from .bediening import setup_panel
+        setup_panel(hass, entry)
     lock = asyncio.Lock()
 
     async def sync():

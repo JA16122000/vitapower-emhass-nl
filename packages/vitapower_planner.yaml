@@ -61,6 +61,8 @@ template:
         entity_id:
           - sensor.vp_control_advice
           - sensor.vp_confirmed_setpoint
+          - sensor.vp_opdrachtstatus
+          - sensor.vp_p1_status
           - input_boolean.vp_control_enabled
           - input_boolean.vp_control_paused
           - input_select.vp_mode
@@ -97,6 +99,9 @@ template:
           planned_w: '{{ snapshot.planned_w }}'
           proposed_w: '{{ snapshot.proposed_w }}'
           requested_w: '{{ snapshot.requested_w }}'
+          readback_w: '{{ snapshot.readback_w }}'
+          dispatch_status: '{{ snapshot.dispatch_status }}'
+          p1_status: '{{ snapshot.p1_status }}'
           confirmed_w: '{{ snapshot.confirmed_w }}'
           measured_ac_w: '{{ snapshot.measured_ac_w }}'
           grid_w: '{{ snapshot.grid_w }}'
@@ -191,6 +196,9 @@ automation:
                or (initial is number and soc is number and 0 <= t-(state_attr('sensor.vp_soc','source_reported_ts')|float(0)) <= 300
                    and (soc-initial-(r.soc_end_pct-initial)*(t-began)/(end-began))|abs >= 2) }}
           {% else %}false{% endif %}
+      - trigger: state
+        entity_id: sensor.vp_bediening
+        attribute: minimum_pct
       - trigger: state
         entity_id: sensor.vp_prices
         attribute: slots
