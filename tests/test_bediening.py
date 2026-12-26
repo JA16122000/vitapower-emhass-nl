@@ -299,6 +299,44 @@ class Sessions(unittest.TestCase):
         row["power_w"]=500
         self.assertEqual(r.sale_info(row,15,60),(None,0))
 
+    def test_trapezoid_splits_every_billed_watt_at_the_quarter(self):
+        meter = r.Meter()
+        # Measured energy and purchased energy differ in the presence of PV.
+        meter.add(Q-2, 1200, .19, 16, billed=600, source="A")
+        meter.add(Q+2, 2000, None, 16, billed=1800, source="A")
+        self.assertIsNone(meter.money)
+        self.assertAlmostEqual(meter.energy, 6400/3600000)
+        # The next validated quote can arrive before the next AC sample.
+        meter.add(Q+2, 2000, -.04, 16, billed=1800, now=Q+4, source="A")
+        self.assertAlmostEqual(meter.money, (1800*.19-3000*.04)/3600000)
+        self.assertAlmostEqual(meter.energy, 6400/3600000)
+
+    def test_lagging_measurement_keeps_its_own_quarter_price(self):
+        meter = r.Meter()
+        meter.add(Q-4, 1000, .20, 16, source="A")
+        meter.add(Q-1, 1000, .10, 16, now=Q+1, source="A")
+        meter.add(Q+1, 1000, .10, 16, now=Q+2, source="A")
+        self.assertAlmostEqual(meter.money, (4*.2+.1)/3600)
+        meter.add(Q+4, 1000, .10, 16, now=Q+5, source="A", billed=0)
+        self.assertAlmostEqual(meter.money, (4*.2+2.5*.1)/3600)
+
+    def test_pricing_never_guesses_after_timeout_or_supplier_change(self):
+        for t, provider in ((60,"A"), (900,"A"), (3,"B"), (3,None)):
+            meter = r.Meter()
+            meter.add(Q-1, 1000, .20, 16, source="A")
+            meter.add(Q+2, 1000, None, 16, source="A")
+            self.assertIsNone(meter.money)
+            meter.settle(Q+t, provider, .15)
+            meter.settle(Q+t+1, "A", .20)
+            self.assertIsNone(meter.money)
+            self.assertAlmostEqual(meter.energy, 3/3600)
+        meter = r.Meter()
+        meter.add(Q, 2000, None, 16, source="A", billed=0)
+        meter.add(Q+1, 2000, None, 16, source="A", billed=0)
+        self.assertEqual(meter.money, 0)
+        with self.assertRaises(ValueError):
+            meter.add(Q+2, 1000, .2, 16, billed=1100)
+
 
 class PanelTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -536,6 +574,140 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             await self.p.tick(None)
         self.assertEqual(self.mode,"Automatisch")
         self.assertIn("meetstap",self.p.final["reason"])
+
+    async def sample(self, t, **values):
+        self.t = t
+        self.v.update(ta=t, tg=t, **values)
+        await self.p.tick(None)
+
+    async def test_replay_edits_quarter_gap_and_physical_stop(self):
+        # Reproduce the four dashboard commands, including two identical edits.
+        self.states["input_select.vp_price_source"] = "A"
+        self.p.model = dict(capacity_wh=8000)
+        edits = {-158:800, -119:1500, -89:1500, -63:1720}
+        energy = amount = 0
+        previous = None
+        for delta in range(-158,47):
+            self.t = Q+delta
+            if delta in edits:
+                requested = edits[delta]
+                await self.call(kind="charge", source="mixed", power_w=requested, minutes=15, target_pct=40)
+                self.assertEqual(self.p.job["progress_kwh"], 0)
+            idle = -53 <= delta < -45 or delta >= 36
+            soc = 39.6 if idle else 39.2
+            measured = 0 if idle else requested
+            price = .1911533 if delta < 0 else .189677
+            await self.sample(self.t, ac=-measured if measured else -15, soc=soc, ack=requested, grid=2400,
+                              buy=None if 0 <= delta < 4 else price)
+            if previous is not None:
+                part = (previous+measured)/7200000
+                energy += part
+                amount += part*(.1911533 if delta <= 0 else .189677)
+            previous = measured
+            if delta == 46:
+                break
+            a = self.hass.states.async_set.call_args.args[2]
+            self.assertTrue(a["active"])
+            self.assertEqual(a["capacity_kwh"], 8)
+            self.assertEqual(a["session_started_ts"], Q-158)
+            self.assertEqual(a["session_count"], sum(i <= delta for i in edits))
+            self.assertAlmostEqual(a["session_kwh"], energy, delta=.0000051)
+            if 1 <= delta < 4:
+                self.assertIsNone(a["session_eur"])
+            else:
+                self.assertAlmostEqual(a["session_eur"], amount, delta=.0000051)
+        self.assertEqual(self.mode, "Automatisch")
+        result = self.p.final
+        self.assertIn("meetstap", result["reason"])
+        self.assertEqual(result["session_count"], 4)
+        self.assertGreater(result["session_kwh"], result["progress_kwh"])
+        self.assertAlmostEqual(result["session_eur"], amount, delta=.0000051)
+        self.assertAlmostEqual(result["session_kwh"], energy, delta=.0000051)
+
+    async def test_session_does_not_advance_replacement_energy_limit(self):
+        cmd = dict(kind="charge", source="mixed", minutes=15)
+        await self.call(**cmd)
+        for n in range(46):
+            await self.sample(NOW+n)
+        self.assertAlmostEqual(self.p.job["session_kwh"], .01)
+        await self.call(**cmd, energy_kwh=.01)
+        for n in range(45, 90):
+            await self.sample(NOW+n)
+            self.assertTrue(self.p.job)
+        await self.sample(NOW+90)
+        self.assertEqual(self.p.final["reason"], "Energiehoeveelheid bereikt")
+        self.assertAlmostEqual(self.p.final["progress_kwh"], .01)
+        self.assertAlmostEqual(self.p.final["session_kwh"], .02)
+        await self.call(**cmd)
+        self.assertEqual(self.p.job["session_count"], 1)
+        self.assertEqual(self.p.job["session_kwh"], 0)
+
+    async def test_replacement_sale_session_resets_on_direction_and_restart(self):
+        cmd = dict(kind="sell", source="fixed", minutes=10, power_w=1200, override=True)
+        await self.call(**cmd)
+        for n in range(10):
+            await self.sample(NOW+n, grid=-1200)
+        await self.call(**cmd)
+        await self.call(**cmd)
+        for n in range(10, 16):
+            await self.sample(NOW+n, grid=-1200)
+        self.assertEqual(self.p.job["session_count"], 3)
+        self.assertEqual(self.p.job["session_kwh"], .005)
+        self.assertEqual(self.p.job["session_eur"], .0006)
+        await self.call(kind="charge", source="mixed", minutes=5)
+        self.assertEqual(self.p.job["session_count"], 1)
+        self.assertEqual(self.p.job["session_kwh"], 0)
+        self.assertFalse(self.b.Panel(self.hass,self.p.entry).final)
+
+    async def test_pending_cost_can_be_completed_after_stop_without_restarting(self):
+        self.states["input_select.vp_price_source"] = "A"
+        self.t = Q-1
+        await self.call(kind="charge", source="mixed", minutes=4)
+        await self.sample(Q-1)
+        await self.sample(Q+1, buy=None)
+        await self.call(action="stop")
+        old_result = self.p.final
+        self.assertIsNone(old_result["session_eur"])
+        await self.sample(Q+4, buy=.12)
+        self.assertIsNone(old_result["session_eur"])
+        self.assertEqual(self.p.final["session_eur"], round((.25+.12)*800/3600000,5))
+        self.assertEqual(self.p.final["amount_eur"], self.p.final["session_eur"])
+        self.assertEqual(self.mode,"Automatisch")
+
+    async def test_short_return_marker_before_and_after_stop(self):
+        for cmd in (dict(kind="charge",source="mixed"),dict(kind="sell",source="solar")):
+            await self.call(**cmd,minutes=5)
+            attrs = lambda:self.hass.states.async_set.call_args.args[2]
+            self.assertIsNone(attrs()["return_to_auto_ts"])
+            await self.call(action="stop")
+            before = self.hass.states.async_set.call_args_list[-2].args[2]
+            self.assertTrue(before["active"])
+            self.assertEqual(before["until_ts"],0)
+            self.assertEqual(before["return_to_auto_ts"],self.t)
+            self.assertFalse(attrs()["active"])
+            self.assertEqual(attrs()["return_to_auto_ts"],self.t)
+            await self.sample(self.t+4)
+            self.assertEqual(attrs()["return_to_auto_ts"],self.t-4)
+            await self.sample(self.t+1)
+            self.assertIsNone(attrs()["return_to_auto_ts"])
+
+    async def test_no_marker_for_interruption_or_other_mode_or_expired_retry(self):
+        cmd = dict(kind="charge",source="mixed",minutes=5)
+        await self.call(**cmd)
+        await self.sample(NOW+1,healthy=False)
+        self.assertIsNone(self.p.return_to_auto_ts)
+        self.v["healthy"] = True
+        await self.call(**cmd)
+        self.mode = "Stand-by"
+        await self.sample(NOW+2)
+        self.assertIsNone(self.p.return_to_auto_ts)
+        await self.call(**cmd)
+        self.hass.services.async_call.side_effect = RuntimeError("interrupted")
+        with self.assertRaises(RuntimeError):
+            await self.call(action="stop")
+        self.hass.services.async_call.side_effect = self.change
+        await self.sample(NOW+9)
+        self.assertIsNone(self.p.return_to_auto_ts)
 
     async def test_user_permissions_before_mutations(self):
         self.hass.auth.async_get_user=AsyncMock(return_value=None)

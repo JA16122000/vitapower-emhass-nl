@@ -255,7 +255,31 @@ class LocalLimits:
         return "local_only" if self.current(firmware) else "invalid"
 
 
-def validate_plan(hass, session, mode, profile):
+def _returning_zero(ctrl, session, changed, now):
+    """A completed local job can only neutralise its own live dispatch."""
+    bus = ctrl.device.modbus_unit
+    panel = state(ctrl.hass, "sensor.vp_bediening")
+    at = timestamp(panel.last_reported)
+    op = panel.attributes
+    stop = op.get("return_to_auto_ts")
+    last = op.get("last_result")
+    require(finite(stop) and timestamp(session) <= stop <= changed <= now
+            and stop <= at <= now and now - stop < 5
+            and ((op.get("active") is True and op.get("kind") in ("charge", "sell")
+                  and finite(op.get("started_ts")) and timestamp(session) <= op["started_ts"] <= stop
+                  and finite(op.get("until_ts")) and op["until_ts"] == 0)
+                 or (op.get("active") is False and isinstance(last, Mapping)
+                     and last.get("kind") in ("charge", "sell") and finite(last.get("finished_ts"))
+                     and changed <= last["finished_ts"] <= now)), "no recent operation end")
+    require(ctrl.mode == "on" and bus.owned is not None and bus.pending is None
+            and ctrl.device.dispatch_command is not None
+            and ctrl.device.dispatch_command == bus.last_ack_command, "no owned dispatch")
+    # Keep the exact pre-read mandatory even if a fresh plan arrives while
+    # the command waits on the bus. _dispatch clears the pin on every exit.
+    ctrl._holding_owned = bus.owned
+
+
+def validate_plan(hass, session, mode, profile, *, zero_ctrl=None):
     """A regular plan or its original row during the bounded quarter handover."""
     plan = state(hass, "sensor.vp_plan")
     attrs = plan.attributes
@@ -279,8 +303,6 @@ def validate_plan(hass, session, mode, profile):
                 "input_number.vp_main_limit_a", "input_number.vp_branch_limit_a",
                 "input_number.vp_charge_limit_w", "input_number.vp_discharge_limit_w"):
         require(timestamp(state(hass, key).last_changed) <= start, "plan superseded")
-    if mode == "Automatisch":
-        require(timestamp(state(hass, "input_select.vp_mode").last_changed) <= start, "plan superseded")
     buffer = hass.states.get("input_number.vp_avondbuffer_kwh")
     if buffer:
         require(timestamp(buffer.last_changed) <= start, "plan superseded")
@@ -297,6 +319,14 @@ def validate_plan(hass, session, mode, profile):
                 and matches[0].get("lookahead", False) is (strategy == "Vooruit plannen"), "plan")
         if edge == end - 900:
             operative = matches[0]
+    if mode == "Automatisch":
+        changed = timestamp(state(hass, "input_select.vp_mode").last_changed)
+        if changed > start:
+            # Never use the previous row for power. Only the switch back
+            # to Automatic may be newer than this otherwise valid plan.
+            require(zero_ctrl is not None and now < end, "plan superseded")
+            _returning_zero(zero_ctrl, session, changed, now)
+            return None
     return operative
 
 
@@ -489,7 +519,8 @@ def permit(ctrl, power):
             "no release")
     mode = state(h, "input_select.vp_mode").state
     require(mode in ("Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen"), "mode")
-    row = validate_plan(h, session, mode, profile) if mode in ("Automatisch", "Verkopen") else None
+    row = (validate_plan(h, session, mode, profile, zero_ctrl=ctrl if power == 0 else None)
+           if mode in ("Automatisch", "Verkopen") else None)
     op = _operation(h, wizard, timestamp(session), mode) if power else {}
     if mode == "Verkopen" and power and not op.get("active"):
         pressed = timestamp(state(h, "input_button.vp_netexport_kwartier").state)

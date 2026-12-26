@@ -122,7 +122,13 @@ template:
       - variables:
           advice: >-
             {% from 'vitapower_control.jinja' import current %}
-            {{ (current|as_function)(hw, sample_ts) }}
+            {# Toon bij een normale stop geen vermogen uit het vorige plan. #}
+            {% set stop = state_attr('sensor.vp_bediening','return_to_auto_ts') %}
+            {% set transition = stop is number and stop is not boolean and 0 <= sample_ts-stop < 5
+                and states('input_select.vp_mode') == 'Automatisch'
+                and states('input_boolean.vp_control_enabled') == 'on'
+                and states('input_boolean.vp_control_paused') == 'off' %}
+            {{ (current|as_function)(hw, sample_ts, physical=transition) }}
           dispatch: >-
             {% from 'vitapower_control.jinja' import dispatch_status %}
             {{ (dispatch_status|as_function)(hw, sample_ts) }}
@@ -398,10 +404,15 @@ automation:
           {% set mode_at = as_timestamp(states['input_select.vp_mode'].last_changed) %}
           {% set press = as_timestamp(states('input_button.vp_netexport_kwartier'),0) %}
           {% set session = states['sensor.vp_bediening'] %}
-          {% set timed = session is not none and not session.attributes.get('restored', false)
+          {# Alleen de standwisseling heeft twee seconden speling voor finish().
+             Opdracht en driver houden hun oorspronkelijke vermogensdeadline. #}
+          {% set timed = session is not none and session.state not in ['unknown','unavailable','']
+             and not session.attributes.get('restored', false)
              and session.attributes.get('active') is true and session.attributes.get('kind') == 'sell'
              and 0 <= t-as_timestamp(session.last_reported,0) <= 5
-             and session.attributes.get('until_ts')|float(0) > t %}
+             and (session.attributes.get('until_ts')|float(0) > t-2
+                  or (session.attributes.get('until_ts') == 0
+                      and 0 <= t-(session.attributes.get('return_to_auto_ts')|float(0)) < 2)) %}
           {{ is_state('input_select.vp_netverkoop','Uit') or
              (not timed and t-mode_at > 2 and (press < mode_at or press//900 != t//900)) }}
     actions:

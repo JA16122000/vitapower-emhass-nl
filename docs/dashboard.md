@@ -48,6 +48,20 @@ type: custom:vitapower-bediening
 
 Wil je kort bijladen? Kies **Laden**, **Zon en net**, 800 W en 15%. Wis het aantal minuten of vul een extra tijdslimiet in. Controleer de actuele acculading voor je begint.
 
+### Hoeveelheid en sessietotaal
+
+**100 Wh is 0,1 kWh.** Bij 800 W gedurende 15 minuten kun je bij constant vermogen 0,2 kWh laden. Bij een mogelijk te grote hoeveelheid vraagt de kaart om bevestiging. De kaart gebruikt ook de geschatte ruimte in de accu als de capaciteit bekend is. Energie op de AC-zijde en energie die de accu opslaat kunnen door verliezen verschillen. Bij verkoop telt ook de zonnestroom die het net op gaat mee. Een bevestiging wordt niet in de snelkeuze bewaard. Controleer het doel na een wijziging opnieuw.
+
+**Aanpassen → Opdracht vervangen** houdt bij dezelfde richting het totaal van de sessie bij. De kaart laat dan de huidige opdracht én de hele sessie zien. Als je na 0,12 kWh de opdracht vervangt en nog 0,08 kWh laadt, is het totaal 0,20 kWh. De nieuwe energiegrens en tijdslimiet gelden voor de vervangende opdracht. Na afloop zie je het laatste resultaat met het sessietotaal. Een nieuwe losse opdracht, een andere richting of herstart begint een nieuwe telling. Vermogen na afloop telt niet mee.
+
+Voor een interval dat over de kwartiergrens loopt, verdeelt VitaPower het netaandeel naar de meettijden. Een tarief uit een nieuw geldig plan van dezelfde bron kan binnen de eerste 60 seconden van dat kwartier de ontbrekende kosten of opbrengst aanvullen. Een onbetrouwbare prijs blijft onbekend. De kWh-meting gaat door.
+
+### Als het vermogen tijdelijk terugvalt
+
+De kaart toont apart wat er is bevestigd en wat de omvormer doet. Bij een bevestigde laadopdracht boven 45 W en gemeten AC-vermogen tussen −45 en +45 W verschijnt een melding. Een daling rond het doel kan van de omvormer zelf komen. De automatische planning bepaalt tijdens de tijdelijke laadopdracht niet het laadvermogen. De bestaande elektrische grenzen en beveiligingen blijven gelden.
+
+Bij een normale stop kan VitaPower NL maximaal vijf seconden actief 0 W vragen terwijl een geldig nieuw automatisch plan wordt berekend. De regelstatus kan daarbij `nul_na_opdracht` melden. Dit vereist een nog actieve eigen opdracht en een geldig plan van het huidige kwartier waarvan alleen de moduswissel nieuwer is. Bij een fout of verlopen plan blijft de veiligheidsstop gelden.
+
 ### Persoonlijke snelkeuzes
 
 Geef een ingevulde opdracht bij **Bewaar als persoonlijke snelkeuze** een naam en kies **Bewaren**. Je kunt per Home Assistant-gebruiker maximaal twaalf eigen keuzes in deze browser opslaan. Dezelfde naam vervangt een eerdere keuze. Onder **Snelkeuzes** open je een instelling ter controle. Een financiële bevestiging wordt nooit bewaard. Gebruik **Verwijder** om een persoonlijke keuze te wissen.

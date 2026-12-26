@@ -390,7 +390,7 @@
       and as_timestamp(remote.last_reported,0) >= start and ack is mapping and ack.at >= start and ack.value == 0) %}
 {%- endmacro %}
 
-{% macro plan_row(now_s, returns, physical=false) -%}
+{% macro plan_row(now_s, returns, physical=false, check_return=false) -%}
   {% set plan = states['sensor.vp_plan'] %}
   {% set prices = states['sensor.vp_prices'] %}
   {% set source = states['input_select.vp_price_source'] %}
@@ -405,7 +405,7 @@
   {% set mode = states['input_select.vp_mode'] %}
   {% set permitted = not physical or (marker is not none and armed is not none and mode is not none
       and marker.state == states('input_text.vp_plan_session') and armed.state=='on' and mode.state in ['Automatisch','Verkopen']
-      and [as_timestamp(marker.last_changed,0),as_timestamp(armed.last_changed,0),as_timestamp(mode.last_changed,0) if mode.state=='Automatisch' else 0]|max <= started) %}
+      and [as_timestamp(marker.last_changed,0),as_timestamp(armed.last_changed,0),as_timestamp(mode.last_changed,0) if mode.state=='Automatisch' and not check_return else 0]|max <= started) %}
   {% set settings = namespace(at=0) %}
   {% for id in ['input_select.vp_strategy','input_number.vp_avondbuffer_kwh',
                 'input_number.vp_main_limit_a','input_number.vp_branch_limit_a',
@@ -448,7 +448,17 @@
     {% endfor %}
   {% endif %}
   {% set next_ok = not handover or (ns.following|count == 1 and ns.following[0] is not none) %}
-  {% do returns(ns.matches[0] if ns.matches|count == 1 and next_ok else none) %}
+  {% if check_return %}
+    {# Boolean only. The former row never supplies a wattage, a sales
+       permission or a peak authorization after a manual job ends. #}
+    {% set strategy = states('input_select.vp_strategy') %}
+    {% do returns(physical and not handover and ns.matches|count == 1 and ns.matches[0] is mapping
+        and mode.state == 'Automatisch' and started < as_timestamp(mode.last_changed,0)
+        and strategy in ['Vooruit plannen','Prijsbanden']
+        and ns.matches[0].get('lookahead',false) is sameas (strategy == 'Vooruit plannen')) %}
+  {% else %}
+    {% do returns(ns.matches[0] if ns.matches|count == 1 and next_ok else none) %}
+  {% endif %}
 {%- endmacro %}
 
 {% macro charge_matched(hw, now_s, returns) -%}
@@ -622,6 +632,22 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro returning_to_auto(op, now_s, returns) -%}
+  {# finish() marks the transition before selecting Automatic. A fresh,
+     matching end event is required both before and after the service returns. #}
+  {% set at = op.get('return_to_auto_ts') if op is mapping else none %}
+  {% set mode = states['input_select.vp_mode'] %}
+  {% set changed = as_timestamp(mode.last_changed,0) if mode is not none else 0 %}
+  {% set last = op.get('last_result') if op is mapping else none %}
+  {% do returns(at is number and at is not boolean and 0 <= now_s-at < 5
+      and (session_start|as_function)(now_s) <= at <= changed <= now_s
+      and not mode.attributes.get('restored',false)
+      and at <= as_timestamp(states['sensor.vp_bediening'].last_reported,0)
+      and ((op.active and op.started_ts <= at and op.until_ts == 0)
+        or (not op.active and last is mapping and last.get('kind') in ['charge','sell']
+          and last.get('finished_ts') is number and changed <= last.finished_ts <= now_s))) %}
+{%- endmacro %}
+
 {% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
   {% set mode = states('input_select.vp_mode') %}
   {% set op = (operation|as_function)(now_s) %}
@@ -702,7 +728,13 @@
   {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% set nl = (nl_driver|as_function)(hw) %}
-  {% if not gate or not band or op is none or ((charging or nl) and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
+  {% set stopping = physical and nl and mode == 'Automatisch' and row is none
+      and (returning_to_auto|as_function)(op,now_s)
+      and states('input_boolean.vp_control_paused') == 'off'
+      and states('input_boolean.vp_remote_owned') == 'on' and not state_attr('input_boolean.vp_remote_owned','restored')
+      and native_mode == hw.remote_option and remote == 'on'
+      and (plan_row|as_function)(now_s,physical=true,check_return=true) %}
+  {% if not gate or (not band and not stopping) or op is none or ((charging or nl) and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
         or meter is none or fb is none or not val.healthy or none in [soc,ac,ack,remote,requested]
         or not active_ok or not is_number(requested.state) or requested.attributes.get('restored',false)
         or requested.attributes.get('unit_of_measurement') != 'W'
@@ -712,7 +744,7 @@
         or not 0 <= soc.value <= 100 or not 0 <= val.caps[4] < val.caps[5] <= 100
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
-  {% elif (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
+  {% elif stopping or (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
         or (op and not timed and mode == 'Laden') %}
     {# No transient full-power request during start, stop or mode changes.
        The last seconds are reserved for the write timeout and short lease. #}
@@ -842,6 +874,7 @@
   {% set reason = 'regelaar_nul' %}
   {% if not enabled %}{% set reason = 'uitgeschakeld' %}
   {% elif paused %}{% set reason = 'wachten_op_herstel' %}
+  {% elif mode == 'Automatisch' and physical_row is none and desired == 0 %}{% set reason = 'nul_na_opdracht' %}
   {% elif mode in ['Automatisch','Verkopen'] and physical_row is none %}{% set reason = 'geen_geldig_plan' %}
   {% elif desired is not number %}{% set reason = 'meetgegevens_of_veiligheidscontrole' %}
   {% elif desired > 0 %}{% set reason = 'laden_binnen_grenzen' %}
