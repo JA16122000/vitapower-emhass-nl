@@ -33,7 +33,7 @@ Dezelfde blokken staan als losse bestanden in `dashboard/kaarten/`, bijvoorbeeld
 
 ## Vijf bedieningsknoppen
 
-**Automatisch** hervat de planning. **Ontladen** volgt de actuele huisvraag. **Rust** vraagt 0 W zolang de sturing actief is. **Laden** en **Verkopen** openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop **Reserve** opent de instellingen voor de minimale acculading.
+**Automatisch** hervat de planning. **Ontladen** volgt de actuele huisvraag. **Rust** vraagt 0 W zolang de sturing actief is. **Laden** en **Verkopen** openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop **Reserve** opent de instellingen voor de minimale acculading, automatisch bijladen en de piekgrens.
 
 ```yaml
 type: custom:vitapower-bediening
@@ -52,7 +52,18 @@ Wil je kort bijladen? Kies **Laden**, **Zon en net**, 800 W en 15%. Wis het aant
 
 Geef een ingevulde opdracht bij **Bewaar als persoonlijke snelkeuze** een naam en kies **Bewaren**. Je kunt per Home Assistant-gebruiker maximaal twaalf eigen keuzes in deze browser opslaan. Dezelfde naam vervangt een eerdere keuze. Onder **Snelkeuzes** open je een instelling ter controle. Een financiële bevestiging wordt nooit bewaard. Gebruik **Verwijder** om een persoonlijke keuze te wissen.
 
-#### Automatisch aanvullen
+### Onverwachte huispieken
+
+Bij **Automatisch** met **Vooruit plannen** kan de accu tijdens geplande rust bijspringen als het huis plotseling meer vraagt. Op de bedieningskaart zie je of de acculading dit toelaat. De sensor **VP huispiek** kan een piek melden terwijl de accu in rust blijft. De kaart geeft aan waarom.
+
+De grens staat bij installatie en bij de eerste update naar 0.6.8 op 20%. Als beheerder wijzig je die grens onder **Accubediening → Reserve → Piekgrens (%)** of via de installatiehulp. Kies een geheel percentage van 10 tot en met 95. De hervatting ligt steeds één procentpunt hoger. Kies je bijvoorbeeld 25%, dan stopt de piekopvang bij 25% en kan ze weer starten vanaf 26%.
+
+- Op of onder de grens stopt de extra ontlading voor een onverwachte piek. Zodra de lading weer minstens één procentpunt hoger ligt, mag de regeling opnieuw bijspringen.
+- Tussen beide waarden blijft de vorige beslissing gelden. Na een herstart of een onbruikbare meting wacht de regeling op een verse meting die de hervatting toelaat. De accu rapporteert in stappen van 0,4 procentpunt. De eerste gemelde stand vanaf 21% kan daardoor 21,2% zijn.
+- De grens geldt ook als automatisch aanvullen uit staat. De gewone reserve, apparaatgrens en andere controles blijven gelden. Een hogere ondergrens gaat voor. De piekgrens zelf start geen laadbeurt.
+- Tijdens een gepland ontlaadkwartier kan de accu de actuele huisvraag volgen, ook als het verbruik plots stijgt. Hiervoor blijft de gewone reserve gelden. Een aparte verkoopopdracht behoudt haar eigen voorwaarden.
+
+### Automatisch aanvullen
 
 De minimale lading is een grens voor ontladen en verkopen. Het werkelijk gemelde percentage kan verder dalen. De effectieve grens is de hoogste van de apparaatgrens, 10%, het modelminimum en je ingestelde reserve. De installatiehulp bewaart de reserve afzonderlijk van de apparaatinstellingen. Een beheerder kan deze instelling ook via de kaart wijzigen.
 

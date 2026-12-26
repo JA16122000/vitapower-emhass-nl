@@ -126,6 +126,48 @@ class ReserveTest(unittest.TestCase):
             with self.assertRaises(ValueError):r.settings(patch_)
 
 
+class PeakWindowTest(unittest.TestCase):
+    def test_defaults_apply_to_new_and_existing_installations(self):
+        defaults = r.settings({})
+        self.assertEqual(defaults["peak_floor_pct"], 20)
+        self.assertEqual(defaults["minimum_pct"], 10)
+        self.assertFalse(defaults["enabled"])
+        legacy = dict(minimum_pct=17, enabled=True, recovery_limit_w=420, delay_s=5,
+                      wait_min=40, margin_pct=1.2)
+        self.assertEqual(r.settings(legacy), dict(legacy, peak_floor_pct=20))
+        for floor in (10, 19, 95, 33.0):
+            self.assertIs(type(r.settings(dict(peak_floor_pct=floor))["peak_floor_pct"]), int)
+        for bad in (True, False, None, "20", 9, 19.9, 96, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                r.settings(dict(peak_floor_pct=bad))
+
+    def test_two_directions_and_restart(self):
+        peak = r.PeakWindow()
+        series = [20.8, 21, 20.8, 20.4, 20, 19.6, 20, 20.4, 20.8, 21.2, 20.4]
+        self.assertEqual([peak.update(NOW+i, soc, 20, 15)[0] for i, soc in enumerate(series)],
+                         [False, True, True, True, False, False, False, False, False, True, True])
+        self.assertFalse(r.PeakWindow().update(NOW+11, 20.4, 20, 15)[0])
+
+    def test_bad_samples_and_lost_heartbeat_require_rearming(self):
+        peak = r.PeakWindow()
+        for missing in (None, False, -1, 101, float("nan"), float("inf"), "21"):
+            self.assertTrue(peak.update(NOW, 21, 20, 15)[0])
+            allowed, reason = peak.update(NOW+1, missing, 20, 15)
+            self.assertIs(allowed, False)
+            self.assertIn("actuele accustand", reason)
+            self.assertFalse(peak.update(NOW+2, 20.8, 20, 15)[0])
+        self.assertTrue(peak.update(NOW, 22, 20, 15)[0])
+        self.assertFalse(peak.update(NOW+6, 20.8, 20, 15)[0])
+
+    def test_custom_threshold_change_and_higher_reserve(self):
+        peak = r.PeakWindow()
+        self.assertTrue(peak.update(NOW, 22.8, 20, 15)[0])
+        self.assertFalse(peak.update(NOW+1, 22.8, 22, 15)[0])
+        self.assertTrue(peak.update(NOW+2, 23.2, 22, 15)[0])
+        self.assertFalse(peak.update(NOW+3, 25.2, 22, 25)[0])
+        self.assertTrue(peak.update(NOW+4, 25.6, 22, 25)[0])
+
+
 class Sessions(unittest.TestCase):
     def setUp(self):
         self.t = datetime.fromtimestamp(NOW,ZoneInfo("Europe/Amsterdam"))
@@ -224,6 +266,46 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
 
     async def call(self,action="start",**data):
         await self.p.handle(types.SimpleNamespace(data=dict(action=action,**data),context=self.context))
+
+    async def test_peak_permission_survives_plan_handover_even_when_topup_is_off(self):
+        self.v.update(soc=21.2)
+        await self.p.tick(None)
+        self.t += 1
+        self.v.update(soc=20.4, rows=[])
+        await self.p.tick(None)
+        attrs = self.hass.states.async_set.call_args.args[2]
+        self.assertIs(attrs["peak_allowed"], True)
+        self.assertFalse(attrs["enabled"])
+        self.assertEqual((attrs["peak_floor_pct"], attrs["peak_resume_pct"]), (20, 21))
+        self.t += 1
+        self.v.update(soc=20, rows=rows())
+        await self.p.tick(None)
+        attrs = self.hass.states.async_set.call_args.args[2]
+        self.assertIs(attrs["peak_allowed"], False)
+        self.assertIn("21%", attrs["peak_reason"])
+        self.assertEqual(attrs["minimum_pct"], 15)
+        self.assertEqual(attrs["recovery_w"], 0)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_peak_only_save_keeps_recovery_and_older_clients_keep_peak(self):
+        self.p.cfg = r.settings(dict(minimum_pct=15, enabled=True, recovery_limit_w=620))
+        self.v.update(soc=14)
+        await self.p.tick(None)
+        self.t += 30
+        await self.p.tick(None)
+        self.v.update(soc=14.4)
+        await self.call(action="settings", peak_floor_pct=24)
+        attrs = self.hass.states.async_set.call_args.args[2]
+        self.assertEqual(attrs["recovery_w"], 620)
+        self.assertEqual(attrs["peak_resume_pct"], 25)
+        self.assertIs(attrs["peak_allowed"], False)
+        await self.call(action="settings", wait_min=50)
+        saved = self.hass.config_entries.async_update_entry.call_args.kwargs["data"]["reserve"]
+        self.assertEqual(saved["peak_floor_pct"], 24)
+        with self.assertRaises(RuntimeError):
+            await self.call(action="settings", peak_floor_pct=96)
+        self.assertEqual(self.p.cfg["peak_floor_pct"], 24)
+        self.hass.services.async_call.assert_not_awaited()
 
     async def test_stops_first_limit_and_does_not_rearm(self):
         await self.call(kind="charge",source="mixed",minutes=5,target_pct=40)

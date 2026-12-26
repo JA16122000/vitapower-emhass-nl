@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector as sel
 
 from . import async_invalidate_profile
-from .reserve import RANGES, settings
+from .reserve import RANGES, settings, validated
 from .release_files import install_read_only, preview_read_only
 from .statistics_resource import async_prepare_statistics
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
@@ -917,12 +917,18 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 errors["soc_max"] = "invalid_soc_bounds"
             if profile != "monitor_only" and any(k.startswith("reserve_") for k in user_input):
                 try:
+                    validated(user_input.get("reserve_peak_floor_pct", cfg["peak_floor_pct"]),
+                              *RANGES["peak_floor_pct"])
+                except ValueError:
+                    errors["reserve_peak_floor_pct"] = "invalid_peak_floor"
+                try:
                     self.reserve_config = settings({**cfg, **{k[8:]:v for k,v in user_input.items()
                                                            if k.startswith("reserve_")}})
                     if self.reserve_config["minimum_pct"] >= (bounds["soc_max"] or 100):
                         errors["reserve_minimum_pct"] = "invalid_soc_bounds"
                 except ValueError:
-                    errors["reserve_minimum_pct"] = "invalid_soc_bounds"
+                    if "reserve_peak_floor_pct" not in errors:
+                        errors["reserve_minimum_pct"] = "invalid_soc_bounds"
             if errors:
                 # Never echo a submitted password back to the frontend.
                 safe = {key: value for key, value in user_input.items() if not key.endswith("_token")
@@ -1170,6 +1176,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             choices.append(f"Reserve {self.reserve_config['minimum_pct']}%, "
                            f"{self.reserve_config['recovery_limit_w']} W" if self.reserve_config["enabled"]
                            else f"Reserve {self.reserve_config['minimum_pct']}% (herstel uit)")
+            floor = self.reserve_config["peak_floor_pct"]
+            choices.append(f"Onverwachte huispieken tot {floor}%, hervatten vanaf {floor+1}%")
         if self.edits.get("supplier"):
             choices.append(self.edits["supplier"])
         for key, val in self.helpers.items():

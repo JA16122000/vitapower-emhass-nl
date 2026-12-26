@@ -827,6 +827,7 @@ const VP_FORM = `
   h3 { margin-top:18px; font-size:.98rem; font-weight:600 }
   .row,.pair { display:flex; align-items:center; justify-content:space-between; gap:10px }
   .pair>* { flex:1; min-width:0 }
+  #reserve .pair { align-items:flex-end }
   .label,.small,summary { color:var(--secondary-text-color); font-size:.85rem; line-height:1.45 }
   summary { cursor:pointer; padding:10px 0 }
   .small { margin-top:5px }
@@ -875,6 +876,7 @@ const VP_FORM = `
   <p id="context" class="small"></p>
   <div class="modes"></div>
   <p id="state" class="small"></p>
+  <p id="peak" class="small" hidden></p>
   <p id="result" class="small" hidden></p>
   <p id="error" role="alert"></p>
   <section id="live" hidden>
@@ -932,15 +934,19 @@ const VP_FORM = `
   <section id="reserve" hidden>
     <div class="pair">
       <label>Minimum (%)<input name="minimum_pct" type="number" min="10" max="95" required inputmode="numeric"></label>
-      <label>Marge (%-punt)<input name="margin_pct" type="number" min="0.4" max="5" step="0.1" required inputmode="decimal"></label>
+      <label id="peakField">Piekgrens (%)<input name="peak_floor_pct" type="number" min="10" max="95" step="1" required inputmode="numeric" aria-describedby="peakPolicy"></label>
     </div>
+    <p class="small" id="peakPolicy"></p>
     <label class="check"><input name="enabled" type="checkbox">Automatisch bijladen</label>
     <p class="note" id="policy"></p>
     <div class="pair">
+      <label>Marge (%-punt)<input name="margin_pct" type="number" min="0.4" max="5" step="0.1" required inputmode="decimal"></label>
       <label>Vermogen (W)<input name="recovery_limit_w" type="number" min="100" max="3680" step="10" required inputmode="numeric"></label>
-      <label>Wachttijd (s)<input name="delay_s" type="number" min="0" max="300" required inputmode="numeric"></label>
     </div>
-    <label>Maximaal uitstel voor gepland laden (min)<input name="wait_min" type="number" min="0" max="120" required inputmode="numeric"></label>
+    <div class="pair">
+      <label>Wachttijd (s)<input name="delay_s" type="number" min="0" max="300" required inputmode="numeric"></label>
+      <label>Max. uitstel (min)<input name="wait_min" type="number" min="0" max="120" required inputmode="numeric"></label>
+    </div>
     <p class="small">Uitstel kan alleen als er ruim voldoende lading overblijft tot het geplande laadmoment. Kies 0 om meteen na de wachttijd bij te laden.</p>
   </section>
   <footer><p role="alert" id="notice"></p><p id="saved" role="status"></p><div class="pair"><button class="cta" type="button" id="submit"></button></div></footer>
@@ -948,6 +954,16 @@ const VP_FORM = `
 </dialog>`;
 
 const VP_RESERVE = ["minimum_pct","margin_pct","recovery_limit_w","delay_s","wait_min"];
+const vpPeakFloor = n => Number.isInteger(n) && n >= 10 && n <= 95;
+
+// Keep mixed-version updates compatible. Never invent a setting on a legacy panel.
+function vpReserve(a) {
+  const cfg = Object.fromEntries(VP_RESERVE.map(key => [key,a[key]]));
+  cfg.minimum_pct = a.configured_pct ?? a.minimum_pct;
+  cfg.enabled = a.enabled === true;
+  if (vpPeakFloor(a.peak_floor_pct)) cfg.peak_floor_pct = a.peak_floor_pct;
+  return cfg;
+}
 
 class VitaPowerBediening extends HTMLElement {
   setConfig() {}
@@ -1042,6 +1058,13 @@ class VitaPowerBediening extends HTMLElement {
       ? "tot " + createClock(zone).time.format(a.wait_until_ts * 1000) + " (verwacht " + vpFmt(a.predicted_pct,"%") + ")" : "";
     this.put("state", a ? [a.status_text, hold, a.recovery_w > 0 && "tot " + vpFmt(a.recovery_w," W",0)].filter(Boolean).join(" · ")
       : "Tijdelijke opdrachten zijn niet beschikbaar. Controleer de installatie en sensor.vp_bediening.");
+    // SoC permission is not evidence that the inverter is discharging.
+    const showPeak = vpPeakFloor(a?.peak_floor_pct) && !a.active && master === "on" &&
+      mode === "Automatisch" && strategy === "Vooruit plannen";
+    this.find("#peak").hidden = !showPeak;
+    if (showPeak) this.put("peak", typeof a.peak_allowed === "boolean" &&
+      a.peak_resume_pct === a.peak_floor_pct + 1 && typeof a.peak_reason === "string" && a.peak_reason.trim()
+      ? a.peak_reason : "Status van piekopvang onbekend.");
     const last = a?.last_result;
     const finished = !a?.active && Number.isFinite(last?.finished_ts);
     this.find("#result").hidden = !finished;
@@ -1144,9 +1167,11 @@ class VitaPowerBediening extends HTMLElement {
     this.put("submit", settings ? "Reserve opslaan" : a.active ? "Opdracht vervangen" :
       kind === "charge" ? "Laden starten" : "Verkoop bevestigen");
     if (settings) {
-      for (const key of VP_RESERVE) f[key].value = a[key] ?? "";
-      f.minimum_pct.value = a.configured_pct ?? a.minimum_pct;
-      f.enabled.checked = a.enabled === true;
+      this.openedReserve = vpReserve(a);
+      for (const key of VP_RESERVE) f[key].value = this.openedReserve[key] ?? "";
+      f.enabled.checked = this.openedReserve.enabled;
+      this.find("#peakField").hidden = f.peak_floor_pct.disabled = !("peak_floor_pct" in this.openedReserve);
+      f.peak_floor_pct.value = this.openedReserve.peak_floor_pct ?? "";
     } else {
       const chosen = preset || (kind === "charge"
         ? {source:"mixed", power_w:800, minutes:15}
@@ -1179,6 +1204,12 @@ class VitaPowerBediening extends HTMLElement {
     if (this.kind === "settings") {
       const low = Number(f.minimum_pct.value);
       const at = low - Number(f.margin_pct.value);
+      const peak = Number(f.peak_floor_pct.value);
+      this.find("#peakPolicy").hidden = f.peak_floor_pct.disabled;
+      this.put("peakPolicy", vpPeakFloor(peak)
+        ? "Bij " + peak + "% of lager stopt de opvang van onverwachte huispieken. Dit kan weer vanaf " +
+          (peak + 1) + "%. Gepland ontladen volgt het gewone minimum. Een hogere ontlaadgrens gaat altijd voor."
+        : "Kies een hele piekgrens van 10 t/m 95%.");
       this.put("policy", a.active ? "Stop eerst de actieve opdracht om je reserve te wijzigen." : f.enabled.checked
         ? "Bij " + vpFmt(Math.max(10,at),"%") + " of lager aanvullen tot circa " + vpFmt(low,"%") + ". Een hogere installatiegrens gaat voor."
         : "De ontlaadgrens blijft gelden. Automatisch bijladen voor de reserve staat uit.");
@@ -1232,7 +1263,13 @@ class VitaPowerBediening extends HTMLElement {
       const a = this.data, f = this.fields;
       if (!a) throw Error("Bediening tijdelijk niet beschikbaar.");
       if (this.kind === "settings") {
+        if (JSON.stringify(vpReserve(a)) !== JSON.stringify(this.openedReserve))
+          throw Error("De instellingen zijn intussen gewijzigd. Open Reserve opnieuw.");
         const settings = Object.fromEntries(VP_RESERVE.map(key => [key,Number(f[key].value)]));
+        if (!f.peak_floor_pct.disabled) {
+          settings.peak_floor_pct = Number(f.peak_floor_pct.value);
+          if (!vpPeakFloor(settings.peak_floor_pct)) throw Error("Kies een heel percentage van 10 t/m 95 voor piekopvang.");
+        }
         return this.send({action:"settings", enabled:f.enabled.checked, ...settings});
       }
       if ((a.active ? a.id : null) !== this.editId) throw Error("De actieve opdracht is gewijzigd. Open de bediening opnieuw.");
