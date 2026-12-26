@@ -244,6 +244,23 @@ async def exercise(route, restart):
         assert entry.state == ConfigEntryState.LOADED, entry.state
         assert entry.data.get("installation_mode") == route, entry.data.keys()
         check_observation_entities(hass, entry)
+        assert hass.services.has_service(DOMAIN, "opdracht") == guided
+        panel = hass.states.get("sensor.vp_bediening")
+        if guided:
+            from homeassistant.exceptions import HomeAssistantError
+            assert panel is not None and panel.attributes["active"] is False
+            assert panel.attributes["enabled"] is False and panel.attributes["recovery_w"] == 0
+            try:
+                await hass.services.async_call(DOMAIN, "opdracht", {
+                    "action":"start", "kind":"charge", "source":"mixed", "power_w":800, "minutes":2
+                }, blocking=True)
+            except HomeAssistantError:
+                pass
+            else:
+                raise AssertionError("A disarmed installation accepted a temporary operation")
+            assert not hass.states.get("sensor.vp_bediening").attributes["active"]
+        else:
+            assert panel is None
         # Rename a registered observation and reserve its previous ID for unrelated
         # content. Both the original install and the restarted Core must find the
         # observation by platform, entry and unique ID, independently of its name.
