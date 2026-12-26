@@ -296,6 +296,32 @@ def validate_plan(hass, session, mode, profile):
                 and matches[0].get("lookahead", False) is (strategy == "Vooruit plannen"), "plan")
 
 
+def _continues_house_load(ctrl, grant, current, power):
+    """Only the forecast changed. A house discharge follows actual load, not forecast W.
+
+    Never promote a rejected request or skip the second permit under the I/O
+    lock. Reject a start, reversal, sale, policy change or change of floor.
+    The original expiry remains authoritative. Actual demand is checked below.
+    """
+    bus = ctrl.device.modbus_unit
+    if not (grant[7] is True and grant[9:] == current[9:]
+            and all(-MAX_DISCHARGE_W <= ctx[8] < 0 for ctx in (grant, current))
+            and all(finite(v) and 0 <= v < 100 for v in current[11:13])
+            and power < 0 and ctrl.mode == "on"
+            and bus.owned is not None and bus.pending is None
+            and finite(bus.last_ack_power) and bus.last_ack_power < 0
+            and ctrl.device.dispatch_command is not None):
+        return False
+    policy = ctrl.hass.states.get("input_select.vp_netverkoop")
+    if not (policy and policy.state == "Uit" and not policy.attributes.get("restored")
+            and timestamp(policy.last_changed) <= ctrl._issued_wall <= time()):
+        return False
+    # An early AC callback can precede the end of a slow group poll.
+    # Require the actual inverter receipt, not the coordinator publication time.
+    received = ctrl.readings.data.captured_s.get("inverter")
+    return finite(received) and 0 <= monotonic() - received <= 2.5
+
+
 def permit(ctrl, power):
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     cfg = ctrl.entry.runtime_data.settings
@@ -330,6 +356,7 @@ def permit(ctrl, power):
                 "sale not requested")
     # Revalidate after the firmware wait and again after the bus readback.
     # Zero-power and release paths remain independent of a prior power grant.
+    recheck_house = False
     if power:
         grant, current = ctrl._grant_context, ctrl._request_context()
         require(current[3][1] == (wizard.entry_id, wizard.data.get("profile_revision"), profile.name),
@@ -337,8 +364,11 @@ def permit(ctrl, power):
         if (mode == "Automatisch" and grant and len(grant) == len(current) == 13
                 and grant[:8] == current[:8] and grant != current
                 and all(finite(ctx[8]) for ctx in (grant, current))):
-            raise CeasePower("plan")
-        require(grant is not None and grant == current, "power request superseded")
+            if not _continues_house_load(ctrl, grant, current, power):
+                raise CeasePower("plan")
+            recheck_house = True
+        else:
+            require(grant is not None and grant == current, "power request superseded")
     b, inv = dev.battery, dev.inverter
     require(type(b.module_count) is int and b.module_count * 4 == profile.kwh
             and b.capacity == profile.kwh and inv.work_mode == 1
@@ -371,6 +401,15 @@ def permit(ctrl, power):
         return value(h, hw[key], 50000, 16, "W") if hw.get(key) else profile.ceiling_w
     extra_in, extra_out = optional("charge_ac_limit"), optional("discharge_ac_limit")
     require(min(extra_in, extra_out) >= 0, "invalid AC limits")
+    if recheck_house:
+        # p1() has already verified the identity, units and timestamps.
+        # No implied export: never ask for more than fresh measured demand.
+        measured = [float(state(h, eid).attributes["source_reported_ts"]) for eid, *_ in P1.values()]
+        if not (all(0 <= time() - at <= 2.5 for at in measured)
+                and b.soc > max(low, *current[11:13]) and grid >= 0
+                and inv.ac_power > 0 and abs(inv.ac_power + dev.modbus_unit.last_ack_power) <= 45
+                and -power <= base):
+            raise CeasePower("plan")
     if power > 0:
         require(b.soc < high and mode in ("Automatisch", "Laden")
                 and power <= min(caps.charge_w, extra_in, b.max_charge_power, line, budget - base),

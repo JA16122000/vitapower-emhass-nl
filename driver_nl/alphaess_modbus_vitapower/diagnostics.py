@@ -43,6 +43,14 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         output["identity_waits"] = runtime.controller.identity_waits
         output["dispatch_failures"] = runtime.controller.dispatch_failures
         output["last_failure_stage"] = runtime.controller.last_failure_stage
+        output["last_failure_substage"] = runtime.controller.last_failure_substage
+        output["recent_dispatch_events"] = [
+            row.copy() for row in runtime.controller.recent_dispatch_events
+        ]
+        output["shortened_dispatches"] = bus.shortened_dispatches
+        output["last_ack_duration_s"] = (
+            bus.last_ack_command.duration if bus.last_ack_command is not None else None
+        )
     dispatch_reads = bus.dispatch_reads if runtime.controller is not None else 0
     dispatch_writes = bus.dispatch_writes if runtime.controller is not None else 0
     output["modbus_calls"] = {
@@ -56,6 +64,10 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         "target_ms": round(runtime.readings._period * 1000),
         "receipt_age_ms": round((now - stamps[-1]) * 1000, 1) if stamps else None,
         "intervals_ms": [round((b - a) * 1000, 2) for a,b in zip(stamps, stamps[1:])],
+        "gaps_over_3s": runtime.readings.ac_gaps_over_3s,
+        "last_gap_at": runtime.readings.ac_last_gap_at,
+        "max_interval_ms": runtime.readings.ac_max_interval_ms,
+        "interleaved_polls": runtime.readings.ac_interleaved_polls,
         "source_time": "unknown",
     }
     output["recent_reads"] = [

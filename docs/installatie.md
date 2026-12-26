@@ -44,7 +44,7 @@ Sluit de VitaPower via de LAN-poort aan op je thuisnetwerk. Zoek het lokale IP-a
 
 1. Kies **Alleen uitlezen zonder EMHASS** en vul het IP-adres van de accu in. De wizard gebruikt poort **502** en Modbus-unit **85**.
 2. Controleer of de Modbus-verbinding vrij is en bevestig dit. De accu ondersteunt één Modbus TCP-client tegelijk. Gebruik je bijvoorbeeld evcc alleen voor je auto, dan kan dat gewoon. Maakt evcc rechtstreeks verbinding met de accu via Modbus, dan is die verbinding al bezet.
-3. Rond de wizard af. De installatiehulp plaatst **VitaPower NL 0.6.2** en het statusdashboard. [Controleer de configuratie](https://my.home-assistant.io/redirect/tools_yaml/) onder **Hulpmiddelen → YAML**. Kies na een geslaagde controle onder **Instellingen → Systeem** via het aan/uit-symbool **Home Assistant opnieuw starten**.
+3. Rond de wizard af. De installatiehulp plaatst **VitaPower NL 0.6.5** en het statusdashboard. [Controleer de configuratie](https://my.home-assistant.io/redirect/tools_yaml/) onder **Hulpmiddelen → YAML**. Kies na een geslaagde controle onder **Instellingen → Systeem** via het aan/uit-symbool **Home Assistant opnieuw starten**.
 4. Na de herstart probeert Home Assistant de accu automatisch te koppelen. Open **VitaPower** in de zijbalk. Zie je het laadpercentage en het accuvermogen? Dan ben je klaar.
 
 **Lukt koppelen niet?** Controleer het IP-adres, de netwerkkabel en de vrije Modbus-verbinding. Open **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren** en probeer het opnieuw.

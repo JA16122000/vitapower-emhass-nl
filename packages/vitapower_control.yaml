@@ -196,6 +196,21 @@ template:
         state: >-
           {% from 'vitapower_control.jinja' import peak_tracking %}
           {{ (peak_tracking|as_function)(hw, as_timestamp(now()), this) }}
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.vp_battery_power
+          - sensor.vp_grid_power
+          - sensor.vp_confirmed_setpoint
+    variables:
+      hw: !include ../vitapower/hardware.yaml
+    binary_sensor:
+      - name: VP idle import
+        default_entity_id: binary_sensor.vp_idle_import
+        unique_id: vp_bundle_idle_import
+        state: >-
+          {% from 'vitapower_control.jinja' import idle_import %}
+          {{ (idle_import|as_function)(hw, as_timestamp(now()), this, event=trigger) }}
 
 script:
   vp_netexport_kwartier:

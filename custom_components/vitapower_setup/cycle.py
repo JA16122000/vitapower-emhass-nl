@@ -3,6 +3,7 @@
 # The native driver reports every five seconds. Allow jitter, never bridge a
 # missed polling interval. Timestamps refer to reception, not a device clock.
 MAX_GAP_S = 8
+FAST_AC_GAP_S = 3
 MAX_W = 4500  # Reject corrupt readings outside a single 3600 AC inverter's range.
 KWH = 3_600_000
 
@@ -26,14 +27,42 @@ def restored_result(value, now):
     return None
 
 
+def restored_interruption(value, now):
+    """A partial measurement is diagnostic only, never a result or an integral seed."""
+    fields = {"started_at", "measured_until", "in_kwh", "out_kwh", "min_soc"}
+    if (not isinstance(value, dict) or set(value) != fields | {"reason"}
+            or not all(number(value[key]) for key in fields)
+            or not isinstance(value["reason"], str) or not 0 < len(value["reason"]) <= 40):
+        return None
+    start, end = value["started_at"], value["measured_until"]
+    incoming, outgoing = value["in_kwh"], value["out_kwh"]
+    if (0 < start <= end <= now and 0 <= value["min_soc"] <= 100
+            and min(incoming, outgoing) >= 0
+            and (incoming + outgoing) * KWH <= (end - start) * MAX_W + 4):  # rounding both kWh to 6 decimals
+        return dict(value)
+    return None
+
+
 class CycleMeter:
     """From the first discharge after full to a confirmed, recharged full."""
 
     def __init__(self):
         self.last = None
-        self.gap()
+        self.interrupted = None
+        self._prev = None
+        self._reset(False)
 
-    def gap(self):
+    def partial(self, reason):
+        """Include energy only through the last accepted sample, never across a gap."""
+        if self._prev is None or self._start is None:
+            return None
+        return {"reason": reason, "started_at": self._start, "measured_until": self._prev[0],
+                "min_soc": self._low, "in_kwh": round(self._in_ws / KWH, 6),
+                "out_kwh": round(self._out_ws / KWH, 6)}
+
+    def gap(self, reason="measurement_gap"):
+        if partial := self.partial(reason):
+            self.interrupted = partial
         self._prev = None
         self._reset(False)
 
@@ -47,7 +76,7 @@ class CycleMeter:
         """Use actual elapsed seconds and the last reported AC power, positive out."""
         if (not all(map(number, (t, ac, soc))) or not 0 <= soc <= 100
                 or abs(ac) > MAX_W):
-            self.gap()
+            self.gap("invalid_sample")
             return
         if self._prev and not 0 < t - self._prev[0] <= MAX_GAP_S:
             self.gap()

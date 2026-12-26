@@ -164,6 +164,227 @@ class Efficiency(unittest.TestCase):
         with self.assertRaises(StopIteration):
             obj.async_added_to_hass().send(None)
 
+    def fast_sample(self, ac, soc, skew=0):
+        self.sample(ac, soc, skew=skew)
+        self.hass.states[self.ids[0]].attributes["vitapower_cadence"] = "ac900_soc4500"
+
+    def fast_discharge(self):
+        obj = self.entity()
+        self.fast_sample(-15, 100)
+        self.added(obj)
+        start = self.now
+        for i in range(1, 6):
+            self.now = start + 0.9 * i
+            self.fast_sample(1000, 100, skew=0.9 * i)
+            obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes["status"], "measuring")
+        self.assertAlmostEqual(obj._meter._out_ws, 3600, places=2)
+        return obj
+
+    def late_soc(self, delay):
+        # The full poll completed, but the last AC report is still on screen.
+        ac = self.hass.states[self.ids[0]]
+        self.now += delay
+        self.fast_sample(1000, 99.8)
+        self.hass.states[self.ids[0]] = ac
+
+    def test_fast_defer_late_soc_until_next_real_ac(self):
+        for soc_delay, ac_delay in ((1.351, 1.960), (1.292, 1.812)):
+            with self.subTest(soc_delay=soc_delay):
+                obj = self.fast_discharge()
+                original = obj._seen
+                before = obj.extra_state_attributes
+                self.late_soc(soc_delay)
+                obj._refresh(None)
+                obj._refresh(None)
+                self.assertIs(obj._seen, original)
+                self.assertEqual(obj.extra_state_attributes, before)
+                self.assertAlmostEqual(obj._meter._out_ws, 3600, places=2)
+                self.now = original.ac_at + ac_delay
+                self.fast_sample(-100, 99.8, skew=ac_delay - soc_delay)
+                obj._changed(SimpleNamespace(data={"entity_id": self.ids[0],
+                                                  "new_state": self.hass.states[self.ids[0]]}))
+                obj._refresh(None)
+                self.assertEqual(obj._meter._low, 99.8)
+                self.assertEqual(obj.extra_state_attributes, before)
+                self.assertEqual(obj.async_write_ha_state.call_count, 1)
+                self.assertAlmostEqual(obj._meter._out_ws, 3600 + 1000 * ac_delay, places=2)
+                self.assertEqual(obj._meter._in_ws, 0)
+
+    def test_fast_deferral_never_extends_ac_deadline(self):
+        obj = self.fast_discharge()
+        stamp = self.now
+        self.late_soc(1.351)
+        obj._refresh(None)
+        self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(stamp + 3, timezone.utc)
+        obj._refresh(None)
+        self.assertEqual(obj._meter.status, "measuring")
+        self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(stamp + 3.001, timezone.utc)
+        obj._refresh(None)
+        attrs = obj.extra_state_attributes
+        self.assertEqual(attrs["status"], "source_unavailable")
+        self.assertEqual(attrs["last_gap"], {"reason": "ac_gap", "at": stamp + 3.001, "seconds": 3.001})
+        self.assertEqual(attrs["interrupted_cycle"]["out_kwh"], 0.001)
+        self.assertEqual(attrs["interrupted_cycle"]["measured_until"], stamp)
+        self.assertEqual(attrs["interrupted_cycle"]["reason"], "ac_gap")
+        self.assertIsNone(obj.native_value)
+        self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(stamp + 9, timezone.utc)
+        obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes, attrs)
+        self.assertEqual(obj.async_write_ha_state.call_count, 2)
+        self.now = stamp + 10
+        self.fast_sample(900, 99)
+        obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes["status"], "waiting_full")
+        self.assertEqual(obj.extra_state_attributes["status_since"], self.now)
+        self.assertEqual(obj.extra_state_attributes["last_gap"], attrs["last_gap"])
+        self.assertEqual(obj._meter._out_ws, 0)
+
+    def test_fast_deferral_rejects_untrusted_or_unseen_reports(self):
+        for fault, reason in (("changed", "inconsistent_report"), ("unseen", "report_skew"),
+                              ("missing", "source_unavailable"), ("bad", "invalid_soc"),
+                              ("restored", "source_unavailable"), ("late_ac", "ac_gap")):
+            with self.subTest(fault=fault):
+                obj = self.fast_discharge()
+                self.late_soc(1.351)
+                ac, soc = (self.hass.states[eid] for eid in self.ids)
+                if fault == "changed":
+                    ac.state = "900"
+                elif fault == "unseen":
+                    ac.last_reported = datetime.fromtimestamp(self.now - 1.2, timezone.utc)
+                elif fault == "missing":
+                    del self.hass.states[self.ids[1]]
+                elif fault == "bad":
+                    soc.state = "105"
+                elif fault == "restored":
+                    soc.attributes["restored"] = True
+                else:
+                    obj._refresh(None)
+                    self.now = obj._seen.ac_at + 3.01
+                    self.fast_sample(1000, 99.8)
+                obj._refresh(None)
+                self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+                self.assertEqual(obj.extra_state_attributes["last_gap"]["reason"], reason)
+                self.assertIsNone(obj._meter._start)
+
+    def test_fast_deferral_validates_soc_gap_first(self):
+        obj = self.fast_discharge()
+        self.now += 0.9
+        self.fast_sample(1000, 100, skew=5.4)
+        obj._refresh(None)
+        self.late_soc(2.601)
+        obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes["last_gap"]["reason"], "soc_gap")
+        self.assertAlmostEqual(obj.extra_state_attributes["last_gap"]["seconds"], 8.001)
+        self.assertEqual(obj.extra_state_attributes["status"], "source_unavailable")
+
+    def test_cycle_completes_after_delayed_soc_and_live_reload(self):
+        # One half-hour in each direction, including the first 2 s after the
+        # delayed SOC. No synthetic filling or extra sample at the reload.
+        obj = self.entity()
+        self.fast_sample(-10, 100)
+        self.added(obj)
+        self.now += 1
+        start = self.now
+        self.fast_sample(2400, 100)
+        obj._refresh(None)
+        self.late_soc(1.351)
+        obj._refresh(None)
+        for i in range(1, 1801):
+            self.now = start + i * 2
+            watts = 2400 if i < 900 else -3000 if i < 1800 else -10
+            self.fast_sample(watts, 70 + abs(900 - i) / 30)
+            obj._refresh(None)
+            if i == 900:
+                previous, obj = obj, self.entity()
+                obj.saved = previous.extra_restore_state_data
+                self.added(obj)
+                self.assertEqual(obj.extra_state_attributes["status"], "measuring")
+        self.assertIsNone(obj.native_value)
+        for _ in range(2):
+            self.now += 2
+            self.fast_sample(-10, 100)
+            obj._refresh(None)
+        self.assertEqual(obj.native_value, 80)
+        self.assertEqual(obj._meter.last["out_kwh"], 1.2)
+        self.assertEqual(obj._meter.last["in_kwh"], 1.500011)
+        self.assertEqual(obj._meter.last["duration_s"], 3604)
+        self.assertNotIn("interrupted_cycle", obj.extra_state_attributes)
+
+    def test_stale_or_restored_live_sources_do_not_resume(self):
+        for fault in ("stale", "restored", "cadence", "value", "driver", "device"):
+            with self.subTest(fault=fault):
+                obj = self.fast_discharge()
+                later = self.entity()
+                later.saved = obj.extra_restore_state_data
+                ac = self.hass.states[self.ids[0]]
+                if fault == "stale":
+                    self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + 3.01, timezone.utc)
+                elif fault == "restored":
+                    ac.attributes["restored"] = True
+                elif fault == "cadence":
+                    del ac.attributes["vitapower_cadence"]
+                elif fault == "value":
+                    ac.state = "900"
+                else:
+                    setattr(later.saved, fault, "other")
+                self.added(later)
+                self.assertIsNone(later._meter._start)
+                self.assertEqual(later._meter._out_ws, 0)
+                self.assertIsNone(later.native_value)
+
+    def test_only_in_memory_reload_with_identical_live_reports_resumes(self):
+        obj = self.fast_discharge()
+        saved = obj.extra_restore_state_data
+        self.assertNotIn("live", saved.as_dict())
+        self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + 0.2, timezone.utc)
+        later = self.entity()
+        later.saved = saved
+        self.added(later)
+        self.assertEqual(later.extra_state_attributes, obj.extra_state_attributes)
+        self.now += 0.9
+        self.fast_sample(-500, 98)
+        later._refresh(None)
+        self.assertAlmostEqual(later._meter._out_ws, 4500, places=2)
+        self.assertAlmostEqual(obj._meter._out_ws, 3600, places=2)
+        self.assertIsNone(later.native_value)
+        # A new AC report during a reload cannot prove that none were missed.
+        changed = self.entity()
+        changed.saved = saved
+        self.added(changed)
+        self.assertEqual(changed.extra_state_attributes["status"], "waiting_full")
+        self.assertEqual(changed.extra_state_attributes["interrupted_cycle"]["reason"], "reload_gap")
+        self.assertEqual(changed._meter._out_ws, 0)
+
+    def test_restart_preserves_only_diagnostic_partial_and_completed_result(self):
+        self.discharge()
+        self.recharge()
+        obj = self.fast_discharge()
+        obj._meter.last = self.m.last
+        disk = obj.extra_restore_state_data.as_dict()
+        # Even still-fresh matching timestamps cannot authorize a disk restore.
+        for delay in (0.2, 3600):
+            with self.subTest(delay=delay):
+                self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + delay, timezone.utc)
+                later = self.entity()
+                later.saved = Mock(as_dict=lambda: disk)
+                self.added(later)
+                self.assertEqual(later.native_value, 79.47)
+                self.assertEqual(later._meter._out_ws, 0)
+                self.assertIsNone(later._meter._start)
+                detail = later.extra_state_attributes["interrupted_cycle"]
+                self.assertEqual(detail["measured_until"], self.now)
+                self.assertEqual(detail["reason"], "restart")
+                self.assertEqual(detail["out_kwh"], 0.001)
+                self.assertNotIn("efficiency_pct", detail)
+                self.assertEqual(later.extra_restore_state_data.as_dict()["interrupted"], detail)
+        for invalid in ({"pending": {**disk["pending"], "out_kwh": 1000}},
+                        {"device": "other"}, {"driver": "other"}, {"version": 0}):
+            later = self.entity()
+            later.saved = Mock(as_dict=lambda: {**disk, **invalid})
+            self.added(later)
+            self.assertNotIn("interrupted_cycle", later.extra_state_attributes)
+
     def test_paired_freshness_repeated_readings_and_cleanup(self):
         obj = self.entity()
         self.sample(-15, 100)
