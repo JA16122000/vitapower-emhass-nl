@@ -5,6 +5,14 @@ template:
         seconds: "*"
       - trigger: homeassistant
         event: start
+      # Alleen na uitval. Haal de eerste complete nieuwe set uit de bestaande
+      # HA-bronnen naar voren. De gewone validatie en secondeklok blijven actief.
+      - trigger: template
+        value_template: >-
+          {% if states('sensor.vp_p1_status') not in ['ok','unknown','unavailable'] %}
+            {% from 'vp_meter.jinja' import p1_retry %}
+            {{ (p1_retry|as_function)(as_timestamp(now())) }}
+          {% else %}false{% endif %}
     variables: !include ../vitapower/meters.yaml
     sensor:
       - name: "VP grid power"

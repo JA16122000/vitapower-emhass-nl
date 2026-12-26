@@ -563,7 +563,7 @@ class PlannerTests(unittest.TestCase):
                               "attributes":{
                               "source":"Testbron", "status":"ok", "slots":prices}},
                           "/api/states/input_select.vp_price_source": {"state":"Testbron"}}
-                if self.path == "/api/states/input_number.vp_app_discharge_limit_w":
+                if self.path in ("/api/states/input_number.vp_app_discharge_limit_w","/api/states/sensor.vp_bediening"):
                     self.send_error(404)
                     return
                 self.send(states[self.path])

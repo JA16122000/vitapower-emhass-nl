@@ -36,20 +36,17 @@ class DashboardCards(unittest.TestCase):
         Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
         config = yaml.load((ROOT / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
         modes = config["input_select"]["vp_mode"]["options"]
-        buttons = read_card("bediening")["cards"]
-        sale = buttons[-1]
-        self.assertEqual([b["name"] for b in buttons], ["Automatisch", "Laden", "Ontladen", "Rust", "Verkopen"])
-        self.assertEqual(sale["tap_action"]["perform_action"], "script.vp_netexport_kwartier")
-        self.assertIn("confirmation", sale["tap_action"])
-        buttons = buttons[:-1]
-        self.assertEqual([b["tap_action"]["data"]["option"] for b in buttons] + ["Verkopen"], modes)
-        for button in buttons:
-            action = button["tap_action"]
-            self.assertEqual(button["type"], "button")
-            self.assertEqual(action["perform_action"], "input_select.select_option")
-            self.assertEqual(action["action"], "perform-action")
-            self.assertEqual(action["target"], {"entity_id": "input_select.vp_mode"})
+        self.assertEqual(modes, ["Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen"])
+        self.assertEqual(read_card("bediening"), {"type": "custom:vitapower-bediening"})
+        code = (ROOT / "dashboard/vitapower-plan-card.js").read_text()
+        self.assertIn('customElements.define("vitapower-bediening"', code)
+        self.assertIn('callService("vitapower_setup", "opdracht", payload)', code)
         rows = read_card("prijs-en-status")["entities"]
+        mode, = [r for r in rows if r.get("entity") == "input_select.vp_mode"]
+        self.assertEqual(mode["type"], "simple-entity")
+        for key in ("tap_action", "hold_action", "double_tap_action"):
+            self.assertEqual(mode[key], {"action": "none"})
+        self.assertTrue({"sensor.vp_opdrachtstatus", "sensor.vp_p1_status"} <= {r.get("entity") for r in rows})
         master, = [r for r in rows if r.get("entity") == "input_boolean.vp_control_enabled"]
         self.assertEqual(master["type"], "simple-entity")
         for key in ("tap_action", "hold_action", "double_tap_action"):

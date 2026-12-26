@@ -43,6 +43,7 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
 
     def test_snapshot_separates_proposal_command_ack_and_measurement(self):
         f = self.fixture
+        f.add("input_boolean.vp_remote_owned", "on")
         f.states[f.hw["writer_select"]].state = "on"
         f.states[f.hw["remote_active"]].state = "on"
         f.states[f.hw["writer_number"]].state = "1000"
@@ -52,7 +53,9 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
         self.assertEqual(result["activity"], "Laden")
         self.assertEqual(result["proposed_w"], 1000)
         self.assertEqual(result["requested_w"], 1000)
-        self.assertEqual(result["confirmed_w"], 800)
+        self.assertEqual(result["readback_w"], 800)
+        self.assertIsNone(result["confirmed_w"])
+        self.assertEqual(result["dispatch_status"], "Onbevestigd")
         self.assertEqual(result["measured_ac_w"], -600)
         self.assertEqual(result["planned_intent"], "onbekend")
 
@@ -68,7 +71,36 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
         result = self.snapshot()
         self.assertEqual(result["activity"], "Wachten")
         self.assertEqual(result["reason"], "meetgegevens_of_veiligheidscontrole")
+        self.assertEqual(result["p1_status"], "W ontbreekt")
         self.assertIsNone(result["proposed_w"])
+
+    def test_zero_during_p1_release_is_not_a_confirmation(self):
+        f = self.fixture
+        active = f.states[f.hw["remote_active"]]
+        native = f.states[f.hw["writer_select"]]
+        ack = f.states["sensor.vp_confirmed_setpoint"]
+        f.states["sensor.vp_battery_power"].state = "-3201"
+        result = self.snapshot()
+        self.assertEqual(result["dispatch_status"], "Vrijgegeven")
+        self.assertEqual(result["readback_w"], 0)
+        self.assertIsNone(result["confirmed_w"])
+        self.assertEqual(result["measured_ac_w"], -3201)
+        native.state = "on"
+        self.assertEqual(self.snapshot()["dispatch_status"], "Onbevestigd")
+        active.state = "on"
+        self.assertEqual(self.snapshot()["dispatch_status"], "Onbevestigd")
+        f.add("input_boolean.vp_remote_owned", "on")
+        result = self.snapshot()
+        self.assertEqual(result["dispatch_status"], "Bevestigd · 0 W")
+        self.assertEqual(result["confirmed_w"], 0)
+        self.assertEqual(result["measured_ac_w"], -3201)
+        ack.attributes["source_reported_ts"] = f.now_s - 2
+        self.assertIsNone(self.snapshot()["confirmed_w"])  # predates re-claim
+        ack.attributes["source_reported_ts"] = f.now_s
+        ack.last_reported = datetime.fromtimestamp(f.now_s-17, timezone.utc)
+        self.assertIsNone(self.snapshot()["confirmed_w"])
+        active.state = "unavailable"
+        self.assertEqual(self.snapshot()["dispatch_status"], "Onbekend")
 
     def test_legitimate_candidate_idle_is_visible_and_does_not_hold_discharge(self):
         f = self.fixture

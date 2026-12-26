@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.5**.
+Huidige pakketversie: **0.6.6**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -31,11 +31,13 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
 
-## Nieuw in 0.6.5
+## Nieuw in 0.6.6
 
-De cyclusmeter wacht bij een tussentijdse update van het accupercentage op de volgende verse vermogensmeting. De diagnose laat zien waarom een meetpoging afbrak. Bij het wisselen van het plan kan een lopende ontlading voor het huis doorgaan als de metingen en alle grenscontroles dat toelaten. De lokale driver heeft nu ook versienummer 0.6.5.
+Kies een minimumreserve en bepaal wanneer de accu die mag aanvullen. De regeling kan een goedkopere laadbeurt afwachten als het actuele plan en de gemeten daling daar ruimte voor laten. Automatisch aanvullen staat bij de eerste installatie en na bijwerken standaard uit.
 
-[Wat verandert er?](docs/releases/0.6.5.md) · [Cyclusrendement controleren](docs/dashboard.md#ac-cyclusrendement) · [Bijwerken](docs/bijwerken.md)
+Op het dashboard kun je laden of verkopen tot een gekozen tijd, hoeveelheid energie of accupercentage. De eerste bereikte grens beëindigt de opdracht. Je ziet ook waarom de P1-meting is afgekeurd en of de omvormer een externe opdracht bevestigt.
+
+[Alle negen wijzigingen en de reden per wijziging](docs/releases/0.6.6.md) · [Bediening](docs/dashboard.md) · [Bijwerken](docs/bijwerken.md)
 
 ## Sinds 0.6.4
 
@@ -45,7 +47,7 @@ De cyclusmeter wacht bij een tussentijdse update van het accupercentage op de vo
 
 ## Sinds 0.6.3
 
-Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.5 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
+Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.6 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
 
 [Aan de slag met alleen uitlezen](docs/installatie.md#alleen-uitlezen-zonder-emhass) · [Wijzigingen in 0.6.3](docs/releases/0.6.3.md)
 
@@ -158,64 +160,15 @@ De [MIT-licentie](LICENSE) geldt voor de eigen pakketcode. De gebundelde, aangep
 
 De [testinstructies en verificatiestatus](docs/testen.md) beschrijven wat al is nagekeken, welke controles in GitHub Actions kunnen draaien en hoe je thuis de eerste proef uitvoert.
 
-## Vier knoppen op een eigen dashboard
+## Accubediening op je eigen dashboard
 
-Het volledige VitaPower-dashboard bevat deze knoppen al. Wil je ze ook op een bestaand dashboard? Open de bewerkstand en kies **Kaart toevoegen → Handmatig**. Plak het onderstaande blok en sla de kaart op. [Andere dashboardkaarten](docs/dashboard.md)
+Op het volledige VitaPower-dashboard staat de bediening al. Wil je dezelfde kaart op een eigen dashboard? Kies in de bewerkstand **Kaart toevoegen → Handmatig**, plak dit blok en sla op. De kaart gebruikt dezelfde lokale module als de planningsgrafiek. [Tijdelijke opdrachten, snelkeuzes en reserve](docs/dashboard.md#vijf-bedieningsknoppen)
 
 <details>
-<summary>Toon YAML voor de vier bedieningsknoppen</summary>
+<summary>Toon YAML voor Accubediening</summary>
 
 ```yaml
-type: grid
-title: Accubediening
-columns: 3
-square: false
-cards:
-  - type: button
-    icon_height: 30px
-    name: Automatisch
-    icon: mdi:calendar-clock
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Automatisch}
-  - type: button
-    icon_height: 30px
-    name: Laden
-    icon: mdi:battery-charging
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Laden}
-  - type: button
-    icon_height: 30px
-    name: Ontladen
-    icon: mdi:home-lightning-bolt
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Ontladen}
-  - type: button
-    icon_height: 30px
-    name: Rust
-    icon: mdi:pause-circle-outline
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Stand-by}
-  - type: button
-    icon_height: 30px
-    name: Verkopen
-    icon: mdi:transmission-tower-export
-    tap_action:
-      action: perform-action
-      perform_action: script.vp_netexport_kwartier
-      confirmation:
-        text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
+type: custom:vitapower-bediening
 ```
 
 </details>

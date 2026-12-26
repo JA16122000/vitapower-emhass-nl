@@ -103,7 +103,10 @@ class ManagedBus(ReadOnlyBus):
                     self.last_ack_power = None
                     self.last_ack_command = None
                 self.submit_step = "second_permit"
-                permit(ctrl,-command.power)
+                # The hardware stop encoded before waiting for the bus must
+                # still match the current policy and the live BMS cutoffs.
+                target = permit(ctrl,-command.power)
+                require(target is None or target == command.target_soc, 'request superseded')
                 self.submit_step = "remaining_time"
                 # A slow pre-read can consume whole seconds. Narrow only the
                 # duration, after BOTH checks, without resetting either clock.

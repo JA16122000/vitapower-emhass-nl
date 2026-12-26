@@ -21,6 +21,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_bediening.py", "test_operation_limits.py", "test_p1_recovery.py",
     "test_driver_nl_install.py", "test_driver_read_only.py", "test_public_limits.py", "test_public_transport.py", "public_driver_core_smoke.py",
     "test_peak_evidence.py", "test_coffee_loop.py", "test_idle_import.py",
     "test_feedback_continuity.py", "test_continuity_diagnostics.py",

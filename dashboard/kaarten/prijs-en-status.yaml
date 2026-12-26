@@ -2,8 +2,12 @@ type: entities
 title: Prijsbron en regeling
 show_header_toggle: false
 entities:
-  - entity: input_select.vp_mode
+  - type: simple-entity
+    entity: input_select.vp_mode
     name: Gekozen accustand
+    tap_action: {action: none}
+    hold_action: {action: none}
+    double_tap_action: {action: none}
   - entity: input_select.vp_strategy
     name: Planningsstrategie
   - entity: input_select.vp_netverkoop
@@ -56,8 +60,12 @@ entities:
     row:
       entity: sensor.vp_control_advice
       name: Gevraagd vermogen (+ laden)
+  - entity: sensor.vp_opdrachtstatus
+    name: Externe sturing
   - entity: sensor.vp_confirmed_setpoint
-    name: Bevestigd setpoint (+ laden)
+    name: Teruggelezen waarde (ruw)
+  - entity: sensor.vp_p1_status
+    name: P1-meting
   - type: section
     label: Energy Life · alleen voor planning
   - entity: input_number.vp_app_charge_limit_w

@@ -120,6 +120,35 @@ class Diagnostics(unittest.TestCase):
         self.entries["drv"].state = EntryState.SETUP_RETRY
         self.assertEqual(self.item("driver")["status"], "ontbreekt")
 
+    def test_nl_p1_diagnosis_tracks_both_five_second_deadlines(self):
+        self.prepare()
+        states = self.hass.states
+        writer = states[self.settings["hardware"]["writer_number"]]
+        p1 = [states[checks.METER_FIELDS[key][0]] for key in ("grid", "voltage", "current")]
+        for sensor in p1:
+            sensor.attributes["source_reported_ts"] = self.now - 10
+        self.assertEqual(self.item("p1")["status"], "ok")
+        for sensor in p1:
+            sensor.attributes["source_reported_ts"] -= 0.01
+        self.assertEqual(self.item("p1")["status"], "wachten")
+        writer.attributes["driver"] = "VitaPower NL 0.6.6"
+        for sensor in p1:
+            sensor.attributes["source_reported_ts"] = self.now - 5
+            sensor.last_reported = datetime.fromtimestamp(self.now - 5, NL)
+        self.assertEqual(self.item("p1")["status"], "ok")
+        p1[1].last_reported = datetime.fromtimestamp(self.now - 5.01, NL)
+        issue = self.item("p1")
+        self.assertEqual(issue["status"], "wachten")
+        self.assertIn("Home Assistant", issue["action"])
+        self.assertIn("fasespanning", issue["action"])
+        self.assertIn("5 seconden", issue["action"])
+        p1[1].last_reported = p1[0].last_reported
+        p1[2].attributes["source_reported_ts"] -= 0.01
+        issue = self.item("p1")
+        self.assertEqual(issue["status"], "wachten")
+        self.assertIn("brontijd", issue["action"])
+        self.assertIn("fasestroom", issue["action"])
+
     def test_communication_pause_is_visible_without_revoking_profile_or_manual_off(self):
         self.prepare()
         self.hass.states["input_boolean.vp_control_enabled"] = state("on")

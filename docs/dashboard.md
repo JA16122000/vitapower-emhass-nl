@@ -14,7 +14,7 @@ Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder j
 
 | Wat wil je zien? | Wat voeg je toe? |
 |---|---|
-| Met één druk een stand kiezen | [Vijf bedieningsknoppen](#vijf-bedieningsknoppen) |
+| Een stand, tijdelijke opdracht of reserve kiezen | [Vijf bedieningsknoppen](#vijf-bedieningsknoppen) |
 | Hulp bij een ontbrekend onderdeel | [Installatiecontrole](#installatiecontrole) |
 | Acculading, netvermogen, accuvermogen en zonneproductie of fasestroom | [Vier meters](#vier-meters) |
 | Hoeveel energie de accu vandaag opnam en afgaf | [Dagtellers](#dagtellers) |
@@ -27,66 +27,46 @@ Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder j
 2. Gebruik je **Secties**? Klik op **+ Kaart toevoegen** in de gewenste **handmatige sectie**. Je kunt ook een nieuwe handmatige sectie maken. Bij een **Masonry**-weergave kies je **Kaart toevoegen** op het tabblad zelf.
 3. Zoek in de kaartkiezer naar **Handmatig** (*Manual*), open de code-editor en vervang de voorbeeldtekst door **één volledig YAML-blok** hieronder. De eerste regel begint met `type:`.
 4. Klik op **Opslaan**. Bij **Secties** kun je de kaart in bewerkmodus vasthouden en naar de gewenste positie slepen. Bij **Masonry** verdeelt Home Assistant kaarten over kolommen op basis van beschikbare ruimte. Voor een vaste volgorde op mobiel én desktop kun je meerdere kaarten samen in één **Verticale stapel** zetten en de volgorde binnen die stapel kiezen.
-5. Herhaal dit voor andere kaarten en sluit af met **Gereed**. Voor de knoppen, de status en de meters volstaan de ingebouwde Home Assistant-kaarten. Alleen de planningsgrafiek heeft een extra lokale JavaScript-module nodig.
+5. Herhaal dit voor andere kaarten en sluit af met **Gereed**. De bediening en planningsgrafiek gebruiken dezelfde lokale JavaScript-module uit de volledige installatie. Voor de status en de meters volstaan de ingebouwde Home Assistant-kaarten.
 
 Dezelfde blokken staan als losse bestanden in `dashboard/kaarten/`, bijvoorbeeld [bediening.yaml](../dashboard/kaarten/bediening.yaml). In een zelfgeschreven YAML-dashboard plaats je een blok als lijstitem onder `cards:` van het gekozen tabblad of de gekozen sectie. [Kaarten](https://www.home-assistant.io/dashboards/cards/) · [Secties en slepen](https://www.home-assistant.io/dashboards/sections/) · [Masonry en kolommen](https://www.home-assistant.io/dashboards/masonry/)
 
 ## Vijf bedieningsknoppen
 
-De knoppen kiezen een stand op `input_select.vp_mode`. **Automatisch** hervat het plan. **Geforceerd laden** vraagt direct laadvermogen binnen je ingestelde limieten. **Ontladen** volgt de actuele netafname. **Stand-by** vraagt nul watt zolang de fysieke regeling actief is. De gekozen stand zie je op de kaart *Prijsbron en actieve stand*. Met de fysieke hoofdschakelaar uit kun je de knoppen in proefbedrijf gebruiken.
+**Automatisch** hervat de planning. **Ontladen** volgt de actuele huisvraag. **Rust** vraagt 0 W zolang de sturing actief is. **Laden** en **Verkopen** openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop **Reserve** opent de instellingen voor de minimale acculading.
 
 ```yaml
-type: grid
-title: Accubediening
-columns: 3
-square: false
-cards:
-  - type: button
-    icon_height: 30px
-    name: Automatisch
-    icon: mdi:calendar-clock
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Automatisch}
-  - type: button
-    icon_height: 30px
-    name: Laden
-    icon: mdi:battery-charging
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Laden}
-  - type: button
-    icon_height: 30px
-    name: Ontladen
-    icon: mdi:home-lightning-bolt
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Ontladen}
-  - type: button
-    icon_height: 30px
-    name: Rust
-    icon: mdi:pause-circle-outline
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target: {entity_id: input_select.vp_mode}
-      data: {option: Stand-by}
-  - type: button
-    icon_height: 30px
-    name: Verkopen
-    icon: mdi:transmission-tower-export
-    tap_action:
-      action: perform-action
-      perform_action: script.vp_netexport_kwartier
-      confirmation:
-        text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
+type: custom:vitapower-bediening
 ```
+
+### Een tijdelijke opdracht geven
+
+1. Kies bij **Laden** een bron. Bij **Zon en net** begrens je het totale laadvermogen. Bij **Netstroom plus beschikbare zon** begrens je alleen het extra vermogen uit het net. Met **Alleen zonneoverschot** volgt het laadvermogen het gemeten overschot.
+2. Bij **Verkopen** kun je het zonneoverschot laten teruglopen terwijl de accu rust. Voor verkoop uit de accu controleer je eerst je teruglevertarief en de [verkoopinstellingen](planner.md#vooruit-plannen-en-een-avondoverschot-verkopen). **Alleen accuoverschot** houdt rekening met de berekende avondvraag. **Vast naar het net** mikt op een netto terugleververmogen, ook als het huisverbruik verandert. **Maximaal naar het net** benut de beschikbare ruimte. Voor die laatste twee keuzes moet je per opdracht uitdrukkelijk accepteren dat ook een ongunstige verkoop en gebruik van de avondreserve mogelijk zijn. De ingestelde minimumlading en elektrische beveiligingen blijven gelden.
+3. Kies een vermogen in watt (W) en één of meer eindvoorwaarden. Een hoeveelheid in kilowattuur (kWh) is de geladen energie aan de AC-zijde of de gemeten teruglevering op de P1-meter, inclusief aanwezige zonneproductie. Eindtijd volgt de tijdzone van Home Assistant. **Einde van dit kwartier** betekent de eerstvolgende kwartiergrens. De eerste bereikte grens stopt de opdracht, uiterlijk na 24 uur. Het apparaat rapporteert de acculading in stappen. Een doel van 15% kan daardoor uitkomen op 15,2%.
+4. Controleer de instellingen en druk op de startknop. De voortgang toont onder meer het gemeten vermogen, de energie en een kosten- of opbrengstindicatie. De kostenschatting telt bij laden alleen het gemeten netaandeel mee. De verkoopindicatie gebruikt de netto teruglevering en het teruglevertarief. Ook de resterende tijd is een schatting. **Aanpassen** opent een vervangende opdracht waarvan tijd en hoeveelheid opnieuw beginnen. **Stoppen** hervat de automatische planning. Na een herstart wordt een tijdelijke opdracht niet opnieuw gestart.
+
+Wil je kort bijladen? Kies **Laden**, **Zon en net**, 800 W en 15%. Wis het aantal minuten of vul een extra tijdslimiet in. Controleer de actuele acculading voor je begint.
+
+### Persoonlijke snelkeuzes
+
+Geef een ingevulde opdracht bij **Bewaar als persoonlijke snelkeuze** een naam en kies **Bewaren**. Je kunt per Home Assistant-gebruiker maximaal twaalf eigen keuzes in deze browser opslaan. Dezelfde naam vervangt een eerdere keuze. Onder **Snelkeuzes** open je een instelling ter controle. Een financiële bevestiging wordt nooit bewaard. Gebruik **Verwijder** om een persoonlijke keuze te wissen.
+
+#### Automatisch aanvullen
+
+De minimale lading is een grens voor ontladen en verkopen. Het werkelijk gemelde percentage kan verder dalen. De effectieve grens is de hoogste van de apparaatgrens, 10%, het modelminimum en je ingestelde reserve. De installatiehulp bewaart de reserve afzonderlijk van de apparaatinstellingen. Een beheerder kan deze instelling ook via de kaart wijzigen.
+
+Bijvoorbeeld bij 15% reserve, 1 procentpunt marge en 30 seconden wachttijd begint aanvullen bij een aanhoudende meting van 14% of lager. Bij de apparaatgrens of 10%, afhankelijk van welke hoger is, vervalt de wachttijd. Herstel vraagt maximaal het gekozen vermogen, standaard 800 W. Een normale geplande laadbeurt mag meer vragen. Eenmaal begonnen vult de regeling aan tot de reserve is bereikt. Door de resolutie van de accuteller kan dat bijvoorbeeld 15,2% worden. Een overschot of geplande lading mag verder laden.
+
+De regeling kan wachten op een goedkopere geplande lading van minstens 100 W binnen de gekozen termijn. De standaardtermijn is 60 minuten. Kies 0 minuten om het uitstel uit te schakelen. Bij minder dan vijf minuten recente waarnemingen wordt geen uitstel verleend. De berekening gebruikt de snelste daling over 1, 5, 15 en 60 minuten, minimaal 1 procentpunt per uur. Voor de korte meting valt één meetstap van 0,4 procentpunt binnen de marge. Tot twee minuten na de geplande start moet de voorspelde lading meer dan één procentpunt boven de harde ondergrens blijven. Het resultaat is een schatting. Het bestaande uitstel kan bij een normale kwartierwissel maximaal een minuut overbruggen. Een verschoven plan kan de oorspronkelijke deadline niet verlengen.
+
+Bij ontbrekende veiligheidsgegevens, een uitgeschakelde regeling of storingen krijgt bijladen geen voorrang op de beveiligingen. De uitgestelde laadtijd en de reden zijn te vinden in `sensor.vp_bediening`. De instelling wijzigt de ontlaadgrens van de fabrikant niet.
+
+## Reserve en automatisch bijladen
+
+Bij een minimum van 15% en een marge van 1 procentpunt komt aanvullen in beeld vanaf 14%. De ingestelde wachttijd voorkomt reageren op een korte daling. Bij een lage accustand krijgt herstel voorrang. De regeling kan wachten op een goedkopere geplande laadbeurt zolang de gemeten daling en de beschikbare marge dat toelaten. Kies bij maximaal uitstel 0 minuten om dit wachten uit te zetten. De strengere ondergrens van het apparaat blijft gelden. Instellingen voor de reserve gelden voor de installatie en worden gedeeld door alle gebruikers.
+
+De kaart *Prijsbron en regeling* toont de status van de externe sturing en de P1-meting. Bij een vrijgegeven omvormer is een ruwe teruglezing van 0 W geen actieve opdracht. Controleer het gemeten accuvermogen voor de werkelijke energiestroom.
 
 ## Installatiecontrole
 
@@ -231,8 +211,12 @@ type: entities
 title: Prijsbron en regeling
 show_header_toggle: false
 entities:
-  - entity: input_select.vp_mode
+  - type: simple-entity
+    entity: input_select.vp_mode
     name: Gekozen accustand
+    tap_action: {action: none}
+    hold_action: {action: none}
+    double_tap_action: {action: none}
   - entity: input_select.vp_strategy
     name: Planningsstrategie
   - entity: input_select.vp_netverkoop
@@ -285,8 +269,12 @@ entities:
     row:
       entity: sensor.vp_control_advice
       name: Gevraagd vermogen (+ laden)
+  - entity: sensor.vp_opdrachtstatus
+    name: Externe sturing
   - entity: sensor.vp_confirmed_setpoint
-    name: Bevestigd setpoint (+ laden)
+    name: Teruggelezen waarde (ruw)
+  - entity: sensor.vp_p1_status
+    name: P1-meting
   - type: section
     label: Energy Life · alleen voor planning
   - entity: input_number.vp_app_charge_limit_w

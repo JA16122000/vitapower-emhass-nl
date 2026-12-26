@@ -33,7 +33,7 @@
   {% do returns(driver is string and driver.startswith('VitaPower NL ')) %}
 {%- endmacro %}
 
-{% macro p1(hw, now_s, returns) -%}
+{% macro p1(hw, now_s, returns, explain=false) -%}
   {# Apply the active driver's freshness checks before claiming control or recovering. #}
   {% set nl = (nl_driver|as_function)(hw) %}
   {% set age = 5 if nl else 10 %}
@@ -42,14 +42,37 @@
   {% set v = get('sensor.vp_voltage', 'V', age, now_s, true, require_report=nl) %}
   {% set a = get('sensor.vp_grid_current', 'A', age, now_s, true, require_report=nl) %}
   {% if none in [w,v,a] %}
-    {% do returns(none) %}
+    {# Compute the detailed cause only in the diagnostic observer. #}
+    {% if explain %}
+      {% set issues = namespace(items=[]) %}
+      {% for id,unit,item in [('sensor.vp_grid_power','W',w),('sensor.vp_voltage','V',v),
+                             ('sensor.vp_grid_current','A',a)] if item is none %}
+        {% set st = states[id] %}
+        {% if st is none or st.attributes.get('restored',false) or not is_number(st.state) %}
+          {% set issue = 'ontbreekt' %}
+        {% elif st.attributes.get('unit_of_measurement') != unit %}
+          {% set issue = 'eenheid onjuist' %}
+        {% elif not 0 <= now_s-(sample_time|as_function)(st,true) <= age %}
+          {% set issue = 'brontijd ongeldig (max. ' ~ age ~ ' s)' %}
+        {% else %}
+          {% set issue = 'HA-tijd ongeldig (max. ' ~ age ~ ' s)' %}
+        {% endif %}
+        {% set issues.items = issues.items + [unit ~ ' ' ~ issue] %}
+      {% endfor %}
+      {% do returns(issues.items|join(', ')) %}
+    {% else %}{% do returns(none) %}{% endif %}
   {% else %}
     {% set stamps = [w.at, v.at, a.at] %}
-    {% if stamps|max-stamps|min <= 0.6 and 207 <= v.value <= 253
-          and a.value >= 0 and w.value|abs <= (a.value + 1) * v.value %}
-      {% do returns(dict(grid=w.value, volts=v.value, amps=a.value, at=stamps|min)) %}
+    {% if stamps|max-stamps|min > 0.6 %}
+      {% do returns('W/V/A meer dan 0,6 s uiteen' if explain else none) %}
+    {% elif not 207 <= v.value <= 253 %}
+      {% do returns('Spanning buiten 207–253 V' if explain else none) %}
+    {% elif a.value < 0 or (nl and a.value > 100) %}
+      {% do returns('Stroom buiten meetbereik' if explain else none) %}
+    {% elif w.value|abs > (a.value + 1) * v.value %}
+      {% do returns('Vermogen past niet bij stroom en spanning' if explain else none) %}
     {% else %}
-      {% do returns(none) %}
+      {% do returns('ok' if explain else dict(grid=w.value, volts=v.value, amps=a.value, at=stamps|min)) %}
     {% endif %}
   {% endif %}
 {%- endmacro %}
@@ -533,8 +556,61 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro operation(now_s, returns) -%}
+  {# A heartbeat carries intent, never a previously calculated setpoint. The
+     NL driver also checks its presence against the loaded wizard, and checks
+     the session and expiry again under the Modbus lock. #}
+  {% set s = states['sensor.vp_bediening'] %}
+  {% if s is none %}
+    {% do returns({}) %}
+  {% else %}
+    {% set op = s.attributes %}
+    {% set start = (session_start|as_function)(now_s) %}
+    {% set at = (sample_time|as_function)(s,false) %}
+    {% set ok = s.state not in ['unknown','unavailable',''] and 0 < start <= at
+        and 0 <= now_s-at <= 5 and op.get('active') is boolean
+        and op.get('minimum_pct') is number and 10 <= op.minimum_pct <= 99
+        and op.get('recovery_w') is number and op.recovery_w is not boolean and 0 <= op.recovery_w <= 3680 %}
+    {% if ok and op.active %}
+      {% set ok = op.get('id') is string and op.id|length > 0 and op.get('override') is boolean
+          and op.get('started_ts') is number and start <= op.started_ts <= now_s
+          and op.get('until_ts') is number and op.until_ts is not boolean
+          and op.get('power_w') is number and 10 <= op.power_w <= 3680
+          and op.get('target_pct') is number and 10 <= op.target_pct <= 100
+          and ((op.get('kind') == 'charge' and op.get('source') in ['mixed','solar','grid'])
+            or (op.get('kind') == 'sell' and op.get('source') in ['solar','surplus','fixed','max'])) %}
+    {% endif %}
+    {% do returns(op if ok else none) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro timed_sale(op, row, soc, minimum, now_s, returns) -%}
+  {# An explicit economic override cannot bypass a physical minimum, an
+     expired price row, a disabled sale policy or a busy cooking circuit. #}
+  {% set policy = states['input_select.vp_netverkoop'] %}
+  {% set cooker = states('input_text.vp_kookstatus')|trim %}
+  {% set off = states[cooker] if cooker.startswith('binary_sensor.') else none %}
+  {% set idle = cooker == '' or (off is not none and off.state == 'off'
+      and not off.attributes.get('restored',false)
+      and 0 < as_timestamp(off.last_changed,0) <= [op.started_ts,now_s-300]|min) %}
+  {% if op.source == 'solar' or op.get('sale_hold',false) is not false
+        or row is not mapping or not row.get('lookahead',false) or not idle or policy is none
+        or policy.attributes.get('restored',false) or policy.state not in ['Alleen met knop','Automatisch na koken']
+        or as_timestamp(policy.last_changed,0) > op.started_ts
+        or (timestamp|as_function)(row.get('end')) <= now_s + 5 %}
+    {% do returns(0) %}
+  {% elif op.override and op.source in ['fixed','max'] %}
+    {% do returns(op.power_w) %}
+  {% else %}
+    {% set permitted = (sale_watts|as_function)(row,soc,minimum,now_s,preview=true) %}
+    {% do returns([permitted,op.power_w]|min) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
   {% set mode = states('input_select.vp_mode') %}
+  {% set op = (operation|as_function)(now_s) %}
+  {% set timed = op is mapping and op.get('active',false) %}
   {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby'} %}
   {% set row = (plan_row|as_function)(now_s, physical=physical) if mode in ['Automatisch','Verkopen'] else none %}
   {% set strategy = states('input_select.vp_strategy') %}
@@ -544,7 +620,7 @@
     {% if economic != (strategy == 'Vooruit plannen') %}
       {% set band = none %}
     {% elif mode == 'Verkopen' %}
-      {% set band = 'standby' if economic else none %}
+      {% set band = 'standby' if economic or timed else none %}
     {% elif economic %}
       {% set band = 'economic_house' if row.power_w < 0 else ('economic_charge' if row.power_w > 0 else 'standby') %}
     {% endif %}
@@ -608,7 +684,7 @@
   {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% set nl = (nl_driver|as_function)(hw) %}
-  {% if not gate or not band or ((charging or nl) and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
+  {% if not gate or not band or op is none or ((charging or nl) and (inverter_v is none or not 207 <= inverter_v.value <= 253 or inverter_v.at < start))
         or meter is none or fb is none or not val.healthy or none in [soc,ac,ack,remote,requested]
         or not active_ok or not is_number(requested.state) or requested.attributes.get('restored',false)
         or requested.attributes.get('unit_of_measurement') != 'W'
@@ -618,6 +694,11 @@
         or not 0 <= soc.value <= 100 or not 0 <= val.caps[4] < val.caps[5] <= 100
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
+  {% elif (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
+        or (op and not timed and mode == 'Laden') %}
+    {# No transient full-power request during start, stop or mode changes.
+       The last seconds are reserved for the write timeout and short lease. #}
+    {% do returns(0) %}
   {% else %}
     {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
     {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
@@ -625,11 +706,32 @@
     {% if nl %}
       {% set discharge_cap = [discharge_cap, [16,branch]|min * inverter_v.value]|min %}
     {% endif %}
-    {% set minimum = [10,val.caps[4]]|max %}
+    {% set minimum = [10,val.caps[4],op.get('minimum_pct',10)]|max %}
+    {% set maximum = val.caps[5] %}
+    {% set recovery_target = minimum %}
     {% if band == 'peak' %}{% set minimum = [minimum,row.get('peak_min_soc_pct',minimum)]|max %}{% endif %}
     {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}
+    {% if timed and op.kind == 'charge' %}
+      {% set maximum = [maximum,(op.target_pct * 2.5)|round(0,'ceil') / 2.5]|min %}
+      {% set solar = [0,-meter.grid-ac.value-25]|max %}
+      {% set charge_cap = [charge_cap, op.power_w + (solar if op.source == 'grid' else 0)]|min %}
+      {% set band = 'middle' if op.source == 'solar' else 'manual_charge' %}
+    {% elif timed %}
+      {% set extra = (timed_sale|as_function)(op,row,soc.value,minimum,now_s) %}
+      {% set minimum = [minimum,op.target_pct]|max %}
+    {% elif mode == 'Automatisch' and op.get('recovery_w',0) > 0 and soc.value < recovery_target
+          and not ((economic or row.band == 'low') and planned > 0) %}
+      {% set band = 'economic_charge' %}
+      {% set planned = op.recovery_w %}
+      {% set maximum = [maximum,(recovery_target * 2.5)|round(0,'ceil') / 2.5]|min %}
+      {% set extra = 0 %}
+    {% endif %}
+    {% if op %}
+      {% set minimum = (minimum * 2.5)|round(0,'ceil') / 2.5 %}
+      {% set maximum = (maximum * 2.5)|round(0,'floor') / 2.5 %}
+    {% endif %}
     {% do returns((setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
-        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,val.caps[5],feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak)) %}
+        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak)) %}
   {% endif %}
 {%- endmacro %}
 
@@ -670,6 +772,34 @@
       and (recovery_healthy|as_function)(hw,now_s)) %}
 {%- endmacro %}
 
+{# A raw zero is also present after release. An active command needs a fresh
+   dispatch indication and a matching readback from this request and session. #}
+{% macro dispatch_status(hw, now_s, returns) -%}
+  {% set begin = (session_start|as_function)(now_s) %}
+  {% set active = (flag|as_function)(hw.remote_active,16,now_s) %}
+  {% set native = states[hw.writer_select] %}
+  {% set remote = states[hw.remote_active] %}
+  {% set req = states[hw.writer_number] %}
+  {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',16,now_s,true,require_report=true) %}
+  {% set fresh = begin > 0 and active is not none and as_timestamp(remote.last_reported,0) >= begin
+                 and native is not none and not native.attributes.get('restored',false) %}
+  {% if not fresh %}
+    {% do returns(dict(label='Onbekend', confirmed_w=none)) %}
+  {% elif active == 'off' and native.state == hw.release_option %}
+    {% do returns(dict(label='Vrijgegeven', confirmed_w=none)) %}
+  {% elif active == 'on' and native.state == hw.remote_option and ack is mapping
+        and states('input_boolean.vp_remote_owned') == 'on'
+        and not state_attr('input_boolean.vp_remote_owned','restored')
+        and req is not none and not req.attributes.get('restored',false)
+        and req.attributes.get('unit_of_measurement') == 'W' and is_number(req.state)
+        and ack.at >= [begin,as_timestamp(req.last_changed,0),as_timestamp(remote.last_changed,0)]|max
+        and (req.state|float-ack.value)|abs <= 1 %}
+    {% do returns(dict(label='Bevestigd · ' ~ (ack.value|round|int) ~ ' W', confirmed_w=ack.value)) %}
+  {% else %}
+    {% do returns(dict(label='Onbevestigd', confirmed_w=none)) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro control_status(hw, now_s, returns) -%}
   {# Read-only snapshot of the same physical calculation the sole writer uses.
      Planned intent, proposed request, sent request, ACK and measured AC stay
@@ -681,6 +811,7 @@
   {% set physical_row = (plan_row|as_function)(now_s,physical=true) if mode in ['Automatisch','Verkopen'] else none %}
   {% set desired = (current|as_function)(hw,now_s,physical=true) if enabled and not paused else none %}
   {% set request = states(hw.writer_number)|float(none) %}
+  {% set dispatch = (dispatch_status|as_function)(hw,now_s) %}
   {% set soc = states('sensor.vp_soc')|float(none) %}
   {% set low = [10,states(hw.soc_min)|float(10)]|max %}
   {% set high = states(hw.soc_max)|float(none) %}
@@ -713,7 +844,9 @@
       valid_until=state_attr('sensor.vp_plan','valid_until'),
       handover=row is mapping and (timestamp|as_function)(row.get('end')) <= now_s,
       planned_w=planned,proposed_w=desired,requested_w=request,
-      confirmed_w=states('sensor.vp_confirmed_setpoint')|float(none),
+      confirmed_w=dispatch.confirmed_w,dispatch_status=dispatch.label,
+      readback_w=states('sensor.vp_confirmed_setpoint')|float(none),
+      p1_status=(p1|as_function)(hw,now_s,explain=true),
       measured_ac_w=states('sensor.vp_battery_power')|float(none),
       grid_w=states('sensor.vp_grid_power')|float(none),soc_pct=soc,
       ac_reported_at=state_attr('sensor.vp_battery_power','source_reported_ts'),

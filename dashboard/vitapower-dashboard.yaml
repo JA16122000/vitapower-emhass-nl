@@ -78,56 +78,7 @@ views:
             plan: sensor.vp_plan
       - type: grid
         cards:
-          - type: grid
-            title: Accubediening
-            columns: 3
-            square: false
-            cards:
-              - type: button
-                icon_height: 30px
-                name: Automatisch
-                icon: mdi:calendar-clock
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Automatisch}
-              - type: button
-                icon_height: 30px
-                name: Laden
-                icon: mdi:battery-charging
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Laden}
-              - type: button
-                icon_height: 30px
-                name: Ontladen
-                icon: mdi:home-lightning-bolt
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Ontladen}
-              - type: button
-                icon_height: 30px
-                name: Rust
-                icon: mdi:pause-circle-outline
-                tap_action:
-                  action: perform-action
-                  perform_action: input_select.select_option
-                  target: {entity_id: input_select.vp_mode}
-                  data: {option: Stand-by}
-              - type: button
-                icon_height: 30px
-                name: Verkopen
-                icon: mdi:transmission-tower-export
-                tap_action:
-                  action: perform-action
-                  perform_action: script.vp_netexport_kwartier
-                  confirmation:
-                    text: Is het koken klaar? Verkoop het beschikbare overschot tot het einde van dit kwartier.
+          - type: custom:vitapower-bediening
           - type: markdown
             title: Accu vandaag
             content: |-
@@ -163,8 +114,12 @@ views:
             title: Prijsbron en regeling
             show_header_toggle: false
             entities:
-              - entity: input_select.vp_mode
+              - type: simple-entity
+                entity: input_select.vp_mode
                 name: Gekozen accustand
+                tap_action: {action: none}
+                hold_action: {action: none}
+                double_tap_action: {action: none}
               - entity: input_select.vp_strategy
                 name: Planningsstrategie
               - entity: input_select.vp_netverkoop
@@ -217,8 +172,12 @@ views:
                 row:
                   entity: sensor.vp_control_advice
                   name: Gevraagd vermogen (+ laden)
+              - entity: sensor.vp_opdrachtstatus
+                name: Externe sturing
               - entity: sensor.vp_confirmed_setpoint
-                name: Bevestigd setpoint (+ laden)
+                name: Teruggelezen waarde (ruw)
+              - entity: sensor.vp_p1_status
+                name: P1-meting
               - type: section
                 label: Energy Life · alleen voor planning
               - entity: input_number.vp_app_charge_limit_w

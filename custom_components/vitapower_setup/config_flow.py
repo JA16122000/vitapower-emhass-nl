@@ -14,6 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector as sel
 
 from . import async_invalidate_profile
+from .reserve import RANGES, settings
 from .release_files import install_read_only, preview_read_only
 from .statistics_resource import async_prepare_statistics
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
@@ -130,6 +131,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.emhass_status = None
         self.phase_conflict_meter = None
         self.shadow_capacity = None
+        self.reserve_config = None
         self.planning_only = False
         self.export_mode = "keep"
 
@@ -875,6 +877,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         for key, low, high, unit in (("soc_min", 0, 99.99, "%"), ("soc_max", 0.01, 100, "%"),
                                      ("charge_efficiency", 0.01, 1, None), ("discharge_efficiency", 0.01, 1, None)):
             fields[opt(key, old.get("model", {}).get(key))] = num(low, high, "any", unit)
+        if profile != "monitor_only":
+            editing = self._editing()
+            cfg = settings(editing.data.get("reserve", {}) if editing else {})
+            for key, limits in RANGES.items():
+                fields[opt("reserve_"+key, cfg[key])] = num(*limits)
+            fields[vol.Optional("reserve_enabled", default=cfg["enabled"])] = sel.BooleanSelector()
         fields[vol.Required("export_mode", default="keep")] = translated_choice(
             "export_mode", ["keep", "fixed", "slots", "components"])
         fields[vol.Optional("additional_load_entities", default=old.get("additional_load_entities", []))] = (
@@ -907,6 +915,14 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                     and all(isinstance(value, (int, float)) for value in bounds.values())
                     and bounds["soc_min"] >= bounds["soc_max"]):
                 errors["soc_max"] = "invalid_soc_bounds"
+            if profile != "monitor_only" and any(k.startswith("reserve_") for k in user_input):
+                try:
+                    self.reserve_config = settings({**cfg, **{k[8:]:v for k,v in user_input.items()
+                                                           if k.startswith("reserve_")}})
+                    if self.reserve_config["minimum_pct"] >= (bounds["soc_max"] or 100):
+                        errors["reserve_minimum_pct"] = "invalid_soc_bounds"
+                except ValueError:
+                    errors["reserve_minimum_pct"] = "invalid_soc_bounds"
             if errors:
                 # Never echo a submitted password back to the frontend.
                 safe = {key: value for key, value in user_input.items() if not key.endswith("_token")
@@ -1118,6 +1134,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_save"
             else:
                 data = {"changed_files": result["changed"], "pending_helpers": self.helpers}
+                if self.reserve_config is not None and not self.planning_only:
+                    data["reserve"] = self.reserve_config
                 if revision is not None and revision == entry.data.get("profile_revision"):
                     data["profile_change_pending"] = False
                 if self.install_result.get("driver_backup"):
@@ -1148,6 +1166,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             choices.append(f"{capacity // 1000} kWh · ≤ {ceiling} W")
         elif profile == "monitor_only":
             choices.append("Alleen meekijken / monitoring only · 0 W")
+        if self.reserve_config:
+            choices.append(f"Reserve {self.reserve_config['minimum_pct']}%, "
+                           f"{self.reserve_config['recovery_limit_w']} W" if self.reserve_config["enabled"]
+                           else f"Reserve {self.reserve_config['minimum_pct']}% (herstel uit)")
         if self.edits.get("supplier"):
             choices.append(self.edits["supplier"])
         for key, val in self.helpers.items():

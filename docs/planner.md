@@ -48,6 +48,8 @@ Kies op het volledige dashboard **Automatisch** en onder **Planningsstrategie** 
 
 1. Controleer in de installatiehulp het **teruglevertarief**. Gebruik voor deze optie uitsluitend de vergoeding die je daadwerkelijk krijgt voor levering **uit de accu**, ook 's avonds. Neem alleen toeslagen mee waarop die levering recht geeft. Staat er een schatting, een PV-bonus die alleen voor zonnestroom geldt of je volledige inkoopprijs terwijl je die niet vergoed krijgt, laat **Netverkoop** dan op **Uit**.
 2. Vul op het dashboard je **extra reserve** in kWh in. De standaard is 0,5 kWh boven het voorspelde bruto huisverbruik, inclusief geplande apparaten. Voor verkoop reserveert de regeling dit verbruik vanaf het huidige kwartier tot ten minste middernacht en vervolgens tot het eerstvolgende bruikbare goedkope laadvenster. Ze telt verwachte zon in deze reserve als nul en respecteert zowel de ingestelde als de gemeten SOC-ondergrens. Een prognose blijft een schatting.
+De oudere kwartierknop en automatische verkoop gebruiken onderstaande economische toets. De nieuwe bediening biedt daarnaast een tijdelijke opdracht met een eigen eindtijd. Bij vast of maximaal verkopen kan de gebruiker na een waarschuwing per opdracht de economische toets en de berekende avondreserve loslaten. Het ingestelde minimum, de apparaatgrenzen en de veiligheidscontroles blijven altijd gelden.
+
 3. Kies **Alleen met knop** voor een eenmalige verkoop. Druk na het koken op **Verkopen** en bevestig. Dit kan ook vanuit Laden, Ontladen of Rust. Bij de eerstvolgende kwartiergrens keert de regeling terug naar Automatisch. Een andere bedieningsknop beëindigt de eenmalige opdracht meteen. **Netverkoop → Uit** stopt de verkoop eerder. De knop **Ontladen** blijft bedoeld om het huis te voeden. Het volledige dashboard toont een foutmelding als de verkoopknop geen geldig actueel plan of geen verkoopruimte heeft.
 4. Kies **Automatisch na koken** om de gunstigste nog beschikbare verkoopkwartieren van de avond te gebruiken. Vul bij **Kooksensor** optioneel de entiteit van een binary_sensor in die gedurende de hele kooksessie aan blijft. Na een waargenomen kooksessie en vijf minuten onafgebroken uit registreert Home Assistant het einde. Een nieuwe kooksessie blokkeert verkoop onmiddellijk. Zonder sensor kun je **Koken klaar voor vandaag** indrukken of die knop aan een eigen einde-kokenautomatisering koppelen. De kookbevestiging vervalt bij middernacht en bij herstart.
 
@@ -170,7 +172,20 @@ Open `sensor.vp_plan` in **Ontwikkelaarstools → Toestanden**. Verwacht `ready`
 
 Vergelijk `session_id` met `input_text.vp_plan_session`. De attributen `solve_started_at` en `generated_at` tonen het begin en einde van de berekening in UTC. `prices_updated_at` vermeldt welke versie van de prijsgegevens is gebruikt. `valid_until` is het einde van het kwartier waarin de berekening startte. De overige rijen tonen de vooruitblik. Alleen de hiervoor beschreven korte overdracht mag de recent gecontroleerde lopende actie vasthouden; daarna is een berekening uit het nieuwe kwartier verplicht. Bij een mislukte berekening toont `candidate_status: rejected` de afwijzing en geeft `candidate_reason` de reden. Is het vorige plan nog zelfstandig geldig, dan blijven zijn oorspronkelijke tijden en `plan_revision` behouden en wordt `activation_reason: active_retained`. Anders publiceert de planner `invalid` met een lege planning. De planner verwerpt ook antwoorden waarbij het kwartier, de sessie of de prijsgegevens tijdens de berekening veranderen.
 
-De sensor **VP regelstatus** (`sensor.vp_regelstatus`) bewaart een compacte momentopname zonder de grote lijst met kwartieren. `planned_intent` en `planned_w` beschrijven het plan; `proposed_w` is het actuele fysieke regelvoorstel, `requested_w` de ingestelde opdracht, `confirmed_w` de terugmelding en `measured_ac_w` het gemeten vermogen. Bij opdracht en terugmelding betekent positief laden; bij het gemeten AC-vermogen betekent positief ontladen. `reason` onderscheidt onder meer uitgeschakeld, herstelwachten, ontbrekend plan, SOC-grens en geplande rust. De algemene code `regelaar_nul` doet geen uitspraak over een niet afzonderlijk vastgestelde oorzaak. `solver_min_soc_pct` en `reserve_credit_wh` maken een rustbesluit rond de opgebouwde reserve controleerbaar. De status is een waarnemer en kan zelf geen opdracht sturen.
+De sensor **VP regelstatus** (`sensor.vp_regelstatus`) bewaart een compacte momentopname zonder de grote lijst met kwartieren. De sensor geeft zelf geen opdrachten.
+
+| Attribuut | Betekenis |
+|---|---|
+| `planned_intent`, `planned_w` | Wat de planner voor het kwartier heeft berekend |
+| `proposed_w`, `requested_w` | Het actuele voorstel van de regelaar en de ingestelde opdracht |
+| `readback_w` | De ruwe terugmelding, ook als de omvormer is vrijgegeven |
+| `dispatch_status`, `confirmed_w` | De status van de externe bediening en de bevestigde opdracht. Bij vrijgave of ontbrekende bevestiging blijft `confirmed_w` leeg. |
+| `measured_ac_w` | Het gemeten AC-vermogen. Positief betekent ontladen. Bij de opdracht en terugmelding betekent positief juist laden. |
+| `p1_status` | De [kwaliteit van de P1-metingen](onderdelen.md#een-korte-onderbreking-terugzoeken) op het moment van de opname |
+| `reason` | Onder meer uitgeschakeld, wachten op herstel, ontbrekend plan, SOC-grens of geplande rust. Bij `regelaar_nul` is de oorzaak niet verder vastgesteld. |
+| `solver_min_soc_pct`, `reserve_credit_wh` | De ondergrens voor de berekening en de opgebouwde extra reserve |
+
+**VP opdrachtstatus** (`sensor.vp_opdrachtstatus`) toont `Vrijgegeven` als de driver de bediening heeft teruggegeven en de omvormer meldt dat de externe sturing uit staat. De ruwe terugmelding kan dan 0 W zijn terwijl de omvormer zelfstandig laadt. `Bevestigd · 0 W` betekent dat de externe sturing actief is en een actuele terugmelding bij de nulopdracht past. Het gemeten vermogen kan nog even afwijken. Bij `Onbevestigd` ontbreekt een passende bevestiging. Bij `Onbekend` ontbreken betrouwbare gegevens over de actieve bediening.
 
 | Signaal | Controle |
 |---|---|

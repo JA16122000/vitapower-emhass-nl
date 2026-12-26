@@ -207,6 +207,48 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.unit.writes[-1][1][0], 0)
             self.assertEqual(self.unit.reads[-1], (0x0880, 1))
 
+    async def test_timed_operation_ends_before_its_deadline_and_rechecks_under_lock(self):
+        for change in ("progress_kwh", "id", "until_ts", "target_pct", "recovery_w", "override"):
+            self.unit = Unit()
+            with self.subTest(change=change), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                op = dict(active=True, id="one", until_ts=1013, kind="charge",
+                          override=False, target_pct=15.2, recovery_w=0, progress_kwh=0)
+                self.hass.states["sensor.vp_bediening"] = NS(attributes=op)
+                control = sys.modules[PACKAGE + ".control"]
+                clock = Mock(return_value=1000.0)
+                def change_on_bus():
+                    clock.return_value = 1001.0
+                    op[change] = 20
+                self.unit.before_read = change_on_bus
+                with patch.object(control, "monotonic", clock), patch.object(control, "time", clock):
+                    await ctrl.async_set_setpoint(800)
+                    if change == "progress_kwh":
+                        await ctrl.async_set_mode("on")
+                        self.assertEqual(len(self.unit.writes), 1)
+                        self.assertEqual(self.unit.words[8], 9)
+                    else:
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_mode("on")
+                        self.assertEqual(self.unit.writes, [])
+
+    async def test_target_is_written_in_hardware_steps_and_cannot_change_mid_write(self):
+        for target in (15.2, 15.6):
+            self.unit = Unit()
+            with self.subTest(target=target), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                limits = sys.modules[PACKAGE + ".limits"]
+                managed = sys.modules[PACKAGE + ".managed"]
+                with patch.object(limits, "permit", return_value=15.2), patch.object(managed, "permit", return_value=target):
+                    await ctrl.async_set_setpoint(-730)
+                    if target == 15.2:
+                        await ctrl.async_set_mode("on")
+                        self.assertEqual(self.unit.words[6], 38)
+                    else:
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_mode("on")
+                        self.assertEqual(self.unit.writes, [])
+
     async def test_slow_pre_read_can_only_shorten_the_original_grant(self):
         with isolated(self.unit) as driver:
             ctrl = await self.arm(driver)
@@ -510,7 +552,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.5")
+        self.assertEqual(current["version"], "0.6.6")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

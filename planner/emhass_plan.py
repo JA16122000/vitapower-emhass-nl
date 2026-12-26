@@ -507,6 +507,10 @@ def app_bindings(ha):
 def planning_model(model, bindings):
     """Narrow only the optimizer model. Zero leaves that direction unchanged."""
     result = dict(model)
+    if "sensor.vp_bediening" in bindings:
+        result["soc_min"] = max(model["soc_min"], bindings["sensor.vp_bediening"]["state"])
+        if result["soc_min"] >= result["soc_max"]:
+            raise PlanError("De minimumreserve moet onder de laadgrens liggen")
     for entity, key in APP_LIMITS.items():
         watts = bindings.get(entity, {}).get("state", 0)
         if watts:
@@ -951,6 +955,18 @@ def plan_context(config_path):
         changed = timestamp(state["last_changed"])
         bindings[entity] = {"state": state["state"], "changed": changed}
     bindings.update(app_bindings(ha))
+    try:
+        panel = ha.state("sensor.vp_bediening")
+    except MissingState:
+        pass  # older integration or a planning-only installation
+    else:
+        attrs = panel.get("attributes", {})
+        if attrs.get("restored"):
+            raise PlanError("Wachten op de actuele minimale reserve")
+        bindings["sensor.vp_bediening"] = {
+            "state": number(attrs.get("minimum_pct"), "Minimumreserve", 10, 99),
+            "changed": number(attrs.get("minimum_changed_ts"), "Reservetijd", 0),
+        }
     session = bindings["input_text.vp_plan_session"]["state"]
     if session in ("pending", "stopped") or timestamp(session) <= 0:
         raise PlanError("Wachten op de startsessie van Home Assistant")
