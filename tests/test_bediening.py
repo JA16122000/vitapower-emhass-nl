@@ -101,6 +101,23 @@ class ReserveTest(unittest.TestCase):
         self.stable()
         self.assertEqual(800,self.control.update(NOW,14,self.cfg,15,10,None,True))
 
+    def test_stopped_near_target_requires_continuous_independent_samples(self):
+        stopped = r.StoppedNearTarget()
+        for n in range(20):
+            self.assertFalse(stopped.observed(14.8,15,-15,NOW,800))
+        for soc, ac, confirm in ((14.4,-14,800),(14.8,-760,800),(14.8,-14,None),(14.8,0,0)):
+            for n in range(30):
+                self.assertFalse(stopped.observed(soc,15,ac,NOW+n,confirm))
+        self.assertFalse(stopped.observed(14.8,15,-15,NOW,800))
+        self.assertFalse(stopped.observed(14.8,15,-15,NOW+11,800))
+        self.assertFalse(stopped.observed(14.8,15,-15,NOW+16,800))
+        self.assertTrue(stopped.observed(14.8,15,-15,NOW+21,800))
+        self.assertFalse(stopped.observed(14.8,15,-740,NOW+22,800))
+
+    def test_hard_cutoff_cannot_be_relaxed_by_idle_signal(self):
+        self.assertEqual(800,self.control.update(NOW,9.6,self.cfg,10,10,[],True))
+        self.assertEqual(800,self.control.update(NOW+1,9.6,self.cfg,10,10,[],True,stopped=True))
+
     def test_variable_settings(self):
         self.assertFalse(r.settings({})["enabled"])
         for patch_ in ({"enabled":"yes"},{"unknown":1},{"minimum_pct":9},{"recovery_limit_w":-100},
@@ -264,6 +281,42 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.p.job["sale_hold"])
         await self.call(action="stop")
         self.assertEqual(self.mode,"Automatisch")
+
+    async def test_reserve_finishes_after_inverter_stops_at_last_step(self):
+        self.p.cfg = r.settings(dict(minimum_pct=15, enabled=True))
+        self.v.update(soc=10.8, ack=0)
+        for n in range(31):
+            self.t=NOW+n
+            self.v.update(ta=self.t)
+            await self.p.tick(None)
+        attrs=lambda:self.hass.states.async_set.call_args.args[2]
+        self.assertEqual(attrs()["recovery_w"],800)
+        self.v.update(soc=14.8,ack=800)
+        for n in range(1,25):
+            self.t+=1
+            self.v.update(ta=self.t,ac=-800 if n < 4 else -15)
+            await self.p.tick(None)
+            self.assertEqual(attrs()["recovery_w"],800 if n<14 else 0)
+            if n>=14:self.v.update(ack=0)
+        self.assertEqual(attrs()["minimum_pct"],15)
+        self.assertEqual(attrs()["status_text"],"Binnen herstelmarge")
+        self.v.update(soc=14)
+        for n in range(31):
+            self.t+=1
+            self.v.update(ta=self.t)
+            await self.p.tick(None)
+        self.assertEqual(attrs()["recovery_w"],800)
+
+    async def test_manual_charge_stops_on_real_idle_near_target(self):
+        self.v.update(soc=10.8)
+        await self.call(kind="charge",source="mixed",minutes=15,target_pct=15)
+        self.v.update(soc=14.8,ack=800,ac=-15)
+        for n in range(11):
+            self.t+=1
+            self.v.update(ta=self.t)
+            await self.p.tick(None)
+        self.assertEqual(self.mode,"Automatisch")
+        self.assertIn("meetstap",self.p.final["reason"])
 
     async def test_user_permissions_before_mutations(self):
         self.hass.auth.async_get_user=AsyncMock(return_value=None)

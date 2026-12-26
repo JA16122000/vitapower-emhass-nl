@@ -13,7 +13,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .reserve import Meter, Recovery, numeric, sale_info, settings, stamp, start
+from .reserve import Meter, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
@@ -37,6 +37,7 @@ class Panel:
         self.job = None
         self.lock = asyncio.Lock()
         self.recovery = Recovery()
+        self.stopped = StoppedNearTarget()
         self.min_at = 0
         self.last_minimum = None
         self.notice = ""
@@ -103,6 +104,9 @@ class Panel:
             soc = None
         ac, ta = self.sample("battery_power", now, 16, "W")
         grid, tg = self.sample("grid_power", now, 5, "W")
+        ack, _ = self.sample("confirmed_setpoint", now, 16, "W")
+        if self.value("binary_sensor.vp_dispatch_confirmed") != "on":
+            ack = None
         low = number(self.value(self.hw.get("soc_min")))
         high = number(self.value(self.hw.get("soc_max")))
         model_floor = number(self.model.get("soc_min")) or 0
@@ -125,7 +129,7 @@ class Panel:
         row = rows[0] if rows else {}
         floor, available = sale_info(row, minimum, soc)
         return dict(soc=soc, minimum=minimum, high=high, guard=guard, healthy=healthy, grid=grid,
-                    ac=ac, ta=ta, tg=tg, rows=rows, sale_floor=floor, available=available,
+                    ac=ac, ta=ta, tg=tg, ack=ack, rows=rows, sale_floor=floor, available=available,
                     buy=number(row.get("price")), sell=number(row.get("export_price")))
 
     def measure(self, now, v):
@@ -139,6 +143,8 @@ class Panel:
         if charge:
             if soc >= min(v["high"], j["target_pct"]):
                 return "Laaddoel bereikt"
+            if self.manual_stop.observed(soc, j["target_pct"], v["ac"], v["ta"], v.get("ack")):
+                return "Laden gestopt binnen één meetstap van het doel"
             watts, at, price = (-v["ac"] if v["ac"] < -45 else 0), v["ta"], v["buy"]
             # Only the part actually imported incurs purchases. No PV opportunity-cost assumption.
             if watts and price is not None:
@@ -202,8 +208,10 @@ class Panel:
               and attrs.get("session_id") == self.value("input_text.vp_plan_session")
               and attrs.get("price_source") == self.value("input_select.vp_price_source") and now-q < 60):
             plan = None
+        stopped = self.stopped.observed(v["soc"], v["minimum"], v["ac"], v["ta"],
+                                        v.get("ack") if auto and v["healthy"] and self.cfg["enabled"] else None)
         watts = self.recovery.update(now, v["soc"], self.cfg, v["minimum"], v["guard"], plan,
-                                     auto and v["healthy"])
+                                     auto and v["healthy"], stopped=stopped)
         status = self.recovery.reason
         if self.job:
             status = "Laden" if self.job["kind"] == "charge" else "Verkopen"
@@ -299,6 +307,7 @@ class Panel:
             self.job = dict(job, id=uuid4().hex, actual_w=0, eta_min=None)
             self.last_progress = now
             self.meter = Meter()
+            self.manual_stop = StoppedNearTarget()
             self.notice = ""
             self.wanted_mode = "Laden" if job["kind"] == "charge" else "Verkopen"
             self.publish(time(), v)

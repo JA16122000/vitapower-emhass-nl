@@ -60,6 +60,25 @@ def next_charge(now, rows, horizon):
     return None
 
 
+class StoppedNearTarget:
+    """An ACK is the requested power, not proof of continued physical charging."""
+    def __init__(self):
+        self.first = self.last = self.level = None
+
+    def observed(self, soc, target, ac_w, at, confirmed_w):
+        # Reports use 0.4-point steps. Require primary sample time to advance,
+        # rather than counting repeats of one idle reading on the UI clock.
+        if (not all(numeric(v) for v in (soc, target, ac_w, at, confirmed_w))
+                or not 0 < target-soc <= .400001 or abs(ac_w) > 45 or confirmed_w <= 45):
+            self.first = self.last = self.level = None
+            return False
+        if self.level != (soc,target) or self.last is None or not 0 <= at-self.last <= 5:
+            self.first = at
+            self.level = soc,target
+        self.last = at
+        return at-self.first >= 10
+
+
 class Recovery:
     """Use only freshly observed history. Once begun, finish even if the plan moves."""
     def __init__(self):
@@ -68,8 +87,10 @@ class Recovery:
         self.reason = ""
         self.predicted = None
         self.floor = None
+        self.finished_at = None
 
     def reset(self):
+        self.finished_at = None
         self.since = self.deadline = self.started = None
         self.predicted = None
 
@@ -99,7 +120,7 @@ class Recovery:
         self.predicted = round(soc-rate*(deadline-now+120)/3600, 3)
         return self.predicted > guard + 1
 
-    def update(self, now, soc, cfg, minimum, guard, rows, eligible):
+    def update(self, now, soc, cfg, minimum, guard, rows, eligible, stopped=False):
         self.predicted = None
         if soc is None or not eligible or not cfg["enabled"]:
             self.reset()
@@ -115,6 +136,15 @@ class Recovery:
             self.reason = "Reserve op peil"
             return 0
         urgent = soc <= guard
+        # Accept one idle measurement step on the safe side of the hard
+        # cutoff. A new drop or changed settings releases this latch.
+        if not urgent and 0 < minimum-soc <= .400001 and (
+                self.finished_at == soc or (self.started is not None and stopped)):
+            self.reset()
+            self.finished_at = soc
+            self.reason = "Binnen herstelmarge"
+            return 0
+        self.finished_at = None
         if self.started is None and not urgent:
             if soc > minimum-cfg["margin_pct"]:
                 self.reset()

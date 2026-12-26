@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.6**.
+Huidige pakketversie: **0.6.7**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -31,6 +31,10 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
 
+## Correctie in 0.6.7
+
+De regelaar beëindigt de laadaanvraag ook als de omvormer vlak voor het doel zelf stopt. [Hoe de laatste meetstap wordt herkend](docs/releases/0.6.7.md).
+
 ## Nieuw in 0.6.6
 
 Kies een minimumreserve en bepaal wanneer de accu die mag aanvullen. De regeling kan een goedkopere laadbeurt afwachten als het actuele plan en de gemeten daling daar ruimte voor laten. Automatisch aanvullen staat bij de eerste installatie en na bijwerken standaard uit.
@@ -47,7 +51,7 @@ Op het dashboard kun je laden of verkopen tot een gekozen tijd, hoeveelheid ener
 
 ## Sinds 0.6.3
 
-Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.6 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
+Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.7 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
 
 [Aan de slag met alleen uitlezen](docs/installatie.md#alleen-uitlezen-zonder-emhass) · [Wijzigingen in 0.6.3](docs/releases/0.6.3.md)
 

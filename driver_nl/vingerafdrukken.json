@@ -1,5 +1,5 @@
 {
-  "current_guarded": "VitaPower NL 0.6.6 met opstartbeveiliging 1",
+  "current_guarded": "VitaPower NL 0.6.7 met opstartbeveiliging 1",
   "guarded": {
     "__init__.py": "2d078200c3b558423c4f7572a014c26f2d33d4a80eda0cf4b0b52ceffc3e217b",
     "binary_sensor.py": "ea4a103e1aa00a4f08ba022b09694b41398105f2f752a62be4b9e60649c64e10",
@@ -7,7 +7,7 @@
     "brand/icon.png": "bf6501407cf3e3912fddee366af3c5b4c8f698b4a41efaf04517a05c5877d4b8",
     "brand/logo.png": "9489c1e8859c08c39c0d9bb5a8ada8ebff352cab31f3410d072f99655c3e8c4e",
     "config_flow.py": "79630e1b40247398c025f241c477a7718022b830ca5bcbcd3334a0524c915807",
-    "const.py": "1272fb4402bec517dc0f45b22f3ae38591eee94d14e1ea8b75d1697a0b7efd9b",
+    "const.py": "d08ca053ac6afbe4f1876db4f7d0ed1adad91a528f169e15b13f2437f5b05907",
     "control.py": "7b0e16c3d07c96cde4dc4cf091e9d080786a4edbad9a8affd879575fdf1e959c",
     "coordinator.py": "d07c0dc7eb81c316c5481743ae4e15194e8e46b3e097f6e0dbe6605966fc8c66",
     "daily.py": "d5aa7df22cdc804dee14bfa1b01bc43562bd86ed376f6c2e4f477c0d0e2f1198",
@@ -18,7 +18,7 @@
     "LICENTIE-UPSTREAM.txt": "bbd9f854253ee9f7d9f2ba4dd9eb61b3c393d9b188111d6e42b8b7782a96cb2c",
     "limits.py": "4d0b7a8ebe90d1b61e3b3e91da94cf7910e5b3e15406412dad21ed4af90c55e8",
     "managed.py": "46751b9849f442cc714edd204c72dbf49c09c2deaead64a4d927d9143853e867",
-    "manifest.json": "1a64973f697684c49378ee4311e879ab7b030dd204430ebf4f1e5874782be62d",
+    "manifest.json": "c02e53992edab64120b334961f28b22bea1cbf444a66fc77d440e99399a5bbbf",
     "number.py": "b4854b80406d0fac7ea79ef2034dbfa4defc6a53ae6224e2e5b8d9a2cdf446cf",
     "passive.py": "3588c62c98d7353e60752417c70d7b2921eadfa30cae2f3a675b857970b643a1",
     "select.py": "f809878b48a82e1cb04a40b30e453aaa492f5c3c790fa6a35f0023f465a917ae",
@@ -37,7 +37,7 @@
     "vendor/alphaess_modbus_vitapower/model.py": "a8cfcaa62c9a4ed97ecb72371f750aadc7ab4b16ad21356e1174d79d876e69fb",
     "vendor/alphaess_modbus_vitapower/py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "vendor/alphaess_modbus_vitapower/settings.py": "1f4dda659fd5996025f15563bf13c27e155f85c0e60667cae7b0be04fff778bc",
-    "WIJZIGINGEN.txt": "63850ccde7eb32b8e11533becbada2e91ac2a6afa32fbb842316055112351fa7"
+    "WIJZIGINGEN.txt": "44a37d53d734a12225979692ec4782e3f147f09567710e345317db86b919f856"
   },
   "known": {
     "VitaPower NL 0.6.2 met opstartbeveiliging 1": {
@@ -396,6 +396,45 @@
       "vendor/alphaess_modbus_vitapower/py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "vendor/alphaess_modbus_vitapower/settings.py": "1f4dda659fd5996025f15563bf13c27e155f85c0e60667cae7b0be04fff778bc",
       "WIJZIGINGEN.txt": "07e5a16d314d5110432ad58490e2608e6acf1dee689ba9c8f672cbace785fdf9"
+    },
+    "VitaPower NL 0.6.6 met opstartbeveiliging 1": {
+      "__init__.py": "2d078200c3b558423c4f7572a014c26f2d33d4a80eda0cf4b0b52ceffc3e217b",
+      "binary_sensor.py": "ea4a103e1aa00a4f08ba022b09694b41398105f2f752a62be4b9e60649c64e10",
+      "bms_diagnostics.py": "5cc30a0e6b26cf8e1ad91d44adaefa02c5a4fc37c66213847fa6594d621c817a",
+      "brand/icon.png": "bf6501407cf3e3912fddee366af3c5b4c8f698b4a41efaf04517a05c5877d4b8",
+      "brand/logo.png": "9489c1e8859c08c39c0d9bb5a8ada8ebff352cab31f3410d072f99655c3e8c4e",
+      "config_flow.py": "79630e1b40247398c025f241c477a7718022b830ca5bcbcd3334a0524c915807",
+      "const.py": "1272fb4402bec517dc0f45b22f3ae38591eee94d14e1ea8b75d1697a0b7efd9b",
+      "control.py": "7b0e16c3d07c96cde4dc4cf091e9d080786a4edbad9a8affd879575fdf1e959c",
+      "coordinator.py": "d07c0dc7eb81c316c5481743ae4e15194e8e46b3e097f6e0dbe6605966fc8c66",
+      "daily.py": "d5aa7df22cdc804dee14bfa1b01bc43562bd86ed376f6c2e4f477c0d0e2f1198",
+      "diagnostics.py": "266c29bcccffc1e516a3b2d37449951fe5eaba40c1c5160ef8dc8c7ecedadafe",
+      "entity.py": "2f044bd875b6e2d9adec0383b19daa0200b98451265a24823cb848d7bd53d600",
+      "firmware.py": "877c8ad09744c80e937f175e2ce4995a35ceedfd277593ba1d7bbd6bddc1995d",
+      "icons.json": "f5bdf6a5a31868d1c56a3fc12092dd79a05f38f93c5263ab8744a40921f194bd",
+      "LICENTIE-UPSTREAM.txt": "bbd9f854253ee9f7d9f2ba4dd9eb61b3c393d9b188111d6e42b8b7782a96cb2c",
+      "limits.py": "4d0b7a8ebe90d1b61e3b3e91da94cf7910e5b3e15406412dad21ed4af90c55e8",
+      "managed.py": "46751b9849f442cc714edd204c72dbf49c09c2deaead64a4d927d9143853e867",
+      "manifest.json": "1a64973f697684c49378ee4311e879ab7b030dd204430ebf4f1e5874782be62d",
+      "number.py": "b4854b80406d0fac7ea79ef2034dbfa4defc6a53ae6224e2e5b8d9a2cdf446cf",
+      "passive.py": "3588c62c98d7353e60752417c70d7b2921eadfa30cae2f3a675b857970b643a1",
+      "select.py": "f809878b48a82e1cb04a40b30e453aaa492f5c3c790fa6a35f0023f465a917ae",
+      "sensor.py": "17dae225c3f5dbe966dcf0364b2225c176cc095f197891aa3cdee746c76ad537",
+      "sensors_extra.py": "412d40a89e3f3868133337e458183bdb07b37c1882bb97e004a275b124ab80f5",
+      "stable.py": "c07054d5262b4d0d173f5b9487bb1b1b16b6a9c7b7a6a28ae5f639e42e0415fa",
+      "translations/en.json": "2d548eb5aa320d7492814b04739e7ea566183f1116abc481b204b39752fac9dc",
+      "translations/nl.json": "69daf41b6505fe83c0c51524d2d0a6deb130aeb4714e0457be3f867ea1c95ab5",
+      "vendor/__init__.py": "5c1459cd6e2c37e1c10875cafd35966d8e192c1298f79c135bca27b25204b474",
+      "vendor/alphaess_modbus_vitapower/__init__.py": "ec691d3a3cfb58ffe773a0ad77c315d0a5e66942973f0747882795dab39b4ed8",
+      "vendor/alphaess_modbus_vitapower/battery.py": "48ddd2a1c2c4afab96af4f576410edb4f3a83f9176601a6f6af28345575ff04f",
+      "vendor/alphaess_modbus_vitapower/device.py": "beccb1db64f731fac89e10323ef8ea248dc87d4737a359fb73a877a966fa7205",
+      "vendor/alphaess_modbus_vitapower/dispatch.py": "06cc28e4ca113776bfb6e9c816cc684f1cd5ccb5c55fb372d8dc4468df1a8445",
+      "vendor/alphaess_modbus_vitapower/identity.py": "1d4e4b46a2be2e9b26134ed6d79ac715fe9cb859890b9e42948190c857e9e73c",
+      "vendor/alphaess_modbus_vitapower/inverter.py": "3c94e549469c8b48e96e1a8d0dea80246e3a9196505148e95499f4a68fb94f31",
+      "vendor/alphaess_modbus_vitapower/model.py": "a8cfcaa62c9a4ed97ecb72371f750aadc7ab4b16ad21356e1174d79d876e69fb",
+      "vendor/alphaess_modbus_vitapower/py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "vendor/alphaess_modbus_vitapower/settings.py": "1f4dda659fd5996025f15563bf13c27e155f85c0e60667cae7b0be04fff778bc",
+      "WIJZIGINGEN.txt": "63850ccde7eb32b8e11533becbada2e91ac2a6afa32fbb842316055112351fa7"
     }
   }
 }
