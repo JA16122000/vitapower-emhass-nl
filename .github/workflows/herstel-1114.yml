@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Annuleer uitsluitend de lege wachtrijopdracht uit december
+      - name: Verwijder uitsluitend de lege wachtrijopdracht uit december
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -27,11 +27,6 @@ jobs:
             gh api "$path/artifacts" | jq -e '.total_count==0' >/dev/null
           }
           check
-          gh api -X POST "$path/cancel" || echo 'Normale annulering niet bevestigd.'
-          sleep 10
-          check
-          gh api -X POST "$path/force-cancel" || echo 'Geforceerde annulering niet bevestigd.'
-          sleep 20
-          check
-          echo "::warning::De lege uitvoering staat nog in de wachtrij."
-          exit 1
+          # Alleen de lege wachtrijvermelding. Gewone en geforceerde annulering gaven 409.
+          gh api --method DELETE "$path"
+          echo 'Lege wachtrijopdracht #1114 verwijderd.'
