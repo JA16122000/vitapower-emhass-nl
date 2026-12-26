@@ -20,7 +20,8 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.template import Template
 
 from .const import DOMAIN, DRIVER
-from .release_files import apply_release, release_driver, verify_release
+from .marketplace_bundle import running_installer
+from .release_files import apply_release, prepare_release, release_driver, verify_release
 
 REPOSITORY = "JA16122000/vitapower-emhass-nl"
 REPOSITORY_ID = "1479289632"
@@ -48,6 +49,8 @@ def newest_release(rows, include_prereleases):
 
 
 def disk_version():
+    # Called in the setup executor before enabling any automatic checks.
+    running_installer()
     return json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
 
 
@@ -187,6 +190,7 @@ class ReleaseUpdater:
             return
         async with self.lock:
             self.busy = True
+            preparing = False
             try:
                 self.error = None
                 if not self.pending:
@@ -229,17 +233,38 @@ class ReleaseUpdater:
                         await self.check_setup()
                         if not install and not self.enabled:
                             return
+                        # Only Marketplace's setup component changes on disk.
+                        # A pending transaction itself invalidates the active
+                        # profile, so do not save it until preparation succeeds.
+                        preparing = True
+                        mode = self.entry.data.get("installation_mode")
+                        revision = self.entry.data.get("profile_revision")
+                        await self.download(target)
+                        reviewed = None
+                        if version_key(target)[:2] == version_key(self.running_version)[:2]:
+                            reviewed = await self.hass.async_add_executor_job(
+                                prepare_release, Path(self.hass.config.path()), mode)
+                        on_disk = await self.hass.async_add_executor_job(disk_version)
+                        if not install and not self.enabled:
+                            return
+                        if (mode != self.entry.data.get("installation_mode")
+                                or revision != self.entry.data.get("profile_revision")
+                                or on_disk != target):
+                            raise ValueError("De installatie is tijdens de voorbereiding gewijzigd.")
+                        preparing = False
                         resume = (not self.entry.data.get("read_only")
                                   and self.hass.states.is_state("input_boolean.vp_control_enabled", "on")
                                   and self.hass.states.is_state("input_select.vp_mode", "Automatisch"))
-                        self.save(release_update_pending={"version": target, "stage": "download", "resume": resume})
-                        await self.advance()
+                        self.save(release_update_pending={"version": target, "stage": "activate", "resume": resume})
+                        await self.advance(reviewed)
                 if not self.pending and not self.restart_requested:
                     await self.maybe_resume()
             except (OSError, ValueError, HomeAssistantError, ClientError, TimeoutError) as exc:
                 # Do not log exception messages: they may contain private YAML or URLs.
                 stage = self.pending.get("stage") if self.pending else None
                 stage = stage if stage in ("download", "activate", "verify") else "regeling/herstel"
+                if preparing:
+                    stage = "voorbereiding"
                 category = ("time-out" if isinstance(exc, TimeoutError) else
                             f"HTTP {exc.status}" if isinstance(exc, ClientResponseError) else
                             "validatiefout" if isinstance(exc, ValueError) else
@@ -270,7 +295,7 @@ class ReleaseUpdater:
             if state is None or state.state in ("unknown", "unavailable") or state.attributes.get("restored"):
                 raise SetupIncomplete
         try:
-            await self.hass.async_add_executor_job(release_driver, self.hass.config.path(), mode)
+            await self.hass.async_add_executor_job(release_driver, self.hass.config.path(), mode, True)
         except (OSError, ValueError) as exc:
             raise SetupIncomplete from exc
 
@@ -312,28 +337,37 @@ class ReleaseUpdater:
             self.restart_requested = False
             raise
 
-    async def advance(self):
+    async def download(self, target):
+        on_disk = await self.hass.async_add_executor_job(disk_version)
+        if on_disk == target:
+            return
+        if not version_key(on_disk) or version_key(on_disk) > version_key(target):
+            raise ValueError("De versie op schijf kan niet automatisch worden vervangen.")
+        entity = er.async_get(self.hass).async_get_entity_id("update", "marketplace", REPOSITORY_ID)
+        if not entity:
+            raise ValueError("De VitaPower-installatie ontbreekt in de Marktplaats.")
+        await self.hass.services.async_call("update", "install", {"entity_id": entity, "version": target}, blocking=True)
+        if await self.hass.async_add_executor_job(disk_version) != target:
+            raise ValueError("De Marktplaats heeft de gevraagde uitgave niet geplaatst.")
+
+    async def advance(self, reviewed=None):
         txn = dict(self.pending)
         target = txn["version"]
         if not version_key(target) or txn["stage"] not in ("download", "activate", "verify"):
             raise ValueError("Ongeldige updatebewerking.")
         await self.release_control()
         if txn["stage"] == "download":
-            on_disk = await self.hass.async_add_executor_job(disk_version)
-            if on_disk != target:
-                entity = er.async_get(self.hass).async_get_entity_id("update", "marketplace", REPOSITORY_ID)
-                if not entity:
-                    raise ValueError("De VitaPower-installatie ontbreekt in de Marktplaats.")
-                await self.hass.services.async_call("update", "install", {"entity_id": entity, "version": target}, blocking=True)
-                if await self.hass.async_add_executor_job(disk_version) != target:
-                    raise ValueError("De Marktplaats heeft de gevraagde uitgave niet geplaatst.")
-            txn["stage"] = "activate"
+            # Existing interrupted transactions and published repairs already
+            # have the physical hold. Recover through the original boundaries.
+            await self.download(target)
+            txn.update(stage="activate", resume=bool(self.pending.get("resume")))
             self.save(release_update_pending=txn)
         if self.running_version != target:
             if await self.hass.async_add_executor_job(disk_version) != target:
                 raise ValueError("De versie op schijf wijkt af van de gevraagde uitgave.")
-            await self.restart()
-            return
+            if reviewed is None:
+                await self.restart()
+                return
         mode = self.entry.data.get("installation_mode")
         if mode not in ("guided", "monitor"):
             raise ValueError("Rond de pakketinstallatie eerst af via de installatiehulp.")
@@ -341,13 +375,14 @@ class ReleaseUpdater:
         if txn["stage"] == "activate":
             def validate_in_executor():
                 asyncio.run_coroutine_threadsafe(self.validate(), self.hass.loop).result(timeout=90)
-            result = await self.hass.async_add_executor_job(apply_release, root, mode, validate_in_executor)
+            result = await self.hass.async_add_executor_job(apply_release, root, mode, validate_in_executor, reviewed)
+            txn["resume"] = bool(self.pending.get("resume"))
             txn.update(stage="verify", installed_boot=self.boot)
             updates = {"release_update_pending": txn}
             if result["driver_backup"]:
                 updates["driver_backup"] = result["driver_backup"]
             self.save(**updates)
-            if result["changed"]:
+            if result["changed"] or self.running_version != target:
                 await self.restart()
                 return
             txn["installed_boot"] = None  # Identical bytes need no second restart.
@@ -358,7 +393,7 @@ class ReleaseUpdater:
         await self.hass.async_add_executor_job(verify_release, root, mode)
         await self.validate()
         self.save(release_update_applied=target, release_update_pending=None,
-                  release_update_resume=bool(txn.get("resume")))
+                  release_update_resume=bool(self.pending.get("resume")))
         from homeassistant.components import persistent_notification
         persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
 

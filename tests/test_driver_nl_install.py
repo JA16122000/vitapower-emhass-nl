@@ -122,7 +122,10 @@ class DriverMigration(unittest.TestCase):
                 settings = config / "planner/config.json"
                 settings.parent.mkdir()
                 settings.write_bytes(b'{"key":"local-test"}')
-                transaction = release.apply_release(config, "guided", lambda: None)
+                reviewed = release.prepare_release(config, "guided")
+                self.assertIsNotNone(reviewed)
+                self.assertEqual(manager["contents"](active), previous)
+                transaction = release.apply_release(config, "guided", lambda: None, reviewed)
                 self.assertTrue(transaction["changed"])
                 if manager is self.old:
                     self.assertTrue(transaction["driver_backup"])
@@ -152,8 +155,10 @@ class DriverMigration(unittest.TestCase):
             self.assertEqual(bundle.check_guarded_driver(self.config), self.nl["GUARDED"])
             raise ValueError("rejected test config")
 
+        reviewed = release.prepare_release(self.config, "guided")
+        self.assertIsNotNone(reviewed)
         with self.assertRaisesRegex(ValueError, "rejected test config"):
-            release.apply_release(self.config, "guided", fail)
+            release.apply_release(self.config, "guided", fail, reviewed)
         self.assertEqual(settings.read_bytes(), before)
         self.assertEqual(bundle.check_guarded_driver(self.config), original)
         self.assertEqual(self.old["contents"](self.target), previous)

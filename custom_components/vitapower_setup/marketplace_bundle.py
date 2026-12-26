@@ -3,6 +3,7 @@
 All public functions perform blocking file I/O and belong in an executor.
 """
 from contextlib import contextmanager
+from functools import cache
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -22,6 +23,7 @@ MONITOR = "vitapower-monitor.yaml"
 WORK = ".vitapower-marktplaats"
 DRIVER = "alphaess_modbus_vitapower"
 INTERNAL = {"internal/installeren.py", "internal/previous.json"}
+SCRIPTS = ("internal/installeren.py", "payload/driver/beheer.py", "payload/driver/nl/beheer.py")
 START_BLUEPRINT = "blueprints/automation/vitapower/cyclusstart.yaml"
 TOP_LEVEL = {MONITOR, "vitapower-dashboard.yaml", "vitapower-LICENSE.txt", "LEES-MIJ-EERST-VITAPOWER.txt"}
 FOLDERS = {"packages", "custom_templates", "vitapower", "driver", "planner", "www"}
@@ -77,14 +79,45 @@ def _root(config_dir):
     return root
 
 
+def _script_sources(data):
+    """Read only the bounded installer sources, without importing the release."""
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            if any(archive.getinfo(name).file_size > 1024 * 1024 for name in SCRIPTS):
+                raise ValueError("Een installatiescript is te groot.")
+            return {name: archive.read(name) for name in SCRIPTS}
+    except (BadZipFile, KeyError, RuntimeError) as exc:
+        raise ValueError("De installatiescripts ontbreken of zijn beschadigd.") from exc
+
+
+@cache
+def running_installer():
+    """Snapshot the running installer once, before Marketplace replaces its files."""
+    data = ARCHIVE.read_bytes()
+    return data, _script_sources(data), _installer_modules()
+
+
+def _installer_modules():
+    return tuple(sha256(Path(__file__).with_name(name).read_bytes()).digest() for name in (
+        "release_update.py", "release_files.py", "marketplace_bundle.py", "marketplace_config.py"))
+
+
+def compatible_installer():
+    """Only data and the inactive driver may change during a combined upgrade."""
+    _, scripts, modules = running_installer()
+    return modules == _installer_modules() and scripts == _script_sources(ARCHIVE.read_bytes())
+
+
 @contextmanager
-def _package():
+def _package(*, running=False):
     """Only materialize relative, regular, uniquely named distribution files."""
     with tempfile.TemporaryDirectory(prefix="vp-package-") as raw:
         stage = Path(raw)
         names = set()
         try:
-            data = ARCHIVE.read_bytes()
+            original, scripts, _ = running_installer()
+            required = set(scripts)
+            data = original if running else ARCHIVE.read_bytes()
             with ZipFile(BytesIO(data)) as archive:
                 seen = set()
                 entries = archive.infolist()
@@ -102,9 +135,18 @@ def _package():
                         raise ValueError("Onverwacht intern bestand in het Marktplaatspakket.")
                     path = stage / name
                     path.parent.mkdir(parents=True, exist_ok=True)
+                    if name in scripts:
+                        # Even after a successful preview, only stage executable
+                        # helpers from the boot snapshot, never from a download.
+                        if archive.read(item) != scripts[name]:
+                            raise ValueError("De gewijzigde installatiescripts vereisen een herstart.")
+                        with path.open("xb") as output:
+                            output.write(scripts[name])
+                        required.remove(name)
+                        continue
                     with archive.open(item) as source, path.open("xb") as output:
                         shutil.copyfileobj(source, output)
-            if not INTERNAL.issubset(seen) or MONITOR not in names:
+            if required or not INTERNAL.issubset(seen) or MONITOR not in names:
                 raise ValueError("Het Marktplaatspakket is onvolledig.")
             previous = json.loads((stage / "internal/previous.json").read_bytes())
             installer = runpy.run_path(str(stage / "internal/installeren.py"))
@@ -277,10 +319,10 @@ def driver_manager(package, *, nl=False):
     return runpy.run_path(str(package[0] / folder / "beheer.py"))
 
 
-def check_guarded_driver(config_dir):
+def check_guarded_driver(config_dir, *, running=False):
     """Identify a supported installed driver. Any unrecognized tree is left untouched."""
     root = _root(config_dir)
-    with _package() as package:
+    with _package(running=running) as package:
         # The NL catalogue includes all supported predecessors, with exact tree hashes.
         manager = driver_manager(package, nl=True)
         _path(root, f"custom_components/{DRIVER}")

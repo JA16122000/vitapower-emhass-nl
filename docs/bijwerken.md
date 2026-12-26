@@ -1,6 +1,6 @@
 # VitaPower bijwerken
 
-## Bijwerken naar 0.6.8
+## Bijwerken naar 0.6.9
 
 Gebruik **VitaPower volledige installatie** om de installatiehulp, de beheerde lokale driver en de regelbestanden samen te vernieuwen. Bij alleen uitlezen blijft de sturing uit. Je hoeft de accu niet opnieuw te koppelen.
 
@@ -18,14 +18,14 @@ Een herstart onderbreekt een lopende cyclusmeting. De update kan eerdere, afgebr
 
 **Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38** omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.
 
-Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.8 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.9 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
 
 - **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
 - **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.
 - **Je kijkt alleen mee of gebruikt een andere driver.** De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je [VitaPower NL installeren of bijwerken](driver.md).
 - **Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.** Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.
 
-Controleer na afloop of **VitaPower volledige installatie** versie **0.6.8** toont. Kijk bij de bijgewerkte driver onder **Vermogen setpoint** naar `driver: VitaPower NL 0.6.8`. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.9** toont. Kijk bij de bijgewerkte driver onder **Vermogen setpoint** naar `driver: VitaPower NL 0.6.9`. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
 
 **Gebruik je eigen tussensensoren?** Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. [De juiste bronnen kiezen](compatibiliteit.md)
 
@@ -37,7 +37,11 @@ Vanaf **0.5.0b25** kun je bij de entiteiten van **VitaPower installatiehulp** de
 
 De updater werkt de installatiehulp via de Marktplaats bij en plaatst daarna ook de bijbehorende pakketten, sjablonen, grafiek en al beheerde bewaakte driver. Je eigen meters, contracten, vermogenslimieten, plannerinstellingen, tokens en aangepaste dashboardindeling blijven behouden. Een onbekende wijziging in een beheerd bestand stopt de update en geeft een melding; die wordt niet overschreven. De oorspronkelijke onsmam-integratie wordt niet vanzelf vervangen door onze driver.
 
-Voor een update schakelt de updater de fysieke regeling uit en wacht op de terugmelding dat de accu is vrijgegeven. Na het bijwerken volgt een configuratiecontrole. Core wordt zo nodig tweemaal herstart: eerst om de nieuwe installatiehulp te laden, daarna om gewijzigde pakketten en de driver te laden. De Raspberry Pi wordt niet herstart. De updater bevestigt pas daarna de volledige versie in **VitaPower volledige installatie**. Het hervatten van een eerder actieve automatische regeling wacht op het bevestigde profiel, een nieuwe planning en verse metingen. Een eerdere handmatige laad- of ontlaadopdracht wordt niet herhaald.
+Bij de stap van **0.6.8 naar 0.6.9** kan Core nog tweemaal herstarten. De oude installatiehulp begint de update. Vanaf een draaiende **0.6.9** haalt de Marktplaats eerst de installatiehulp op terwijl de bestaande regeling nog actief is. De updater wacht hiervoor niet op een bepaalde acculading, prijs of huisvraag.
+
+In dezelfde versiereeks met ongewijzigde installatiemodules en installatiescripts controleert de updater het pakket vooraf. Pas na bevestigde vrijgave worden driver en configuratie geplaatst. Na configuratiecontrole kan één herstart van Core volstaan. Bij gewijzigde installatiecode of een andere versiereeks kan een extra herstart nodig zijn om de nieuwe installatiehulp te laden. De Raspberry Pi blijft aan. Tijdens de onderbreking kan de omvormer zelfstandig laden of ontladen.
+
+De updater bevestigt de volledige versie pas na verificatie. Hervatting van een eerder actieve automatische regeling vereist het bevestigde profiel, een nieuwe planning en verse metingen. Een eerdere handmatige opdracht wordt niet herhaald. Bij [automatisch aanvullen](dashboard.md#automatisch-aanvullen) kan de regeling na een herstart al met een korte reeks stabiele metingen beoordelen of wachten op een goedkopere geplande laadbeurt verantwoord is.
 
 De update-entiteit toont ook de lopende stap, de doelversie en een eventuele fout. Bij een onderbroken verbinding wordt de controle herhaald. EMHASS zelf, Home Assistant, andere kaarten en apparaatfirmware vallen buiten deze projectupdates. Die hebben hun eigen updateprocedure.
 

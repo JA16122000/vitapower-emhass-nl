@@ -1,4 +1,4 @@
-"""Pure decision logic. No device I/O and no state restored across a restart."""
+"""Beslisregels zonder apparaatverkeer. Een oude tijdgrens kan alleen uitstel beperken."""
 from collections import deque
 from datetime import datetime, timedelta
 from math import ceil, isfinite
@@ -110,9 +110,12 @@ class PeakWindow:
 
 
 class Recovery:
-    """Use only freshly observed history. Once begun, finish even if the plan moves."""
-    def __init__(self):
+    """Gebruik uitsluitend nieuwe metingen. Een begonnen herstel blijft actief."""
+    def __init__(self, startup_at=None, wait_limit=None):
         self.history = deque(maxlen=750)
+        self.startup_at = startup_at
+        self.idle_since = self.last_tick = None
+        self.wait_limit = wait_limit if wait_limit is None or numeric(wait_limit) else 0
         self.since = self.deadline = self.started = None
         self.reason = ""
         self.predicted = None
@@ -134,12 +137,34 @@ class Recovery:
         while h and h[0][0] < now - 3600:
             h.popleft()
 
+    def observe_startup(self, now, soc, minimum, eligible, idle):
+        # Eenmalig bij het opstarten. Een meetgat mag geen nieuwe kans geven.
+        if self.startup_at is None:
+            return
+        begin = self.history[0][0] if self.history else self.startup_at
+        if (not 0 <= now-begin < 300 or
+                (self.last_tick is not None and (not eligible or not 0 <= now-self.last_tick <= 5
+                 or minimum != self.floor or soc < self.history[-1][1]))):
+            self.startup_at = self.idle_since = None
+            return
+        if eligible:
+            self.last_tick = now
+            if not idle:
+                self.idle_since = None
+            elif self.idle_since is None:
+                self.idle_since = now
+
     def safe_to_wait(self, now, soc, guard, deadline):
         # Use the steepest decline over several windows, plus a full percentage
         # point of headroom and two minutes of dispatch/measurement allowance.
         h = self.history
         if not h or now-h[0][0] < 300:
-            return False
+            if self.idle_since is None or now-self.idle_since < 30:
+                return False
+            # Tot er vijf minuten historie is, dubbel rustverbruik rekenen
+            # en een extra meetstap van 0,4 procentpunt vrijhouden.
+            self.predicted = round(soc-2*(deadline-now+120)/3600, 3)
+            return self.predicted > guard + 1.4
         rate = 1.0  # percentage points/hour, even on an apparently flat plateau
         for seconds in (60, 300, 900, 3600):
             peak = max((v for t, v in h if now-t <= seconds), default=soc)
@@ -150,9 +175,11 @@ class Recovery:
         self.predicted = round(soc-rate*(deadline-now+120)/3600, 3)
         return self.predicted > guard + 1
 
-    def update(self, now, soc, cfg, minimum, guard, rows, eligible, stopped=False):
+    def update(self, now, soc, cfg, minimum, guard, rows, eligible, stopped=False, idle=False):
         self.predicted = None
-        if soc is None or not eligible or not cfg["enabled"]:
+        eligible = eligible and cfg["enabled"] and numeric(soc) and 0 <= soc <= 100
+        self.observe_startup(now, soc, minimum, eligible, idle)
+        if not eligible:
             self.reset()
             self.history.clear()
             self.reason = "Herstel uit" if not cfg["enabled"] else "Herstel niet actief"
@@ -163,6 +190,7 @@ class Recovery:
             self.floor = minimum
         if soc >= minimum:
             self.reset()
+            self.wait_limit = None
             self.reason = "Reserve op peil"
             return 0
         urgent = soc <= guard
@@ -172,6 +200,7 @@ class Recovery:
                 self.finished_at == soc or (self.started is not None and stopped)):
             self.reset()
             self.finished_at = soc
+            self.wait_limit = None
             self.reason = "Binnen herstelmarge"
             return 0
         self.finished_at = None
@@ -182,20 +211,18 @@ class Recovery:
                 return 0
             if self.since is None:
                 self.since = now
-            if now-self.since < cfg["delay_s"]:
+            if now-self.since < cfg["delay_s"] and (self.wait_limit is None or now < self.wait_limit):
                 self.reason = "Daling bevestigen"
                 return 0
             # Only an already granted delay may bridge a legitimate handover.
             planned = self.deadline if rows is None else next_charge(now, rows, cfg["wait_min"])
-            if planned is not None and planned <= now:
-                planned = None
-            if planned is not None:
-                if self.deadline is None:
-                    self.deadline = planned
-                if planned <= self.deadline and self.safe_to_wait(now, soc, guard, planned):
-                    self.deadline = planned
-                    self.reason = "Wacht op goedkopere laadbeurt"
-                    return 0
+            if (planned is not None and now < planned <= now+cfg["wait_min"]*60
+                    and (self.wait_limit is None or planned <= self.wait_limit)
+                    and self.safe_to_wait(now, soc, guard, planned)):
+                self.deadline = self.wait_limit = planned
+                self.reason = ("Wacht op goedkopere laadbeurt na herstart" if now-self.history[0][0] < 300
+                               else "Wacht op goedkopere laadbeurt")
+                return 0
         if self.started is None:
             self.started = now
         self.deadline = None

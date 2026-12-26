@@ -1,4 +1,4 @@
-VitaPower NL 0.6.8 voor Home Assistant
+VitaPower NL 0.6.9 voor Home Assistant
 26 december 2026
 
 Deze lokale driver is een door VitaPower met EMHASS NL onderhouden
@@ -12,6 +12,12 @@ Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d
 Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
 de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
 ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Aanpassingen in 0.6.9
+- De driver meldt de versie van de volledige uitgave. Het Modbus-protocol,
+  de vermogensgrenzen en de vrijgave bij het stoppen blijven ongewijzigd.
+- De voorbereiding van updates en de afweging voor bijladen na een herstart
+  zitten in de installatiehulp.
 
 Aanpassingen in 0.6.8
 - De driver toetst de aparte grens voor het opvangen van onverwachte

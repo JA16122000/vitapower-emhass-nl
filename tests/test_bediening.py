@@ -91,6 +91,79 @@ class ReserveTest(unittest.TestCase):
         self.assertEqual(800,c.update(NOW,11.2,self.cfg,15,10,rows(),True))
         self.assertEqual(800,c.update(NOW+1,14,self.cfg,15,14,rows(),True))
 
+    def boot(self, soc=12.8, cfg=None, plan=None, limit=None, idle=True):
+        c = r.Recovery(startup_at=NOW-45, wait_limit=limit)
+        for n in range(31):
+            watts = c.update(NOW+n, soc, cfg or self.cfg, 15, 10,
+                             rows() if plan is None else plan, True, idle=idle)
+        return c, watts
+
+    def test_startup_builds_history_while_waiting_for_cheaper_charge(self):
+        c, watts = self.boot()
+        self.assertEqual(watts, 0)
+        self.assertEqual(c.deadline, Q+1800)
+        self.assertIn("herstart", c.reason)
+        self.assertGreater(c.predicted, 11.4)
+        for n in range(31, 301):
+            self.assertEqual(0, c.update(NOW+n, 12.8, self.cfg, 15, 10, rows(), True, idle=True))
+        self.assertEqual(c.reason, "Wacht op goedkopere laadbeurt")
+        self.assertEqual(c.deadline, Q+1800)
+        self.assertIsNone(c.startup_at)
+        c, watts = self.boot(soc=14.8, plan=[])
+        self.assertEqual(watts, 0)
+        self.assertEqual(c.reason, "Binnen herstelmarge")
+        self.assertIsNone(c.deadline)
+
+    def test_startup_needs_headroom_cheaper_plan_and_idle_proof(self):
+        expensive = rows()
+        expensive[2]["price"] = expensive[0]["price"]
+        for args in (dict(soc=11.6), dict(idle=False), dict(plan=[]), dict(plan=expensive),
+                     dict(cfg=dict(self.cfg,wait_min=0)), dict(cfg=dict(self.cfg,delay_s=0)),
+                     dict(plan=rows(when=4))):
+            with self.subTest(args=args):
+                c, watts = self.boot(**args)
+                self.assertEqual(watts, 800)
+                self.assertIsNone(c.deadline)
+        c = r.Recovery(startup_at=NOW)
+        self.assertEqual(800, c.update(NOW, 10, self.cfg, 15, 10, rows(), True, idle=True))
+        self.assertEqual(c.reason, "Reserve direct aanvullen")
+
+    def test_startup_disarms_on_drop_activity_plan_loss_or_gap(self):
+        for cause in ("drop", "activity", "no_plan", "later", "gap", "clock", "lost"):
+            with self.subTest(cause=cause):
+                c, _ = self.boot()
+                t = NOW+31
+                if cause == "lost":
+                    self.assertEqual(0, c.update(t, None, self.cfg, 15, 10, [], False))
+                    for n in range(1, 31):
+                        c.update(t+n, 12.8, self.cfg, 15, 10, rows(), True, idle=True)
+                    t += 31
+                t += {"gap": 6, "clock": -2}.get(cause, 0)
+                plan = {"no_plan": [], "later": rows(when=3)}.get(cause, rows())
+                if cause == "clock":
+                    for n in range(30):
+                        c.update(t+n, 12.8, self.cfg, 15, 10, rows(), True, idle=True)
+                    t += 30
+                watts = c.update(t, 12.4 if cause == "drop" else 12.8, self.cfg, 15, 10,
+                                 plan, True, idle=cause != "activity")
+                self.assertEqual(watts, 800)
+                self.assertIsNone(c.deadline)
+
+    def test_restart_cannot_renew_or_roll_forward_a_wait(self):
+        for limit in (NOW-60, NOW+10, Q+900, "kapot", True):
+            c, watts = self.boot(limit=limit)
+            self.assertEqual(watts, 800)
+            self.assertIsNone(c.deadline)
+            self.assertEqual(0, c.update(NOW+31, 15.2, self.cfg, 15, 10, [], True))
+            self.assertIsNone(c.wait_limit)
+        c, watts = self.boot(limit=Q+1800)
+        self.assertEqual(watts, 0)
+        self.assertEqual(c.wait_limit, Q+1800)
+        self.assertEqual(0, c.update(NOW+31, 12.8, self.cfg, 15, 10, rows(when=1), True, idle=True))
+        self.assertEqual(c.wait_limit, Q+900)
+        self.assertEqual(800, self.boot(limit=c.wait_limit)[1])
+        self.assertEqual(800, self.boot(limit=Q+1800, plan=[])[1])
+
     def test_handover_does_not_create_or_extend_wait(self):
         self.stable()
         self.assertEqual(0,self.sample())
@@ -266,6 +339,70 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
 
     async def call(self,action="start",**data):
         await self.p.handle(types.SimpleNamespace(data=dict(action=action,**data),context=self.context))
+
+    def boot_panel(self):
+        self.hass.is_running = False
+        entry = self.p.entry
+        entry.data.update(reserve=dict(enabled=True, minimum_pct=15), profile_revision="A")
+        entry.runtime_data["hardware"] = {k:k for k in (
+            "soc_min", "soc_max", "remote_active", "battery_fault", "battery_warning", "inverter_fault", "system_fault")}
+        self.hass.config_entries.async_get_entry.return_value = entry
+        self.hass.config_entries.async_update_entry.side_effect = lambda e,data:setattr(e,"data",data)
+        p = self.b.Panel(self.hass, entry)
+        self.b.er.async_get.return_value.async_get_entity_id.return_value = "status"
+        self.states.update({"soc_min":"10", "soc_max":"100", "status":"gereed", "remote_active":"on",
+                            "input_boolean.vp_control_enabled":"on", "input_boolean.vp_control_paused":"off",
+                            "input_boolean.vp_remote_owned":"on", "sensor.vp_p1_status":"ok",
+                            "binary_sensor.vp_dispatch_confirmed":"on"})
+        self.readings = dict(soc=12.8, battery_power=-15, grid_power=500, confirmed_setpoint=0)
+        p.value = lambda e: self.mode if e == self.b.MODE else self.states.get(e, "off")
+        p.rows = lambda t: rows()
+        p.entity = lambda e: types.SimpleNamespace(attributes=dict(solve_started_at=iso(NOW)))
+        p.sample = lambda k,*args: (self.readings[k], self.t)
+        return p
+
+    async def test_boot_requires_p1_measured_idle_and_confirmed_zero(self):
+        p = self.boot_panel()
+        self.assertTrue(p.snapshot(self.t)["idle"])
+        for key, val in (("battery_power", 46), ("battery_power", -3201), ("confirmed_setpoint", 800)):
+            with patch.dict(self.readings, {key:val}):
+                self.assertFalse(p.snapshot(self.t)["idle"])
+        for key, val in (("sensor.vp_p1_status", "unknown"), ("binary_sensor.vp_dispatch_confirmed", "off")):
+            with patch.dict(self.states, {key:val}):
+                self.assertFalse(p.snapshot(self.t)["idle"])
+        p.sample = lambda k,*args: (self.readings[k], self.t-1)
+        self.assertFalse(p.snapshot(self.t)["idle"])
+        self.hass.is_running = True
+        self.assertIsNone(self.b.Panel(self.hass, p.entry).recovery.startup_at)
+
+    async def test_boot_persists_only_deadline_after_setup_until_recovered(self):
+        p = self.boot_panel()
+        initial = dict(p.entry.data)
+        for n in range(31):
+            self.t = NOW+n
+            await p.tick(None)
+        self.assertEqual(p.recovery.deadline, Q+1800)
+        update = self.hass.config_entries.async_update_entry
+        update.assert_not_called()
+        self.hass.is_running = True
+        self.hass.config_entries.async_get_entry.return_value = None
+        await p.tick(None)
+        update.assert_not_called()
+        self.hass.config_entries.async_get_entry.return_value = p.entry
+        for n in range(31, 35):
+            self.t = NOW+n
+            await p.tick(None)
+        self.assertEqual(p.entry.data, {**initial, self.b.WAIT_LIMIT:Q+1800})
+        update.assert_called_once()
+        fresh = self.b.Panel(self.hass, p.entry)
+        self.assertIsNone(fresh.job)
+        self.assertIsNone(fresh.recovery.deadline)
+        self.assertEqual(fresh.recovery.wait_limit, Q+1800)
+        self.readings["soc"] = 15.2
+        await p.tick(None)
+        self.assertEqual(p.entry.data, initial)
+        self.assertEqual(update.call_count, 2)
+        self.hass.services.async_call.assert_not_awaited()
 
     async def test_peak_permission_survives_plan_handover_even_when_topup_is_off(self):
         self.v.update(soc=21.2)
