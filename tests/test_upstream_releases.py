@@ -1,8 +1,13 @@
 """Release discovery is independent of the host and never contacts real upstreams here."""
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
@@ -34,6 +39,52 @@ class ReleaseDiscovery(unittest.TestCase):
 
     def test_current_versions_make_an_empty_change_list(self):
         self.assertEqual(upstream.discover(self.base, self.fetch), (self.base, []))
+
+    def add_release(self, key, sha):
+        old = self.base[key]
+        records = self.api[old["repository"]]
+        records["releases/latest"]["tag_name"] = "v1.2.4"
+        records["git/ref/tags/v1.2.4"] = {"ref": "refs/tags/v1.2.4", "object": {"type": "commit", "sha": sha}}
+        if key != "driver":
+            records[f"compare/{old['sha']}...{sha}?per_page=100&page=1"] = {
+                "status": "ahead", "total_commits": 1, "commits": [{"sha": sha, "commit": {"message": key}}]}
+
+    def test_new_driver_is_only_a_reference_in_the_log_and_actions_summary(self):
+        original = self.base["driver"].copy()
+        self.add_release("driver", "a" * 40)
+        with tempfile.TemporaryDirectory() as root:
+            summary = Path(root) / "summary.md"
+            output = io.StringIO()
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), redirect_stdout(output):
+                candidate, changes = upstream.discover(self.base, self.fetch, reference=upstream.reference_notice)
+            for message in (summary.read_text(encoding="utf-8"), output.getvalue()):
+                for term in ("v1.2.3", "v1.2.4", "VitaPower NL", "meerwaarde", "regressies",
+                             f"https://github.com/{original['repository']}/compare/{original['sha']}...{'a'*40}"):
+                    self.assertIn(term, message)
+        self.assertEqual(changes, [])
+        self.assertEqual(candidate["driver"], original)
+        self.assertEqual(self.base["driver"], original)
+
+    def test_planner_releases_continue_with_changed_or_unavailable_driver(self):
+        self.add_release("driver", "a" * 40)
+        self.add_release("emhass", "b" * 40)
+        self.add_release("emhass_app", "c" * 40)
+        for offline in (False, True):
+            def fetch(repo, path):
+                if offline and repo == self.base["driver"]["repository"]:
+                    raise OSError("unavailable")
+                return self.fetch(repo, path)
+            signals = []
+            candidate, changes = upstream.discover(self.base, fetch, reference=signals.append)
+            self.assertEqual(len(signals), 1)
+            self.assertIn("handmatig" if offline else "meerwaarde", signals[0])
+            self.assertEqual(candidate["driver"], self.base["driver"])
+            self.assertEqual(candidate["emhass"]["sha"], "b" * 40)
+            self.assertEqual(candidate["emhass_app"]["sha"], "c" * 40)
+            self.assertEqual([c["component"] for c in changes], ["emhass", "emhass_app"])
+        self.api[self.base["emhass"]["repository"]]["releases/latest"]["prerelease"] = True
+        with self.assertRaisesRegex(ValueError, "stabiele release"):
+            upstream.discover(self.base, self.fetch, reference=signals.append)
 
     def test_an_app_release_is_independent_and_commits_from_intervening_versions_are_included(self):
         app = self.base["emhass_app"]

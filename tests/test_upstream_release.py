@@ -1,16 +1,20 @@
 """Release transitions in disposable directories with synthetic release subjects and drivers."""
 import hashlib
+import json
 from pathlib import Path
 import runpy
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import prepare_dependency_update as dependency
 import prepare_upstream_release as release
+import upstream_ci as ci
 
 
 class UpstreamReleaseTest(unittest.TestCase):
@@ -18,6 +22,38 @@ class UpstreamReleaseTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+
+    def test_stale_driver_candidates_are_rejected_before_any_write(self):
+        pins = {key: {"repository": repo, "tag": "0.4.0", "sha": "a" * 40}
+                for key, repo in dependency.REPOSITORIES.items()}
+        directory = self.root / "tools"
+        directory.mkdir()
+        release.save_json(directory / "upstream.json", pins)
+        candidate = {**pins, "driver": {**pins["driver"], "tag": "0.4.1", "sha": "b" * 40}}
+        changes = [{"component": "driver", "old_tag": "0.4.0", "new_tag": "0.4.1",
+                    "old_sha": "a" * 40, "new_sha": "b" * 40}]
+        release.save_json(directory / "candidate.json", candidate)
+        release.save_json(directory / "changes.json", changes)
+        with patch.object(dependency, "ROOT", self.root), patch.object(dependency.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "onsmam"):
+                dependency.prepare(directory / "candidate.json", directory / "changes.json")
+            for driver in (None, self.root):
+                with self.assertRaisesRegex(ValueError, "onsmam"):
+                    release.prepare(self.root, changes, candidate, driver)
+            run.assert_not_called()
+        self.assertEqual(release.read_json(directory / "upstream.json"), pins)
+
+    def test_ci_for_emhass_only_does_not_fetch_driver(self):
+        before = release.read_json(ROOT / ci.LOCK)
+        after = {**before, "emhass": {**before["emhass"], "tag": "v100.0.0", "sha": "a" * 40}}
+        (self.root / "tools").mkdir()
+        release.save_json(self.root / ci.LOCK, after)
+        git_results = [b"tools/upstream.json", json.dumps(before).encode(), b"tools/upstream.json\0README.md\0"]
+        with patch.object(ci, "ROOT", self.root), patch.object(ci, "git", side_effect=git_results), \
+             patch.object(ci, "verify_driver") as driver, patch.object(ci, "verify_emhass") as planner:
+            ci.verify("f" * 40)
+            driver.assert_not_called()
+            planner.assert_called_once()
 
     def test_stays_on_beta_channel(self):
         self.assertEqual(release.next_beta("0.5.0b9"), "0.5.0b10")

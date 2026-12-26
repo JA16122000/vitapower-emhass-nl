@@ -11,21 +11,16 @@ LOCK = "tools/upstream.json"
 MANIFEST = "custom_components/vitapower_setup/manifest.json"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:b[0-9]+)?"
 FIXED = {
-    LOCK, MANIFEST, "README.md", "Home-Assistant-installatie.zip", "driver/vingerafdrukken.json",
+    LOCK, MANIFEST, "README.md", "Home-Assistant-installatie.zip",
     "custom_components/vitapower_setup/bundle.zip", "handleiding/index.html",
-    "docs/driver.md", "docs/compatibiliteit.md", "docs/vereisten.md", "docs/planner.md", "docs/dashboard.md",
+    "docs/vereisten.md", "docs/planner.md",
 }
 
 
 def allowed(path):
     if path in FIXED or re.fullmatch(r"docs/releases/" + VERSION + r"\.md", path):
         return True
-    if re.fullmatch(r"tools/distributie-" + VERSION + r"\.json", path):
-        return True
-    parts = path.split("/")
-    return (parts[:2] == ["driver", "alphaess_modbus_vitapower"] and len(parts) > 2
-            and all(part and not part.startswith(".") and "\\" not in part
-                    and all(c.isprintable() for c in part) for part in parts))
+    return bool(re.fullmatch(r"tools/distributie-" + VERSION + r"\.json", path))
 
 
 def git(*args, **kwargs):
@@ -38,15 +33,18 @@ def validate_index():
     for meta, raw_path in zip(changes[0:-1:2], changes[1::2], strict=True):
         old, new, _, _, status = meta.lstrip(b":").split()
         path = raw_path.decode()
-        if not allowed(path) or status not in {b"A", b"M", b"D"}:
+        if not allowed(path) or status not in {b"A", b"M"}:
             raise ValueError(f"Onverwachte wijziging in het automatische voorstel: {path!r}")
         if not {old, new} <= {b"000000", b"100644", b"100755"}:
             raise ValueError(f"Onverwacht bestandstype: {path!r}")
-        if status == b"D" and not path.startswith("driver/alphaess_modbus_vitapower/"):
-            raise ValueError(f"Verwijderen buiten de drivermap: {path!r}")
         changed.add(path)
     if LOCK not in changed or MANIFEST not in changed:
         raise ValueError("De kandidaat moet bronversies en een nieuwe pakketversie vastleggen.")
+    before = json.loads(git("show", "HEAD:" + LOCK))
+    after = json.loads(git("show", ":" + LOCK))
+    updates = {key for key in before if before[key] != after.get(key)}
+    if before.keys() != after.keys() or not updates or not updates <= {"emhass", "emhass_app"}:
+        raise ValueError("Een automatisch voorstel mag alleen EMHASS-bronnen bijwerken.")
     package = json.loads(git("show", ":" + MANIFEST))["version"]
     if not re.fullmatch(VERSION, package) or f"docs/releases/{package}.md" not in changed:
         raise ValueError("De nieuwe pakketversie moet eigen versienotities hebben.")
