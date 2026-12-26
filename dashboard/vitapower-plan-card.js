@@ -769,7 +769,7 @@ const VP_SHORTCUTS = [
   ["Vol laden", {kind:"charge", source:"mixed", power_w:0, target_pct:100}],
   ["Zon laden", {kind:"charge", source:"solar", power_w:0, minutes:60}],
   ["Accuoverschot verkopen", {kind:"sell", source:"surplus", power_w:0, quarter_end:true}],
-  ["Maximaal dit kwartier", {kind:"sell", source:"max", power_w:0, quarter_end:true}],
+  ["Maximaal verkopen dit kwartier", {kind:"sell", source:"max", power_w:0, quarter_end:true}],
 ];
 const vpFmt = (value, suffix, decimals=1) => Number.isFinite(value)
   ? value.toLocaleString("nl-NL", {maximumFractionDigits:decimals}) + suffix : "—";
@@ -777,6 +777,11 @@ const vpPrice = value => Number.isFinite(value) ? "€ " + EURO.format(value) + 
 const vpCash = value => Number.isFinite(value)
   ? value.toLocaleString("nl-NL", {style:"currency", currency:"EUR", maximumFractionDigits:3}) : "—";
 const vpForcedSale = (kind, source) => kind === "sell" && ["fixed","max"].includes(source);
+const vpStopLevel = value => Math.ceil(value * 2.5 - 1e-8) / 2.5;
+const vpPercent = value => (Number.isFinite(value) ? Math.max(0, Math.min(100,value)) : 0) + "%";
+const vpCurrent = entity => !entity?.attributes?.restored && !["unknown","unavailable"].includes(entity?.state)
+  ? entity?.state : null;
+const vpNetEnabled = value => ["Alleen met knop","Automatisch na koken"].includes(value);
 
 function vpRequest(kind, fields) {
   if (!Object.hasOwn(VP_SOURCES, kind) || !Object.hasOwn(VP_SOURCES[kind], fields.source))
@@ -839,27 +844,62 @@ const VP_FORM = `
   button:disabled { opacity:.5; cursor:default }
   button.cta { background:var(--primary-color,#0073a9); color:var(--text-primary-color,#fff); font-weight:600 }
   .danger { color:var(--error-color,#c43830) }
-  .modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin:14px 0 6px }
-  .modes button { display:grid; justify-items:center; gap:5px; font-size:clamp(.76rem,4.1cqi,.94rem); padding:12px 1px }
-  .modes ha-icon { color:var(--state-icon-color,var(--primary-color)); --mdc-icon-size:23px }
-  .modes button[aria-pressed=true] { border-color:var(--primary-color); background:color-mix(in srgb,var(--primary-color) 12%,transparent); font-weight:600 }
-  .modes button[aria-pressed=true] ha-icon { color:var(--primary-color) }
-  #soc { font-variant-numeric:tabular-nums; font-size:1.12rem; font-weight:600; white-space:nowrap }
+  #mode { display:inline-block; padding:4px 10px; background:color-mix(in srgb,var(--primary-color) 16%,transparent); border-radius:20px; font-weight:600 }
+  #soc { font-variant-numeric:tabular-nums; font-size:clamp(1.45rem,7cqi,1.95rem); font-weight:650; white-space:nowrap }
+  .level { margin-top:10px; min-height:39px }
+  #bar { position:relative; margin:12px 0 8px; height:9px; border-radius:9px; background:var(--divider-color,#aaa6) }
+  #fill { background:var(--primary-color,#039be5); border-radius:inherit; height:100% }
+  #bar i { position:absolute; top:-3px; height:15px; width:3px; transform:translateX(-50%); background:currentColor; border-radius:4px }
+  #bar #floor { background:var(--warning-color,#ef9f27) }
+  .legend { flex-wrap:wrap; gap:3px 8px; font-size:clamp(.74rem,3.35cqi,.86rem); color:var(--secondary-text-color) }
+  #summary { margin-top:14px; padding:10px 12px; background:var(--secondary-background-color); border-radius:10px; border-left:4px solid var(--primary-color) }
+  #summary[data-peak="blocked"] { border-color:var(--warning-color,#ef9f27) }
+  #summary[data-peak="allowed"] { border-color:var(--success-color,#22ad88) }
+  #summary p:first-child,#summary p[hidden]+p { margin-top:0 }
+  #peak { font-weight:600; line-height:1.4 }
+  .modes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0 6px }
+  .modes button { display:grid; grid-template-columns:auto minmax(0,1fr); align-content:center; gap:3px 10px; font-size:1rem; font-weight:600; padding:13px 11px; text-align:left; border-radius:13px }
+  .modes ha-icon { grid-row:1 / 3; align-self:center; color:color-mix(in srgb,var(--ink) 82%,currentColor); --mdc-icon-size:28px; --ha-icon-size:28px }
+  .modes button:nth-child(1) { --ink:#20ace9 }
+  .modes button:nth-child(2) { --ink:#20c395 }
+  .modes button:nth-child(3) { --ink:#f4ac36 }
+  .modes button:nth-child(4) { --ink:#a18af4 }
+  .modes button:nth-child(5) { --ink:#fd905d }
+  .modes button:nth-child(6) { --ink:#599fe8 }
+  .modes button[aria-pressed=true] { border-color:var(--primary-color); background:color-mix(in srgb,var(--primary-color) 13%,transparent) }
+  .modes small { color:var(--secondary-text-color); font-size:.81rem; line-height:1.35; font-weight:400 }
+  .modes button:disabled { opacity:1; background:var(--secondary-background-color); border-style:dashed }
+  .modes button:disabled ha-icon { color:var(--secondary-text-color) }
+  @container (max-width:390px) {
+    .modes button { grid-template-columns:1fr; padding:10px; font-size:.91rem }
+    .modes ha-icon { grid-row:auto; margin-bottom:3px }
+    .modes small { font-size:.78rem }
+  }
+  @container (max-width:235px) { .modes { grid-template-columns:1fr } }
   #live { margin-top:14px; padding:12px; border-radius:12px; background:var(--secondary-background-color) }
   #reading { margin:0 0 12px }
   #live strong { font-size:1rem; font-variant-numeric:tabular-nums }
   .stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:12px 0 }
   .stats span { display:block }
   progress { width:100%; height:9px; accent-color:var(--primary-color) }
+  #shortcuts summary { color:inherit; font-size:.95rem; font-weight:600 }
   #presets { display:flex; flex-wrap:wrap; gap:7px }
+  #presets button { font-size:.84rem; max-width:100%; min-width:0 }
   .saved { display:flex; flex:1 1 100%; gap:7px }
   .saved button:first-child { flex:1; text-align:left }
   dialog { margin:auto; max-height:92dvh; width:min(95vw,455px); background:var(--card-background-color,#fff); color:var(--primary-text-color); border:none; border-radius:18px; padding:0; box-shadow:0 14px 72px #0005; overscroll-behavior:contain; color-scheme:inherit }
-  dialog::backdrop { background:#10192380 }
+  dialog::backdrop { background:#080e16ac; backdrop-filter:blur(3px) }
   form { padding:0 18px }
   header,footer { position:sticky; z-index:1; padding:12px 0; background:var(--card-background-color,#fff) }
   header { top:0; border-bottom:1px solid var(--divider-color) }
   footer { bottom:0; border-top:1px solid var(--divider-color); margin-top:14px }
+  footer button { width:100%; margin-top:7px }
+  #autoStop { text-align:center; color:inherit }
+  #cancel { background:color-mix(in srgb,var(--primary-color) 10%,transparent); border-color:transparent }
+  #cancel:hover { background:color-mix(in srgb,var(--primary-color) 19%,transparent) }
+  #blocked { font-size:.9rem; line-height:1.4; font-weight:500 }
+  dialog { scroll-padding-block:65px 190px }
+  @media(max-height:540px) { header,footer { position:static } dialog { scroll-padding-block:10px } }
   label { display:block; font-size:.9rem; line-height:1.4; margin-top:11px }
   input,select { display:block; width:100%; min-width:0; font-size:16px; margin-top:4px; text-overflow:ellipsis }
   input[type=checkbox] { width:20px; height:20px; min-height:auto; margin:0; flex:none; accent-color:var(--primary-color) }
@@ -872,11 +912,18 @@ const VP_FORM = `
   @media(max-width:360px) { form { padding:0 12px } input,select { padding-inline:6px } }
 </style>
 <ha-card>
-  <div class="row"><h2>Accubediening</h2><span id="soc"></span></div>
-  <p id="context" class="small"></p>
+  <h2>Accubediening</h2>
+  <div class="row level">
+    <div><span id="mode" aria-label="Gekozen accustand"></span><p id="context" class="small"></p></div>
+    <strong id="soc"></strong>
+  </div>
+  <div id="bar" aria-hidden="true"><div id="fill"></div><i id="minimum"></i><i id="floor"></i></div>
+  <div class="row legend"><span id="minLabel"></span><span id="floorLabel"></span><span id="resumeLabel"></span></div>
+  <div id="summary">
+    <p id="peak" hidden></p>
+    <p id="state" class="small"></p>
+  </div>
   <div class="modes"></div>
-  <p id="state" class="small"></p>
-  <p id="peak" class="small" hidden></p>
   <p id="result" class="small" hidden></p>
   <p id="error" role="alert"></p>
   <section id="live" hidden>
@@ -893,13 +940,13 @@ const VP_FORM = `
     <div class="pair"><button id="edit">Aanpassen</button><button id="stop" class="danger">Stoppen</button></div>
     <p class="small">Na afloop weer automatisch</p>
   </section>
-  <details id="shortcuts"><summary>Snelkeuzes</summary><div id="presets"></div>
+  <details id="shortcuts" open><summary>Snelkeuzes</summary><div id="presets"></div>
     <p class="small">Een keuze opent de instellingen. Start pas na jouw bevestiging.</p>
   </details>
 </ha-card>
 <dialog aria-labelledby="heading">
 <form>
-  <header class="row"><h2 id="heading"></h2><button id="cancel" type="button">Annuleren</button></header>
+  <header><h2 id="heading"></h2></header>
   <p class="note" id="change" hidden>Je vervangt de lopende opdracht. Tijd en hoeveelheid beginnen opnieuw bij nul.</p>
   <section id="options">
     <p class="small" id="now"></p>
@@ -949,7 +996,13 @@ const VP_FORM = `
     </div>
     <p class="small">Uitstel kan alleen als er ruim voldoende lading overblijft tot het geplande laadmoment. Kies 0 om meteen na de wachttijd bij te laden.</p>
   </section>
-  <footer><p role="alert" id="notice"></p><p id="saved" role="status"></p><div class="pair"><button class="cta" type="button" id="submit"></button></div></footer>
+  <footer>
+    <p role="alert" id="notice"></p><p id="saved" role="status"></p>
+    <p id="blocked" role="status"></p>
+    <p id="autoStop" class="small">Stopt vanzelf zodra het eerste doel is bereikt.</p>
+    <button class="cta" type="button" id="submit"></button>
+    <button id="cancel" type="button">Sluiten</button>
+  </footer>
 </form>
 </dialog>`;
 
@@ -967,7 +1020,7 @@ function vpReserve(a) {
 
 class VitaPowerBediening extends HTMLElement {
   setConfig() {}
-  getCardSize() { return this.data?.active ? 10 : 6; }
+  getCardSize() { return this.data?.active ? 16 : 12; }
   getGridOptions() { return {columns:12, rows:"auto"}; }
   find(selector) { return this.shadowRoot.querySelector(selector); }
   put(id, text) {
@@ -993,7 +1046,7 @@ class VitaPowerBediening extends HTMLElement {
       if (event.target !== this.fields.override) this.fields.override.checked = false;
       this.put("notice", "");
       this.put("saved", "");
-      this.preview();
+      this.updateDialogPreview();
     };
     this.find("#cancel").onclick = () => this.dialog.close();
     this.find("#submit").onclick = () => this.submit();
@@ -1001,16 +1054,31 @@ class VitaPowerBediening extends HTMLElement {
     this.find("#stop").onclick = () => this.send({action:"stop"});
     this.find("#edit").onclick = () => this.open(this.data.kind, this.data);
     this.modes = new Map();
+    this.captions = new Map();
     for (const [mode, label, icon] of VP_MODES) {
       const button = this.button(label, () => this.choose(mode));
+      const caption = document.createElement("small");
+      caption.id = "hint-" + mode;
+      button.setAttribute("aria-label", label);
+      button.setAttribute("aria-describedby", caption.id);
       const glyph = document.createElement("ha-icon");
       glyph.setAttribute("icon", "mdi:" + icon);
+      glyph.setAttribute("aria-hidden", "true");
       button.prepend(glyph);
+      button.append(caption);
       this.find(".modes").append(button);
       this.modes.set(mode, button);
+      this.captions.set(mode, caption);
     }
   }
+  dischargeBlock() {
+    const a = this.data;
+    if (this.master !== "on") return "Sturing uit";
+    if (!Number.isFinite(a?.soc_pct) || !Number.isFinite(a.minimum_pct)) return "Meting ontbreekt";
+    return a.soc_pct <= vpStopLevel(a.minimum_pct) ? "Minimum bereikt" : "";
+  }
   choose(mode) {
+    if (mode === "Ontladen" && this.dischargeBlock()) return;
     if (["charge","sell","settings"].includes(mode)) return this.open(mode);
     if (mode === "Automatisch" && this.data?.active) return this.send({action:"stop"});
     return this.send(null, mode);
@@ -1028,7 +1096,7 @@ class VitaPowerBediening extends HTMLElement {
       this.put(this.dialog.open ? "notice" : "error", error?.message || "Niet gelukt. Controleer de verbinding en de installatie.");
     } finally {
       this.busy = false;
-      this.find("#submit").disabled = false;
+      if (this.dialog.open) this.updateDialogPreview();
     }
   }
   set hass(hass) {
@@ -1041,30 +1109,49 @@ class VitaPowerBediening extends HTMLElement {
       this.loadPresets();
     }
     const state = hass.states["sensor.vp_bediening"];
-    const mode = hass.states["input_select.vp_mode"]?.state;
-    const master = hass.states["input_boolean.vp_control_enabled"]?.state;
-    const net = hass.states["input_select.vp_netverkoop"]?.state;
-    const strategy = hass.states["input_select.vp_strategy"]?.state;
+    const mode = vpCurrent(hass.states["input_select.vp_mode"]);
+    const master = vpCurrent(hass.states["input_boolean.vp_control_enabled"]);
+    const net = vpCurrent(hass.states["input_select.vp_netverkoop"]);
+    const strategy = vpCurrent(hass.states["input_select.vp_strategy"]);
+    const status = hass.states["sensor.vp_regelstatus"];
+    const ack = vpCurrent(hass.states["sensor.vp_opdrachtstatus"]);
     const zone = hass.config?.time_zone || "Europe/Amsterdam";
     if (this.stateRef === state && this.mode === mode && this.master === master &&
-        this.zone === zone && this.net === net && this.strategy === strategy) return;
-    Object.assign(this, {stateRef:state, mode, master, net, strategy, zone});
-    this.data = state && !["unknown","unavailable"].includes(state.state) && !state.attributes?.restored ? state.attributes : null;
+        this.zone === zone && this.net === net && this.strategy === strategy &&
+        this.statusRef === status && this.ack === ack) return;
+    Object.assign(this, {stateRef:state, mode, master, net, strategy, zone, statusRef:status, ack});
+    this.data = vpCurrent(state) ? state.attributes : null;
     const a = this.data;
     this.put("soc", vpFmt(a?.soc_pct,"%"));
-    this.put("context", [mode === "Stand-by" ? "Rust" : mode, a && "Minimum " + vpFmt(a.minimum_pct,"%"),
-      master !== "on" && "Fysieke sturing uit"].filter(Boolean).join(" · "));
+    this.put("mode", mode === "Stand-by" ? "Rust" : mode || "Stand onbekend");
+    const actual = vpCurrent(status);
+    const measured = actual && status.attributes?.measured_ac_w;
+    this.put("context", [master !== "on" && "Fysieke sturing uit", actual || "Regelstatus onbekend",
+      ack || "Opdrachtstatus onbekend", Number.isFinite(measured) && "Gemeten " + vpFmt(measured," W",0)]
+      .filter(Boolean).join(" · "));
+    const hasPeak = vpPeakFloor(a?.peak_floor_pct);
+    this.find("#bar").hidden = !Number.isFinite(a?.soc_pct);
+    this.find("#fill").style.width = vpPercent(a?.soc_pct);
+    this.find("#minimum").hidden = !Number.isFinite(a?.minimum_pct);
+    this.find("#minimum").style.left = vpPercent(a?.minimum_pct);
+    this.find("#floor").hidden = !hasPeak;
+    this.find("#floor").style.left = vpPercent(a?.peak_floor_pct);
+    this.put("minLabel", a ? "Minimum " + vpFmt(a.minimum_pct,"%") : "");
+    this.put("floorLabel", hasPeak ? "Piekgrens " + vpFmt(a.peak_floor_pct,"%") : "");
+    this.put("resumeLabel", hasPeak && a.peak_resume_pct === a.peak_floor_pct + 1
+      ? "Hervatten " + vpFmt(a.peak_resume_pct,"%") : "");
     const hold = a?.wait_until_ts && Number.isFinite(a.predicted_pct)
       ? "tot " + createClock(zone).time.format(a.wait_until_ts * 1000) + " (verwacht " + vpFmt(a.predicted_pct,"%") + ")" : "";
     this.put("state", a ? [a.status_text, hold, a.recovery_w > 0 && "tot " + vpFmt(a.recovery_w," W",0)].filter(Boolean).join(" · ")
       : "Tijdelijke opdrachten zijn niet beschikbaar. Controleer de installatie en sensor.vp_bediening.");
     // SoC permission is not evidence that the inverter is discharging.
-    const showPeak = vpPeakFloor(a?.peak_floor_pct) && !a.active && master === "on" &&
+    const showPeak = hasPeak && !a.active && master === "on" &&
       mode === "Automatisch" && strategy === "Vooruit plannen";
     this.find("#peak").hidden = !showPeak;
-    if (showPeak) this.put("peak", typeof a.peak_allowed === "boolean" &&
-      a.peak_resume_pct === a.peak_floor_pct + 1 && typeof a.peak_reason === "string" && a.peak_reason.trim()
-      ? a.peak_reason : "Status van piekopvang onbekend.");
+    const knownPeak = showPeak && typeof a.peak_allowed === "boolean" &&
+      a.peak_resume_pct === a.peak_floor_pct + 1 && typeof a.peak_reason === "string" && a.peak_reason.trim();
+    this.find("#summary").setAttribute("data-peak", !knownPeak ? "" : a.peak_allowed ? "allowed" : "blocked");
+    if (showPeak) this.put("peak", knownPeak ? a.peak_reason : "Status van piekopvang onbekend.");
     const last = a?.last_result;
     const finished = !a?.active && Number.isFinite(last?.finished_ts);
     this.find("#result").hidden = !finished;
@@ -1073,10 +1160,20 @@ class VitaPowerBediening extends HTMLElement {
       createClock(zone).time.format(last.finished_ts * 1000),
       last.reason, vpFmt(last.progress_kwh," kWh",3), vpCash(last.amount_eur) + " (schatting)",
     ].join(" · "));
+    const activeMode = {Laden:"charge", Verkopen:"sell"}[mode] || mode;
+    const discharge = this.dischargeBlock();
+    const hints = {
+      Automatisch:a?.active ? "Stop opdracht" : "Volg planning",
+      charge:master !== "on" ? "Sturing uit" : "Kies W en duur",
+      Ontladen:discharge || "Volg huisvraag",
+      "Stand-by":"Vraag 0 W",
+      sell:net === "Uit" ? "Netverkoop uit" : !vpNetEnabled(net) ? "Instelling onbekend" : "Kies verkoopwijze",
+      settings:!a ? "Niet beschikbaar" : vpFmt(a.minimum_pct,"%") + (hasPeak ? " · piek " + vpFmt(a.peak_floor_pct,"%") : " minimum"),
+    };
     for (const [key, button] of this.modes) {
-      const activeMode = {Laden:"charge", Verkopen:"sell"}[mode] || mode;
       button.setAttribute("aria-pressed", String(activeMode === key));
-      button.disabled = !a && ["charge","sell","settings"].includes(key);
+      button.disabled = (key === "Ontladen" && !!discharge) || (!a && ["charge","sell","settings"].includes(key));
+      this.captions.get(key).textContent = hints[key];
     }
     this.find("#shortcuts").hidden = !a;
     this.find("#live").hidden = !a?.active;
@@ -1105,7 +1202,7 @@ class VitaPowerBediening extends HTMLElement {
         ? "Gemeten aan de AC-zijde. De kostenschatting gebruikt het deel dat uit het net kwam."
         : "Netto teruglevering gemeten via P1, inclusief zon. Opbrengst op basis van het teruglevertarief.");
     }
-    if (this.dialog.open) this.preview();
+    if (this.dialog.open) this.updateDialogPreview();
   }
   loadPresets() {
     const box = this.find("#presets");
@@ -1164,8 +1261,8 @@ class VitaPowerBediening extends HTMLElement {
     for (const input of this.find("#options").querySelectorAll("select,input")) input.disabled = settings;
     for (const input of this.find("#reserve").querySelectorAll("input")) input.disabled = !settings;
     this.put("heading", settings ? "Accureserve" : kind === "charge" ? "Tijdelijk laden" : "Tijdelijk verkopen");
-    this.put("submit", settings ? "Reserve opslaan" : a.active ? "Opdracht vervangen" :
-      kind === "charge" ? "Laden starten" : "Verkoop bevestigen");
+    this.put("submit", settings ? "Reserve opslaan" : a.active ? "Opdracht vervangen" : "Start nu");
+    this.find("#submit").setAttribute("aria-describedby", settings ? "blocked" : "autoStop blocked");
     if (settings) {
       this.openedReserve = vpReserve(a);
       for (const key of VP_RESERVE) f[key].value = this.openedReserve[key] ?? "";
@@ -1186,7 +1283,7 @@ class VitaPowerBediening extends HTMLElement {
       this.setPower(chosen.power_w || 0);
       this.put("zone", "Tijdzone " + this.zone + ". Een verstreken eindtijd geldt voor morgen.");
     }
-    this.preview();
+    this.updateDialogPreview();
     this.dialog.showModal();
     this.dialog.scrollTop = 0;
   }
@@ -1198,9 +1295,40 @@ class VitaPowerBediening extends HTMLElement {
     f.watts.value = options.includes(watts) || !watts ? String(watts) : "custom";
     f.power_w.value = watts || "";
   }
-  preview() {
+  blockReason() {
+    const a = this.data, f = this.fields;
+    if (!a) return "Bediening tijdelijk niet beschikbaar.";
+    if (this.kind === "settings") return a.active ? "Stop eerst de actieve opdracht om je reserve te wijzigen." : "";
+    if ((a.active ? a.id : null) !== this.editId) return "De actieve opdracht is gewijzigd. Open de bediening opnieuw.";
+    if (this.master !== "on") return "De fysieke sturing staat uit.";
+    if (!Number.isFinite(a.soc_pct)) return "Wacht op een actuele acculading.";
+    const target = f.target_pct.value === "" ? null : Number(f.target_pct.value);
+    if (this.kind === "charge") {
+      if (a.soc_pct >= 100) return "De accu is al vol.";
+      if (target != null && (target <= a.soc_pct || target < 10)) return "Kies een hoger laaddoel van minstens 10%.";
+      return "";
+    }
+    if (!vpNetEnabled(this.net)) return this.net === "Uit"
+      ? "Netverkoop staat uit. Controleer de instelling en je teruglevertarief bij Prijsbron en regeling."
+      : "De instelling voor netverkoop is onbekend.";
+    const source = f.source.value;
+    if (source === "solar") return "";
+    if (this.strategy !== "Vooruit plannen") return "Kies eerst Vooruit plannen als planningsstrategie.";
+    if (this.dischargeBlock()) return this.dischargeBlock() + ". De accu kan nu niet aan het net leveren.";
+    if (source === "surplus" && a.sale_ok !== true) return "Er is nu geen rendabel accuoverschot beschikbaar.";
+    if (target != null && (vpStopLevel(target) >= a.soc_pct || (source !== "surplus" && target < a.minimum_pct)))
+      return "Kies een verkoopgrens vanaf het minimum en onder de huidige acculading.";
+    return "";
+  }
+  // Home Assistant assigns a boolean to card.preview, including on the live dashboard.
+  updateDialogPreview() {
     const f = this.fields, a = this.data;
-    if (!a) { this.put("notice","Bediening tijdelijk niet beschikbaar."); return; }
+    const block = this.blockReason();
+    if (block) f.override.checked = false;
+    this.put("blocked", block);
+    this.find("#submit").disabled = this.busy || !!block;
+    this.find("#autoStop").hidden = this.kind === "settings" || !!block;
+    if (!a) return;
     if (this.kind === "settings") {
       const low = Number(f.minimum_pct.value);
       const at = low - Number(f.margin_pct.value);
@@ -1210,7 +1338,7 @@ class VitaPowerBediening extends HTMLElement {
         ? "Bij " + peak + "% of lager stopt de opvang van onverwachte huispieken. Dit kan weer vanaf " +
           (peak + 1) + "%. Gepland ontladen volgt het gewone minimum. Een hogere ontlaadgrens gaat altijd voor."
         : "Kies een hele piekgrens van 10 t/m 95%.");
-      this.put("policy", a.active ? "Stop eerst de actieve opdracht om je reserve te wijzigen." : f.enabled.checked
+      this.put("policy", f.enabled.checked
         ? "Bij " + vpFmt(Math.max(10,at),"%") + " of lager aanvullen tot circa " + vpFmt(low,"%") + ". Een hogere installatiegrens gaat voor."
         : "De ontlaadgrens blijft gelden. Automatisch bijladen voor de reserve staat uit.");
       return;
@@ -1233,8 +1361,14 @@ class VitaPowerBediening extends HTMLElement {
     this.put("economy", (a.sale_ok ? "Er is nu een verkoopkans." : "Er is nu geen bevestigde rendabele verkoopkans.") +
       " Je kunt de avondreserve aanspreken. Later terugkopen kan meer kosten dan de verkoop opbrengt. Je minimum blijft gelden.");
     let note = "Na afloop hervat de automatische planning.";
-    if (this.master !== "on") note = "De fysieke sturing staat uit.";
-    else if (sell && !solarSale) {
+    if (!sell && source !== "grid") {
+      const watts = Number(f.watts.value === "custom" ? f.power_w.value : f.watts.value);
+      const minutes = Number(f.minutes.value);
+      if (watts > 0 && watts <= 3680 && minutes > 0 && minutes <= 1440) {
+        const amount = vpFmt(watts * minutes / 60000," kWh",3);
+        note = "Bij constant vermogen in " + minutes + " min circa " + amount + ". Een eerder bereikt doel of minder beschikbaar vermogen verlaagt dit.";
+      }
+    } else if (sell && !solarSale) {
       const available = a.sale_available_kwh;
       const estimate = Number.isFinite(available) && Number.isFinite(a.sale_price)
         ? vpCash(available * a.sale_price) : "onbekend";
@@ -1242,11 +1376,9 @@ class VitaPowerBediening extends HTMLElement {
       const floor = source === "surplus" ? a.sale_floor_pct : a.minimum_pct;
       if (Number.isFinite(floor)) {
         const limit = Math.max(floor, Number(f.target_pct.value) || 0);
-        note += " Stopgrens " + vpFmt(Math.ceil(limit*2.5-1e-8)/2.5,"%") + ".";
+        note += " Stopgrens " + vpFmt(vpStopLevel(limit),"%") + ".";
       }
-      if (this.strategy !== "Vooruit plannen") note = "Kies eerst Vooruit plannen als planningsstrategie.";
     }
-    if (sell && this.net === "Uit") note = "Netverkoop staat uit. Controleer eerst de instelling en je teruglevertarief.";
     this.put("preview", note);
   }
   request() {
@@ -1258,10 +1390,11 @@ class VitaPowerBediening extends HTMLElement {
     });
   }
   submit() {
-    if (this.busy || !this.form.reportValidity()) return;
+    if (this.busy || !this.dialog.open || !this.form.reportValidity()) return;
     try {
       const a = this.data, f = this.fields;
-      if (!a) throw Error("Bediening tijdelijk niet beschikbaar.");
+      const block = this.blockReason();
+      if (block) throw Error(block);
       if (this.kind === "settings") {
         if (JSON.stringify(vpReserve(a)) !== JSON.stringify(this.openedReserve))
           throw Error("De instellingen zijn intussen gewijzigd. Open Reserve opnieuw.");
@@ -1272,7 +1405,6 @@ class VitaPowerBediening extends HTMLElement {
         }
         return this.send({action:"settings", enabled:f.enabled.checked, ...settings});
       }
-      if ((a.active ? a.id : null) !== this.editId) throw Error("De actieve opdracht is gewijzigd. Open de bediening opnieuw.");
       const request = this.request();
       if (vpForcedSale(this.kind, request.source)) {
         if (!f.override.checked) {

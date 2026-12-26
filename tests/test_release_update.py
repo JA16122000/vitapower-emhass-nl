@@ -8,6 +8,7 @@ import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components/vitapower_setup"
@@ -30,6 +31,7 @@ def load(name):
 
 
 files = load("release_files")
+bundle = sys.modules["vp_release_tests.marketplace_bundle"]
 registry = SimpleNamespace(async_get_entity_id=Mock(return_value=None))
 notification = SimpleNamespace(async_create=Mock(), async_dismiss=Mock())
 stubs = {
@@ -84,6 +86,53 @@ class Policy(unittest.TestCase):
 
 
 class Transactions(unittest.TestCase):
+    def test_changed_installer_requires_restart_before_any_new_script_executes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "changed.zip"
+            bundle.running_installer()
+            with ZipFile(bundle.ARCHIVE) as source, ZipFile(archive, "w") as target:
+                for item in source.infolist():
+                    data = source.read(item)
+                    if item.filename == "payload/driver/nl/beheer.py":
+                        data += b"\nraise AssertionError('unexpected new script')\n"
+                    target.writestr(item, data)
+            with patch.object(bundle, "ARCHIVE", archive), patch.object(bundle.runpy, "run_path") as run:
+                self.assertIsNone(files.prepare_release(tmp, "guided"))
+                with self.assertRaisesRegex(ValueError, "herstart"), bundle._package():
+                    self.fail("New scripts ran before restart")
+                run.assert_not_called()
+        with patch.object(bundle, "_installer_modules", return_value=()):
+            self.assertIsNone(files.prepare_release(tmp, "guided"))
+
+    def test_modified_files_after_preview_block_prepared_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "configuration.yaml"
+            config.write_bytes(b"default_config:\n")
+            reviewed = files.prepare_release(root, "monitor")
+            self.assertIsNotNone(reviewed)
+            config.write_bytes(b"default_config:\n# changed\n")
+            with self.assertRaisesRegex(ValueError, "gewijzigd"):
+                files.apply_release(root, "monitor", lambda: None, reviewed)
+            self.assertEqual(config.read_bytes(), b"default_config:\n# changed\n")
+            self.assertFalse((root / "vitapower-monitor.yaml").exists())
+
+    def test_compatible_package_must_match_the_preview_even_with_identical_scripts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "configuration.yaml").write_bytes(b"default_config:\n")
+            reviewed = files.prepare_release(root, "monitor")
+            self.assertIsNotNone(reviewed)
+            changed = root / "replacement.zip"
+            changed.write_bytes(bundle.ARCHIVE.read_bytes())
+            with ZipFile(changed, "a") as archive:
+                archive.comment = b"changed after preview"
+            with patch.object(bundle, "ARCHIVE", changed):
+                self.assertTrue(bundle.compatible_installer())
+                with self.assertRaisesRegex(ValueError, "pakket is gewijzigd"):
+                    files.apply_release(root, "monitor", lambda: None, reviewed)
+            self.assertFalse((root / "vitapower-monitor.yaml").exists())
+
     def test_failed_validation_restores_configuration_and_all_owned_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -130,6 +179,12 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         drivers = patch.object(updater, "release_driver", return_value="managed")
         self.driver_preflight = drivers.start()
         self.addCleanup(drivers.stop)
+        disk = patch.object(updater, "disk_version", return_value="0.5.0b25")
+        self.disk = disk.start()
+        self.addCleanup(disk.stop)
+        preview = patch.object(updater, "prepare_release", return_value=object())
+        self.preview = preview.start()
+        self.addCleanup(preview.stop)
         self.hass.states.is_state.side_effect = lambda entity, value: value == "on" or value == "Automatisch"
         self.hass.config.path.return_value = "/config"
         self.hass.config_entries.async_update_entry.side_effect = lambda entry, *, data: setattr(entry, "data", data)
@@ -193,8 +248,46 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         manager.fetch_latest = fetch
         return manager
 
-    async def test_full_release_uses_two_restart_boundaries_and_only_then_marks_applied(self):
-        versions = iter(("0.5.0b24", "0.5.0b25", "0.5.0b25"))
+    async def test_compatible_upgrade_prepares_before_hold_and_verifies_after_one_restart(self):
+        events = []
+        self.disk.return_value = "0.5.0b24"
+        reviewed = object()
+        async def service(domain, action, data, **kwargs):
+            events.append(action)
+            if action == "install":
+                self.assertIsNone(self.manager.pending)
+                self.disk.return_value = data["version"]
+        self.hass.services.async_call.side_effect = service
+        def preview(root, mode):
+            events.append("preview")
+            self.assertIsNone(self.manager.pending)
+            return reviewed
+        self.preview.side_effect = preview
+        self.manager.release_control.side_effect = lambda: events.append("release")
+        def apply(root, mode, validate, expected):
+            self.assertIs(expected, reviewed)
+            events.append("apply")
+            return {"changed": ["packages/control"], "driver_backup": "backup"}
+        with patch.object(updater, "apply_release", side_effect=apply), patch.object(updater, "verify_release") as verify:
+            await self.manager.check()
+            self.assertEqual(events, ["install", "preview", "release", "apply", "restart"])
+            self.assertEqual(self.manager.pending["stage"], "verify")
+            self.assertNotIn("release_update_applied", self.entry.data)
+            self.assertEqual(self.entry.data["driver_backup"], "backup")
+            verify.assert_not_called()
+            self.hass.data = {}
+            second = self.manager_for("0.5.0b25")
+            await second.check()
+            verify.assert_called_once()
+            second.validate.assert_awaited_once()
+            self.assertEqual(events.count("restart"), 1)
+            self.assertIsNone(second.pending)
+            self.assertEqual(self.entry.data["release_update_applied"], "0.5.0b25")
+            self.assertTrue(self.entry.data["release_update_resume"])
+
+    async def test_incompatible_installer_uses_two_restart_boundaries_and_only_then_marks_applied(self):
+        self.preview.return_value = None
+        versions = iter(("0.5.0b24", "0.5.0b25", "0.5.0b25", "0.5.0b25"))
         with patch.object(updater, "disk_version", side_effect=lambda: next(versions)), \
              patch.object(updater, "apply_release", return_value={"changed": ["packages/control"], "driver_backup": "backup"}) as apply, \
              patch.object(updater, "verify_release") as verify:
@@ -203,7 +296,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
                 "entity_id": "update.marketplace_vitapower", "version": "0.5.0b25"}, blocking=True)
             self.assertEqual(self.entry.data["release_update_pending"]["stage"], "activate")
             self.assertNotIn("release_update_applied", self.entry.data)
-            apply.assert_not_called()  # Never apply assets with old loaded Python.
+            apply.assert_not_called()  # Changed installer must load first.
             self.hass.data = {}  # First actual HA restart.
             second = self.manager_for("0.5.0b25")
             await second.check()
@@ -263,13 +356,55 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         await self.manager.check()
         notification.async_create.assert_called_once()
         self.assertEqual(notification.async_create.call_args.args[-1], updater.DOMAIN + "_update")
-        self.assertIn("download", self.manager.error)
+        self.assertIn("activate", self.manager.error)
         self.assertNotIn("private config", self.manager.error)
         self.assertIsNotNone(self.entry.data["release_update_pending"])
 
-    async def test_unconfirmed_physical_release_blocks_download_and_keeps_hold(self):
-        self.manager.release_control.side_effect = ValueError("not released")
+    async def test_preparation_errors_leave_control_and_profile_alone(self):
+        self.disk.return_value = "0.5.0b24"
+        self.hass.services.async_call.side_effect = TimeoutError("private URL")
         await self.manager.check()
+        self.assertIsNone(self.manager.pending)
+        self.assertIn("voorbereiding", self.manager.error)
+        self.assertNotIn("private", self.manager.error)
+        self.manager.release_control.assert_not_awaited()
+        self.disk.return_value = "0.5.0b25"
+        self.preview.side_effect = ValueError("private config")
+        await self.manager.check()
+        self.assertIsNone(self.manager.pending)
+        self.assertIn("voorbereiding", self.manager.error)
+        self.assertNotIn("private", self.manager.error)
+        self.manager.release_control.assert_not_awaited()
+        self.assertFalse(self.manager.restart_requested)
+
+    async def test_disabling_during_preparation_never_disarms(self):
+        def version():
+            if self.preview.called:
+                self.entry.data.update(auto_update_enabled=False)
+            return "0.5.0b25"
+        self.disk.side_effect = version
+        await self.manager.check()
+        self.assertIsNone(self.manager.pending)
+        self.manager.release_control.assert_not_awaited()
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_disabling_while_recovering_cancels_automatic_resume(self):
+        self.entry.data["release_update_pending"] = {"version": "0.5.0b25", "stage": "download", "resume": True}
+        self.disk.return_value = "0.5.0b24"
+        async def service(domain, action, data, **kwargs):
+            if action == "install":
+                self.disk.return_value = data["version"]
+                await self.manager.set_enabled(False)
+        self.hass.services.async_call.side_effect = service
+        await self.manager.check()
+        self.assertEqual(self.manager.pending["stage"], "activate")
+        self.assertFalse(self.manager.pending["resume"])
+
+    async def test_unconfirmed_physical_release_blocks_changes_and_keeps_hold(self):
+        self.manager.release_control.side_effect = ValueError("not released")
+        with patch.object(updater, "apply_release") as apply:
+            await self.manager.check()
+            apply.assert_not_called()
         self.hass.services.async_call.assert_not_awaited()
         self.assertIsNotNone(self.entry.data.get("release_update_pending"))
         self.assertNotIn("release_update_applied", self.entry.data)

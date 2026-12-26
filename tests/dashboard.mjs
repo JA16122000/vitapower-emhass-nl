@@ -323,7 +323,7 @@ const forced = {kind:"sell",source:"fixed",power_w:1200,minutes:20};
 assert.deepEqual(json(shortcuts(JSON.stringify([["Thuis", {...forced, action:"start",override:true}]]))), [["Thuis",forced]]);
 
 class Field {
-  constructor() { this.value=""; this.checked=false; this.disabled=false; this.children=[]; this.options=[]; }
+  constructor() { this.value=""; this.checked=false; this.disabled=false; this.children=[]; this.options=[]; this.style={}; }
   setAttribute(key,value) {this[key]=value;}
   removeAttribute(key) {delete this[key];}
   prepend(child) {this.children.unshift(child);}
@@ -487,3 +487,128 @@ assert.equal(controls.modes.get("sell").disabled,true);
 assert.match(get("#state").textContent,/niet beschikbaar/);
 await controls.choose("Stand-by");
 assert.deepEqual(actions.pop(),["input_select","select_option",{entity_id:"input_select.vp_mode",option:"Stand-by"}]);
+
+// HA sets a preview *property* both in the editor and on a normal dashboard.
+// Cover the first click, subsequent input events and data updates with a modal open.
+assert.match(markup,/id="autoStop"[^>]*>Stopt vanzelf zodra het eerste doel is bereikt\./);
+assert.match(markup,/id="submit"><\/button>\s*<button id="cancel" type="button">Sluiten/);
+assert.equal(standard.at(-1)[0],"Maximaal verkopen dit kwartier");
+for (const preview of [true,false]) {
+  const panel=controls;
+  panel.preview=preview;
+  panel.hass=peakHass();
+  for (const key of ["charge","sell","settings"]) {
+    panel.modes.get(key).onclick();
+    assert.equal(get("dialog").open,true);
+    assert.equal(get("#autoStop").hidden,key!=="charge"); // no available sale surplus
+    assert.equal(get("#submit").textContent,key==="settings" ? "Reserve opslaan" : "Start nu");
+    if (key==="charge") assert.match(get("#preview").textContent,/0,2 kWh/);
+    panel.preview=!preview;
+    panel.form.oninput({target:fields.minutes});
+    panel.hass=peakHass({soc_pct:19.2});
+    assert.equal(panel.preview,!preview);
+    get("#cancel").onclick();
+    assert.equal(get("dialog").open,false);
+    panel.preview=preview;
+  }
+  for (const shortcut of get("#presets").children) {
+    // Saved shortcuts are rows, built-ins are buttons.
+    if (shortcut.onclick) shortcut.onclick();
+    else shortcut.children[0].onclick();
+    assert.equal(get("dialog").open,true);
+    get("#cancel").onclick();
+  }
+  assert.equal(actions.length,0);
+}
+
+// Selected mode, dispatch acknowledgement and independent AC reading are distinct.
+const low=peakHass({soc_pct:14.8});
+low.states["sensor.vp_regelstatus"]={state:"Rust",attributes:{measured_ac_w:-3201}};
+low.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 0 W"};
+low.states["input_select.vp_netverkoop"]={state:"Uit"};
+controls.hass=low;
+assert.equal(get("#mode").textContent,"Automatisch");
+assert.match(get("#context").textContent,/Rust · Bevestigd · 0 W · Gemeten -3\.201 W/);
+assert.equal(get("#fill").style.width,"14.8%");
+assert.equal(get("#minimum").style.left,"15%");
+assert.equal(get("#floor").style.left,"20%");
+assert.equal(get("#resumeLabel").textContent,"Hervatten 21%");
+assert.equal(get("#summary")["data-peak"],"blocked");
+assert.equal(controls.captions.get("Ontladen").textContent,"Minimum bereikt");
+assert.equal(controls.captions.get("sell").textContent,"Netverkoop uit");
+assert.equal(controls.modes.get("Ontladen").disabled,true);
+await controls.choose("Ontladen");
+low.states["sensor.vp_opdrachtstatus"]={state:"Onbevestigd"};
+controls.hass=low;
+assert.match(get("#context").textContent,/Onbevestigd/);
+low.states["sensor.vp_regelstatus"]={state:"Laden",attributes:{restored:true,measured_ac_w:-1234}};
+controls.hass=low;
+assert.match(get("#context").textContent,/Regelstatus onbekend/);
+assert.doesNotMatch(get("#context").textContent,/Gemeten/);
+for (const source of ["max","fixed","surplus","solar"]) {
+  controls.open("sell",{source,power_w:1000,minutes:10});
+  assert.equal(get("#submit").disabled,true);
+  assert.match(get("#blocked").textContent,/Netverkoop staat uit/);
+  fields.override.checked=true;
+  await controls.submit();
+  get("#cancel").onclick();
+}
+assert.equal(actions.length,0);
+for (const [soc,disabled] of [[null,true],[15.2,true],[15.6,false]]) {
+  controls.hass=peakHass({soc_pct:soc});
+  assert.equal(controls.modes.get("Ontladen").disabled,disabled);
+}
+// Being below the peak threshold alone does not lock manual discharge.
+await controls.choose("Ontladen");
+assert.deepEqual(actions.pop(),["input_select","select_option",{entity_id:"input_select.vp_mode",option:"Ontladen"}]);
+controls.hass=peakHass({soc_pct:20.4,peak_allowed:true,peak_reason:"Accustand laat piekopvang toe."});
+assert.equal(get("#summary")["data-peak"],"allowed");
+controls.hass=peakHass({soc_pct:20.4,peak_allowed:false});
+assert.equal(get("#summary")["data-peak"],"blocked");
+controls.hass=peakHass({soc_pct:14.8});
+controls.open("sell",forced);
+assert.equal(get("#submit").disabled,true);
+assert.match(get("#blocked").textContent,/Minimum bereikt/);
+fields.source.value="solar";
+controls.form.oninput({target:fields.source});
+assert.equal(get("#submit").disabled,false);
+assert.equal(get("#autoStop").hidden,false);
+get("#cancel").onclick();
+
+controls.hass=peakHass();
+controls.open("sell",forced);
+fields.override.checked=true;
+controls.hass=low;
+assert.equal(fields.override.checked,false);
+controls.hass=peakHass();
+await controls.submit();
+assert.match(get("#notice").textContent,/risico/);
+get("#cancel").onclick();
+assert.equal(actions.length,0);
+
+// A stale target or loss of control while the dialog is open must block submission.
+controls.open("charge",standard[0][1]);
+assert.match(get("#blocked").textContent,/hoger laaddoel/);
+assert.equal(get("#submit").disabled,true);
+const off=peakHass({soc_pct:14.8});
+off.states["input_boolean.vp_control_enabled"]={state:"off"};
+controls.hass=off;
+await controls.submit();
+assert.match(get("#blocked").textContent,/sturing staat uit/);
+assert.equal(actions.length,0);
+get("#cancel").onclick();
+
+// A quick second tap while the service is pending must never send a second request.
+let finish;
+controls.hass={...peakHass(),callService:(...args)=>new Promise(resolve=>{finish=resolve;actions.push(json(args));})};
+controls.choose("charge");
+const pending=get("#submit").onclick();
+assert.equal(get("#submit").disabled,true);
+await get("#submit").onclick();
+assert.equal(actions.length,1);
+finish();
+await pending;
+assert.equal(get("dialog").open,false);
+await controls.submit();
+assert.equal(actions.length,1);
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",power_w:800,minutes:15}]);

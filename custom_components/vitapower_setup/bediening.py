@@ -18,6 +18,7 @@ from .reserve import Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sa
 ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
+WAIT_LIMIT = "reserve_wait_limit_ts"
 
 
 def number(value):
@@ -37,7 +38,8 @@ class Panel:
         self.job = None
         self.lock = asyncio.Lock()
         self.peak = PeakWindow()
-        self.recovery = Recovery()
+        self.recovery = Recovery(startup_at=time() if hass.is_running is False else None,
+                                 wait_limit=entry.data.get(WAIT_LIMIT))
         self.stopped = StoppedNearTarget()
         self.min_at = 0
         self.last_minimum = None
@@ -100,12 +102,12 @@ class Panel:
         return ""
 
     def snapshot(self, now):
-        soc, _ = self.sample("soc", now, 20, "%")
+        soc, ts = self.sample("soc", now, 20, "%")
         if soc is not None and not 0 <= soc <= 100:
             soc = None
         ac, ta = self.sample("battery_power", now, 16, "W")
         grid, tg = self.sample("grid_power", now, 5, "W")
-        ack, _ = self.sample("confirmed_setpoint", now, 16, "W")
+        ack, tc = self.sample("confirmed_setpoint", now, 16, "W")
         if self.value("binary_sensor.vp_dispatch_confirmed") != "on":
             ack = None
         low = number(self.value(self.hw.get("soc_min")))
@@ -129,8 +131,13 @@ class Panel:
         rows = self.rows(now)
         row = rows[0] if rows else {}
         floor, available = sale_info(row, minimum, soc)
+        # Verifieer ook fysiek rustvermogen. Een bevestigd nulpunt alleen
+        # sluit zelfstandig ontladen tijdens de herstart niet uit.
+        boot = self.recovery.startup_at
+        idle = (boot is not None and healthy and ack == 0 and abs(ac) <= 45
+                and min(ts, ta, tg, tc) >= boot and self.value("sensor.vp_p1_status") == "ok")
         return dict(soc=soc, minimum=minimum, high=high, guard=guard, healthy=healthy, grid=grid,
-                    ac=ac, ta=ta, tg=tg, ack=ack, rows=rows, sale_floor=floor, available=available,
+                    ac=ac, ta=ta, tg=tg, ack=ack, idle=idle, rows=rows, sale_floor=floor, available=available,
                     buy=number(row.get("price")), sell=number(row.get("export_price")))
 
     def measure(self, now, v):
@@ -212,7 +219,7 @@ class Panel:
         stopped = self.stopped.observed(v["soc"], v["minimum"], v["ac"], v["ta"],
                                         v.get("ack") if auto and v["healthy"] and self.cfg["enabled"] else None)
         watts = self.recovery.update(now, v["soc"], self.cfg, v["minimum"], v["guard"], plan,
-                                     auto and v["healthy"], stopped=stopped)
+                                     auto and v["healthy"], stopped=stopped, idle=v.get("idle", False))
         status = self.recovery.reason
         if self.job:
             status = "Laden" if self.job["kind"] == "charge" else "Verkopen"
@@ -269,6 +276,18 @@ class Panel:
                     await self.finish(reason)
                     return
             self.publish(now, v)
+            # Alleen een bovengrens bewaren, nooit toestemming of een opdracht.
+            # Eerste publicatie tijdens setup en handmatige acties schrijven dit niet.
+            limit = self.recovery.wait_limit
+            if (not self.closed and self.hass.is_running is True
+                    and self.entry.data.get(WAIT_LIMIT) != limit
+                    and self.hass.config_entries.async_get_entry(self.entry.entry_id) is self.entry):
+                data = dict(self.entry.data)
+                if limit is None:
+                    data.pop(WAIT_LIMIT, None)
+                else:
+                    data[WAIT_LIMIT] = limit
+                self.hass.config_entries.async_update_entry(self.entry, data=data)
 
     async def handle(self, call):
         if call.context.user_id:

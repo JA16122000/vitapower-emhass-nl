@@ -1,4 +1,4 @@
-"""Transactional application of one release, using the freshly loaded installer.
+"""Transactional application of one release, using the running installer.
 
 Blocking file work belongs in an executor. Never imports or reloads downloaded
 Python into a running Home Assistant process.
@@ -7,7 +7,10 @@ from hashlib import sha256
 import os
 from pathlib import Path
 
-from .marketplace_bundle import _package, _path, DRIVER, check_guarded_driver, driver_manager, install_bundle, preview_bundle
+from .marketplace_bundle import (
+    _package, _path, DRIVER, check_guarded_driver, compatible_installer,
+    driver_manager, install_bundle, preview_bundle,
+)
 from .marketplace_config import _read, _regular, _stage, _sync_directory, apply_config, prepare_config
 
 
@@ -20,9 +23,9 @@ def preview_release(root, mode):
     return assets, registration, driver
 
 
-def release_driver(root, mode):
+def release_driver(root, mode, running=False):
     """Both initial preflight and final activation require an identified managed driver."""
-    driver = check_guarded_driver(root) if mode == "guided" else None
+    driver = check_guarded_driver(root, running=running) if mode == "guided" else None
     # A pending install or restore describes its target, not the active driver.
     # Only the wizard may finish that separately reviewed transaction.
     if driver is not None and driver.startswith("Onderbroken bewerking"):
@@ -54,10 +57,19 @@ def _restore_registration(root, before, desired):
         _sync_directory(dest.parent)
 
 
-def apply_release(root, mode, validate):
+def prepare_release(root, mode):
+    """Preview compatible data while the old installation is still in control."""
+    return preview_release(root, mode) if compatible_installer() else None
+
+
+def apply_release(root, mode, validate, reviewed=None):
     """Keep private values; roll back owned assets, registration and driver on failure."""
     root = Path(root)
-    return _apply_preview(root, mode, validate, preview_release(root, mode))
+    if reviewed is None:
+        reviewed = preview_release(root, mode)
+    elif not compatible_installer():
+        raise ValueError("De installatiehulp is gewijzigd sinds de voorcontrole.")
+    return _apply_preview(root, mode, validate, reviewed)
 
 
 def read_only_driver(root):
@@ -93,6 +105,8 @@ def _apply_preview(root, mode, validate, reviewed):
     before = {name: _read(root, name) for name in registration["versions"]}
     result = {"changed": [], "backups": [], "driver_backup": None}
     with _package() as package:
+        if package[4] != assets["versions"]["$bundle"]:
+            raise ValueError("Het pakket is gewijzigd sinds de voorcontrole.")
         manager = driver_manager(package, nl=True)
 
         def finish():
