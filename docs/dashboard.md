@@ -339,4 +339,14 @@ Hoeveel van de opgenomen energie levert de accu weer terug? Levert de accu 5,1 k
 
 Voor een geldig resultaat moet de laadstatus tot 80% of lager zijn gedaald en moet de accu minstens 1 kWh hebben geleverd. Een plan dat nooit 100% haalt, levert geen volledige cyclus op. De sensor toont dan geen nieuwe uitslag. Je hoeft de laadgrenzen hiervoor niet te wijzigen.
 
-Het is een schatting op basis van de gemelde AC-vermogens en de tijd tussen de ontvangen metingen. Als metingen wegvallen, meer dan acht seconden uit elkaar liggen of de installatie opnieuw start, vervalt de lopende cyclus. De laatste geldige uitslag voor hetzelfde apparaat blijft staan. De attributen tonen de meetstatus, de energie in beide richtingen, de laagste laadstatus, de duur en het eindtijdstip.
+De berekening gebruikt gemeten AC-vermogen en de verstreken tijd tussen de ontvangen metingen. Bij de snelle lokale driver verschijnt het accupercentage minder vaak dan het vermogen. Komt een nieuw percentage binnen terwijl de laatste AC-meting al verwerkt is, dan wacht de meter op een nieuw vermogensrapport. Hij telt geen energie dubbel.
+
+**De meetstatus lezen**
+
+- `waiting_full` betekent dat de sensor wacht tot de accu 100% bereikt zonder te ontladen. Bij `ready` kan de eerste ontlading de meting starten.
+- `measuring` betekent dat de meting loopt. Bij `confirming_full` controleert de sensor of de lading na het bijladen stabiel op 100% blijft.
+- Bij `source_unavailable` ontbreekt een bruikbaar meetpaar. Bekijk `last_gap` voor het laatste tijdstip en de reden. Een meetonderbreking hoeft geen storing van de accu te betekenen.
+
+De snelle driver accepteert maximaal drie seconden tussen AC-rapporten en acht seconden tussen rapporten van het accupercentage. Bij een echt meetgat vervalt de lopende poging. De laatste volledige uitslag blijft voor hetzelfde apparaat beschikbaar. Als er nog geen volledig resultaat is, kan de waarde onbekend zijn.
+
+Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont `interrupted_cycle` het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.

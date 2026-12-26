@@ -1,4 +1,5 @@
 """VitaPower NL transport. One HA unit, one command path, matched acknowledgements."""
+from dataclasses import replace
 from time import monotonic
 from homeassistant.exceptions import HomeAssistantError
 from modbus_connection import ModbusError
@@ -21,6 +22,9 @@ class ManagedBus(ReadOnlyBus):
         self.rejected=0
         self.last_ack_ms=None
         self.last_ack_power=None
+        self.last_ack_command=None
+        self.shortened_dispatches=0
+        self.submit_step=None
 
     def fresh_ack(self,key):
         if self.last_seen is None or self._closed:
@@ -51,12 +55,15 @@ class ManagedBus(ReadOnlyBus):
 
     async def submit(self,command):
         """Only dispatch and releasing our own grant may reach FC16."""
+        self.submit_step = "bus_wait"
         async with self._io:
             require(not self._closed and self.controller is not None, 'link closed')
             ctrl=self.controller
             start=monotonic()
             try:
+                self.submit_step = "pre_read"
                 current=await self._readback()
+                self.submit_step = "ownership"
                 require(not self._closed, 'link closed')
                 if current[0]!=0 and current!=self.owned and current!=self.pending:
                     self.owned=self.pending=None
@@ -65,7 +72,9 @@ class ManagedBus(ReadOnlyBus):
                     reply=current
                     if current[0]!=0:
                         self.dispatch_writes += 1
+                        self.submit_step = "release_write"
                         await self._writer.write_registers(DISPATCH_ADDRESS,list(STOP_REGISTERS))
+                        self.submit_step = "release_readback"
                         reply=await self._readback()
                         if reply[0]!=0:
                             raise ModbusError('Release unconfirmed')
@@ -73,7 +82,9 @@ class ManagedBus(ReadOnlyBus):
                     self.publish(reply)
                     self.released+=1
                     self.last_ack_power=None
+                    self.last_ack_command=None
                     return
+                self.submit_step = "request_check"
                 require(type(command) is DispatchCommand and 1<=command.duration<=21,
                         'invalid command')
                 require(self.pending is None and (current[0]==0 or current==self.owned),
@@ -85,18 +96,39 @@ class ManagedBus(ReadOnlyBus):
                     require(command.power==0 and current[0]==1 and
                             current==self.owned==ctrl._holding_owned,
                             'normal stop lost ownership')
+                if current[0] == 0 and self.pending is None:
+                    # A previously accepted grant may have ended while waiting
+                    # on the bus. It is no longer proof of an ongoing transfer.
+                    self.owned = None
+                    self.last_ack_power = None
+                    self.last_ack_command = None
+                self.submit_step = "second_permit"
                 permit(ctrl,-command.power)
-                require(command.duration<=ctrl._duration()+1,'request expired')
+                self.submit_step = "remaining_time"
+                # A slow pre-read can consume whole seconds. Narrow only the
+                # duration, after BOTH checks, without resetting either clock.
+                # Never rescue a nearly expired request or retry a write.
+                remaining = ctrl._duration()
+                shortened = command.duration > remaining
+                if shortened:
+                    require(remaining > 2, 'request expired')
+                    command = replace(command, duration=remaining)
                 words=command.registers()
                 self.pending=tuple(words[:9])
                 self.dispatch_writes += 1
+                self.submit_step = "write"
                 await self._writer.write_registers(DISPATCH_ADDRESS,list(words))
+                self.submit_step = "readback"
                 reply=await self._readback()
+                self.submit_step = "match_ack"
                 if reply!=self.pending:
                     raise ModbusError('Dispatch readback mismatch')
                 self.owned,self.pending=reply,None
+                self.submit_step = "publish_ack"
                 self.publish(reply)
                 self.accepted+=1
+                self.shortened_dispatches += int(shortened)
+                self.last_ack_command = command
                 self.last_ack_ms=round((monotonic()-start)*1000,1)
                 self.last_ack_power=-command.power
             except BaseException as error:

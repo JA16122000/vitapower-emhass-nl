@@ -34,6 +34,14 @@ De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd st
 
 **Zelf controleren.** Bekijk in Home Assistant de geschiedenis van `sensor.vp_grid_power` (netafname positief), `sensor.vp_confirmed_setpoint` (ontladen negatief) en `sensor.vp_battery_power` (werkelijke afgifte positief). `sensor.vp_peak_tracking` toont het gevolgde ontlaadvermogen in watt zodra de metingen overeenkomen. Een waarde van 0 W betekent dat de regeling op dat moment geen stabiele ontlading bevestigt. Dit is geen vermogensopdracht. Korte netafname of teruglevering blijft mogelijk tijdens het op- en afregelen.
 
+## Wisseling van het plan en hervatten na 0 W
+
+EMHASS kan de verwachte afname bijstellen terwijl de driver een opdracht verwerkt. Als beide plannen ontladen voor het huis vragen, volgt de regeling het gemeten verbruik. Vanaf 0.6.5 hoeft een gewijzigde prognose dan niet altijd een tussenstap via 0 W te geven.
+
+Deze uitzondering geldt alleen voor een eigen, bevestigde ontlading in **Automatisch** met **Vooruit plannen** en netverkoop **Uit**. De regelaar toetst opnieuw of de gemeten huisvraag de opdracht dekt, het omvormervermogen overeenkomt en de ondergrenzen gelijk blijven. Het plan, de sessie, het profiel, het apparaat en alle stroom- en vermogensgrenzen moeten geldig blijven. Bij twijfel vervalt de uitzondering. Een overgang naar rust of laden blijft een reden om de eerdere ontlading te stoppen.
+
+Na een bevestigde 0 W kan de regeling een nieuwe ontlading voor het huis eerder beoordelen. Daarvoor moeten de P1-meter en de omvormer na minstens 3,2 seconden stabiele metingen opnieuw een actuele waarde leveren. Het gemeten AC-vermogen moet binnen 45 W van nul liggen en de netafname moet minstens 100 W zijn. Een onderbreking van dit bewijs laat de wachttijd opnieuw beginnen. De sensor `binary_sensor.vp_idle_import` geeft alleen de meetvoorwaarde aan. De opdracht moet ook dan alle gebruikelijke controles doorlopen.
+
 ## Vooruit plannen en een avondoverschot verkopen
 
 Kies op het volledige dashboard **Automatisch** en onder **Planningsstrategie** de optie **Vooruit plannen**. EMHASS vergelijkt de bekende kwartieren van vandaag en, zodra de volledige tarieven en prognoses beschikbaar zijn, morgen. Hierdoor kan de accu voor een dure ochtend laden, het huis tijdens die ochtend voeden en tussen twee dure perioden opnieuw uit het net laden. De kosten, het verwachte verbruik, de rendementen en de beschikbare capaciteit bepalen het laadniveau. Iedere berekening begint met de gemeten acculading. Een handmatige laadbeurt verandert die beginstand. De planner leert daar geen persoonlijke prijsgrens uit. **Prijsbanden** blijft de standaard bij een bestaande of nieuwe installatie.

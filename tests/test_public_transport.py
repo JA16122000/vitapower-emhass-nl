@@ -1,7 +1,7 @@
 """Isolated NL bootstrap and dispatch tests, with a memory-only unit and HA boundaries."""
 import asyncio
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib
 import importlib.util
 import json
@@ -66,6 +66,8 @@ class Coordinator:
         self.device = device
         self.poll = poll
         self.polling = False
+        self.ac_gaps_over_3s = self.ac_interleaved_polls = 0
+        self.ac_last_gap_at = self.ac_max_interval_ms = None
         self.firmware = NS(checking=False)
         self.groups = {"battery", "inverter", "system", "dispatch"} if readings else {"settings"}
 
@@ -205,6 +207,124 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.unit.writes[-1][1][0], 0)
             self.assertEqual(self.unit.reads[-1], (0x0880, 1))
 
+    async def test_slow_pre_read_can_only_shorten_the_original_grant(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            control = sys.modules[PACKAGE + ".control"]
+            clock = Mock(return_value=1000.01)
+            self.unit.before_read = lambda: setattr(clock, "return_value", 1002.41)
+            with patch.object(control, "monotonic", clock), patch.object(control, "time", clock):
+                await ctrl.async_set_setpoint(-730)
+                original = ctrl._issued_wall, ctrl._expires
+                await ctrl.async_set_mode("on")
+                self.assertEqual((ctrl._issued_wall, ctrl._expires), original)
+                self.assertEqual(ctrl._duration(), 19)
+            self.assertEqual(len(self.unit.writes), 1)
+            self.assertEqual(self.unit.words, [1, 0, 32730, 0, 32000, 2, 25, 0, 19])
+            self.assertEqual(bus.owned, tuple(self.unit.words))
+            self.assertEqual(bus.shortened_dispatches, 1)
+            self.assertEqual(ctrl.device.dispatch_command.duration, 19)
+            self.assertEqual(bus.fresh_ack("dispatch_duration"), 19)
+            self.assertEqual(ctrl.dispatch_failures, 0)
+
+    async def test_near_expiry_is_not_rescued_by_shortening(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            # A delayed mode action leaves 4 s initially, then 2 s after reading.
+            await ctrl.async_set_setpoint(650)
+            ctrl._expires -= 17.5
+            self.unit.before_read = lambda: setattr(ctrl, "_expires", ctrl._expires - 2)
+            with self.assertRaises(Refused):
+                await ctrl.async_set_mode("on")
+            self.assertEqual(ctrl.last_failure_substage, "remaining_time")
+            self.assertEqual(ctrl.last_failure_kind, "request expired")
+            self.assertEqual((ctrl.mode, ctrl.setpoint), ("auto", 0))
+            self.assertFalse(self.unit.writes)
+
+    async def test_timeout_identifies_blocked_step_and_retains_shared_deadline(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            control = sys.modules[PACKAGE + ".control"]
+            self.assertEqual(control.WRITE_TIMEOUT, 3)
+            await ctrl.async_set_setpoint(-300)
+            async def blocked(*args):
+                await asyncio.Event().wait()
+            self.unit.read_holding_registers = blocked
+            with patch.object(control, "WRITE_TIMEOUT", 0.03), self.assertRaises(Refused):
+                await ctrl.async_set_mode("on")
+            self.assertEqual(ctrl.last_failure_kind, "TimeoutError")
+            self.assertEqual(ctrl.last_failure_substage, "pre_read")
+            self.assertFalse(self.unit.writes)
+
+    async def test_second_permit_plan_stop_after_active_and_expired_grants(self):
+        for active in (True, False):
+            self.unit = Unit()
+            with self.subTest(active=active), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                await ctrl.async_set_setpoint(-900)
+                await ctrl.async_set_mode("on")
+                if not active:
+                    self.unit.words[0] = 0
+                def changed(controller, power):
+                    if power:
+                        self.assertEqual(bus.owned is not None, active)
+                        self.assertEqual(bus.last_ack_power, -900 if active else None)
+                        raise CeasePower("plan")
+                with patch.object(sys.modules[PACKAGE + ".managed"], "permit", changed):
+                    if active:
+                        await ctrl.async_set_setpoint(-1100)
+                    else:
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_setpoint(-1100)
+                self.assertEqual(len(self.unit.writes), 2 if active else 1)
+                self.assertEqual(ctrl.zero_transitions["plan"], int(active))
+                event = ctrl.recent_dispatch_events[-1]
+                self.assertEqual(event["substage"], "second_permit")
+                self.assertEqual(event["kind"], "plan")
+                self.assertEqual(event["requested_w"], -1100)
+                if active:
+                    self.assertEqual(event["event"], "zero_confirmed")
+                    self.assertEqual(self.unit.words[:3], [1, 0, 32000])
+                    self.assertEqual((ctrl.mode, ctrl.setpoint), ("on", 0))
+                else:
+                    self.assertEqual(event["event"], "failure")
+                    self.assertEqual((ctrl.mode, ctrl.setpoint), ("auto", 0))
+
+    async def test_history_is_bounded_sanitized_and_passive_to_fetch(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            await ctrl.async_set_setpoint(1200)
+            await ctrl.async_set_mode("on")
+            limits = sys.modules[PACKAGE + ".limits"]
+            with patch.object(limits, "permit", side_effect=Refused("VitaPower: sensor.private_id")):
+                for i in range(35):
+                    with self.assertRaises(Refused):
+                        await ctrl.async_set_setpoint(1000 + i)
+                        await ctrl.async_set_mode("on")
+                    if i == 0:
+                        self.assertEqual(ctrl.recent_dispatch_events[-1]["release"], "confirmed")
+            coordinator = Coordinator(self.hass, self.entry, "test", ctrl.device, None, None)
+            coordinator.last_update_success = False
+            coordinator._period = 0.9
+            coordinator.data = None
+            self.entry.runtime_data = NS(controller=ctrl, readings=coordinator, settings=coordinator)
+            calls = len(self.unit.reads), len(self.unit.writes)
+            diag = importlib.import_module(PACKAGE + ".diagnostics")
+            result = await diag.async_get_config_entry_diagnostics(self.hass, self.entry)
+            self.assertEqual((len(self.unit.reads), len(self.unit.writes)), calls)
+            self.assertEqual(result["dispatch_failures"], 35)
+            self.assertEqual(result["last_failure_substage"], "first_permit")
+            history = result["recent_dispatch_events"]
+            self.assertEqual(len(history), 32)
+            self.assertEqual(history[-1]["requested_w"], 1034)
+            self.assertIsNotNone(datetime.fromisoformat(history[-1]["at"]).tzinfo)
+            for private in ("sensor.private_id", self.hass.profile, self.entry.data["host"]):
+                self.assertNotIn(private, json.dumps(result))
+            history[-1]["kind"] = "changed"
+            self.assertNotEqual(ctrl.recent_dispatch_events[-1]["kind"], "changed")
+
     async def test_unknown_owner_is_not_overwritten_or_stopped(self):
         with isolated(self.unit) as driver:
             ctrl = await self.arm(driver)
@@ -229,6 +349,8 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(ctrl.device.modbus_unit.owned)
             self.assertEqual(ctrl.device.modbus_unit.accepted, 0)
             self.assertEqual(ctrl.mode, "auto")
+            self.assertEqual(ctrl.last_failure_substage, "match_ack")
+            self.assertEqual(ctrl.recent_dispatch_events[-1]["release"], "pending")
 
     async def test_replacement_during_read_never_receives_power(self):
         with isolated(self.unit) as driver:
@@ -239,6 +361,8 @@ class Transport(unittest.IsolatedAsyncioTestCase):
                 await ctrl.async_set_mode("on")
             self.assertFalse(self.unit.writes)
             self.assertEqual(ctrl.setpoint, 0)
+            self.assertEqual(ctrl.last_failure_substage, "second_permit")
+            self.assertEqual(ctrl.recent_dispatch_events[-1]["release"], "not_required")
 
     async def test_loss_of_profile_releases_an_existing_grant(self):
         with isolated(self.unit) as driver:
@@ -276,13 +400,117 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.unit.writes)
 
 
+class PollPacing(unittest.IsolatedAsyncioTestCase):
+    """Run the actual coordinator, vendor polling and read-only bus on a virtual clock."""
+
+    async def simulate(self, slow_s, *, busy=False, ac_count=3, bms=102, fail=None):
+        class Base:
+            @classmethod
+            def __class_getitem__(cls, item):
+                return cls
+
+            def __init__(self, hass, logger, *, config_entry, **kwargs):
+                self.hass = hass
+                self.name = kwargs["name"]
+                self.config_entry = config_entry
+
+        unit = Unit()
+        with isolated(unit) as driver:
+            sys.modules["homeassistant.config_entries"] = NS(ConfigEntry=object)
+            sys.modules["homeassistant.helpers"].device_registry = NS()
+            sys.modules["homeassistant.helpers.update_coordinator"] = NS(
+                DataUpdateCoordinator=Base, UpdateFailed=Refused)
+            sys.modules[PACKAGE + ".limits"].LocalLimits = Mock()
+            del sys.modules[PACKAGE + ".coordinator"]
+            module = importlib.import_module(PACKAGE + ".coordinator")
+            now = 100.0
+            async def sleep(delay):
+                nonlocal now
+                now += delay
+            async def read(address, count):
+                unit.reads.append(address)
+                await sleep(0.15 if address == 0x0400 else slow_s)
+                if address == fail:
+                    raise ModbusError("synthetic failure")
+                return [bms if index == 0x0115 else 0 for index in range(address, address+count)]
+
+            unit.read_holding_registers = read
+            bus = driver.ReadOnlyBus(unit)
+            bus.controller = NS(busy=busy)
+            device = driver.VitaPower(bus, serial_number="TEST")
+            device.identity = NS(serial_number="TEST", firmware_inverter="test")
+            hass = NS(is_stopping=False)
+            cls = module.VitaPowerDataUpdateCoordinator
+            with patch.object(cls, "_registered_device", return_value=None):
+                co = cls(hass, NS(pref_disable_polling=False), "test", device,
+                         device.async_update_readings, timedelta(seconds=.9), readings=True)
+            co.firmware = NS(verified=True, version=NS(bms_raw=102), checked_at=now,
+                             wrong_device=False, lost=Mock())
+            co._observe_firmware = AsyncMock()
+            co._clock_task = object()
+            co.last_update_success = True
+            groups = frozenset(("inverter", "battery", "dispatch", "system"))
+            co.data = module.ReadingReport(groups, {}, dict.fromkeys(groups, now), {}, None)
+            snapshots = []
+            async def refresh():
+                hass.is_stopping = True  # terminate the synthetic loop on any exception
+                co.data = await co._async_update_data()
+                snapshots.append(co.data)
+                hass.is_stopping = len(bus.ac_receipts) >= ac_count or bool(co.data.failed)
+                if len(snapshots) > 8:
+                    hass.is_stopping = True
+                    raise AssertionError("unexpected catch-up")
+            co.async_refresh = refresh
+            with patch.object(module._LOGGER, "exception", side_effect=AssertionError), \
+                    patch.object(module, "asyncio", NS(sleep=sleep)), \
+                    patch.object(module, "monotonic", lambda: now), \
+                    patch.object(sys.modules[PACKAGE + ".passive"], "monotonic", lambda: now):
+                await co._run_clock()
+            self.assertFalse(unit.writes)
+            return co, unit.reads, snapshots
+
+    async def test_slow_groups_share_one_due_ac_tick_without_extra_reads(self):
+        old, old_reads, _ = await self.simulate(1.0, busy=True)
+        new, reads, snapshots = await self.simulate(1.0)
+        self.assertCountEqual(old_reads, reads)
+        self.assertEqual(reads, [0x0400, 0x0100, 0x0400, 0x0880, 0x08D4, 0x0400])
+        self.assertEqual(old.ac_max_interval_ms, 3270)
+        self.assertEqual(new.ac_max_interval_ms, 2270)
+        self.assertEqual((old.ac_gaps_over_3s, new.ac_gaps_over_3s), (1, 0))
+        self.assertIsNotNone(datetime.fromisoformat(old.ac_last_gap_at).tzinfo)
+        self.assertEqual((old.ac_interleaved_polls, new.ac_interleaved_polls), (0, 1))
+        self.assertEqual(len(snapshots), 2)
+        self.assertAlmostEqual(snapshots[0].captured_s["battery"], 102.05)
+        self.assertAlmostEqual(snapshots[0].captured_s["inverter"], 102.20)
+        for group in ("dispatch", "system", "battery"):
+            self.assertEqual(snapshots[0].captured_s[group], snapshots[1].captured_s[group])
+
+    async def test_fast_or_slightly_delayed_bus_has_no_duplicate_tick(self):
+        for delay in (.15, .40):
+            with self.subTest(delay=delay):
+                co, reads, _ = await self.simulate(delay, ac_count=5)
+                self.assertEqual(len(reads), 8)
+                self.assertEqual(reads.count(0x0400), 5)
+                self.assertEqual(co.ac_interleaved_polls, int(delay == .40))
+                receipts = list(co.device.modbus_unit.ac_receipts)
+                self.assertTrue(all(b-a >= .899 for a,b in zip(receipts, receipts[1:])))
+
+    async def test_changed_bms_or_failed_read_does_not_get_interleaved(self):
+        changed, _, _ = await self.simulate(1, bms=103, ac_count=1)
+        failed, _, snapshots = await self.simulate(1, fail=0x0100, ac_count=1)
+        self.assertEqual(changed.ac_interleaved_polls, 0)
+        self.assertEqual(failed.ac_interleaved_polls, 0)
+        self.assertIn("battery", snapshots[0].failed)
+        failed.firmware.lost.assert_called_once()
+
+
 class Compatibility(unittest.TestCase):
     def test_domain_version_and_existing_translations(self):
         old = ROOT / "driver" / DRIVER.name
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.2")
+        self.assertEqual(current["version"], "0.6.5")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

@@ -73,6 +73,49 @@
   {% do returns(-(req.state|float) if ok else 0) %}
 {%- endmacro %}
 
+{# The tracking sensor's 0 W also means "no evidence". Observe zero separately
+   on both clocks so a transient export or AC excursion breaks the interval.
+   A release, pause, fault or change of owner after the command disqualifies
+   it from the shortcut. The normal takeover and recovery paths still apply. #}
+{% macro idle_import(hw, now_s, prior, returns, event=none) -%}
+  {% set req = states[hw.writer_number] %}
+  {% set sent = as_timestamp(req.last_changed,0) if req is not none else 0 %}
+  {% set tick = as_timestamp(prior.last_reported,0) if prior is defined and prior is not none else 0 %}
+  {% if not (0 < tick and 0 <= now_s-tick <= 2.5 and not prior.attributes.get('restored',false)
+          and 0 < sent <= now_s and req.attributes.get('unit_of_measurement') == 'W'
+          and req.state|float(none) == 0 and (released|as_function)(hw,now_s)) %}
+    {% do returns(false) %}
+  {% else %}
+    {% set run = namespace(ok=true) %}
+    {# A healthy meter must not conceal a gap in the other device's clock. #}
+    {% if event is not none and prior.state == 'on' %}
+      {% set stamp = sample_time|as_function %}
+      {% set gap = 8 if event.entity_id == 'sensor.vp_confirmed_setpoint' else 2.5 %}
+      {% set run.ok = 0 <= stamp(event.to_state,true)-stamp(event.from_state,true) <= gap %}
+    {% endif %}
+    {% for id,expected,age in [('input_select.vp_mode','Automatisch',none),('input_select.vp_strategy','Vooruit plannen',none),
+        ('input_boolean.vp_control_enabled','on',none),('input_boolean.vp_control_paused','off',none),
+        ('input_boolean.vp_remote_owned','on',none),(hw.writer_select,hw.remote_option,none),(hw.remote_active,'on',16),
+        (hw.battery_fault,'off',20),(hw.battery_warning,'off',20),(hw.inverter_fault,'off',20),(hw.system_fault,'off',20)] %}
+      {% set s = states[id] %}
+      {% if s is none or s.state != expected or s.attributes.get('restored',false)
+            or not 0 < as_timestamp(s.last_changed,0) <= sent
+            or (age and (flag|as_function)(id,age,now_s) != expected) %}
+        {% set run.ok = false %}
+      {% endif %}
+    {% endfor %}
+    {% set get = sample|as_function %}
+    {% set ac = get('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
+    {% set grid = get('sensor.vp_grid_power','W',2.5,now_s,true,require_report=true) %}
+    {% set ack = get('sensor.vp_confirmed_setpoint','W',8,now_s,true,require_report=true) %}
+    {% set anchor = as_timestamp(prior.last_changed,0) if prior.state == 'on' else now_s %}
+    {% do returns(run.ok and as_timestamp(states['input_text.vp_release_session'].last_changed,0) <= sent
+        and none not in [ac,grid,ack] and ack.value == 0 and ac.value|abs <= 45 and grid.value >= 100
+        and [ac.at,grid.at,ack.at]|min >= sent and (ac.at-grid.at)|abs <= 2
+        and [sent,as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0)]|max <= anchor <= now_s) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro feedback_context(hw, meter, ac, now_s, returns, start=0) -%}
   {# The actor and peak observer must use the same fresh command/ACK context. #}
   {% set requested = states[hw.writer_number] %}
@@ -105,15 +148,20 @@
         and 0 < anchor <= now_s and anchor >= start
         and anchor >= as_timestamp(requested.last_changed,0)
         and anchor >= as_timestamp(remote_state.last_changed,0) %}
+    {% set idle = states['binary_sensor.vp_idle_import'] %}
+    {% set idle_since = as_timestamp(idle.last_changed,0)
+        if requested.state|float == 0 and idle is not none and idle.state == 'on'
+        and as_timestamp(idle.last_reported,0) >= [ac.at,meter.at]|max
+        and (idle_import|as_function)(hw,now_s,idle) else none %}
     {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
-        tracking_since=anchor if tracked else none,ack_at=ack.at)) %}
+        tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at)) %}
   {% endif %}
 {%- endmacro %}
 
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
-{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false) -%}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false) -%}
   {% set previous_w = [0, -fb.previous] | max %}
   {% set hold = [previous_w, ceiling] | min %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
@@ -127,9 +175,11 @@
      beginning of a continuously verified AC plateau instead. Require a
      subsequent AC sample and an independently fresh P1 telegram. Never
      shorten the guard for a pending transition, sale or charge reversal. #}
-  {% set since = fb.get('tracking_since') %}
+  {% set idle = resume_house and fb.previous == 0 and fb.accepted == 0 and grid >= 100
+        and physical_grid is number and physical_grid >= 100 %}
+  {% set since = fb.get('idle_since') if idle else fb.get('tracking_since') %}
   {% set ack_at = fb.get('ack_at') %}
-  {% set plateau = fast_follow and fb.previous <= -50 and ack and previous_settled
+  {% set plateau = fast_follow and (fb.previous <= -50 or idle) and ack and previous_settled
       and (ac + fb.previous)|abs <= 45 and since is number and ack_at is number and grid|abs >= 100
       and 0 <= fb.now_s-ack_at <= 8 and ack_at >= fb.command_at
       and 0 <= fb.now_s-fb.meter_at <= 2.5 and 0 <= fb.now_s-fb.ac_at <= 2.5
@@ -265,7 +315,7 @@
       {% set house_follow = band in ['high','economic_house'] %}
       {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback,
           observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10,
-          fast_follow=band=='economic_house') %}
+          fast_follow=band=='economic_house',resume_house=band=='economic_house') %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
   {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}

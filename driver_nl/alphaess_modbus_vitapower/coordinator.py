@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 import asyncio
 from time import monotonic
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import TYPE_CHECKING, override
 
@@ -62,6 +62,12 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
         self._clock_task = None
         self._period = interval.total_seconds()
         self._next_full = 0.0
+        self._ac_started = 0.0
+        self._last_ac_receipt = None
+        self.ac_gaps_over_3s = 0
+        self.ac_last_gap_at = None
+        self.ac_max_interval_ms = None
+        self.ac_interleaved_polls = 0
         self.ac_listeners = set()
         self.ac_only = False
         if readings:
@@ -90,13 +96,12 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
             await asyncio.gather(task, return_exceptions=True)
 
     async def _run_clock(self) -> None:
-        loop = self.hass.loop
-        deadline = loop.time() + self._period
+        deadline = monotonic() + self._period
         while not self.hass.is_stopping:
-            await asyncio.sleep(max(0, deadline - loop.time()))
+            await asyncio.sleep(max(0, deadline - monotonic()))
             if self.hass.is_stopping or self.config_entry.pref_disable_polling:
                 return
-            started = loop.time()
+            started = monotonic()
             try:
                 await self.async_refresh()
                 healthy = self.last_update_success and not self.data.failed
@@ -104,17 +109,42 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
                 _LOGGER.exception("VitaPower refresh failed")
                 healthy = False
             # Start-to-start cadence. Never queue catch-up reads after a slow reply.
-            now = loop.time()
+            now = monotonic()
             if healthy:
-                deadline = max(started + self._period, now + 0.12)
+                # An AC read taken during a slow poll already used the next tick.
+                deadline = max(max(started, self._ac_started) + self._period, now + 0.12)
             else:
                 self._next_full = 0.0
                 deadline = now + 5.0
+
+    def _record_ac_timing(self, bus):
+        """Count consecutive real AC replies even when a later group fails."""
+        # Each call can receive one normal and one interleaved inverter reply.
+        for stamp in list(bus.ac_receipts)[-2:]:
+            previous = self._last_ac_receipt
+            if previous is not None:
+                if stamp <= previous:
+                    continue
+                gap = stamp - previous
+                self.ac_max_interval_ms = max(self.ac_max_interval_ms or 0, round(gap * 1000, 2))
+                if gap > 3:
+                    self.ac_gaps_over_3s += 1
+                    received = datetime.now(timezone.utc) - timedelta(seconds=monotonic() - stamp)
+                    self.ac_last_gap_at = received.isoformat(timespec="milliseconds")
+            self._last_ac_receipt = stamp
+
+    def _publish_ac(self, stamp):
+        for notify in tuple(self.ac_listeners):
+            try:
+                notify(stamp)
+            except Exception:
+                _LOGGER.exception('VitaPower AC publication failed')
 
     async def _paced_read(self, bus, previous):
         """Refresh AC first. Every fifth tick also refreshes all other groups."""
         before = getattr(self, 'data', None)
         start = monotonic()
+        self._ac_started = start
         old_ok = (self.last_update_success and before is not None and
                   not before.failed and self.firmware.verified and
                   self._link_errors == bus.failures and
@@ -137,13 +167,33 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
         else:
             # Report AC without waiting for three more transactions. Only the
             # AC sensor opts in. Safety decisions still require a complete poll.
-            for notify in tuple(self.ac_listeners):
-                try:
-                    notify(stamp)
-                except Exception:
-                    _LOGGER.exception('VitaPower AC publication failed')
+            self._publish_ac(stamp)
         self._next_full = start + 5 * self._period - 0.03
-        return await self.device.async_poll(("battery", "dispatch", "system"), report), None
+        # Keep a single combined report and the same three slower reads. If
+        # one of them takes too long, spend at most ONE already due AC tick
+        # between groups. Never bypass the shared bus, delay a pending writer,
+        # or announce old battery, system or dispatch data as a fresh sample.
+        for group in ("battery", "dispatch", "system"):
+            report = await self.device.async_poll((group,), report)
+            now = monotonic()
+            if (group == "system" or self._ac_started != start or now - start < self._period
+                    or stamp is None or report.failed or self._link_errors != bus.failures
+                    or not self.firmware.verified or self._clock_task is None):
+                continue
+            controller = getattr(bus, "controller", None)
+            version = self.firmware.version
+            if (version is None or self.device.battery.bms_version != version.bms_raw
+                    or (controller is not None and controller.busy)):
+                continue
+            self._ac_started = now
+            self.ac_interleaved_polls += 1
+            before_ac = bus.sequence
+            report = await self.device.async_poll(("inverter",), report)
+            refreshed = bus.report(report, before_ac, None).captured_s.get("inverter")
+            if (refreshed is not None and not report.failed
+                    and self._link_errors == bus.failures and self.firmware.verified):
+                self._publish_ac(refreshed)
+        return report, None
 
     def _registered_device(self):
         return dr.async_get(self.hass).async_get_device_by_identifier(
@@ -224,6 +274,9 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
             ) from err
+        finally:
+            if self._is_readings:
+                self._record_ac_timing(bus)
         snapshot = bus.report(report, previous, None)
         if report.failed or not report.updated:
             self.firmware.lost()

@@ -1,5 +1,6 @@
 """An opt-in observation of two native readings from a single VitaPower."""
 
+from copy import copy
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -12,8 +13,8 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
-from .cycle import MAX_GAP_S, CycleMeter, restored_result
-from .observations import instant, reading
+from .cycle import FAST_AC_GAP_S, MAX_GAP_S, MAX_W, CycleMeter, restored_interruption, restored_result
+from .observations import instant, reading, usable
 
 
 def sources(registry, entry):
@@ -46,14 +47,66 @@ def sources(registry, entry):
     return ids, power.config_entry_id, power.device_id
 
 
+@dataclass(frozen=True)
+class Sample:
+    ac_at: float
+    soc_at: float
+    watts: float
+    pct: float
+    fast: bool
+
+    def failure(self, previous):
+        """Validate continuity before deciding whether this is a new AC interval."""
+        if previous:
+            if previous.fast != self.fast:
+                return "cadence_changed", None
+            ac_gap = self.ac_at - previous.ac_at
+            soc_gap = self.soc_at - previous.soc_at
+            if ac_gap < 0 or soc_gap < 0:
+                return "time_reversed", None
+            if ac_gap > (FAST_AC_GAP_S if self.fast else MAX_GAP_S):
+                return "ac_gap", ac_gap
+            if soc_gap > MAX_GAP_S:
+                return "soc_gap", soc_gap
+            if ((ac_gap == 0 and self.watts != previous.watts)
+                    or (soc_gap == 0 and self.pct != previous.pct)):
+                return "inconsistent_report", None
+            if self.fast and ac_gap == 0:
+                # The NL driver sends AC before the slow groups. Even if the SOC
+                # arrives >1 s later it belongs with the NEXT AC. Do not consume
+                # this SOC or extend the lifetime of the already integrated AC.
+                return None
+            if not self.fast and min(ac_gap, soc_gap) == 0 and self != previous:
+                return "unpaired_report", None
+        skew = self.ac_at - self.soc_at
+        if not -1 <= skew <= (6 if self.fast else 1):
+            return "report_skew", abs(skew)
+        return None
+
+
+@dataclass
+class LiveCycle:
+    """In-process only. A disk snapshot cannot establish uninterrupted readings."""
+    source: tuple
+    sample: Sample
+    meter: CycleMeter
+    status_since: float
+
+
 @dataclass
 class LastCycle(ExtraStoredData):
     driver: str
     device: str
-    result: dict
+    result: dict | None
+    interrupted: dict | None = None
+    live: LiveCycle | None = None
 
     def as_dict(self):
-        return {"version": 1, "driver": self.driver, "device": self.device, "result": self.result}
+        # Keep compatibility with completed results from earlier versions. Only
+        # measured totals survive serialization, never live integration state.
+        return {"version": 1, "driver": self.driver, "device": self.device, "result": self.result,
+                "interrupted": self.interrupted,
+                "pending": self.live.meter.partial("restart") if self.live else None}
 
 
 class CycleEfficiency(SensorEntity, RestoreEntity):
@@ -71,7 +124,8 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
         self._meter = CycleMeter()
         self._seen = None
         self._reported = None
-        self._fast = None
+        self._status_since = None
+        self._last_gap = None
         self._attr_unique_id = f"{entry.entry_id}_ac_cycle_efficiency"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id + "_observations")},
                                             name="VitaPower metingen en advies")
@@ -82,33 +136,55 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"status": self._meter.status if self._seen else "source_unavailable",
-                **(self._meter.last or {})}
+        attrs = {"status": self._meter.status if self._seen else "source_unavailable",
+                 "status_since": self._status_since, **(self._meter.last or {})}
+        if self._last_gap:
+            attrs["last_gap"] = self._last_gap
+        if self._meter.interrupted:
+            attrs["interrupted_cycle"] = self._meter.interrupted
+        return attrs
 
     @property
     def extra_restore_state_data(self):
-        if self._meter.last:
-            return LastCycle(*self._source[1:], self._meter.last)
+        live = None
+        if self._seen and self._meter.status in ("ready", "measuring", "confirming_full"):
+            # CycleMeter holds numbers, a tuple and immutable-by-convention
+            # summaries. Freeze the accumulator independently of future feeds.
+            live = LiveCycle(self._source, self._seen, copy(self._meter), self._status_since)
+        if self._meter.last or self._meter.interrupted or live:
+            return LastCycle(*self._source[1:], self._meter.last, self._meter.interrupted, live)
         return None
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         extra = await self.async_get_last_extra_data()
         previous = extra.as_dict() if extra else None
-        if (isinstance(previous, dict) and previous.get("version") == 1
-                and (previous.get("driver"), previous.get("device")) == self._source[1:]):
-            self._meter.last = restored_result(previous.get("result"), dt_util.utcnow().timestamp())
         self.async_on_remove(async_track_state_change_event(self.hass, self._source[0], self._changed))
         # last_reported advances on unchanged readings without a state_changed event.
         self.async_on_remove(async_track_time_interval(self.hass, self._refresh, timedelta(seconds=1)))
         self._sample()
+        now = self._status_since = dt_util.utcnow().timestamp()
+        if (isinstance(previous, dict) and previous.get("version") == 1
+                and (previous.get("driver"), previous.get("device")) == self._source[1:]):
+            # Only an in-memory entity reload with both original, still fresh
+            # reports can prove that no reading was missed. Never integrate
+            # from restored HA sensor values or across a Core restart.
+            live = extra.live if isinstance(extra, LastCycle) else None
+            if live and live.source == self._source and self._seen and self._seen == live.sample:
+                self._meter = copy(live.meter)
+                self._status_since = live.status_since
+            elif partial := restored_interruption(previous.get("pending"), now):
+                self._meter.interrupted = {**partial, "reason": "reload_gap" if live else "restart"}
+            if not self._meter.interrupted:
+                self._meter.interrupted = restored_interruption(previous.get("interrupted"), now)
+            self._meter.last = restored_result(previous.get("result"), now)
         self._reported = self.extra_state_attributes
 
     @callback
     def _changed(self, event):
         state = event.data.get("new_state")
-        if not state or state.state in ("unknown", "unavailable") or state.attributes.get("restored"):
-            self._gap()
+        if not usable(state):
+            self._gap("source_unavailable")
             self._publish()
         elif event.data.get("entity_id") == self._source[0][0] and (
                 state.attributes.get("vitapower_cadence") == "ac900_soc4500"):
@@ -122,49 +198,53 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
 
     def _publish(self):
         attrs = self.extra_state_attributes
+        if not self._reported or self._reported["status"] != attrs["status"]:
+            attrs["status_since"] = self._status_since = dt_util.utcnow().timestamp()
         if self._reported != attrs:
             self._reported = attrs
             self.async_write_ha_state()
 
-    def _gap(self):
+    def _gap(self, reason, seconds=None):
+        # One diagnostic per outage, no moving age or per-second Recorder writes.
+        if self._seen or not self._last_gap:
+            self._last_gap = {"at": dt_util.utcnow().timestamp(), "reason": reason}
+            if seconds is not None:
+                self._last_gap["seconds"] = round(seconds, 3)
         self._seen = None
-        self._meter.gap()
+        self._meter.gap(reason)
 
     def _sample(self):
         if sources(er.async_get(self.hass), self._entry) != self._source:
-            self._gap()
+            self._gap("source_changed")
             return
         power, soc = (self.hass.states.get(eid) for eid in self._source[0])
+        if not usable(power) or not usable(soc):
+            self._gap("source_unavailable")
+            return
         now = dt_util.utcnow().timestamp()
-        watts, pct = reading(power, "power", now, MAX_GAP_S), reading(soc, "percent", now, MAX_GAP_S)
-        if watts is None or pct is None or abs(watts) > 4500:
-            self._gap()
-            return
-        pair = (instant(power.last_reported), instant(soc.last_reported))
-        # Fast AC reports only update the inverter. Reuse the most recent
-        # SOC within one complete polling cycle, never as a fresh endpoint.
         fast = power.attributes.get("vitapower_cadence") == "ac900_soc4500"
-        if self._fast != fast:
-            self._gap()
-            self._fast = fast
-        if (None in pair or not all(0 <= now - ts <= MAX_GAP_S for ts in pair)
-                or (fast and (now - pair[0] > 3 or not -1 <= pair[0] - pair[1] <= 6))
-                or (not fast and abs(pair[0] - pair[1]) > 1)):
-            self._gap()
-            return
-        if pair == self._seen:
-            return
-        if self._seen:
-            ac_gap, soc_gap = (a - b for a, b in zip(pair, self._seen))
-            if (ac_gap < 0 or soc_gap < 0 or soc_gap > MAX_GAP_S
-                    or (fast and ac_gap > 3) or (not fast and min(ac_gap, soc_gap) == 0)):
-                self._gap()
+        ac_at, soc_at = instant(power.last_reported), instant(soc.last_reported)
+        ac_limit = FAST_AC_GAP_S if fast else MAX_GAP_S
+        for name, stamp, limit in (("ac", ac_at, ac_limit), ("soc", soc_at, MAX_GAP_S)):
+            if stamp is None or stamp > now:
+                self._gap("invalid_timestamp")
                 return
-            if ac_gap == 0:
+            if now - stamp > limit:
+                self._gap(name + "_gap", now - stamp)
                 return
-        fresh_soc = not self._seen or pair[1] > self._seen[1]
-        self._seen = pair
-        self._meter.feed(pair[0], watts, pct, fresh_soc=fresh_soc)
+        watts, pct = reading(power, "power", now, ac_limit), reading(soc, "percent", now, MAX_GAP_S)
+        if watts is None or abs(watts) > MAX_W or pct is None:
+            self._gap("invalid_soc" if pct is None else "invalid_ac")
+            return
+        sample = Sample(ac_at, soc_at, watts, pct, fast)
+        if failure := sample.failure(self._seen):
+            self._gap(*failure)
+            return
+        if self._seen and ac_at == self._seen.ac_at:
+            return
+        fresh_soc = not self._seen or soc_at > self._seen.soc_at
+        self._seen = sample
+        self._meter.feed(ac_at, watts, pct, fresh_soc=fresh_soc)
 
 
 def setup_cycle(hass, entry, add):

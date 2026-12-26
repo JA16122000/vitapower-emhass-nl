@@ -347,3 +347,104 @@ class TestLimits(unittest.TestCase):
             f = Fixture()
             del f.meters[key]["polarity"]
             self.deny(f)
+
+
+class HouseHandover(unittest.TestCase):
+    """Only a forecast change during a verified household transfer may continue."""
+
+    def setUp(self):
+        self.enterContext(patch.object(limits, "time", return_value=NOW))
+        self.enterContext(patch.object(limits, "monotonic", return_value=1000))
+
+    def running(self, old=-780, new=-590, previous=320, ac=320, grid=0):
+        f = Fixture(name="fixed_8", mode="Automatisch")
+        f.states["input_select.vp_netverkoop"].state = "Uit"
+        f.states["sensor.vp_grid_power"].state = str(grid)
+        f.plan.attributes["slots"][0].update(power_w=new, solver_min_soc_pct=10, peak_min_soc_pct=10)
+        f.readings.data.captured_s = {"inverter": 999}
+        f.device.inverter.ac_power = ac
+        f.device.dispatch_command = object()
+        bus = f.device.modbus_unit
+        bus.owned, bus.pending, bus.last_ack_power = (1,), None, -previous
+        f.ctrl.mode, f.ctrl._issued_wall = "on", NOW - 1
+        prefix = f.ctrl._request_context() + (f.plan.attributes["session_id"], "fixed_8", "test", True)
+        f.ctrl._grant_context = prefix + (old, None, None, 10, 10)
+
+        def context():
+            row = f.plan.attributes["slots"][0]
+            return prefix + (row["power_w"], None, None, row["solver_min_soc_pct"], row["peak_min_soc_pct"])
+        f.ctrl._request_context = context
+        return f
+
+    def test_forecast_changes_under_same_control_without_extending_grant(self):
+        for old, new, previous, ac, grid, request in (
+                (-410, -398, 360, 362, 22, -380),
+                (-780, -590, 320, 320, 0, -320),
+                (-450, -395, 520, 523, 34, -550)):
+            f = self.running(old, new, previous, ac, grid)
+            original = f.ctrl._grant_context
+            limits.permit(f.ctrl, request)
+            self.assertIs(f.ctrl._grant_context, original)
+            self.assertEqual(f.ctrl._issued_wall, NOW - 1)
+            # Changed demand while waiting for the I/O lock.
+            f.states["sensor.vp_grid_power"].state = "-1"
+            with self.assertRaisesRegex(limits.CeasePower, "plan"):
+                limits.permit(f.ctrl, request)
+
+    def test_charge_stop_reversal_and_sales_do_not_inherit_grant(self):
+        for old, new, power in [(-450, 0, -320), (-450, 60, -320), (510, 610, 300),
+                                (0, -320, -320), (500, -450, -320), (-780, -590, 240)]:
+            with self.assertRaisesRegex(limits.CeasePower, "plan"):
+                limits.permit(self.running(old, new).ctrl, power)
+        for policy in ("Alleen met knop", "Automatisch na koken", "unavailable"):
+            f = self.running()
+            f.states["input_select.vp_netverkoop"].state = policy
+            with self.assertRaisesRegex(limits.CeasePower, "plan"):
+                limits.permit(f.ctrl, -320)
+        f = self.running()
+        f.states["input_select.vp_netverkoop"].last_changed = when(NOW)
+        with self.assertRaisesRegex(limits.CeasePower, "plan"):
+            limits.permit(f.ctrl, -320)
+
+    def test_refresh_needs_owned_live_authority_and_fresh_demand(self):
+        for case in ("idle", "pending", "no_ack", "reverse", "no_command", "auto", "old_ac",
+                     "old_p1", "export", "fall", "unsettled", "higher_floor", "lost_floor",
+                     "changed_min", "low_soc"):
+            with self.subTest(case=case):
+                f = self.running()
+                bus = f.device.modbus_unit
+                row = f.plan.attributes["slots"][0]
+                if case == "idle": bus.owned = None
+                if case == "pending": bus.pending = (1,)
+                if case == "no_ack": bus.last_ack_power = None
+                if case == "reverse": bus.last_ack_power = 320
+                if case == "no_command": f.device.dispatch_command = None
+                if case == "auto": f.ctrl.mode = "auto"
+                if case == "old_ac": f.readings.data.captured_s["inverter"] = 997
+                if case == "old_p1":
+                    for eid, *_ in limits.P1.values():
+                        f.states[eid].attributes["source_reported_ts"] = NOW - 2.6
+                if case == "export": f.states["sensor.vp_grid_power"].state = "-20"
+                if case == "fall": f.device.inverter.ac_power = 315
+                if case == "unsettled": f.device.inverter.ac_power = 375
+                if case == "higher_floor": row["peak_min_soc_pct"] = 70
+                if case == "lost_floor": row["peak_min_soc_pct"] = None
+                if case == "changed_min": row["solver_min_soc_pct"] = 22
+                if case == "low_soc": f.battery.soc = 10
+                with self.assertRaises(limits.CeasePower):
+                    limits.permit(f.ctrl, -320)
+
+    def test_profile_plan_fuse_alarm_and_bms_are_still_enforced(self):
+        for case in ("invalid", "profile", "ownership", "alarm", "BMS", "local", "expiry", "P1"):
+            with self.subTest(case=case):
+                f = self.running()
+                if case == "invalid": f.plan.attributes["valid"] = False
+                if case == "profile": f.wizard.data["profile_revision"] = 99
+                if case == "ownership": f.states["input_boolean.vp_remote_owned"].state = "off"
+                if case == "alarm": f.battery.warning = 1
+                if case == "BMS": f.battery.max_discharge_power = 250
+                if case == "local": f.states["input_number.vp_discharge_limit_w"].state = "250"
+                if case == "expiry": f.ctrl._duration = lambda: 0
+                if case == "P1": f.states["sensor.vp_grid_power"].state = "unavailable"
+                with self.assertRaises(Denied):
+                    limits.permit(f.ctrl, -320)

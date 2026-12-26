@@ -2,8 +2,9 @@
 """Local VitaPower control. A fresh HA setpoint authorizes a short dispatch."""
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 from math import floor,ceil
 from time import monotonic, time
@@ -24,6 +25,34 @@ _LOGGER = logging.getLogger(__name__)
 # The HA regulator reaffirms unchanged requests at least every ten seconds.
 LEASE_SECONDS = 25
 WRITE_TIMEOUT = 3
+
+
+def _failure_kind(error: BaseException) -> str:
+    """Expose only fixed codes. Exception text can contain HA IDs or addresses."""
+    if isinstance(error, HomeAssistantError):
+        reason = str(error).removeprefix("VitaPower: ")
+        if reason in {
+            "power request superseded", "charge restricted", "discharge restricted",
+            "incomplete or old readings", "another dispatch is active", "plan",
+            "soc", "plan expired", "ownership change", "normal stop lost ownership",
+            "regulator not available", "hardware or alarm", "AC limits unavailable",
+            "grant expired", "request expired", "request superseded", "link closed",
+            "stale P1 sample", "inconsistent P1 sample", "invalid P1 timestamp",
+            "profile changed", "price source changed", "plan superseded", "no release",
+            "no grid headroom", "invalid AC limits", "AC supply", "identity mismatch",
+            "unconfirmed profile", "invalid battery data", "invalid command",
+        }:
+            return reason
+        return "HomeAssistantError"
+    if isinstance(error, ModbusError):
+        return "ModbusError"
+    if isinstance(error, TimeoutError):
+        return "TimeoutError"
+    if isinstance(error, asyncio.CancelledError):
+        return "CancelledError"
+    if isinstance(error, ValueError):
+        return "ValueError"
+    return "unexpected"
 
 
 class VitaPowerController:
@@ -50,7 +79,9 @@ class VitaPowerController:
         self.identity_waits = 0
         self.dispatch_failures = 0
         self.last_failure_stage = None
+        self.last_failure_substage = None
         self.last_failure_kind = None
+        self.recent_dispatch_events = deque(maxlen=32)
         self.zero_transitions = {"soc": 0, "plan": 0}
         self._holding_owned = None
         self._started = False
@@ -234,10 +265,31 @@ class VitaPowerController:
             await self._dispatch()
             self._notify()
 
+    async def _submit(self, command: DispatchCommand) -> None:
+        """Keep the vendor cache consistent with the actual, verified duration."""
+        await self.device.async_dispatch(command)
+        # The vendor API caches the input immediately after submit returns.
+        # There is no intervening await between a matching ACK and this update.
+        self.device.dispatch_command = self.device.modbus_unit.last_ack_command
+
+    def _record_event(self, event, stage, substage, kind, watts, started):
+        row = {
+            "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "event": event, "stage": stage, "substage": substage,
+            "kind": kind, "requested_w": watts,
+            "elapsed_ms": round((monotonic() - started) * 1000, 1),
+        }
+        self.recent_dispatch_events.append(row)
+        return row
+
     async def _dispatch(self) -> None:
         """Only a live, validated HA grant may cross the common bus lock."""
         epoch = self._epoch
+        started = monotonic()
+        requested = 0 if self.mode == MODE_OFF else self.setpoint
+        bus = self.device.modbus_unit
         stage = "identity"
+        substage = "identity_wait"
         try:
             # One deadline for waiting, both permit checks, the write and ACK.
             # The controller lock prevents a second refresh from starting.
@@ -250,6 +302,7 @@ class VitaPowerController:
                     finally:
                         self._identity_wait = None
                 stage = "validation"
+                substage = "grant"
                 self._check_ready(epoch)
                 duration=min(21,self._duration())
                 power=0 if self.mode==MODE_OFF else self.setpoint
@@ -257,7 +310,9 @@ class VitaPowerController:
                     raise HomeAssistantError('VitaPower: grant expired')
                 from .limits import permit, CeasePower
                 try:
+                    substage = "first_permit"
                     permit(self,power)
+                    substage = "build_command"
                     if power>0:
                         target=floor(self.device.settings.charge_cutoff_soc*2.5)/2.5
                     elif power<0:
@@ -266,48 +321,56 @@ class VitaPowerController:
                         target=self.device.battery.soc
                     command=DispatchCommand(power=-power,target_soc=target,duration=duration)
                     stage = "submission"
-                    await self.device.async_dispatch(command)
+                    await self._submit(command)
                 except CeasePower as end:
                     # Only cancel OUR already running nonzero transfer. Never
                     # claim an inactive/foreign bus, extend a lease, swallow a
                     # bad ACK or retry power. Both checks still apply to zero.
-                    bus=self.device.modbus_unit
                     reason=str(end)
                     if (reason not in self.zero_transitions or self.mode!='on' or
                             not power or bus.owned is None or bus.pending is not None or
                             not bus.last_ack_power or self.device.dispatch_command is None):
                         raise
+                    trigger_stage = stage
+                    trigger_step = bus.submit_step if stage == "submission" else substage
+                    stage="zero_check"
+                    substage="grant"
                     self._check_ready(epoch)
                     self._holding_owned=bus.owned
                     self.setpoint=0
                     self._grant_context=None
-                    stage="zero_check"
                     try:
+                        substage="first_permit"
                         permit(self,0)
+                        substage="build_command"
                         zero=DispatchCommand(power=0,target_soc=self.device.battery.soc,
                                              duration=min(duration,self._duration()))
                         stage="zero_submit"
-                        await self.device.async_dispatch(zero)
+                        await self._submit(zero)
                         self.zero_transitions[reason]+=1
+                        self._record_event("zero_confirmed", trigger_stage, trigger_step,
+                                           reason, requested, started)
                     finally:
                         self._holding_owned=None
         except BaseException as err:
             self.dispatch_failures += 1
             self.last_failure_stage = stage
-            # Keep diagnostics free of arbitrary responses or local identifiers.
-            self.last_failure_kind = type(err).__name__
-            if isinstance(err, HomeAssistantError):
-                reason=str(err).removeprefix('VitaPower: ')
-                if reason in ('power request superseded','charge restricted','discharge restricted',
-                              'incomplete or old readings','another dispatch is active','plan',
-                              'soc','plan expired','ownership change','normal stop lost ownership',
-                              'regulator not available','hardware or alarm','AC limits unavailable'):
-                    self.last_failure_kind=reason
+            if stage in ("submission", "zero_submit"):
+                substage = bus.submit_step
+            self.last_failure_substage = substage
+            self.last_failure_kind = _failure_kind(err)
+            row = self._record_event("failure", stage, substage, self.last_failure_kind,
+                                     requested, started)
+            needs_release = (bus.owned is not None or bus.pending is not None
+                             or self.device.dispatch_command is not None)
+            row["release"] = "pending" if needs_release else "not_required"
             self._release_pending=True
             self._clear()
             if isinstance(err,Exception):
                 try:
                     await self._release()
+                    if needs_release:
+                        row["release"] = "confirmed"
                 except (HomeAssistantError, ModbusError, TimeoutError):
                     _LOGGER.warning('VitaPower: release still pending')
                 raise HomeAssistantError('VitaPower: dispatch refused or unconfirmed') from err
