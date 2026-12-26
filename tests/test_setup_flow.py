@@ -217,6 +217,29 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.wiz._abort_if_unique_id_configured = Mock()
         self.enterContext(patch.object(self.flow.er, "async_get", return_value=self.hass.registry))
 
+    async def test_peak_floor_default_edit_validation_and_monitor_only(self):
+        self.wiz.edits["installation_profile"] = "fixed_8"
+        key = "reserve_peak_floor_pct"
+        form = await self.wiz.async_step_planner()
+        field = next(k for k in form["data_schema"].schema if str(k) == key)
+        self.assertEqual(field.description["suggested_value"], 20)
+        existing = types.SimpleNamespace(data={"reserve": {"minimum_pct": 17, "enabled": True}})
+        with patch.object(self.wiz, "_editing", return_value=existing):
+            invalid = await self.wiz.async_step_planner({key: 19.5})
+            self.assertEqual(invalid["errors"], {key: "invalid_peak_floor"})
+            result = await self.wiz.async_step_planner({key: 25})
+            self.assertEqual(result["step_id"], "power")
+            self.assertEqual(self.wiz.reserve_config["peak_floor_pct"], 25)
+            self.assertEqual(self.wiz.reserve_config["minimum_pct"], 17)
+            self.assertTrue(self.wiz.reserve_config["enabled"])
+            existing.data["reserve"] = self.wiz.reserve_config
+            await self.wiz.async_step_planner({"reserve_minimum_pct": 18})
+            self.assertEqual(self.wiz.reserve_config["peak_floor_pct"], 25)
+        self.wiz.planning_only = True
+        monitor = await self.wiz.async_step_planner()
+        self.assertNotIn(key, monitor["data_schema"].schema)
+        self.hass.services.async_call.assert_not_awaited()
+
     async def test_planning_alongside_an_external_controller(self):
         await self.wiz.async_step_user()
         with patch.object(self.wiz, "_driver_busy", return_value=True):

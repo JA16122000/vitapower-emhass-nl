@@ -13,7 +13,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .reserve import Meter, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
+from .reserve import Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
@@ -36,6 +36,7 @@ class Panel:
         self.cfg = settings(entry.data.get("reserve", {}))
         self.job = None
         self.lock = asyncio.Lock()
+        self.peak = PeakWindow()
         self.recovery = Recovery()
         self.stopped = StoppedNearTarget()
         self.min_at = 0
@@ -219,7 +220,10 @@ class Panel:
                 status = "Wacht op nieuw verkoopkwartier"
         elif self.notice and not watts:
             status = self.notice
+        floor = self.cfg["peak_floor_pct"]
+        allowed, reason = self.peak.update(now, v["soc"], floor, v["minimum"])
         a = dict(self.cfg, minimum_pct=v["minimum"], minimum_changed_ts=self.min_at,
+                 peak_resume_pct=floor+1, peak_allowed=allowed, peak_reason=reason,
                  configured_pct=self.cfg["minimum_pct"], recovery_w=watts, active=bool(self.job),
                  status_text=status, reason=self.recovery.reason, wait_until_ts=self.recovery.deadline,
                  predicted_pct=self.recovery.predicted, soc_pct=v["soc"], sale_ok=v["available"] > 0,
@@ -290,9 +294,10 @@ class Panel:
                     if not v["high"] or cfg["minimum_pct"] >= v["high"]:
                         raise ValueError("Kies een reserve onder de laadgrens.")
                     self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data,"reserve":cfg})
+                    if any(cfg[k] != self.cfg[k] for k in cfg if k != "peak_floor_pct"):
+                        self.recovery.reset()
                     self.cfg = cfg
                     self.notice = ""
-                    self.recovery.reset()
                     self.publish(now, self.snapshot(now))
                     return
                 if action != "start" or not v["healthy"]:

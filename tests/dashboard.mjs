@@ -398,10 +398,64 @@ controls.hass={...controlHass(),user:{id:"b"}};
 assert.equal(controls.personal.length,0);
 controls.choose("settings");
 assert.equal(fields.minimum_pct.value,14);
+assert.equal(fields.peak_floor_pct.disabled,true); // older integration during an update
+assert.equal(get("#peakField").hidden,true);
 fields.minimum_pct.value=15;
 await controls.submit();
 assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"settings",minimum_pct:15,enabled:true,
   wait_min:60,delay_s:30,recovery_limit_w:800,margin_pct:1}]);
+
+const peakHass = extra => {
+  const h=controlHass({soc_pct:19.6,peak_floor_pct:20,peak_resume_pct:21,peak_allowed:false,
+    peak_reason:"Piekopvang geblokkeerd bij 20% of lager. Weer mogelijk vanaf 21%.",...extra});
+  h.states["input_select.vp_mode"]={state:"Automatisch"};
+  h.states["input_select.vp_strategy"]={state:"Vooruit plannen"};
+  h.states["input_boolean.vp_control_enabled"]={state:"on"};
+  return h;
+};
+controls.hass=peakHass();
+assert.equal(get("#peak").hidden,false);
+assert.match(get("#peak").textContent,/geblokkeerd.*21%/);
+controls.choose("settings");
+assert.equal(fields.peak_floor_pct.value,20);
+assert.equal(fields.peak_floor_pct.disabled,false);
+assert.equal(get("#peakField").hidden,false);
+assert.match(get("#peakPolicy").textContent,/20%.*21%.*Gepland ontladen/);
+for (const invalid of ["",9,20.5,96]) {
+  fields.peak_floor_pct.value=invalid;
+  await controls.submit();
+  assert.equal(actions.length,0);
+  assert.match(get("#notice").textContent,/10 t\/m 95/);
+}
+fields.peak_floor_pct.value="25";
+controls.form.oninput({target:fields.peak_floor_pct});
+controls.hass=peakHass({soc_pct:21.2,peak_allowed:true,peak_reason:"Accustand laat piekopvang toe."});
+assert.match(get("#peak").textContent,/laat piekopvang toe/);
+assert.equal(fields.peak_floor_pct.value,"25");
+assert.match(get("#peakPolicy").textContent,/25%.*26%/);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"settings",minimum_pct:14,enabled:true,
+  peak_floor_pct:25,wait_min:60,delay_s:30,recovery_limit_w:800,margin_pct:1}]);
+controls.hass=peakHass({peak_floor_pct:25,peak_resume_pct:26,enabled:false});
+controls.choose("settings");
+assert.equal(fields.peak_floor_pct.value,25);
+assert.equal(fields.peak_floor_pct.disabled,false);
+controls.hass=peakHass({peak_floor_pct:24,peak_resume_pct:25,enabled:false});
+await controls.submit();
+assert.equal(actions.length,0);
+assert.match(get("#notice").textContent,/gewijzigd/);
+get("#cancel").onclick();
+for (const extra of [{peak_allowed:"true"},{peak_resume_pct:22},{peak_reason:null}]) {
+  controls.hass=peakHass(extra);
+  assert.match(get("#peak").textContent,/onbekend/);
+}
+for (const [id,state] of [["input_select.vp_mode","Laden"],["input_select.vp_strategy","Prijsbanden"],
+                          ["input_boolean.vp_control_enabled","off"]]) {
+  const h=peakHass();
+  h.states[id]={state};
+  controls.hass=h;
+  assert.equal(get("#peak").hidden,true);
+}
 const job={...forced, active:true,id:"job1", actual_w:1032, started_ts:clockNow/1000-60,
   until_ts:clockNow/1000+1140, amount_eur:.02, progress_kwh:.14,eta_min:13.4};
 controls.hass=controlHass(job);

@@ -5,7 +5,7 @@ restrict the command. They are never evidence that the app authorizes it.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from math import ceil, floor, isfinite, sqrt
 import re
 from time import monotonic, time
@@ -358,9 +358,50 @@ def _sale_limits(hass, op, row, low, soc):
     return min(op["power_w"], (soc-reserve) * sale["ac_wh_per_pct"] * 4), max(end, reserve)
 
 
+def _automatic_sale(hass, row, low, soc):
+    """Distinguish an authorized evening sale from a peak in an idle slot."""
+    offer = row.get("sale")
+    if (row["power_w"] != 0 or not isinstance(offer, Mapping)
+            or offer.get("automatic") is not True
+            or not finite(offer.get("floor_pct")) or not 0 <= offer["floor_pct"] < 100
+            or not finite(offer.get("house_reserve_pct")) or offer["house_reserve_pct"] < 0
+            or not finite(offer.get("ac_wh_per_pct")) or offer["ac_wh_per_pct"] <= 0):
+        return False
+    floor_pct = max(offer["floor_pct"], low + offer["house_reserve_pct"])
+    now = time()
+    if (soc-floor_pct)*offer["ac_wh_per_pct"]*4 < 10 or timestamp(row["end"]) <= now:
+        return False
+    try:
+        policy = state(hass, "input_select.vp_netverkoop")
+        if policy.state != "Automatisch na koken":
+            return False
+        since = timestamp(state(hass, "input_text.vp_plan_session").state)
+        cooked = timestamp(state(hass, "input_button.vp_koken_klaar").state)
+        cooker = hass.states.get("input_text.vp_kookstatus")
+        if (not cooker or cooker.attributes.get("restored") or not isinstance(cooker.state, str)
+                or not 0 < since <= cooked <= now):
+            return False
+        name = cooker.state.strip()
+        if name:
+            off = state(hass, name)
+            if (not name.startswith("binary_sensor.") or off.state != "off"
+                    or timestamp(off.last_changed) > min(cooked, now-300)):
+                return False
+        from homeassistant.util import dt as dt_util
+        def local_day(t):
+            return dt_util.as_local(datetime.fromtimestamp(t, timezone.utc)).date()
+        return local_day(cooked) == local_day(now)
+    except HomeAssistantError:
+        return False
+
+
 def _operation_limits(hass, op, row, mode, low, high, soc, power, base):
     """Further restrict the power permission using both the plan and live data."""
+    peak_candidate = (mode == "Automatisch" and power < 0 and row.get("lookahead") is True
+                      and row["power_w"] >= 0)
     if not op:
+        if peak_candidate and not _automatic_sale(hass, row, low, soc):
+            raise CeasePower("soc")
         return low, high
     low = max(low, op["minimum_pct"])
     if op["active"]:
@@ -378,6 +419,17 @@ def _operation_limits(hass, op, row, mode, low, high, soc, power, base):
                 cap += solar
             require(0 < power <= cap, "charge restricted")
             high = min(high, ceil(op["target_pct"]*2.5)/2.5)
+    elif peak_candidate and not _automatic_sale(hass, row, low, soc):
+        # An unscheduled peak can carry across a transition to a charging
+        # quarter. Check the latest permission at both physical permit checks.
+        cutoff = op.get("peak_floor_pct")
+        resume = op.get("peak_resume_pct")
+        planned = row.get("peak_min_soc_pct", 10)
+        if (op.get("peak_allowed") is not True or type(cutoff) is not int or not 10 <= cutoff <= 95
+                or type(resume) is not int or resume != cutoff+1
+                or not finite(planned) or not 0 <= planned < 100):
+            raise CeasePower("soc")
+        low = max(low, cutoff, planned)
     elif mode == "Automatisch" and power > 0 and op["recovery_w"] > 0:
         scheduled = row["power_w"] > 0 and (row.get("lookahead") or row["band"] == "low")
         if not scheduled:

@@ -607,6 +607,21 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro peak_floor(op, row, returns) -%}
+  {# The panel owns hysteresis. An absent or malformed authorization never
+     enables unexpected discharge. Keep this separate from the plan minimum. #}
+  {% set floor = op.get('peak_floor_pct') if op is mapping else none %}
+  {% set resume = op.get('peak_resume_pct') if op is mapping else none %}
+  {% set planned = row.get('peak_min_soc_pct',10) %}
+  {% if floor is integer and 10 <= floor <= 95 and resume is integer and resume == floor+1
+        and op.get('peak_allowed') is sameas true and planned is number and planned is not boolean
+        and 0 <= planned < 100 %}
+    {% do returns([floor,planned]|max) %}
+  {% else %}
+    {% do returns(none) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
   {% set mode = states('input_select.vp_mode') %}
   {% set op = (operation|as_function)(now_s) %}
@@ -669,9 +684,12 @@
       and [meter.at,soc.at,ac.at,ack.at]|min >= start) %}
   {% set peak = 0 %}
   {% if mode == 'Automatisch' and economic and band in ['standby','economic_charge'] and meter is mapping and fb is mapping %}
-    {% set active = states('binary_sensor.vp_huispiek') == 'on' %}
-    {% set peak = (peak_watts|as_function)(row, dict(value=meter.grid, at=meter.at), ac, active,feedback=fb) %}
-    {% if peak > 0 %}{% set band = 'peak' %}{% endif %}
+    {% set floor = (peak_floor|as_function)(op,row) %}
+    {% if floor is number and soc is mapping and soc.value > (floor * 2.5)|round(0,'ceil') / 2.5 %}
+      {% set active = states('binary_sensor.vp_huispiek') == 'on' %}
+      {% set peak = (peak_watts|as_function)(row, dict(value=meter.grid, at=meter.at), ac, active,feedback=fb) %}
+      {% if peak > 0 %}{% set band = 'peak' %}{% endif %}
+    {% endif %}
   {% endif %}
   {# Only a planned idle quarter in automatic mode may absorb unexpected PV.
      Assess an active peak first: a mixed pair during its reduction can also
@@ -709,7 +727,6 @@
     {% set minimum = [10,val.caps[4],op.get('minimum_pct',10)]|max %}
     {% set maximum = val.caps[5] %}
     {% set recovery_target = minimum %}
-    {% if band == 'peak' %}{% set minimum = [minimum,row.get('peak_min_soc_pct',minimum)]|max %}{% endif %}
     {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}
     {% if timed and op.kind == 'charge' %}
       {% set maximum = [maximum,(op.target_pct * 2.5)|round(0,'ceil') / 2.5]|min %}
@@ -726,6 +743,9 @@
       {% set maximum = [maximum,(recovery_target * 2.5)|round(0,'ceil') / 2.5]|min %}
       {% set extra = 0 %}
     {% endif %}
+    {# Only an actual peak command gets the higher cutoff. A planned sale,
+       solar absorption or reserve top-up keeps its own limits. #}
+    {% if band == 'peak' and extra < 10 %}{% set minimum = [minimum,floor]|max %}{% endif %}
     {% if op %}
       {% set minimum = (minimum * 2.5)|round(0,'ceil') / 2.5 %}
       {% set maximum = (maximum * 2.5)|round(0,'floor') / 2.5 %}

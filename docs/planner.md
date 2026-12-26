@@ -20,7 +20,7 @@ Stel dat je koffieapparaat twee keer kort opwarmt. Tijdens de eerste piek verhoo
 
 | Situatie | Wat de regeling probeert te doen |
 | --- | --- |
-| Gepland rustkwartier | De extra vraag boven de prognose opvangen. De piek begint vanaf 500 W extra vraag en eindigt bij 100 W of minder zodra de metingen de daling bevestigen. |
+| Gepland rustkwartier | De extra vraag boven de prognose opvangen als de acculading dat toelaat. De piekopvang stopt standaard bij 20% en mag vanaf 21% weer beginnen. De piek begint vanaf 500 W extra vraag en eindigt bij 100 W of minder zodra de metingen de daling bevestigen. |
 | Gepland ontladen voor het huis | De gemeten huisvraag volgen en het vermogen aanpassen als de netafname of teruglevering verandert. |
 | Laden, handmatige bediening, verkoop aan het net of alleen uitlezen | De bestaande werkwijze blijft gelden. |
 
@@ -120,6 +120,8 @@ Per periode tot een volgende laadkans begint de berekening bij 0,5 kWh extra hui
 Een nieuwe installatie of overstap begint met 0 kWh apart opgebouwde reserve. Bij volgende berekeningen telt alleen de gemeten accutoename boven de gewone laadbeurt mee, begrensd door het geplande extra vermogen en de verstreken tijd. Onverwacht extra verbruik kan deze energie weer aanspreken. De planner bewaart één lokale meting in `planner/piekreserve.sqlite3` zodat een herstart geen bestaande lading als nieuw opgebouwde reserve boekt.
 
 Bij geplande rust beoordeelt de pieksensor elke twee seconden de netmeter en het accuvermogen. Met een geldig automatisch plan kan de vermogensregeling elke seconde rekenen. Vanaf 500 W boven de oorspronkelijke netto huisprognose kan de accu de extra huisvraag leveren. Zodra het verschil tot 100 W of minder daalt stopt die ingreep. Vier seconden na het einde van de gemeten piek vraagt Home Assistant een nieuw plan aan. De sensor **VP huispiek** toont wanneer de regeling zo'n afwijking ziet. Handmatige Rust heeft voorrang.
+
+De aparte [grens voor onverwachte huispieken](dashboard.md#onverwachte-huispieken) bepaalt of de accu voor die extra vraag mag ontladen. Detectie en herplanning blijven werken tijdens een blokkade. De planner kan een later kwartier voor gewone ontlading benutten tot de normale reserve. De piekgrens verhoogt de minimumlading van het plan niet.
 
 De pieksensor en de vermogensregeling beoordelen hiervoor dezelfde terugkoppeling. Tijdens een recente vermogensverandering kan de accumeting al de nieuwe afgifte tonen terwijl de netmeter nog de vorige situatie beschrijft, of andersom. Een schijnbare daling onder de piekdrempel mag de lopende opdracht dan niet voortijdig afbreken. De bestaande begrensde meetbewaking bepaalt eerst of de verandering bruikbaar is. Daarna gelden steeds de actuele SOC-, accu-, groep- en hoofdzekeringgrenzen. Zodra de metingen een echte beëindiging van de extra vraag ondersteunen, stopt de piekondersteuning.
 

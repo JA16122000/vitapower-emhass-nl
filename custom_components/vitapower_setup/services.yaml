@@ -50,6 +50,11 @@ opdracht:
       name: Minimumreserve in procent
       selector:
         number: {min: 10, max: 95, step: 1, mode: box}
+    peak_floor_pct:
+      name: Ondergrens voor onverwachte huispieken in procent
+      description: Piekopvang stopt op deze grens en wordt één procentpunt hoger weer mogelijk. De geplande ontlading en het aanvullen van de reserve houden hun eigen grenzen.
+      selector:
+        number: {min: 10, max: 95, step: 1, mode: box}
     enabled:
       name: Reserve automatisch aanvullen
       selector:

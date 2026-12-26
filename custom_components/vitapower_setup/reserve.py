@@ -4,9 +4,10 @@ from datetime import datetime, timedelta
 from math import ceil, isfinite
 import re
 
-DEFAULTS = dict(minimum_pct=10, enabled=False, margin_pct=1.0, recovery_limit_w=800,
+DEFAULTS = dict(minimum_pct=10, peak_floor_pct=20, enabled=False, margin_pct=1.0, recovery_limit_w=800,
                 delay_s=30, wait_min=60)
-RANGES = dict(minimum_pct=(10, 95, 1), margin_pct=(0.4, 5, 0.1), recovery_limit_w=(100, 3680, 10),
+RANGES = dict(minimum_pct=(10, 95, 1), peak_floor_pct=(10, 95, 1),
+              margin_pct=(0.4, 5, 0.1), recovery_limit_w=(100, 3680, 10),
               delay_s=(0, 300, 1), wait_min=(0, 120, 1))
 
 
@@ -77,6 +78,35 @@ class StoppedNearTarget:
             self.level = soc,target
         self.last = at
         return at-self.first >= 10
+
+
+class PeakWindow:
+    """SoC permission for unexpected peaks only. Never restore an open window."""
+    def __init__(self):
+        self.floor = self.last = None
+        self.open = False
+
+    def update(self, now, soc, floor, minimum):
+        resume = floor + 1
+        # A new threshold or an expired panel heartbeat needs a new crossing.
+        if floor != self.floor or self.last is None or not 0 <= now-self.last <= 5:
+            self.open = False
+        self.floor, self.last = floor, now
+        if not numeric(soc) or not 0 <= soc <= 100:
+            self.open = False
+            return False, "Piekopvang wacht op een actuele accustand."
+        if soc <= floor:
+            self.open = False
+        elif soc >= resume:
+            self.open = True
+        if not self.open:
+            return False, f"Piekopvang geblokkeerd bij {floor}% of lager. Weer mogelijk vanaf {resume}%."
+        # An independent, stricter reserve is rounded up to an inverter step.
+        cutoff = ceil(max(minimum, floor) * 2.5) / 2.5
+        if soc <= cutoff:
+            limit = f"{cutoff:g}".replace(".", ",")
+            return False, f"Piekopvang wacht tot de accustand boven de ontlaadgrens van {limit}% ligt."
+        return True, f"Accustand laat piekopvang toe. De piekgrens is {floor}%."
 
 
 class Recovery:

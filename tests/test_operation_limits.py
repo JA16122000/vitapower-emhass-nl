@@ -1,5 +1,7 @@
 """Run the real controller templates and NL driver guards against the same jobs."""
 import unittest
+import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_control as template
@@ -64,6 +66,62 @@ class TemplateOperation(unittest.TestCase):
         self.assertEqual(self.current(recovery_w=800), 970)
         self.s["sensor.vp_grid_current"].state = "unknown"
         self.assertIsNone(self.current())
+
+    def peak_frame(self, soc=19.6):
+        self.settled()
+        self.s["input_select.vp_mode"].state = "Automatisch"
+        self.s["sensor.vp_soc"].state = str(soc)
+        self.s["sensor.vp_grid_power"].state = "2841"
+        self.s["sensor.vp_grid_current"].state = str(2841/230)
+        self.row.update(forecast_net_w=600, peak_min_soc_pct=15)
+        self.op.update(active=False, peak_floor_pct=20, peak_resume_pct=21, peak_allowed=False)
+
+    def test_peak_permission_applies_only_to_unplanned_load(self):
+        self.peak_frame()
+        self.assertEqual(self.current(), 0)
+        self.assertEqual(self.current(peak_allowed=True), 0)  # Old permission, new lower SOC.
+        self.s["sensor.vp_soc"].state = "20"
+        self.assertEqual(self.current(), 0)
+        self.s["sensor.vp_soc"].state = "20.4"
+        self.assertEqual(self.current(peak_allowed=False), 0)
+        self.assertEqual(self.current(peak_allowed=True), -1000)  # Falling from above 21.
+        self.row["peak_min_soc_pct"] = 28
+        self.assertEqual(self.current(), 0)
+        self.row["power_w"] = -600
+        self.s["sensor.vp_soc"].state = "16"
+        self.assertEqual(self.current(peak_allowed=False), -1000)
+        self.s["sensor.vp_soc"].state = "15.2"
+        self.assertEqual(self.current(), 0)
+
+    def test_peak_permission_required_for_an_ongoing_peak_in_a_charging_slot(self):
+        self.peak_frame(32)
+        self.row["power_w"] = 500
+        self.mock.add("binary_sensor.vp_huispiek", "on")
+        self.assertEqual(self.current(peak_allowed=True), -1000)
+        self.assertEqual(self.current(peak_allowed=False), 500)
+        self.row["power_w"] = 0
+        self.assertEqual(self.current(peak_allowed=True, peak_floor_pct=32, peak_resume_pct=33), 0)
+        self.s["sensor.vp_soc"].state = "33.2"
+        self.assertEqual(self.current(), -1000)
+        for change in (dict(peak_floor_pct=True), dict(peak_resume_pct=32),
+                       dict(peak_floor_pct=19.5), dict(peak_allowed=1), dict(peak_allowed=None)):
+            with self.subTest(change=change):
+                self.op.update(peak_allowed=True, peak_floor_pct=32, peak_resume_pct=33)
+                self.assertEqual(self.current(**change), 0)
+        del self.s["sensor.vp_bediening"]
+        self.assertEqual(self.current(), 0)
+
+    def test_recovery_yields_to_live_grid_limits_even_during_a_house_peak(self):
+        self.peak_frame(13.2)
+        self.s["input_number.vp_branch_limit_a"].state = "16"
+        for key in (self.hw["writer_number"], "sensor.vp_confirmed_setpoint"):
+            self.s[key].state = "800"
+        self.s["sensor.vp_battery_power"].state = "-800"
+        for house, expected in ((600, 800), (2841, 800), (5200, 430), (5700, 0)):
+            with self.subTest(house=house):
+                self.s["sensor.vp_grid_power"].state = str(house+800)
+                self.s["sensor.vp_grid_current"].state = str((house+800)/230)
+                self.assertEqual(self.current(recovery_w=800), expected)
 
     def test_fresh_charge_never_falls_back_to_unlimited_power(self):
         self.assertEqual(self.current(), 800)
@@ -152,6 +210,63 @@ class PhysicalOperation(unittest.TestCase):
             limits.permit(f.ctrl, -10)
         f.battery.soc = 30
         self.assertEqual(limits.permit(f.ctrl, -230), 20)
+
+    def test_peak_target_is_a_physical_floor_both_in_idle_and_continued_peak(self):
+        f = self.fixture("Automatisch", active=False, peak_floor_pct=20, peak_resume_pct=21,
+                         peak_allowed=True)
+        for planned in (0, 500):
+            f.row["power_w"] = planned
+            f.row["peak_min_soc_pct"] = 15
+            for soc, allowed, expected in [(19.6, True, None), (20, True, None), (20.4, False, None),
+                                           (20.4, True, 20), (21.2, True, 20), (30, 1, None)]:
+                with self.subTest(planned=planned, soc=soc, allowed=allowed):
+                    f.battery.soc = soc
+                    f.op.attributes["peak_allowed"] = allowed
+                    if expected is None:
+                        with self.assertRaises(limits.CeasePower):
+                            limits.permit(f.ctrl, -230)
+                    else:
+                        self.assertEqual(limits.permit(f.ctrl, -230), expected)
+            f.op.attributes["peak_allowed"] = True
+            f.row["peak_min_soc_pct"] = 23
+            self.assertEqual(limits.permit(f.ctrl, -230), 23.2)
+        f.device.settings.discharge_cutoff_soc = 26
+        self.assertEqual(limits.permit(f.ctrl, -230), 26)
+        del f.op.attributes["peak_resume_pct"]
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, -230)
+        limits.permit(f.ctrl, 0)
+
+    def test_blocked_peak_does_not_raise_planned_or_price_band_cutoffs(self):
+        f = self.fixture("Automatisch", active=False, peak_allowed=False)
+        f.battery.soc = 16
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, -230)
+        f.row["power_w"] = -500
+        self.assertEqual(limits.permit(f.ctrl, -230), 15.2)
+        f.states["input_select.vp_strategy"].state = "Prijsbanden"
+        f.row.update(lookahead=False, band="high", power_w=0)
+        self.assertEqual(limits.permit(f.ctrl, -230), 15.2)
+
+    def test_an_idle_slot_is_only_a_sale_if_automatic_sale_is_really_authorized(self):
+        f = self.fixture("Automatisch", active=False, peak_allowed=False)
+        f.row["sale"] = dict(automatic=True, floor_pct=16, house_reserve_pct=1, ac_wh_per_pct=74)
+        f.battery.soc = 19.6
+        f.add("input_text.vp_kookstatus", "")
+        f.add("input_button.vp_koken_klaar", when(NOW-150).isoformat())
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, -230)
+        f.states["input_select.vp_netverkoop"].state = "Automatisch na koken"
+        util = SimpleNamespace(dt=SimpleNamespace(as_local=lambda dt: dt))
+        with patch.dict(sys.modules, {"homeassistant.util": util}):
+            self.assertEqual(limits.permit(f.ctrl, -450), 15.2)
+            f.states["input_text.vp_kookstatus"].state = "unknown"
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl, -230)
+            f.states["input_text.vp_kookstatus"].state = ""
+            f.row["sale"]["floor_pct"] = 20
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl, -230)
 
     def test_stop_heartbeat_and_invalid_session_cannot_authorize_power(self):
         for values in (dict(active=False), dict(active=1), dict(kind="sell"), dict(source=""),

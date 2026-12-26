@@ -176,6 +176,8 @@ class PeakFeedbackContinuityTest(unittest.TestCase):
         fixture.add("input_select.vp_price_source", "Test")
         fixture.add("sensor.vp_prices", 96, source="Test")
         fixture.add("binary_sensor.vp_huispiek", "on")
+        fixture.add("sensor.vp_bediening", "Rust", active=False, minimum_pct=10, recovery_w=0,
+                    peak_floor_pct=20, peak_resume_pct=21, peak_allowed=True)
         states["input_select.vp_mode"].state = "Automatisch"
         states[fixture.hw["writer_select"]].state = "on"
         states[fixture.hw["remote_active"]].state = "on"

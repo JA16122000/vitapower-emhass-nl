@@ -250,6 +250,11 @@ async def exercise(route, restart):
             from homeassistant.exceptions import HomeAssistantError
             assert panel is not None and panel.attributes["active"] is False
             assert panel.attributes["enabled"] is False and panel.attributes["recovery_w"] == 0
+            assert panel.attributes["configured_pct"] == 10
+            assert panel.attributes["peak_floor_pct"] == 20
+            assert panel.attributes["peak_resume_pct"] == 21
+            assert panel.attributes["peak_allowed"] is False  # no usable SoC on this installation
+            assert panel.attributes["peak_reason"]
             try:
                 await hass.services.async_call(DOMAIN, "opdracht", {
                     "action":"start", "kind":"charge", "source":"mixed", "power_w":800, "minutes":2
