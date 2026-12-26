@@ -93,8 +93,35 @@ def commit_summaries(fetch, repository, old, new):
         page += 1
 
 
-def discover(baseline, fetch=github_json):
-    """Only return a candidate when all three repositories could be verified."""
+def newer_pin(fetch, repository, old):
+    """Verify a stable release against the immutable baseline."""
+    old_tag = old["tag"]
+    if tag_commit(fetch, repository, old_tag) != old["sha"]:
+        raise ValueError(f"{repository}: bestaande tag {old_tag} is verplaatst.")
+    latest = fetch(repository, "releases/latest")
+    tag = latest["tag_name"]
+    current = version(tag)
+    if latest["draft"] is not False or latest["prerelease"] is not False:
+        raise ValueError(f"{repository}: GitHub gaf geen gepubliceerde stabiele release terug.")
+    if current < version(old_tag) or (current == version(old_tag) and tag != old_tag):
+        raise ValueError(f"{repository}: laatste release {tag} vervangt {old_tag} niet automatisch.")
+    if tag != old_tag:
+        return {"repository": repository, "tag": tag, "sha": tag_commit(fetch, repository, tag)}
+    return None
+
+
+def reference_notice(message):
+    print(message)
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with Path(path).open("a", encoding="utf-8") as summary:
+            summary.write("### Referentie onsmam\n\n" + message + "\n\n"
+                          "[Beoordeling voor VitaPower NL](https://github.com/JA16122000/"
+                          "vitapower-emhass-nl/blob/main/.github/BRONBEWAKING.md)\n")
+
+
+def discover(baseline, fetch=github_json, *, reference=None):
+    """Only EMHASS components enter the candidate. Report driver changes separately."""
     if baseline.keys() != REPOSITORIES.keys():
         raise ValueError("De bronlijst moet driver, emhass en emhass_app bevatten.")
     candidate, changes = {}, []
@@ -103,27 +130,34 @@ def discover(baseline, fetch=github_json):
         if old["repository"] != repository:
             raise ValueError(f"Onverwachte bron voor {component}.")
         old_tag = old["tag"]
-        old_version = version(old_tag)
+        version(old_tag)
         old_sha = commit_sha(old["sha"])
-        if tag_commit(fetch, repository, old_tag) != old_sha:
-            raise ValueError(f"{repository}: bestaande tag {old_tag} is verplaatst.")
-        latest = fetch(repository, "releases/latest")
-        tag = latest["tag_name"]
-        current = version(tag)
-        if latest["draft"] is not False or latest["prerelease"] is not False:
-            raise ValueError(f"{repository}: GitHub gaf geen gepubliceerde stabiele release terug.")
-        if current < old_version or (current == old_version and tag != old_tag):
-            raise ValueError(f"{repository}: laatste release {tag} vervangt {old_tag} niet automatisch.")
-        if tag == old_tag:
-            candidate[component] = old.copy()
+        candidate[component] = old.copy()
+        try:
+            new = newer_pin(fetch, repository, old)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            # A caller without a reporting channel must not silently lose a warning.
+            if component != "driver" or reference is None:
+                raise
+            reference(f"Controleer onsmam handmatig ({type(error).__name__}). "
+                      f"Vastgelegd: {old_tag} ({old_sha}). https://github.com/{repository}/releases/latest")
             continue
-        sha = tag_commit(fetch, repository, tag)
-        candidate[component] = {"repository": repository, "tag": tag, "sha": sha}
+        if new is None:
+            continue
+        tag, sha = new["tag"], new["sha"]
+        compare_url = f"https://github.com/{repository}/compare/{old_sha}...{sha}"
+        if component == "driver":
+            (reference or print)(f"onsmam {old_tag} ({old_sha}) → {tag} ({sha}). "
+                                 f"[Vergelijk de broncode]({compare_url}). "
+                                 "Beoordeel meerwaarde en mogelijke regressies voor VitaPower NL "
+                                 "afzonderlijk. De drivers en hun bronvermelding blijven ongewijzigd.")
+            continue
+        candidate[component] = new
         changes.append({
             "component": component, "old_tag": old_tag, "new_tag": tag,
             "old_sha": old_sha, "new_sha": sha,
             "url": f"https://github.com/{repository}/releases/tag/{tag}",
-            "compare_url": f"https://github.com/{repository}/compare/{old_sha}...{sha}",
+            "compare_url": compare_url,
             "summary": commit_summaries(fetch, repository, old_sha, sha),
         })
     return candidate, changes
@@ -137,10 +171,10 @@ def main():
     args = parser.parse_args()
     if len({p.resolve() for p in (args.baseline, args.candidate, args.changes)}) != 3:
         parser.error("Gebruik aparte bestanden voor de bronlijst, kandidaat en wijzigingen.")
-    candidate, changes = discover(json.loads(args.baseline.read_text(encoding="utf-8")))
+    candidate, changes = discover(json.loads(args.baseline.read_text(encoding="utf-8")), reference=reference_notice)
     for path, data in ((args.candidate, candidate), (args.changes, changes)):
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(changes)} bron(nen) met een nieuwere stabiele release.")
+    print(f"{len(changes)} EMHASS-wijziging(en) voor automatische voorbereiding.")
 
 
 if __name__ == "__main__":

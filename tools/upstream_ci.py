@@ -95,11 +95,13 @@ def verify(base):
     if lock.keys() != REPOSITORIES.keys() or old.keys() != REPOSITORIES.keys():
         raise ValueError("Onvolledige lijst met geteste bronprojecten.")
     paths = {p.decode() for p in git("diff", "--name-only", "-z", base, "HEAD").split(b"\0") if p}
-    common = {LOCK, ".github/workflows/controle.yml", ".github/workflows/upstream.yml",
+    common = {".github/workflows/controle.yml", ".github/workflows/upstream.yml",
               "tools/upstream_ci.py", "tools/upstream_releases.py", "tools/prepare_dependency_update.py"}
     full = not has_old or bool(paths & common)
-    driver_changed = full or "tools/sync_driver_upstream.py" in paths or any(p.startswith("driver/") for p in paths)
-    planner_changed = full or bool(paths & {"tools/check_emhass_upstream.py", "planner/emhass_plan.py",
+    # A planner-only release does not need the optional onsmam repository online.
+    driver_changed = (full or old["driver"] != lock["driver"] or "tools/sync_driver_upstream.py" in paths
+                      or any(p.startswith("driver/") for p in paths))
+    planner_changed = full or LOCK in paths or bool(paths & {"tools/check_emhass_upstream.py", "planner/emhass_plan.py",
                                             "planner/appliance_forecast.py"})
     if not (driver_changed or planner_changed):
         print("De geteste bronversies, driver en planner zijn ongewijzigd.")

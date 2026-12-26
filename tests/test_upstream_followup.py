@@ -17,9 +17,10 @@ class FollowupTests(unittest.TestCase):
         self.run = {
             "id": 10, "head_branch": "main", "path": followup.WORKFLOW,
             "event": "workflow_dispatch", "created_at": "2026-12-03T22:00:00Z",
-            "status": "in_progress",
+            "status": "in_progress", "workflow_id": 300, "head_sha": "a" * 40,
         }
-        self.workflow = {"state": "active"}
+        self.workflow = {"state": "active", "id": 300}
+        self.main = "a" * 40
         self.runs = [self.run]
         self.posts = []
         self.sleep = Mock()
@@ -31,6 +32,7 @@ class FollowupTests(unittest.TestCase):
             return None
         return {
             "actions/runs/10": self.run,
+            "git/ref/heads/main": {"object": {"sha": self.main}},
             "actions/workflows/upstream.yml": self.workflow,
             "actions/workflows/upstream.yml/runs?branch=main&per_page=100": {"workflow_runs": self.runs},
         }[endpoint]
@@ -51,7 +53,7 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(len(self.posts), 1)
 
     def test_queued_or_running_main_check_takes_over(self):
-        for status in ("queued", "pending", "waiting", "in_progress"):
+        for status in ("queued", "pending", "waiting", "requested", "in_progress"):
             with self.subTest(status=status):
                 self.runs = [self.run, dict(self.run, id=11, status=status)]
                 self.schedule()
@@ -61,6 +63,53 @@ class FollowupTests(unittest.TestCase):
         self.runs += [dict(self.run, id=9, status="completed"), dict(self.run, id=11, head_branch="feature")]
         self.schedule()
         self.assertEqual(len(self.posts), 1)
+
+    def test_stale_dispatch_never_suppresses_successor_even_if_updated(self):
+        self.now = datetime(2026, 12, 26, 10, 31, 35, tzinfo=timezone.utc)
+        self.run.update(created_at="2026-12-26T10:26:34Z", event="schedule")
+        self.runs.append(dict(self.run, id=9, status="queued", event="workflow_dispatch",
+                              created_at="2026-12-07T19:21:57Z", updated_at="2026-12-26T10:31:34Z"))
+        self.schedule()
+        self.assertEqual(len(self.posts), 1)
+
+    def test_only_newer_fresh_work_on_current_main_counts(self):
+        for override in [
+            {"head_sha": "b" * 40}, {"workflow_id": 500}, {"path": "other.yml"},
+            {"event": "pull_request"}, {"status": "unknown"}, {"created_at": None},
+            {"created_at": "invalid"}, {"created_at": "2026-12-03T22:03:00"},
+            {"created_at": "2026-12-03T22:05:01Z"}, {"id": 9, "created_at": self.run["created_at"]},
+        ]:
+            with self.subTest(override=override):
+                self.posts.clear()
+                other = dict(self.run, id=11, created_at="2026-12-03T22:04:59Z", status="queued")
+                self.runs = [self.run, {**other, **override}]
+                self.schedule()
+                self.assertEqual(len(self.posts), 1)
+
+    def test_pending_successor_older_than_one_interval_cannot_take_over(self):
+        self.now = datetime(2026, 12, 3, 22, 9, tzinfo=timezone.utc)
+        self.runs.append(dict(self.run, id=11, created_at="2026-12-03T22:03:59Z"))
+        self.schedule()
+        self.assertEqual(len(self.posts), 1)
+
+    def test_fresh_successor_survives_old_queue_and_main_change(self):
+        self.main = "b" * 40
+        self.runs += [dict(self.run, id=9, status="queued"),
+                      dict(self.run, id=11, status="queued", head_sha=self.main,
+                           created_at="2026-12-03T22:04:20Z", event="push")]
+        self.schedule()
+        self.assertFalse(self.posts)
+
+    def test_invalid_workflow_reference_or_time_never_dispatches(self):
+        for field, value in (("id", 99), ("workflow_id", 100), ("created_at", None),
+                             ("created_at", "2026-12-03T23:00:00Z")):
+            with self.subTest(field=field):
+                old = self.run[field]
+                self.run[field] = value
+                with self.assertRaises(ValueError):
+                    self.schedule()
+                self.run[field] = old
+        self.assertFalse(self.posts)
 
     def test_disabling_workflow_stops_the_chain(self):
         self.workflow["state"] = "disabled_manually"

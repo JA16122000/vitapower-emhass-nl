@@ -29,15 +29,15 @@ class UpstreamCandidateTests(unittest.TestCase):
         candidate.git("config", "core.autocrlf", "false")
         candidate.git("config", "user.name", "Test")
         candidate.git("config", "user.email", "test@example.invalid")
-        self.write(candidate.LOCK, b'{"driver":{"tag":"0.4.0"}}\n')
+        self.write(candidate.LOCK, b'{"driver":{"tag":"0.4.0"},"emhass":{"tag":"v1.2.3"}}\n')
         self.write(candidate.MANIFEST, b'{"version":"0.5.0b1"}\n')
         candidate.git("add", ".")
         candidate.git("commit", "-m", "Basis")
         self.base = candidate.git("rev-parse", "HEAD").decode().strip()
-        self.write(candidate.LOCK, b'{"driver":{"tag":"0.4.1"}}\n')
+        self.write(candidate.LOCK, b'{"driver":{"tag":"0.4.0"},"emhass":{"tag":"v1.2.4"}}\n')
         self.write(candidate.MANIFEST, b'{"version":"0.5.0b2"}\n')
         self.notes = "docs/releases/0.5.0b2.md"
-        self.write(self.notes, b"Driver bijgewerkt.\n")
+        self.write(self.notes, b"EMHASS bijgewerkt.\n")
         self.write("Home-Assistant-installatie.zip", b"binair\x00bestand")
         self.remote = {"refs/heads/main": self.base}
 
@@ -90,6 +90,15 @@ class UpstreamCandidateTests(unittest.TestCase):
         self.remote[branch] = candidate.git("rev-parse", "HEAD").decode().strip()
         with self.assertRaisesRegex(ValueError, "andere wijzigingen"):
             self.publish_from_clean_base()
+
+    def test_no_driver_changes_in_automatic_candidate(self):
+        for name in ("driver/alphaess_modbus_vitapower/control.py", "driver/vingerafdrukken.json",
+                     "driver_nl/alphaess_modbus_vitapower/control.py", "docs/driver.md", "docs/compatibiliteit.md"):
+            self.assertFalse(candidate.allowed(name))
+        self.write(candidate.LOCK, b'{"driver":{"tag":"0.4.1"},"emhass":{"tag":"v1.2.4"}}\n')
+        with self.assertRaisesRegex(ValueError, "alleen EMHASS"):
+            candidate.prepare(self.artifact)
+        self.assertFalse(self.artifact.exists())
 
     def test_rejects_workflow_in_artifact_even_if_builder_is_bypassed(self):
         self.write(".github/workflows/ander.yml", b"name: ander\n")

@@ -49,6 +49,8 @@ def installed_hashes(archive, version):
 def detect_changes(baseline, candidate, changes):
     if candidate.keys() != baseline.keys():
         raise ValueError("Andere set upstreambronnen.")
+    if baseline["driver"] != candidate["driver"]:
+        raise ValueError("Wijzigingen van onsmam vereisen afzonderlijke beoordeling voor VitaPower NL.")
     changed = {key for key in baseline if baseline[key] != candidate[key]}
     if not isinstance(changes, list) or len(changes) != len(changed) or {x["component"] for x in changes} != changed:
         raise ValueError("De kandidaten en de changelog komen niet overeen.")
@@ -99,17 +101,6 @@ def update_docs(root, previous, version, changes):
         if key == "emhass":
             update_text(root / "docs/planner.md", [(f"**EMHASS {old}**", f"**EMHASS {new}**")])
             update_text(root / "docs/vereisten.md", [(f"API is die van **{old}**", f"API is die van **{new}**")])
-        if key == "driver":
-            update_text(root / "docs/driver.md", [
-                (f"**onsmam {old}**", f"**onsmam {new}**"),
-                (f"versienummer `{old}`", f"versienummer `{new}`"),
-                (f"bronversie {old}]", f"bronversie {new}]"), ("/tree/" + row["old_sha"], "/tree/" + row["new_sha"])])
-            update_text(root / "docs/compatibiliteit.md", [
-                (f"**onsmam/HA-Alphaess-vitapower {old}**", f"**onsmam/HA-Alphaess-vitapower {new}**"),
-                (f"entiteiten, versie {old}]", f"entiteiten, versie {new}]"),
-                ("/blob/" + row["old_tag"] + "/", "/blob/" + row["new_tag"] + "/")])
-            update_text(root / "docs/vereisten.md", [(f"basis van onsmam {old}", f"basis van onsmam {new}")])
-            update_text(root / "docs/dashboard.md", [(f"driver op basis van {old}", f"driver op basis van {new}")])
 
 
 def release_notes(version, changes):
@@ -164,6 +155,15 @@ def github_notes(path):
 
 
 def prepare(root, changes, candidate=None, upstream_driver=None):
+    if upstream_driver is not None:
+        raise ValueError("onsmam is alleen een referentie voor afzonderlijke beoordeling.")
+    lock = root / "tools/upstream.json"
+    if candidate is not None:
+        detect_changes(read_json(lock), candidate, changes)
+        if not changes:
+            raise ValueError("Er zijn geen nieuwe upstreamversies.")
+    elif changes:
+        raise ValueError("De vastgezette kandidaatrevisies ontbreken.")
     manifest = read_json(root / MANIFEST)
     previous = manifest["version"]
     version = next_beta(previous)
@@ -174,19 +174,6 @@ def prepare(root, changes, candidate=None, upstream_driver=None):
     prior = root / "tools" / f"distributie-{previous}.json"
     if prior.exists() and read_json(prior) != hashes:
         raise ValueError("De bestaande distributiecontrole wijkt af van het vorige installatiearchief.")
-    lock = root / "tools/upstream.json"
-    if candidate is not None:
-        baseline = read_json(lock)
-        detect_changes(baseline, candidate, changes)
-        if not changes:
-            raise ValueError("Er zijn geen nieuwe upstreamversies.")
-        for row in changes:
-            if row["component"] == "driver":
-                if upstream_driver is None:
-                    raise ValueError("De bronmap van de nieuwe onsmam-driver ontbreekt.")
-                update_driver_catalogue(root, upstream_driver, baseline["driver"], candidate["driver"])
-    elif changes:
-        raise ValueError("De vastgezette kandidaatrevisies ontbreken.")
     save_json(prior, hashes)
     update_docs(root, previous, version, changes)
     manifest["version"] = version
