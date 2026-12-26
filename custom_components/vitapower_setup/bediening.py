@@ -19,6 +19,8 @@ ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
 WAIT_LIMIT = "reserve_wait_limit_ts"
+NORMAL_STOPS = {"Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
+                "Energiehoeveelheid bereikt", "Laden gestopt binnen één meetstap van het doel"}
 
 
 def number(value):
@@ -45,6 +47,8 @@ class Panel:
         self.last_minimum = None
         self.notice = ""
         self.final = {}
+        self.last_meters = None
+        self.return_to_auto_ts = None
         self.closed = False
 
     def entity(self, name):
@@ -140,6 +144,34 @@ class Panel:
                     ac=ac, ta=ta, tg=tg, ack=ack, idle=idle, rows=rows, sale_floor=floor, available=available,
                     buy=number(row.get("price")), sell=number(row.get("export_price")))
 
+    def price_source(self):
+        source = self.value("input_select.vp_price_source")
+        return None if source in (None, "", "unknown", "unavailable") else source
+
+    @staticmethod
+    def totals(meter, session):
+        return dict(progress_kwh=round(meter.energy, 5),
+                    amount_eur=round(meter.money, 5) if meter.money is not None else None,
+                    session_kwh=round(session.energy, 5),
+                    session_eur=round(session.money, 5) if session.money is not None else None)
+
+    def account(self, now, v):
+        """Keep command limits local, but meter consecutive edits as one session."""
+        j = self.job
+        if j["kind"] == "charge":
+            watts = -v["ac"] if v["ac"] < -45 else 0
+            billed = min(watts, max(0, v["grid"]))
+            at, price, gap = v["ta"], v["buy"], 16
+        else:
+            billed = watts = max(0, -v["grid"])
+            at, price, gap = v["tg"], v["sell"], 5
+        source = self.price_source()
+        for meter, start_at in ((self.session_meter, j["session_started_ts"]), (self.meter, j["started_ts"])):
+            if start_at <= at <= j["until_ts"]:
+                meter.add(at, watts, price, gap, billed=billed, now=now, source=source)
+        j.update(self.totals(self.meter, self.session_meter), actual_w=watts)
+        return watts
+
     def measure(self, now, v):
         j = self.job
         charge = j["kind"] == "charge"
@@ -153,10 +185,6 @@ class Panel:
                 return "Laaddoel bereikt"
             if self.manual_stop.observed(soc, j["target_pct"], v["ac"], v["ta"], v.get("ack")):
                 return "Laden gestopt binnen één meetstap van het doel"
-            watts, at, price = (-v["ac"] if v["ac"] < -45 else 0), v["ta"], v["buy"]
-            # Only the part actually imported incurs purchases. No PV opportunity-cost assumption.
-            if watts and price is not None:
-                price *= min(1, max(0, v["grid"])/watts)
         else:
             q = now//900 * 900
             plan = self.entity("sensor.vp_plan")
@@ -175,12 +203,7 @@ class Panel:
                     j["target_pct"] = max(j["target_pct"], v["sale_floor"])
                 if soc <= max(j["target_pct"], v["minimum"]):
                     return "Verkoopgrens bereikt"
-            watts, at, price = max(0, -v["grid"]), v["tg"], v["sell"]
-        if at >= j["started_ts"]:
-            self.meter.add(at, watts, price, 16 if charge else 5)
-        j["actual_w"] = watts
-        j["progress_kwh"] = round(self.meter.energy, 5)
-        j["amount_eur"] = round(self.meter.money, 5) if self.meter.money is not None else None
+        watts = self.account(now, v)
         if j["energy_kwh"] and self.meter.energy >= j["energy_kwh"]:
             return "Energiehoeveelheid bereikt"
         estimates = [(j["until_ts"]-now)/60]
@@ -204,7 +227,19 @@ class Panel:
     def publish(self, now, v):
         if self.closed:
             return
-        auto = self.value(MODE) == "Automatisch" and not self.job
+        mode = self.value(MODE)
+        auto = mode == "Automatisch" and not self.job
+        if self.return_to_auto_ts is not None and (
+                not 0 <= now-self.return_to_auto_ts < 5 or not v["healthy"]
+                or mode not in ("Automatisch", self.wanted_mode if self.job else "Automatisch")):
+            self.return_to_auto_ts = None
+        if self.last_meters:
+            price = v["buy"] if self.final["kind"] == "charge" else v["sell"]
+            for meter in self.last_meters:
+                meter.settle(now, self.price_source(), price)
+            self.final = {**self.final, **self.totals(*self.last_meters)}
+            if not any(meter.pending for meter in self.last_meters):
+                self.last_meters = None
         plan = v["rows"]
         last = self.entity("sensor.vp_plan")
         attrs = getattr(last, "attributes", {})
@@ -229,7 +264,10 @@ class Panel:
             status = self.notice
         floor = self.cfg["peak_floor_pct"]
         allowed, reason = self.peak.update(now, v["soc"], floor, v["minimum"])
+        capacity = number(self.model.get("capacity_wh"))
         a = dict(self.cfg, minimum_pct=v["minimum"], minimum_changed_ts=self.min_at,
+                 capacity_kwh=capacity/1000 if capacity and capacity > 0 else None,
+                 return_to_auto_ts=self.return_to_auto_ts,
                  peak_resume_pct=floor+1, peak_allowed=allowed, peak_reason=reason,
                  configured_pct=self.cfg["minimum_pct"], recovery_w=watts, active=bool(self.job),
                  status_text=status, reason=self.recovery.reason, wait_until_ts=self.recovery.deadline,
@@ -249,12 +287,26 @@ class Panel:
         if not self.job:
             return
         j = self.job
+        now = time()
+        v = self.snapshot(now)
+        if j["until_ts"] and self.value(MODE) == self.wanted_mode and v["healthy"]:
+            try:
+                self.account(now, v)
+            except ValueError:
+                reason = "Meetonderbreking tijdens opdracht."
+            if reason in NORMAL_STOPS:
+                self.return_to_auto_ts = now
         j["until_ts"] = 0
-        self.publish(time(), self.snapshot(time()))
+        self.publish(now, v)
         # A simultaneous user mode change has precedence. Do not turn control on.
         if self.value(MODE) == self.wanted_mode:
             await self.mode("Automatisch", context)
-        self.final = {k:j.get(k) for k in ("kind","progress_kwh","amount_eur")}
+        self.final = {k:j.get(k) for k in ("kind", "session_count", "session_started_ts")}
+        self.final.update(self.totals(self.meter, self.session_meter))
+        if self.meter.pending or self.session_meter.pending:
+            self.last_meters = self.meter, self.session_meter
+        else:
+            self.last_meters = None
         self.final.update(reason=reason, finished_ts=time())
         self.notice = reason
         self.job = None
@@ -328,9 +380,18 @@ class Panel:
                 job = start(data, dt_util.now(), v["soc"], v["minimum"], v["high"], v["sale_floor"])
             except ValueError as exc:
                 raise HomeAssistantError(str(exc)) from None
+            previous = self.job
+            if (previous and previous["kind"] == job["kind"] and now < previous["until_ts"]
+                    and self.value(MODE) == self.wanted_mode):
+                job.update(session_started_ts=previous["session_started_ts"], session_count=previous["session_count"]+1)
+            else:
+                job.update(session_started_ts=job["started_ts"], session_count=1)
+                self.session_meter = Meter()
+            self.return_to_auto_ts = None
             self.job = dict(job, id=uuid4().hex, actual_w=0, eta_min=None)
             self.last_progress = now
             self.meter = Meter()
+            self.job.update(self.totals(self.meter, self.session_meter))
             self.manual_stop = StoppedNearTarget()
             self.notice = ""
             self.wanted_mode = "Laden" if job["kind"] == "charge" else "Verkopen"

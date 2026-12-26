@@ -821,6 +821,55 @@ function vpShortcuts(raw) {
   return items;
 }
 
+// An advisory estimate only. The service validates every limit independently.
+function vpWindow(request, zone, now) {
+  let ms = (request.minutes || 1440) * 60000;
+  if (request.quarter_end) ms = Math.min(ms, QUARTER - now % QUARTER);
+  if (request.end_time) {
+    const {time} = createClock(zone);
+    const minutes = wall => Number(wall.slice(0,2))*60 + Number(wall.slice(-2));
+    const delta = minutes(request.end_time) - minutes(time.format(now));
+    const left = (delta > 0 ? delta : delta+1440)*60000 - now%60000;
+    // Skip this estimate if a clock change makes wall-clock subtraction unsafe.
+    if (time.format(now + left) === request.end_time) ms = Math.min(ms,left);
+  }
+  return ms;
+}
+
+function vpQuantity(request, a, zone, limitW, now=Date.now()) {
+  const {source, kind, energy_kwh:goal, target_pct:target} = request;
+  const charge = kind === "charge";
+  if (!goal || (!charge && source === "solar")) return "";
+  const reasons = [];
+  // With optional PV in addition to grid power only the total limit is a ceiling.
+  const watts = Math.min(charge ? limitW : 3680, source === "grid" ? 3680 : request.power_w || 3680);
+  const possible = watts * vpWindow(request,zone,now) / 3600000000;
+  if (goal > possible + 1e-8)
+    reasons.push("Bij " + vpFmt(watts," W",0) + " past er in de beschikbare tijd ongeveer " +
+      vpFmt(possible," kWh",3) + ".");
+  const capacity = a.capacity_kwh;
+  if (Number.isFinite(capacity) && capacity > 0 && Number.isFinite(a.soc_pct)) {
+    const lower = source === "surplus" ? a.sale_floor_pct : a.minimum_pct;
+    const pct = charge ? vpStopLevel(target ?? 100) - a.soc_pct
+      : a.soc_pct - vpStopLevel(Math.max(lower, target ?? 0));
+    const room = capacity * Math.max(0,pct) / 100;
+    if (goal > room + 1e-8)
+      reasons.push("Bij " + vpFmt(capacity," kWh",2) + " accucapaciteit is er tot de grens naar schatting " +
+        vpFmt(room," kWh",3) + (charge ? " opslagruimte. Laadverlies komt erbij." : " uit de accu beschikbaar."));
+  }
+  if (!reasons.length) return "";
+  if (!charge) reasons.push("Bij verkoop telt teruggeleverde zonnestroom ook mee.");
+  return vpFmt(goal," kWh",2) + " is mogelijk te veel. " + reasons.join(" ") + " Bedoel je Wh? 100 Wh is 0,1 kWh.";
+}
+
+function vpSession(a, zone) {
+  if (!(a?.session_count > 1) || !Number.isFinite(a.session_kwh)) return "";
+  const since = Number.isFinite(a.session_started_ts)
+    ? " vanaf " + createClock(zone).time.format(a.session_started_ts * 1000) : "";
+  const money = Number.isFinite(a.session_eur) ? vpCash(a.session_eur) + " (schatting)" : "bedrag onbekend";
+  return ["Hele sessie" + since, a.session_count + " opdrachten", vpFmt(a.session_kwh," kWh",3), money].join(" · ");
+}
+
 const VP_FORM = `
 <style>
   :host { display:block; color:var(--primary-text-color); font:inherit; }
@@ -905,7 +954,9 @@ const VP_FORM = `
   input[type=checkbox] { width:20px; height:20px; min-height:auto; margin:0; flex:none; accent-color:var(--primary-color) }
   label.check { display:flex; align-items:center; min-height:40px; gap:10px }
   .note { border-left:3px solid var(--primary-color); background:var(--secondary-background-color); padding:10px; margin-top:12px; font-size:.9rem; line-height:1.45 }
-  #consent { border-color:var(--warning-color,#ed9e00) }
+  #consent,#quantityWarning { border-color:var(--warning-color,#ed9e00) }
+  #session,#pauseHint { font-weight:500; line-height:1.4; margin-top:8px }
+  #session { font-variant-numeric:tabular-nums }
   [role=alert]:not(:empty) { color:var(--error-color,#c43830); margin:8px 0; font-weight:500 }
   #presetName { flex:2 }
   #notice { max-height:17dvh; overflow:auto }
@@ -924,11 +975,13 @@ const VP_FORM = `
     <p id="state" class="small"></p>
   </div>
   <div class="modes"></div>
+  <p id="session" hidden></p>
   <p id="result" class="small" hidden></p>
   <p id="error" role="alert"></p>
   <section id="live" hidden>
     <div class="row"><b id="title"></b><strong id="actual"></strong></div>
     <p class="small" id="goal"></p>
+    <p id="pauseHint" hidden></p>
     <progress aria-label="Verstreken tijd" max="100" value="0"></progress>
     <div class="stats">
       <div><span class="label" id="energyLabel"></span><strong id="energy"></strong></div>
@@ -947,7 +1000,7 @@ const VP_FORM = `
 <dialog aria-labelledby="heading">
 <form>
   <header><h2 id="heading"></h2></header>
-  <p class="note" id="change" hidden>Je vervangt de lopende opdracht. Tijd en hoeveelheid beginnen opnieuw bij nul.</p>
+  <p class="note" id="change" hidden></p>
   <section id="options">
     <p class="small" id="now"></p>
     <label><span id="method"></span><select name="source"></select></label>
@@ -958,8 +1011,9 @@ const VP_FORM = `
     <p class="small">Vul één of meer grenzen in. De eerste die je bereikt telt. Na uiterlijk 24 uur stopt de opdracht altijd.</p>
     <div class="pair">
       <label id="goalField">Acculading (%)<input name="target_pct" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="Optioneel"></label>
-      <label>Hoeveelheid (kWh)<input name="energy_kwh" type="number" min="0.01" max="100" step="0.01" inputmode="decimal" placeholder="Optioneel"></label>
+      <label>Hoeveelheid (kWh)<input name="energy_kwh" type="number" min="0.01" max="100" step="0.01" inputmode="decimal" placeholder="Optioneel" aria-describedby="unitHint"></label>
     </div>
+    <p class="small" id="unitHint">100 Wh = 0,1 kWh. Laat dit veld leeg als alleen tijd of acculading telt.</p>
     <div class="pair">
       <label>Minuten<input name="minutes" type="number" min="1" max="1440" inputmode="numeric" placeholder="1 – 1440"></label>
       <label>Eindtijd<input name="end_time" type="time"></label>
@@ -967,6 +1021,11 @@ const VP_FORM = `
     <label class="check"><input type="checkbox" name="quarter_end">Einde van dit kwartier</label>
     <p class="small" id="zone"></p>
     <p class="note" id="preview"></p>
+    <section id="quantityWarning" class="note" hidden>
+      <strong>Controleer de hoeveelheid</strong>
+      <p id="quantityReason"></p>
+      <label class="check"><input name="quantity_ok" type="checkbox" aria-describedby="quantityReason">Ik wil deze hoeveelheid toch gebruiken.</label>
+    </section>
     <section id="consent" class="note" hidden>
       <strong>Let op bij verkoop</strong>
       <p id="economy"></p>
@@ -975,7 +1034,7 @@ const VP_FORM = `
     <details>
       <summary>Bewaar als persoonlijke snelkeuze</summary>
       <div class="pair"><input id="presetName" aria-label="Naam snelkeuze" maxlength="38" placeholder="Naam snelkeuze"><button id="save" type="button">Bewaren</button></div>
-      <p class="small">Alleen voor jou in deze browser. Een verkoopbevestiging wordt nooit opgeslagen.</p>
+      <p class="small">Alleen voor jou in deze browser. Bevestigingen worden nooit opgeslagen.</p>
     </details>
   </section>
   <section id="reserve" hidden>
@@ -1043,7 +1102,10 @@ class VitaPowerBediening extends HTMLElement {
     this.fields = this.form.elements;
     this.form.onsubmit = event => event.preventDefault();
     this.form.oninput = event => {
-      if (event.target !== this.fields.override) this.fields.override.checked = false;
+      if (![this.fields.override,this.fields.quantity_ok,this.find("#presetName")].includes(event.target)) {
+        this.fields.override.checked = false;
+        this.fields.quantity_ok.checked = false;
+      }
       this.put("notice", "");
       this.put("saved", "");
       this.updateDialogPreview();
@@ -1114,12 +1176,16 @@ class VitaPowerBediening extends HTMLElement {
     const net = vpCurrent(hass.states["input_select.vp_netverkoop"]);
     const strategy = vpCurrent(hass.states["input_select.vp_strategy"]);
     const status = hass.states["sensor.vp_regelstatus"];
-    const ack = vpCurrent(hass.states["sensor.vp_opdrachtstatus"]);
+    const dispatch = hass.states["sensor.vp_opdrachtstatus"];
+    const ack = vpCurrent(dispatch);
+    const chargeLimit = Math.min(3680, ...["vp_charge_limit_w","vp_app_charge_limit_w"]
+      .map(name => Number(vpCurrent(hass.states["input_number." + name]))).filter(w => Number.isFinite(w) && w > 0));
     const zone = hass.config?.time_zone || "Europe/Amsterdam";
     if (this.stateRef === state && this.mode === mode && this.master === master &&
         this.zone === zone && this.net === net && this.strategy === strategy &&
-        this.statusRef === status && this.ack === ack) return;
-    Object.assign(this, {stateRef:state, mode, master, net, strategy, zone, statusRef:status, ack});
+        this.statusRef === status && this.dispatchRef === dispatch && this.chargeLimit === chargeLimit) return;
+    Object.assign(this, {stateRef:state, mode, master, net, strategy, zone, statusRef:status,
+      dispatchRef:dispatch, chargeLimit});
     this.data = vpCurrent(state) ? state.attributes : null;
     const a = this.data;
     this.put("soc", vpFmt(a?.soc_pct,"%"));
@@ -1154,11 +1220,16 @@ class VitaPowerBediening extends HTMLElement {
     if (showPeak) this.put("peak", knownPeak ? a.peak_reason : "Status van piekopvang onbekend.");
     const last = a?.last_result;
     const finished = !a?.active && Number.isFinite(last?.finished_ts);
+    const session = vpSession(a?.active ? a : finished ? last : null, zone);
+    this.find("#session").hidden = !session;
+    this.put("session", session);
     this.find("#result").hidden = !finished;
     if (finished) this.put("result", [
-      "Vorige " + (last.kind === "charge" ? "laadbeurt" : "verkoop"),
+      session ? "Laatste " + (last.kind === "charge" ? "laadopdracht" : "verkoopopdracht") :
+        "Vorige " + (last.kind === "charge" ? "laadbeurt" : "verkoop"),
       createClock(zone).time.format(last.finished_ts * 1000),
-      last.reason, vpFmt(last.progress_kwh," kWh",3), vpCash(last.amount_eur) + " (schatting)",
+      last.reason, vpFmt(last.progress_kwh," kWh",3),
+      Number.isFinite(last.amount_eur) ? vpCash(last.amount_eur) + " (schatting)" : "bedrag onbekend",
     ].join(" · "));
     const activeMode = {Laden:"charge", Verkopen:"sell"}[mode] || mode;
     const discharge = this.dischargeBlock();
@@ -1181,6 +1252,11 @@ class VitaPowerBediening extends HTMLElement {
       const charge = a.kind === "charge";
       this.put("title", charge ? "Laden" : "Verkopen");
       this.put("actual", vpFmt(a.actual_w," W",0));
+      const confirmed = ack && dispatch.attributes?.confirmed_w;
+      const idle = charge && Number.isFinite(confirmed) && confirmed > 45 &&
+        Number.isFinite(measured) && Math.abs(measured) <= 45;
+      this.find("#pauseHint").hidden = !idle;
+      if (idle) this.put("pauseHint", "Laadopdracht nog bevestigd. De omvormer laadt nu vrijwel niet.");
       const until = a.until_ts * 1000;
       const left = Math.max(0, (until - Date.now()) / 60000);
       const remaining = Number.isFinite(a.eta_min) ? Math.min(a.eta_min, left) : left;
@@ -1194,7 +1270,7 @@ class VitaPowerBediening extends HTMLElement {
         !charge && a.source === "solar" ? "" : (a.source === "max" ? "Maximaal" : vpFmt(a.power_w," W",0)),
         (charge || a.source !== "solar") && a.target_pct != null && "tot " + vpFmt(a.target_pct,"%"),
         a.energy_kwh && vpFmt(a.energy_kwh," kWh",2)].filter(Boolean).join(" · "));
-      this.put("energyLabel", charge ? "Geladen" : "Teruggeleverd");
+      this.put("energyLabel", session ? "Deze opdracht" : charge ? "Geladen" : "Teruggeleverd");
       this.put("energy", vpFmt(a.progress_kwh," kWh",3));
       this.put("amountLabel", charge ? "Kosten, indicatief" : "Opbrengst, indicatief");
       this.put("amount", vpCash(a.amount_eur));
@@ -1256,13 +1332,18 @@ class VitaPowerBediening extends HTMLElement {
     this.put("notice", "");
     const settings = kind === "settings";
     this.find("#change").hidden = !a.active || settings;
+    if (a.active && !settings) this.put("change",
+      "Tijd en hoeveelheid beginnen bij de nieuwe opdracht opnieuw." +
+      (a.kind === kind && a.session_count ? " De sessie telt door." : ""));
+    this.quantityKey = null;
+    f.quantity_ok.checked = false;
     this.find("#options").hidden = settings;
     this.find("#reserve").hidden = !settings;
     for (const input of this.find("#options").querySelectorAll("select,input")) input.disabled = settings;
     for (const input of this.find("#reserve").querySelectorAll("input")) input.disabled = !settings;
     this.put("heading", settings ? "Accureserve" : kind === "charge" ? "Tijdelijk laden" : "Tijdelijk verkopen");
     this.put("submit", settings ? "Reserve opslaan" : a.active ? "Opdracht vervangen" : "Start nu");
-    this.find("#submit").setAttribute("aria-describedby", settings ? "blocked" : "autoStop blocked");
+    this.find("#submit").setAttribute("aria-describedby", settings ? "blocked" : "autoStop blocked quantityReason");
     if (settings) {
       this.openedReserve = vpReserve(a);
       for (const key of VP_RESERVE) f[key].value = this.openedReserve[key] ?? "";
@@ -1328,6 +1409,7 @@ class VitaPowerBediening extends HTMLElement {
     this.put("blocked", block);
     this.find("#submit").disabled = this.busy || !!block;
     this.find("#autoStop").hidden = this.kind === "settings" || !!block;
+    if (!a || this.kind === "settings") this.checkQuantity(null);
     if (!a) return;
     if (this.kind === "settings") {
       const low = Number(f.minimum_pct.value);
@@ -1362,11 +1444,13 @@ class VitaPowerBediening extends HTMLElement {
       " Je kunt de avondreserve aanspreken. Later terugkopen kan meer kosten dan de verkoop opbrengt. Je minimum blijft gelden.");
     let note = "Na afloop hervat de automatische planning.";
     if (!sell && source !== "grid") {
-      const watts = Number(f.watts.value === "custom" ? f.power_w.value : f.watts.value);
+      const chosen = Number(f.watts.value === "custom" ? f.power_w.value : f.watts.value);
+      const watts = f.watts.value === "0" ? this.chargeLimit : Math.min(this.chargeLimit,chosen);
       const minutes = Number(f.minutes.value);
       if (watts > 0 && watts <= 3680 && minutes > 0 && minutes <= 1440) {
         const amount = vpFmt(watts * minutes / 60000," kWh",3);
-        note = "Bij constant vermogen in " + minutes + " min circa " + amount + ". Een eerder bereikt doel of minder beschikbaar vermogen verlaagt dit.";
+        note = "Bij " + vpFmt(watts," W",0) + " in " + minutes + " min circa " + amount +
+          ". Een eerder bereikt doel of minder beschikbaar vermogen verlaagt dit.";
       }
     } else if (sell && !solarSale) {
       const available = a.sale_available_kwh;
@@ -1380,6 +1464,27 @@ class VitaPowerBediening extends HTMLElement {
       }
     }
     this.put("preview", note);
+    let request = null;
+    if (!block && f.energy_kwh.value) {
+      try { request = this.request(); } catch { /* Incomplete values are checked on submit. */ }
+    }
+    this.checkQuantity(request);
+  }
+  checkQuantity(request) {
+    const warning = request ? vpQuantity(request,this.data,this.zone,this.chargeLimit) : "";
+    const key = warning ? JSON.stringify([request,this.chargeLimit,this.data.capacity_kwh,this.zone]) : null;
+    const field = this.fields.quantity_ok;
+    if (!key || key !== this.quantityKey) field.checked = false;
+    this.quantityKey = key;
+    this.find("#quantityWarning").hidden = !warning;
+    this.put("quantityReason", warning);
+    if (warning && !field.checked) {
+      this.put("blocked", "Controleer en bevestig de hoeveelheid of pas deze aan.");
+      this.find("#autoStop").hidden = true;
+      this.find("#submit").disabled = true;
+      return false;
+    }
+    return true;
   }
   request() {
     const f = this.fields;
@@ -1406,6 +1511,10 @@ class VitaPowerBediening extends HTMLElement {
         return this.send({action:"settings", enabled:f.enabled.checked, ...settings});
       }
       const request = this.request();
+      if (!this.checkQuantity(request)) {
+        this.find("#quantityWarning").scrollIntoView?.({block:"center"});
+        return;
+      }
       if (vpForcedSale(this.kind, request.source)) {
         if (!f.override.checked) {
           f.override.focus?.({preventScroll:true});

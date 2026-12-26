@@ -207,6 +207,64 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.unit.writes[-1][1][0], 0)
             self.assertEqual(self.unit.reads[-1], (0x0880, 1))
 
+    async def test_return_to_auto_only_neutralises_the_exact_owned_dispatch(self):
+        from test_public_limits import limits, when, NOW
+        for change in ("unchanged", "expired", "foreign"):
+            self.unit = Unit()
+            with self.subTest(change=change), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                await ctrl.async_set_setpoint(1720)
+                await ctrl.async_set_mode("on")
+                self.hass.states["sensor.vp_bediening"] = NS(
+                    state="Gestopt", last_reported=when(NOW-1),
+                    attributes=dict(active=False, return_to_auto_ts=NOW-2,
+                                    last_result=dict(kind="charge", finished_ts=NOW-1)))
+
+                def permit_zero(controller, power):
+                    self.assertEqual(power, 0)
+                    limits._returning_zero(controller, when(NOW-100), NOW-1.5, NOW)
+
+                def before_read():
+                    self.unit.before_read = None
+                    if change == "expired":
+                        self.unit.words[0] = 0
+                    if change == "foreign":
+                        self.unit.words[2] += 1
+
+                self.unit.before_read = before_read
+                check = Mock(side_effect=permit_zero)
+                with (patch.object(sys.modules[PACKAGE + ".limits"], "permit", check),
+                      patch.object(sys.modules[PACKAGE + ".managed"], "permit", check)):
+                    if change == "unchanged":
+                        await ctrl.async_set_setpoint(0)
+                        self.assertEqual(check.call_count, 2)
+                        self.assertEqual(len(self.unit.writes), 2)
+                        self.assertEqual(self.unit.writes[-1][1][:3], [1, 0, 32000])
+                        self.assertEqual(ctrl.device.modbus_unit.fresh_ack("dispatch_power"), 0)
+                    else:
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_setpoint(0)
+                        self.assertEqual(len(self.unit.writes), 1)
+                    self.assertIsNone(ctrl._holding_owned)
+
+    async def test_manual_charging_survives_a_new_plan_during_the_bus_wait(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            self.hass.states["input_select.vp_mode"] = NS(state="Laden")
+            self.hass.states["sensor.vp_bediening"] = NS(attributes=dict(
+                active=True, id="one", until_ts=1013, kind="charge", source="mixed", power_w=1720))
+
+            def replan():
+                self.hass.states["sensor.vp_plan"] = NS(
+                    attributes=dict(plan_revision="new", slots=[dict(power_w=-800)]))
+
+            self.unit.before_read = replan
+            with patch.object(sys.modules[PACKAGE + ".control"], "time", return_value=1000):
+                await ctrl.async_set_setpoint(1720)
+                await ctrl.async_set_mode("on")
+            self.assertEqual(len(self.unit.writes), 1)
+            self.assertEqual(ctrl.device.modbus_unit.fresh_ack("dispatch_power"), -1720)
+
     async def test_timed_operation_ends_before_its_deadline_and_rechecks_under_lock(self):
         for change in ("progress_kwh", "id", "until_ts", "target_pct", "recovery_w", "override"):
             self.unit = Unit()
@@ -552,7 +610,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.9")
+        self.assertEqual(current["version"], "0.6.10")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

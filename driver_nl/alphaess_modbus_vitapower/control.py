@@ -397,6 +397,8 @@ class VitaPowerController:
                     _LOGGER.warning('VitaPower: release still pending')
                 raise HomeAssistantError('VitaPower: dispatch refused or unconfirmed') from err
             raise
+        finally:
+            self._holding_owned = None
 
     async def _watchdog(self, now: datetime) -> None:
         """Release only. A timer can never generate or extend a power request."""

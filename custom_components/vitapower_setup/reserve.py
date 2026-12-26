@@ -311,22 +311,73 @@ def start(data, local, soc, minimum, high, sale_floor):
 
 
 class Meter:
-    """Attribute only measured AC import to charging and net P1 export to selling."""
+    """Integrate energy separately from the part bought or sold on the grid."""
     def __init__(self):
         self.previous = None
-        self.energy = self.money = 0.0
+        self.energy = self._amount = 0.0
+        self.pending = None
 
-    def add(self, at, watts, price, gap):
+    @property
+    def money(self):
+        return self._amount if self.pending is None else None
+
+    def settle(self, now, source, price):
+        """Only a validated quote for the same supplier and quarter can fill a gap."""
+        if self.pending is None:
+            return
+        q, provider, energy = self.pending
+        if not 0 <= now-q < 60 or source != provider:
+            self._amount = None
+        elif not numeric(price):
+            return
+        else:
+            self._amount += energy*price
+        self.pending = None
+
+    def _bill(self, energy, quarter, rate, source, now):
+        if not energy or self._amount is None:
+            return
+        if numeric(rate):
+            self._amount += energy*rate
+        elif source and 0 <= now-quarter < 60:
+            missing = self.pending[2] if self.pending else 0.0
+            self.pending = (quarter, source, missing+energy)
+        else:
+            self._amount = None
+            self.pending = None
+
+    def add(self, at, watts, price, gap, *, billed=None, now=None, source=None):
         if not numeric(at) or not numeric(watts) or watts < 0:
             raise ValueError("Meting ontbreekt.")
+        if billed is None:
+            billed = watts
+        if not numeric(billed) or not 0 <= billed <= watts:
+            raise ValueError("Netmeting ontbreekt.")
+        now = at if now is None else now
+        self.settle(now, source, price)
+        # Quotes refer to the current wall quarter. Measurements can still
+        # originate from the previous one during a plan change.
+        quarter = at//900*900
+        rate = price if quarter == now//900*900 else None
         if self.previous is not None:
-            t, w, p = self.previous
+            t, w, grid, old_source, old_rate = self.previous
             if at == t:
                 return
             if not 0 < at-t <= gap:
                 raise ValueError("Meetonderbreking tijdens opdracht.")
-            kwh = (at-t)*(w+watts)/7200000
-            self.energy += kwh
-            if kwh > 0 and self.money is not None:
-                self.money = self.money+kwh*p if numeric(p) else None
-        self.previous = at, watts, price
+            self.energy += (at-t)*(w+watts)/7200000
+            if source != old_source and (grid or billed):
+                # The actual switching instant between samples is unknown.
+                self._amount = self.pending = None
+            if t < quarter:
+                # Split the trapezoid at the exact boundary, including a
+                # proportionate share of a ramp in measured power.
+                middle = grid+(billed-grid)*(quarter-t)/(at-t)
+                self._bill((quarter-t)*(grid+middle)/7200000, quarter-900, old_rate, old_source, now)
+                t, grid, old_rate = quarter, middle, rate
+            elif quarter < now//900*900 and source == old_source:
+                rate = old_rate
+            if not numeric(old_rate) and source:
+                old_rate = rate
+            self._bill((at-t)*(grid+billed)/7200000, quarter, old_rate, source, now)
+        self.previous = at, watts, billed, source, rate

@@ -612,3 +612,157 @@ assert.equal(get("dialog").open,false);
 await controls.submit();
 assert.equal(actions.length,1);
 assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",power_w:800,minutes:15}]);
+
+// The AC quantity belongs to this request. Check feasibility without changing
+// any input or storing either confirmation in the user's browser presets.
+const checkEnergy=vm.runInContext("vpQuantity",world);
+const duration=vm.runInContext("vpWindow",world);
+const battery={...attrs,capacity_kwh:8,soc_pct:14.8};
+const standardCharge={kind:"charge",source:"mixed",power_w:800,minutes:15,energy_kwh:.2};
+const advice=(changes,extra={},zone="Europe/Amsterdam",limit=3200)=>
+  checkEnergy({...standardCharge,...changes},{...battery,...extra},zone,limit);
+assert.equal(advice({}),"");
+assert.match(advice({energy_kwh:.21}),/800 W.*0,2 kWh/);
+assert.match(advice({power_w:0,energy_kwh:.9}),/3\.200 W.*0,8 kWh/);
+assert.equal(advice({source:"grid",energy_kwh:.7}),""); // solar can exceed the grid contribution
+assert.match(advice({source:"grid",energy_kwh:1}),/0,8 kWh/);
+assert.match(advice({source:"solar",energy_kwh:1}),/0,2 kWh/);
+assert.match(advice({energy_kwh:100,target_pct:15.6}),/100 kWh.*0,2 kWh.*8 kWh.*0,064 kWh.*100 Wh/);
+assert.equal(advice({energy_kwh:.03,target_pct:15}),""); // 15 → 15.2 on the device
+assert.match(advice({energy_kwh:.05,target_pct:15}),/0,032 kWh/);
+assert.equal(advice({energy_kwh:.19,target_pct:15},{capacity_kwh:null}),"");
+assert.match(advice({energy_kwh:100,minutes:undefined,power_w:0},{capacity_kwh:null}),/76,8 kWh/);
+assert.equal(advice({kind:"sell",source:"solar",energy_kwh:100}),""); // net PV is not battery capacity
+assert.match(advice({kind:"sell",source:"fixed",energy_kwh:1},{soc_pct:65}),/0,2 kWh.*zonnestroom/);
+assert.match(advice({kind:"sell",source:"surplus",energy_kwh:.1},{soc_pct:65.6,sale_floor_pct:65.1}),/0,032 kWh/);
+assert.match(advice({kind:"sell",source:"max",power_w:0,energy_kwh:.1},{soc_pct:16}),/0,064 kWh/);
+assert.equal(duration({end_time:"00:06"},"Europe/Amsterdam",clockNow),60000);
+assert.equal(duration({end_time:"00:04"},"Europe/Amsterdam",clockNow),1439*60000);
+assert.equal(duration({end_time:"00:05"},"Europe/Amsterdam",clockNow),1440*60000);
+assert.equal(duration({end_time:"01:30",quarter_end:true},"Europe/Amsterdam",clockNow),10*60000);
+assert.equal(duration({end_time:"01:30",minutes:7,quarter_end:true},"Europe/Amsterdam",clockNow),7*60000);
+assert.equal(duration({end_time:"23:10"},"UTC",clockNow),5*60000);
+assert.match(advice({end_time:"00:11"}),/0,08 kWh/);
+assert.match(advice({quarter_end:true}),/0,133 kWh/);
+
+const trialHass=(extra={},limit=3200)=>{
+  const h=peakHass({...battery,...extra});
+  h.states["input_number.vp_charge_limit_w"]={state:"3680"};
+  h.states["input_number.vp_app_charge_limit_w"]={state:String(limit)};
+  return h;
+};
+const tick=(field,checked=true)=>{
+  fields[field].checked=checked;
+  controls.form.oninput({target:fields[field]});
+};
+const type=(field,value)=>{
+  fields[field].value=value;
+  controls.form.oninput({target:fields[field]});
+};
+controls.hass=trialHass();
+controls.choose("charge");
+assert.equal(get("#quantityWarning").hidden,true);
+type("target_pct","15.6");
+type("energy_kwh","100");
+assert.equal(get("#quantityWarning").hidden,false);
+assert.equal(get("#submit").disabled,true);
+assert.match(get("#quantityReason").textContent,/100 kWh.*0,064 kWh/);
+assert.match(get("#blocked").textContent,/bevestig de hoeveelheid/);
+await controls.submit();
+assert.equal(actions.length,0);
+tick("quantity_ok");
+assert.equal(get("#submit").disabled,false);
+// Ordinary measurement updates must not clear a valid acknowledgement or overwrite form values.
+controls.hass=trialHass({soc_pct:15.2});
+assert.equal(fields.quantity_ok.checked,true);
+assert.equal(fields.target_pct.value,"15.6");
+assert.equal(fields.energy_kwh.value,"100");
+assert.match(get("#quantityReason").textContent,/0,032 kWh/);
+controls.hass=trialHass({soc_pct:15.2},3000);
+assert.equal(fields.quantity_ok.checked,false);
+tick("quantity_ok");
+type("minutes","12");
+assert.equal(fields.quantity_ok.checked,false);
+tick("quantity_ok");
+get("#presetName").value="Test 100";
+controls.savePreset();
+assert.doesNotMatch([...choices.values()].join(""),/quantity_ok|override|action/);
+get("#cancel").onclick();
+get("#presets").children[0].children[0].onclick();
+assert.equal(fields.quantity_ok.checked,false);
+assert.equal(get("#submit").disabled,true);
+tick("quantity_ok");
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",
+  power_w:800,minutes:12,target_pct:15.6,energy_kwh:100}]);
+controls.choose("charge");
+type("energy_kwh","100");
+type("energy_kwh","0.1");
+assert.equal(get("#quantityWarning").hidden,true);
+assert.equal(get("#submit").disabled,false);
+fields.energy_kwh.value="1"; // e.g. an autofill without input event
+await controls.submit();
+assert.equal(actions.length,0);
+assert.equal(get("#submit").disabled,true);
+get("#cancel").onclick();
+controls.hass=trialHass({soc_pct:60});
+controls.open("sell",{...forced,energy_kwh:1});
+assert.equal(get("#quantityWarning").hidden,false);
+tick("quantity_ok");
+await controls.submit();
+assert.equal(actions.length,0);
+assert.match(get("#notice").textContent,/financiële risico/);
+tick("override");
+assert.equal(fields.quantity_ok.checked,true);
+type("minutes","10");
+assert.equal(fields.override.checked,false);
+assert.equal(fields.quantity_ok.checked,false);
+tick("override");
+await controls.submit();
+assert.equal(actions.length,0);
+tick("quantity_ok");
+assert.equal(fields.override.checked,true);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",...forced,minutes:10,
+  energy_kwh:1,override:true}]);
+controls.open("sell",{...forced,energy_kwh:1});
+tick("quantity_ok");
+tick("override");
+controls.hass=low;
+assert.equal(fields.quantity_ok.checked,false);
+assert.equal(fields.override.checked,false);
+assert.equal(get("#submit").disabled,true);
+get("#cancel").onclick();
+
+// Keep the current request's progress separate from a continuous charge/sale session.
+const group={session_started_ts:clockNow/1000-180,session_count:4,session_kwh:.07041,session_eur:.01344};
+const current={...job,...group,...standardCharge,progress_kwh:.03947,amount_eur:.0075};
+controls.hass=trialHass(current);
+assert.equal(get("#energy").textContent,"0,039 kWh");
+assert.match(get("#session").textContent,/Hele sessie vanaf 00:02.*4 opdrachten.*0,07 kWh.*0,013/);
+assert.equal(get("#energyLabel").textContent,"Deze opdracht");
+get("#edit").onclick();
+assert.match(get("#change").textContent,/sessie telt door/);
+get("#cancel").onclick();
+const quiet=trialHass({...current,session_eur:null});
+quiet.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 800 W",attributes:{confirmed_w:800}};
+quiet.states["sensor.vp_regelstatus"]={state:"Laden",attributes:{measured_ac_w:-16}};
+controls.hass=quiet;
+assert.equal(get("#pauseHint").hidden,false);
+assert.match(get("#session").textContent,/bedrag onbekend/);
+quiet.states["sensor.vp_opdrachtstatus"]={state:"Vrijgegeven",attributes:{confirmed_w:0}};
+controls.hass=quiet;
+assert.equal(get("#pauseHint").hidden,true);
+controls.hass=trialHass(current);
+assert.doesNotMatch(get("#session").textContent,/onbekend/);
+const last={...group,kind:"charge",finished_ts:clockNow/1000,reason:"Gestopt",progress_kwh:.03947,amount_eur:.0075};
+controls.hass=trialHass({last_result:last});
+assert.match(get("#result").textContent,/Laatste laadopdracht.*0,039 kWh/);
+assert.match(get("#session").textContent,/0,07 kWh.*0,013/);
+controls.hass=trialHass({last_result:{...last,kind:"sell",amount_eur:null,session_eur:-.021}});
+assert.match(get("#session").textContent,/-.*0,021/);
+assert.match(get("#result").textContent,/Laatste verkoopopdracht.*bedrag onbekend/);
+controls.hass=trialHass({last_result:{...last,session_count:1}});
+assert.equal(get("#session").hidden,true);
+assert.equal(get("#session").textContent,"");
+assert.equal(actions.length,0);

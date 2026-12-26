@@ -50,6 +50,60 @@ class TemplateOperation(unittest.TestCase):
         for key in (self.hw["writer_number"], "sensor.vp_confirmed_setpoint"):
             self.s[key].last_changed = when(self.t-20)
 
+    def returning(self):
+        self.settled()
+        self.mock.add("input_boolean.vp_remote_owned", "on")
+        self.s["input_select.vp_mode"].state = "Automatisch"
+        self.s["input_select.vp_mode"].last_changed = when(self.t-.4)
+        self.s["sensor.vp_bediening"].last_reported = when(self.t-.1)
+        self.op.update(return_to_auto_ts=self.t-.5, until_ts=0)
+        self.row["power_w"] = 900
+
+    def test_return_to_auto_stays_at_active_zero_until_new_plan(self):
+        self.returning()
+        for direction in ("charge", "sell"):
+            self.op.update(kind=direction, source="mixed" if direction == "charge" else "fixed")
+            self.assertEqual(self.current(active=True), 0)  # mode changed, finish() still busy
+            self.assertEqual(self.current(active=False, recovery_w=800,
+                                          last_result=dict(kind=direction, finished_ts=self.t-.2)), 0)
+        for request in (-800, 0, 800):
+            plan_id = self.s["sensor.vp_plan"].attributes["solve_started_at"]
+            self.assertEqual(self.mock.permitted(self.hw, self.t, "Automatisch", plan_id,
+                                                 request, self.t), request == 0)
+        self.assertIsNone(self.current(return_to_auto_ts=self.t-5))
+        plan = self.s["sensor.vp_plan"].attributes
+        plan.update(solve_started_at=when(self.t-.1).isoformat(), generated_at=when(self.t).isoformat())
+        self.assertEqual(self.current(return_to_auto_ts=self.t-.5), 900)
+
+    def test_neutral_handover_needs_valid_plan_hardware_and_real_end(self):
+        self.returning()
+        for change in (dict(return_to_auto_ts=None), dict(return_to_auto_ts=self.t-.3),
+                       dict(return_to_auto_ts=self.t+1), dict(return_to_auto_ts=True),
+                       dict(until_ts=self.t+60), dict(active=False),
+                       dict(active=False, last_result=dict(kind="charge", finished_ts=self.t-.6))):
+            with self.subTest(change=change), patch.dict(self.op, change):
+                self.assertIsNone(self.current())
+        for key, value in (("input_boolean.vp_remote_owned","off"), (self.hw["writer_select"],"auto"),
+                           (self.hw["remote_active"],"off"), ("sensor.vp_grid_current","unknown"),
+                           ("input_boolean.vp_control_paused","on"), (self.hw["battery_fault"],"on"),
+                           ("sensor.vp_plan","invalid"), ("input_select.vp_strategy","Prijsbanden")):
+            with self.subTest(key=key), patch.object(self.s[key], "state", value):
+                self.assertIsNone(self.current())
+        with patch.object(self.s["input_number.vp_main_limit_a"], "last_changed", when(self.t-.25)):
+            self.assertIsNone(self.current())
+        with patch.dict(self.s["sensor.vp_bediening"].attributes, restored=True):
+            self.assertIsNone(self.current())
+
+    def test_manual_charge_never_follows_a_different_automatic_row(self):
+        self.settled()
+        for power in (-1800, 0, 3000):
+            self.row.update(power_w=power)
+            self.assertEqual(self.current(), 800)
+        self.s["sensor.vp_plan"].state = "unavailable"
+        self.assertEqual(self.current(), 800)
+        self.s["sensor.vp_grid_power"].state = "unavailable"
+        self.assertIsNone(self.current())
+
     def test_recovery_begins_from_neutral_and_stops_at_rounded_cutoff(self):
         self.s["input_select.vp_mode"].state = "Automatisch"
         self.assertTrue(self.mock.neutral(self.hw, self.t))
@@ -145,6 +199,9 @@ class TemplateOperation(unittest.TestCase):
         self.s["sensor.vp_grid_power"].state = "320"
         self.assertEqual(self.current(kind="sell", source="fixed", power_w=500), 0)
         self.assertEqual(self.current(override=True), -820)
+        for delta in (5, 0, -1.9):
+            self.assertEqual(self.current(until_ts=self.t+delta), 0)
+        self.assertEqual(self.current(until_ts=self.t+120), -820)
         self.assertEqual(self.current(sale_hold=True), 0)
         self.assertEqual(self.current(sale_hold=False), -820)
         self.assertEqual(self.current(source="max", power_w=3680), -1000)
@@ -190,6 +247,65 @@ class PhysicalOperation(unittest.TestCase):
         f.row = f.plan.attributes["slots"][0]
         f.row["power_w"] = 0
         return f
+
+    def returning(self):
+        f = self.fixture("Automatisch", active=False, return_to_auto_ts=NOW-2,
+                         last_result=dict(kind="charge", finished_ts=NOW-1))
+        f.states["input_select.vp_mode"].last_changed = when(NOW-1.5)
+        f.ctrl.mode = "on"
+        bus = f.device.modbus_unit
+        bus.owned = (1, 0, 32000)
+        bus.pending = None
+        bus.last_ack_command = f.device.dispatch_command = object()
+        f.row["power_w"] = 800
+        return f
+
+    def test_physical_return_may_only_neutralise_owned_dispatch(self):
+        f = self.returning()
+        for power in (800, -230):
+            with self.assertRaises(Denied):
+                limits.permit(f.ctrl, power)
+        self.assertIsNone(limits.permit(f.ctrl, 0))
+        self.assertIs(f.ctrl._holding_owned, f.device.modbus_unit.owned)
+        f.op.attributes.update(active=True, started_ts=NOW-30, until_ts=0)
+        self.assertIsNone(limits.permit(f.ctrl, 0))
+        f.op.attributes["until_ts"] = NOW+10
+        with self.assertRaises(Denied):
+            limits.permit(f.ctrl, 0)
+
+    def test_return_never_extends_the_previous_quarter(self):
+        f = self.returning()
+        attrs = f.plan.attributes
+        edge = NOW // 900 * 900 + 900
+        attrs["slots"].append(dict(f.row, start=when(edge).isoformat(),
+                                    end=when(edge+900).isoformat()))
+        profile = limits.parse_profile(f.hw["installation_profile"])
+        f.states["input_select.vp_mode"].last_changed = when(edge-.5)
+        f.op.attributes.update(return_to_auto_ts=edge-1,
+                               last_result=dict(kind="charge", finished_ts=edge-.2))
+        f.op.last_reported = when(edge-.1)
+        with patch.object(limits, "time", return_value=edge-.05):
+            self.assertIsNone(limits.validate_plan(f.hass, attrs["session_id"], "Automatisch",
+                                                   profile, zero_ctrl=f.ctrl))
+        with patch.object(limits, "time", return_value=edge), self.assertRaises(Denied):
+            limits.validate_plan(f.hass, attrs["session_id"], "Automatisch", profile, zero_ctrl=f.ctrl)
+
+    def test_physical_return_does_not_bypass_any_other_guard(self):
+        f = self.returning()
+        bus = f.device.modbus_unit
+        for obj, prop, value in ((bus,"owned",None), (bus,"pending",(1,)), (f.ctrl,"mode","auto"),
+                                 (f.device,"dispatch_command",object()), (f.battery,"fault",1),
+                                 (f.op,"last_reported",when(NOW-3)),
+                                 (f.states["input_boolean.vp_remote_owned"],"state","off"),
+                                 (f.states["input_number.vp_charge_limit_w"],"last_changed",when(NOW-2))):
+            with self.subTest(prop=prop), patch.object(obj,prop,value), self.assertRaises(Denied):
+                limits.permit(f.ctrl, 0)
+        for obj, change in ((f.op, dict(return_to_auto_ts=NOW-5)), (f.op, dict(return_to_auto_ts=NOW)),
+                            (f.op, dict(restored=True)), (f.op, dict(last_result={})),
+                            (f.states["sensor.vp_grid_power"], dict(source_reported_ts=NOW-6)),
+                            (f.plan, dict(valid=False)), (f.plan, dict(slots=[]))):
+            with self.subTest(change=change), patch.dict(obj.attributes, change), self.assertRaises(Denied):
+                limits.permit(f.ctrl, 0)
 
     def test_real_driver_enforces_reserve_and_encodes_physical_target(self):
         f = self.fixture("Automatisch", active=False, recovery_w=800)

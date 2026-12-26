@@ -11,13 +11,14 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
     def setUp(self):
         f = self.fixture = test_control.CommissioningTest()
         f.setUp()
-        module = test_control.control_template(
+        self.env = test_control.control_environment(
             states=f.states, state_attr=f.states.attr,
             integration_entities=lambda domain: f.status_entities if domain == "vitapower_setup" else [],
             device_id=lambda entity: None,
             config_entry_id=lambda entity: "setup_entry" if entity == f.status_id else None,
             config_entry_attr=lambda entry, key: f.entry_info[key] if entry == "setup_entry" else None,
         )
+        module = self.env.get_template("vitapower_control.jinja").module
         self.status = test_control.as_function(module.control_status)
 
     def snapshot(self):
@@ -40,6 +41,34 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
               plan_revision="revision-a", candidate_status="accepted", candidate_reason="",
               slots=[dict(start=q,end=q+900,band="middle",power_w=power,lookahead=True,
                           solver_min_soc_pct=20,reserve_credit_wh=800,soc_start_pct=50)])
+
+    def test_normal_return_to_auto_is_distinct_from_a_missing_plan(self):
+        f = self.fixture
+        self.automatic_plan(1720)
+        f.states["input_select.vp_mode"].last_changed = datetime.fromtimestamp(f.now_s-.4, timezone.utc)
+        f.add("input_boolean.vp_remote_owned", "on")
+        f.states[f.hw["writer_select"]].state = "on"
+        f.states[f.hw["remote_active"]].state = "on"
+        f.states[f.hw["writer_number"]].attributes.update(driver="VitaPower NL test")
+        for key in (f.hw["writer_number"], "sensor.vp_confirmed_setpoint"):
+            f.states[key].last_changed = datetime.fromtimestamp(f.now_s-20, timezone.utc)
+        f.add("sensor.vp_bediening", "Gestopt", minimum_pct=15, recovery_w=0, active=False,
+              return_to_auto_ts=f.now_s-.5, last_result=dict(kind="charge", finished_ts=f.now_s-.2))
+        sensor = f.states["sensor.vp_bediening"]
+        sensor.last_reported = datetime.fromtimestamp(f.now_s-.1, timezone.utc)
+        status = self.snapshot()
+        self.assertEqual(status["reason"], "nul_na_opdracht")
+        self.assertEqual(status["proposed_w"], 0)
+        test_control.PackageTest.setUpClass()
+        source = test_control.PackageTest.package["template"][0]["actions"][1]["variables"]["advice"]
+        advice = self.env.from_string(source)
+        self.assertEqual(float(advice.render(hw=f.hw, sample_ts=f.now_s)), 0)
+        f.states["input_boolean.vp_control_enabled"].state = "off"
+        self.assertGreater(float(advice.render(hw=f.hw, sample_ts=f.now_s)), 0)
+        f.states["input_boolean.vp_control_enabled"].state = "on"
+        sensor.attributes["return_to_auto_ts"] = None
+        self.assertEqual(self.snapshot()["reason"], "geen_geldig_plan")
+        self.assertIsNone(self.snapshot()["proposed_w"])
 
     def test_snapshot_separates_proposal_command_ack_and_measurement(self):
         f = self.fixture

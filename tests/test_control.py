@@ -1063,6 +1063,38 @@ class PackageTest(unittest.TestCase):
         path = RELEASE / "packages" / "vitapower_control.yaml"
         cls.package = yaml.load(path.read_text(encoding="utf-8"), Loader=Loader)
 
+    def test_sale_fallback_allows_a_normal_end_but_never_extends_power(self):
+        rule = next(a for a in self.package["automation"] if a["id"] == "vp_bundle_verkoop_einde")
+        now = datetime.fromtimestamp(1800000300, timezone.utc)
+        t = now.timestamp()
+        panel = SimpleNamespace(state="Verkopen", last_reported=now,
+                                attributes=dict(active=True, kind="sell", until_ts=t))
+        states = StateMap({
+            "input_select.vp_mode": SimpleNamespace(state="Verkopen",
+                                                      last_changed=datetime.fromtimestamp(t-60, timezone.utc)),
+            "input_select.vp_netverkoop": SimpleNamespace(state="Alleen met knop"),
+            "sensor.vp_bediening": panel,
+        })
+        env = control_environment(states=states, now=lambda: now, is_state=lambda k,v: states(k) == v)
+        condition = env.from_string(rule["conditions"][1]["value_template"])
+        def fallback():
+            return condition.render().strip()
+        for delta in (1, 0, -1.9):
+            panel.attributes["until_ts"] = t+delta
+            self.assertEqual(fallback(), "False")
+        panel.attributes["until_ts"] = t-2
+        self.assertEqual(fallback(), "True")
+        panel.attributes.update(until_ts=0, return_to_auto_ts=t-.1)
+        self.assertEqual(fallback(), "False")
+        states["input_select.vp_netverkoop"].state = "Uit"
+        self.assertEqual(fallback(), "True")
+        states["input_select.vp_netverkoop"].state = "Alleen met knop"
+        panel.attributes.update(until_ts=t, restored=True)
+        self.assertEqual(fallback(), "True")
+        panel.attributes["restored"] = False
+        panel.last_reported = datetime.fromtimestamp(t-6, timezone.utc)
+        self.assertEqual(fallback(), "True")
+
     def test_installation_starts_in_shadow_mode(self):
         self.assertNotIn("initial", self.package["input_boolean"]["vp_control_enabled"])
         self.assertIs(self.package["input_boolean"]["vp_control_paused"]["initial"], True)
