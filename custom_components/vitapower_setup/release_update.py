@@ -195,6 +195,16 @@ class ReleaseUpdater:
         self.published_versions = {row["tag_name"] for row in rows if _stable(row)}
         self.latest = newest_release(rows)
         self.beta = newest_release([row for row in rows if _beta(row)], True)
+        if self.latest is None and len(rows) >= 30:
+            # A long series of betas can push the stable tag off the first page.
+            async with session.get(f"https://api.github.com/repos/{REPOSITORY}/releases/latest",
+                                   headers={"Accept": "application/vnd.github+json", "User-Agent": "VitaPower-HA"},
+                                   timeout=ClientTimeout(total=20)) as response:
+                response.raise_for_status()
+                stable = await response.json()
+            if _stable(stable):
+                self.latest = stable
+                self.published_versions.add(stable["tag_name"])
         if self.latest is None:
             raise ValueError("Er is geen passende gepubliceerde uitgave gevonden.")
 
@@ -252,17 +262,20 @@ class ReleaseUpdater:
                         if version_key(self.running_version) > requested:
                             raise
                     candidate = self.latest["tag_name"] if _stable(self.latest) else None
-                    if candidate and version_key(candidate) > requested and version_key(candidate) >= version_key(self.running_version):
+                    if (candidate and (self.enabled or not self.pending.get("confirmed_beta"))
+                            and version_key(candidate) > requested
+                            and version_key(candidate) >= version_key(self.running_version)):
                         # A published repair must be able to supersede a held
                         # release without first arming the old installation.
-                        self.save(release_update_pending={**self.pending, "version": candidate, "stage": "download"})
+                        self.save(release_update_pending={"version": candidate, "stage": "download",
+                                                          "resume": self.pending.get("resume", False)})
                     elif version_key(self.running_version) > requested:
                         # A manual recovery may have loaded a newer published
                         # component while the earlier asset transaction was held.
                         if self.running_version not in self.published_versions or version_key(self.running_version)[3] != 2:
                             raise ValueError("De nieuw geladen versie is nog niet gepubliceerd.")
-                        self.save(release_update_pending={**self.pending, "version": self.running_version,
-                                                          "stage": "activate"})
+                        self.save(release_update_pending={"version": self.running_version, "stage": "activate",
+                                                          "resume": self.pending.get("resume", False)})
                     await self.advance()
                 else:
                     if not await self.check_latest():
@@ -282,11 +295,20 @@ class ReleaseUpdater:
                     else:
                         return False
                     applied = self.entry.data.get("release_update_applied")
-                    if not install and (self.entry.data.get("installation_mode") not in ("monitor", "guided")
-                                        or self.entry.data.get("read_only_pending")
-                                        or self.entry.data.get("pending_helpers")
-                                        or (target == self.running_version and not applied)):
-                        return  # Never re-install a fresh copy just to write its version marker.
+                    mode = self.entry.data.get("installation_mode")
+                    if not install and (mode not in ("monitor", "guided") or self.entry.data.get("read_only_pending")
+                                        or self.entry.data.get("pending_helpers")):
+                        return
+                    if not install and target == self.running_version and not applied:
+                        # Verify a fresh copy without installing, disarming or restarting.
+                        # Incomplete setups retain the manual repair path.
+                        try:
+                            await self.hass.async_add_executor_job(verify_release, Path(self.hass.config.path()), mode)
+                        except (OSError, ValueError):
+                            return
+                        if mode == self.entry.data.get("installation_mode") and not self.pending:
+                            self.save(release_update_applied=target)
+                        return
                     if ((install or self.enabled) and version_key(target) >= version_key(self.running_version)
                             and (not applied or version_key(target) > version_key(applied))):
                         await self.check_setup()
@@ -298,7 +320,6 @@ class ReleaseUpdater:
                         # A pending transaction itself invalidates the active
                         # profile, so do not save it until preparation succeeds.
                         preparing = True
-                        mode = self.entry.data.get("installation_mode")
                         revision = self.entry.data.get("profile_revision")
                         await self.download(target)
                         # Installer compatibility is checked byte for byte, even across months.

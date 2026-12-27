@@ -27,7 +27,7 @@ De huidige pakketversie is **0.6.15**.
 
 Bij een nieuwe installatie staat automatisch bijwerken van stabiele versies **aan**. De installatiehulp vraagt of je ook bèta’s wilt zien. Iedere bèta vraagt je afzonderlijke bevestiging. Bij een bestaande installatie blijft je keuze voor automatische updates behouden.
 
-[Wijzigingen en updateadvies](docs/releases/0.6.15.md) · [Bèta’s bekijken en installeren](docs/bijwerken.md#een-bètaversie-proberen)
+[Wijzigingen en updateadvies](docs/releases/0.6.15.md) · [Bèta’s bekijken en installeren](docs/bijwerken.md#een-testversie-proberen)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)

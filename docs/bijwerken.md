@@ -19,7 +19,7 @@ Vanaf 1 januari 2027 gebruiken we **jaar.maand.volgnummer**. De publicatiedatum 
 
 Je kunt vanaf 0.6.15 rechtstreeks naar een nieuwe stabiele kalenderuitgave. Het volgnummer is geen dag van de maand. Een bèta is optioneel. Eerdere wijzigingen blijven beschikbaar bij [alle uitgaven](https://github.com/JA16122000/vitapower-emhass-nl/releases).
 
-## Een bètaversie proberen
+## Een testversie proberen
 
 1. Open **Instellingen → Apparaten en diensten → VitaPower installatiehulp**. Zet bij de entiteiten **VitaPower bètaversies weergeven** aan. Bij de eerste installatie krijg je de vraag **Wil je bètaversies ontvangen?** Kies **Ja** of **Nee**. Je kunt dit later wijzigen.
 2. Bij een nieuwere testversie toont **VitaPower bètaversie** de wijzigingen. De gewone update **VitaPower volledige installatie** blijft voor stabiele versies. Maak voor een proef een back-up. Een testversie kan fouten bevatten en de installatie kan Home Assistant herstarten.
@@ -91,7 +91,7 @@ Vanaf **0.5.0b29** behoudt de watchdog bij een tijdelijke communicatieonderbreki
 
 Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder **Instellingen → Updates**. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.
 
-Gebruik voor een bètaproef de [afzonderlijke bevestiging in VitaPower](#een-bètaversie-proberen). De Marktplaats heeft een eigen instelling **Pre-release** voor de losse installatiehulp. Laat die en automatisch installeren van die losse component uit als je VitaPower de volledige installatie laat beheren. De instellingen van VitaPower gelden alleen voor de eigen updater. [Hoe Home Assistant nieuwe versies toont](https://contributors.home-assistant.io/marketplace/guides/releases/)
+Gebruik voor een bètaproef de [afzonderlijke bevestiging in VitaPower](#een-testversie-proberen). De Marktplaats heeft een eigen instelling **Pre-release** voor de losse installatiehulp. Laat die en automatisch installeren van die losse component uit als je VitaPower de volledige installatie laat beheren. De instellingen van VitaPower gelden alleen voor de eigen updater. [Hoe Home Assistant nieuwe versies toont](https://contributors.home-assistant.io/marketplace/guides/releases/)
 
 Voor een melding op je telefoon kun je in de automatiseringseditor de update-entiteit van dit project kiezen. Gebruik de overgang **Uit → Aan** als trigger en selecteer als actie **Stuur een melding** naar jouw telefoon. [Voorbeeld van een updatemelding](https://www.home-assistant.io/integrations/marketplace/#automation-show-a-notification-when-an-update-is-available)
 
@@ -106,7 +106,7 @@ De VitaPower-release verschijnt op GitHub. Je kunt deze handmatig installeren of
 ## Als de Marktplaats VitaPower al beheert
 
 1. Draait de fysieke regeling, zet dan **VP fysieke regeling inschakelen** uit. Wacht tot de accu de vrijgave heeft bevestigd. Bij de ondersteunde driver zie je de onderliggende Modbus-stand **auto** en **Dispatch op afstand** op **uit**. Maak een back-up van Home Assistant.
-2. Open de VitaPower-update bij **Instellingen → Updates** of via de repository in de **Marktplaats**. Lees de opmerkingen bij de versie en installeer de update. Gebruik voor een testversie de [stappen voor een bèta](#een-bètaversie-proberen). [Updates via de Marktplaats](https://contributors.home-assistant.io/marketplace/guides/releases/)
+2. Open de VitaPower-update bij **Instellingen → Updates** of via de repository in de **Marktplaats**. Lees de opmerkingen bij de versie en installeer de update. Gebruik voor een testversie de [stappen voor een bèta](#een-testversie-proberen). [Updates via de Marktplaats](https://contributors.home-assistant.io/marketplace/guides/releases/)
 3. Volg de herstartmelding van Home Assistant voor de bijgewerkte integratie. Ga daarna naar **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Kies **Pakketbestanden en dashboard bijwerken** als deze optie wordt aangeboden. De Marktplaats werkt de installatiehulp bij. De wizard toont welke bestanden daarbuiten ook een update nodig hebben. Controleer het overzicht en bevestig.
 4. Doorloop de configuratiecontrole in **Hulpmiddelen → YAML** en herstart Home Assistant Core wanneer de wizard daarom vraagt. Open **VitaPower** in de zijbalk en controleer de installatiestatus, de actuele P1- en SOC-metingen en het nieuwe kwartierplan. Gebruik voor de driver de afzonderlijke procedure. [Driver bijwerken](driver.md)
 

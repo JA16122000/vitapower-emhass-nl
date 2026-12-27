@@ -319,12 +319,43 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_repeat_of_a_fresh_install_or_incomplete_setup(self):
         self.manager.running_version = "0.5.25"
-        await self.manager.check()
+        with patch.object(updater, "verify_release", side_effect=ValueError("incomplete")):
+            await self.manager.check()
+        self.assertNotIn("release_update_applied", self.entry.data)
+        with patch.object(updater, "verify_release") as verify:
+            await self.manager.check()
+            verify.assert_called_once()
+        self.assertEqual(self.entry.data.pop("release_update_applied"), "0.5.25")
         self.manager.running_version = "0.5.24"
         self.entry.data.pop("installation_mode")
         await self.manager.check()
         self.hass.services.async_call.assert_not_awaited()
         self.manager.release_control.assert_not_awaited()
+
+    async def test_manual_beta_not_replaced_by_stable_during_restart_when_auto_is_off(self):
+        target = "2027.1.0b1"
+        self.entry.data.update(auto_update_enabled=False, release_update_pending={
+            "stage": "verify", "version": target, "confirmed_beta": target, "resume": False})
+        self.manager.running_version = target
+        self.use_releases(release("2027.1.0"), release(target))
+        with patch.object(updater, "verify_release") as verify:
+            await self.manager.check()
+            verify.assert_called_once()
+        self.assertEqual(self.entry.data["release_update_applied"], target)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_many_newer_betas_do_not_hide_stable_release(self):
+        rows = [release(f"2027.1.0b{n}") for n in range(1, 31)]
+        response = Mock()
+        response.json = AsyncMock(side_effect=[rows, release("0.6.15")])
+        client = Mock()
+        client.get.return_value = AsyncMock()
+        client.get.return_value.__aenter__.return_value = response
+        with patch.object(updater, "async_get_clientsession", return_value=client):
+            await updater.ReleaseUpdater.fetch_latest(self.manager)
+        self.assertEqual(self.manager.latest["tag_name"], "0.6.15")
+        self.assertEqual(self.manager.beta["tag_name"], "2027.1.0b30")
+        self.assertTrue(client.get.call_args.args[0].endswith("/releases/latest"))
 
     async def test_startup_listener_has_one_owner_until_unload(self):
         # Core emits started once. A self-removing listener must not also be
