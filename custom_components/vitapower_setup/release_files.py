@@ -11,7 +11,10 @@ from .marketplace_bundle import (
     _package, _path, DRIVER, check_guarded_driver, compatible_installer,
     driver_manager, install_bundle, preview_bundle,
 )
-from .marketplace_config import _read, _regular, _stage, _sync_directory, apply_config, prepare_config
+from .marketplace_config import CONFIG, _read, _regular, _stage, _sync_directory, apply_config, module_revision_change, prepare_config
+
+CARD_PATH = "www/vitapower-plan-card.js"
+STATIC_DOCS = frozenset({"www/vitapower-hulp/index.html", "vitapower-LICENSE.txt", "LEES-MIJ-EERST-VITAPOWER.txt"})
 
 
 def preview_release(root, mode):
@@ -137,6 +140,17 @@ def _apply_preview(root, mode, validate, reviewed):
 
         installed = install_bundle(root, mode=mode, expected=assets["versions"], after_install=finish)
         result["changed"].extend(installed["changed"])
+        if (mode == "guided" and set(result["changed"]) - STATIC_DOCS == {CONFIG, CARD_PATH}
+                and assets["versions"].get(CARD_PATH)):
+            # Fail closed to the usual restart if even one other byte changed.
+            try:
+                content = _read(root, CARD_PATH)
+                if content and content == (package[0] / CARD_PATH).read_bytes():
+                    result["module_change"] = module_revision_change(
+                        before[CONFIG], _read(root, CONFIG), assets["versions"][CARD_PATH][:16],
+                        sha256(content).hexdigest()[:16])
+            except (KeyError, ValueError, OSError):
+                result["module_change"] = None
     return result
 
 

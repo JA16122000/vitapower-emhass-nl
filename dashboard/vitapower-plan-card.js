@@ -786,6 +786,33 @@ const vpCurrent = entity => !entity?.attributes?.restored && !["unknown","unavai
   ? entity?.state : null;
 const vpNetEnabled = value => ["Alleen met knop","Automatisch na koken"].includes(value);
 
+function vpVersion(value) {
+  if (typeof value !== "string") return false;
+  const match = /^([0-9]{1,4})\.([0-9]{1,6})\.([0-9]{1,6})(?:(?:b|rc)[1-9][0-9]{0,5})?$/.exec(value);
+  return !!match && (+match[1] < 1000 || (+match[1] >= 2027 && /^[1-9]$|^1[0-2]$/.test(match[2]) &&
+    String(+match[3]) === match[3]));
+}
+
+function vpPackage(states) {
+  // The complete-installation entity can be renamed. Neither Marketplace,
+  // the beta announcement nor the driver identifies the installed package.
+  let selected;
+  for (const id in states) {
+    if (!id.startsWith("update.")) continue;
+    const state = states[id], a = state?.attributes;
+    if (!["on","off"].includes(vpCurrent(state)) || !a ||
+        !Object.hasOwn(a,"vitapower_graph_revision") || !Object.hasOwn(a,"running_component")) continue;
+    if (selected) return "onbekend";
+    selected = a;
+  }
+  if (!selected) return "onbekend";
+  if (selected.update_stage || selected.in_progress === true)
+    return selected.last_error ? "update gestopt" : "wordt bijgewerkt";
+  const installed = selected.installed_version;
+  return selected.in_progress === false && vpVersion(installed) && installed === selected.running_component
+    ? installed : "niet bevestigd";
+}
+
 function vpRequest(kind, fields) {
   if (!Object.hasOwn(VP_SOURCES, kind) || !Object.hasOwn(VP_SOURCES[kind], fields.source))
     throw Error("Kies hoe je wilt laden of verkopen.");
@@ -904,6 +931,15 @@ const VP_FORM = `
   ha-card { display:block; padding:16px; container-type:inline-size }
   h2,h3,p { margin:0; overflow-wrap:anywhere }
   h2 { font-size:1.15rem; font-weight:600; line-height:1.35 }
+  .identity { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center }
+  #package { font-size:.84rem; font-weight:600; line-height:1.4; font-variant-numeric:tabular-nums;
+    background:color-mix(in srgb,var(--primary-color) 10%,transparent); color:inherit;
+    border:1px solid color-mix(in srgb,var(--primary-color) 32%,transparent);
+    border-radius:8px; padding:2px 8px; max-width:100%; overflow-wrap:anywhere }
+  #technical { margin-top:8px; border-top:1px solid var(--divider-color,#aaa6) }
+  #technical summary { font-weight:500; padding-bottom:4px }
+  #technical dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 10px; margin:6px 0 0 }
+  #technical dd { margin:0; color:var(--primary-text-color); overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
   h3 { margin-top:18px; font-size:.98rem; font-weight:600 }
   .row,.pair { display:flex; align-items:center; justify-content:space-between; gap:10px }
   .pair>* { flex:1; min-width:0 }
@@ -990,7 +1026,7 @@ const VP_FORM = `
   @media(max-width:360px) { form { padding:0 12px } input,select { padding-inline:6px } }
 </style>
 <ha-card>
-  <h2>Accubediening</h2>
+  <div class="identity"><h2>Accubediening</h2><span id="package">Pakket onbekend</span></div>
   <div class="row level">
     <div><span id="mode" aria-label="Gekozen accustand"></span><p id="context" class="small"></p></div>
     <strong id="soc"></strong>
@@ -1023,6 +1059,12 @@ const VP_FORM = `
   </section>
   <details id="shortcuts" open><summary>Snelkeuzes</summary><div id="presets"></div>
     <p class="small">Een keuze opent de instellingen. Start pas na jouw bevestiging.</p>
+  </details>
+  <details id="technical"><summary>Technische informatie</summary>
+    <dl class="small">
+      <dt>Pakketversie</dt><dd id="packageVersion"></dd>
+      <dt>Accudriver</dt><dd id="driverVersion"></dd>
+    </dl>
   </details>
 </ha-card>
 <dialog aria-labelledby="heading">
@@ -1237,6 +1279,14 @@ class VitaPowerBediening extends HTMLElement {
     const dispatch = hass.states["sensor.vp_opdrachtstatus"];
     const ack = vpCurrent(dispatch);
     const a = vpCurrent(state) ? state.attributes : null;
+    // A package status change may be the only change in this HA update.
+    // Refresh the labels without resetting the dialog or opening the details.
+    const installed = vpPackage(hass.states);
+    this.put("package", "Pakket " + installed);
+    this.put("packageVersion", installed);
+    const driver = a?.driver;
+    this.put("driverVersion", typeof driver === "string" && driver.startsWith("VitaPower NL ") &&
+      vpVersion(driver.slice("VitaPower NL ".length)) ? driver : "Niet beschikbaar");
     const charging = a?.active && a.kind === "charge";
     const sample = vpLiveAC(hass.states["sensor.vp_battery_power"], status, charging ? a.started_ts : 0);
     const measured = sample?.w;

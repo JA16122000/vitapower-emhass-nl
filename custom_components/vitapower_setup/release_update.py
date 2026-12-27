@@ -21,7 +21,8 @@ from homeassistant.helpers.template import Template
 
 from .const import DOMAIN, DRIVER
 from .marketplace_bundle import running_installer
-from .release_files import apply_release, prepare_release, release_driver, verify_release
+from .marketplace_config import CONFIG, MODULE
+from .release_files import CARD_PATH, STATIC_DOCS, apply_release, prepare_release, release_driver, verify_release
 
 REPOSITORY = "JA16122000/vitapower-emhass-nl"
 REPOSITORY_ID = "1479289632"
@@ -436,6 +437,40 @@ class ReleaseUpdater:
         if await self.hass.async_add_executor_job(disk_version) != target:
             raise ValueError("De Marktplaats heeft de gevraagde uitgave niet geplaatst.")
 
+    @callback
+    def activate_static_files(self, result):
+        """Avoid a second Core boot only for proven non-runtime changes."""
+        changed = set(result["changed"]) - STATIC_DOCS
+        if result.get("driver_backup"):
+            return False
+        if not changed:
+            return True
+        if changed != {CONFIG, CARD_PATH} or not result.get("module_change"):
+            return False
+        old_url, new_url, previous, revision = result["module_change"]
+        if self.entry.runtime_data.get("frontend_revision") != previous:
+            return False
+        try:
+            from homeassistant.components import frontend
+            modules = self.hass.data[frontend.DATA_EXTRA_MODULE_URL]
+            original = frozenset(modules.urls)
+            if {url for url in original if urlsplit(url).path == MODULE} != {old_url}:
+                return False
+            # Both HA frontend calls are synchronous on the Core event loop.
+            # The on-disk URL has already been saved and config-checked.
+            frontend.remove_extra_js_url(self.hass, old_url)
+            frontend.add_extra_js_url(self.hass, new_url)
+            if (modules.urls != (original - {old_url}) | {new_url}
+                    or active_graph_revision(revision, modules.urls) != revision):
+                return False
+        except Exception as exc:
+            # A different HA API or a failed registration must never make us
+            # claim that the new card is live. Core will load the saved config.
+            _LOGGER.warning("Kaart vergt een Core-herstart (%s)", type(exc).__name__)
+            return False
+        self.entry.runtime_data["frontend_revision"] = revision
+        return True
+
     async def advance(self, reviewed=None):
         txn = dict(self.pending)
         target = txn["version"]
@@ -472,10 +507,10 @@ class ReleaseUpdater:
             if result["driver_backup"]:
                 updates["driver_backup"] = result["driver_backup"]
             self.save(**updates)
-            if result["changed"] or self.running_version != target:
+            if self.running_version != target or not self.activate_static_files(result):
                 await self.restart()
                 return
-            txn["installed_boot"] = None  # Identical bytes need no second restart.
+            txn["installed_boot"] = None  # No pending change needs a new Core process.
             self.save(release_update_pending=txn)
         if txn.get("installed_boot") == self.boot:
             await self.restart()

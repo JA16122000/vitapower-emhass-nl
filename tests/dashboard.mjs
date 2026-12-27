@@ -354,6 +354,56 @@ const controlHass = extra => ({user:{id:"a"},config:{time_zone:"Europe/Amsterdam
   states:{...states,"sensor.vp_bediening":{state:"gereed",attributes:{...attrs,...extra}}}});
 const controls = new Controls();
 controls.hass = controlHass();
+// Package, beta announcement and hardware driver have independent versions.
+// Use the existing panel while changing only update entities, as HA does.
+assert.match(markup, /<h2>Accubediening<\/h2><span id="package">/);
+assert.match(markup, /<details id="technical"><summary>Technische informatie<\/summary>[\s\S]*?id="driverVersion"[\s\S]*?<\/details>/);
+assert.equal(get("#package").textContent, "Pakket onbekend");
+assert.equal(get("#driverVersion").textContent, "Niet beschikbaar");
+{
+  const panel = controlHass({driver:"VitaPower NL 0.6.14"});
+  const pkg = (tag, extra={}) => ({state:"on", attributes:{
+    installed_version:tag, running_component:tag, latest_version:"2028.1.0", check_interval_minutes:5,
+    in_progress:false, update_stage:null, vitapower_graph_revision:testRevision, ...extra,
+  }});
+  const show = (updates, expected) => {
+    controls.hass = {...panel, states:{...panel.states,...updates}};
+    assert.equal(get("#package").textContent, "Pakket " + expected);
+    assert.equal(get("#packageVersion").textContent, expected);
+    assert.equal(get("#driverVersion").textContent, "VitaPower NL 0.6.14");
+  };
+  const other = {
+    "update.winkel":{state:"off",attributes:{installed_version:"0.6.19"}},
+    "update.betas":{state:"on",attributes:{installed_version:"0.6.15",latest_version:"2027.1.0b1"}},
+    "number.vreemde_accu":{state:"0",attributes:{driver:"VitaPower NL 0.6.99"}},
+  };
+  show(other,"onbekend");
+  for (const tag of ["0.6.16","2027.1.0b1","2027.1.0","2027.10.23b105","2028.1.0"]) {
+    show({...other,"update.eigen_naam":pkg(tag)},tag);
+  }
+  show({"update.a":pkg("0.6.15",{in_progress:true,target_version:"0.6.16"})},"wordt bijgewerkt");
+  show({"update.a":pkg("0.6.15",{update_stage:"verify",running_component:"0.6.16"})},"wordt bijgewerkt");
+  show({"update.a":pkg("0.6.15",{update_stage:"activate",last_error:"fout"})},"update gestopt");
+  show({"update.a":pkg("0.6.15",{running_component:"0.6.16"})},"niet bevestigd");
+  show({"update.a":pkg("0.6.16",{vitapower_graph_revision:null})},"0.6.16");
+  for (const tag of ["Niet gecontroleerd","unknown","2027.13.0","2027.0.0","0.6.16b0","<b>0.6.16</b>",null,16])
+    show({"update.a":pkg(tag)},"niet bevestigd");
+  show({"update.a":pkg("0.6.16"),"update.b":pkg("0.6.16")},"onbekend");
+  show({"update.a":pkg("0.6.16"),"update.b":pkg("0.6.15")},"onbekend");
+  show({"update.a":pkg("0.6.16",{restored:true})},"onbekend");
+  for (const state of ["unknown","unavailable"])
+    show({"update.a":{...pkg("0.6.16"),state}},"onbekend");
+  get("#technical").open = true;
+  show({"update.a":{...pkg("0.6.16"),state:"off"}},"0.6.16");
+  assert.equal(get("#technical").open,true);
+  get("#technical").open = false;
+  for (const extra of [{driver:"VitaPower NL <img>"},{driver:"VitaPower NL 0.6.14",restored:true},{driver:""}]) {
+    controls.hass=controlHass(extra);
+    assert.equal(get("#driverVersion").textContent, "Niet beschikbaar");
+  }
+  controls.hass=controlHass();
+  assert.equal(actions.length,0);
+}
 assert.deepEqual(Array.from(controls.modes.keys()),["Automatisch","charge","Ontladen","Stand-by","sell","settings"]);
 controls.modes.get("charge").onclick();
 assert.equal(get("dialog").open,true);
