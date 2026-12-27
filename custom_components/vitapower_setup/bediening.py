@@ -21,7 +21,7 @@ MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
 WAIT_LIMIT = "reserve_wait_limit_ts"
 NO_CHARGE_NEAR_TARGET = "Geen lading gemeten binnen één meetstap van het doel"
-NORMAL_STOPS = {"Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
+NORMAL_STOPS = {"Gestopt door laadpaalvoorrang", "Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
                 NO_CHARGE_NEAR_TARGET, "Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
                 "Energiehoeveelheid bereikt", "Laden gestopt binnen één meetstap van het doel"}
 

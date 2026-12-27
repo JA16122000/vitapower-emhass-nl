@@ -257,7 +257,8 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         await self.wiz.async_step_user()
         self.wiz.edits["installation_profile"] = "fixed_8"
         form = await self.wiz.async_step_power()
-        self.assertFalse(next(k.default for k in form["data_schema"].schema if str(k) == "ev_enabled"))
+        default = next(k.default for k in form["data_schema"].schema if str(k) == "ev_enabled")
+        self.assertIs(default() if callable(default) else default, False)
         self.assertEqual((await self.wiz.async_step_power({}))["step_id"], "review")
         self.assertIsNone(self.wiz.ev_config)
         self.wiz.review = None

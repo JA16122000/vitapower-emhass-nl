@@ -113,20 +113,26 @@ class Priority:
         if watts > self.config["max_a"]*volts:
             self._clear_credit()
             return 0, "Laadvermogen boven de ingestelde fasestroom"
-        # Count a rise only after multiple fresh samples and three seconds.
-        # Never give credit for a 3-phase total, the setpoint or the tariff.
+        # A falling P1 value can arrive before the EV reports a pause.
+        # Hold the tightest full phase bound as well as the lowest EV
+        # credit over a window longer than the permitted two-second skew.
+        # A bus check can always reduce permission, never learn a new limit.
+        def ceiling(credit):
+            return phase_cap(grid_w, ac_w, volts, amps, main_a, fuse_a,
+                             self.config["max_a"], self.config["margin_a"], credit)
+
         if observe:
             if self.samples and (at < self.samples[-1][1] or p1_at < self.samples[-1][2]):
                 self._clear_credit()
                 return 0, "Tijd van de meting is teruggelopen"
-            self.samples.append((now, at, p1_at, watts))
+            self.samples.append((now, at, p1_at, watts, ceiling(watts)))
             while len(self.samples) > 1 and self.samples[1][0] <= now-3:
                 self.samples.popleft()
-            start, first_ev, first_p1, _ = self.samples[0]
+            start, first_ev, first_p1, _, _ = self.samples[0]
             self.credit = (min(item[3] for item in self.samples)
                            if now-start >= 3 and at > first_ev and p1_at > first_p1 else 0)
-        cap = phase_cap(grid_w, ac_w, volts, amps, main_a, fuse_a,
-                        self.config["max_a"], self.config["margin_a"], min(watts, self.credit))
+        current = ceiling(min(watts, self.credit))
+        cap = min(current, min((item[4] for item in self.samples), default=0))
         return cap, "Laadsessie actief" if cap else "Geen laadruimte voor de thuisaccu"
 
     def _safe(self, **kwargs):

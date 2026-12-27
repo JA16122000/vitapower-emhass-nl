@@ -62,7 +62,7 @@ Deze optie staat standaard uit. Je gebruikt haar met de lokale sturing van VitaP
 
 ### Tijdens de laadsessie
 
-De regeling blokkeert ontladen, verkoop en piekopvang. Een lopende tijdelijke opdracht stopt definitief. De thuisaccu mag alleen laden bij een actueel positief automatisch laadplan, binnen alle bestaande grenzen. De regeling reserveert ruimte voor het deel van de maximale laadstroom dat de auto nog niet gebruikt. Een stijging van het gemeten autovermogen telt pas mee na minstens drie seconden met nieuwe meetwaarden. Een daling beperkt de ruimte direct bij de volgende controle.
+De regeling blokkeert ontladen, verkoop en piekopvang. Een lopende tijdelijke opdracht stopt definitief. De thuisaccu mag alleen laden bij een actueel positief automatisch laadplan, binnen alle bestaande grenzen. De regeling reserveert ruimte voor het deel van de maximale laadstroom dat de auto nog niet gebruikt. Extra laadruimte door een hoger gemeten autovermogen of een lager huisverbruik telt pas mee na minstens drie seconden met nieuwe meetwaarden. Minder ruimte geldt direct bij de volgende controle.
 
 Rekenvoorbeeld bij 230 V op L3, een hoofdzekering van 25 A, een marge van 3 A en een laadpaal van 16 A. Zonder andere belasting of opwek blijft hoogstens 6 A over, ongeveer 1.380 W. Als de auto tijdelijk 10 A gebruikt, blijft de overige 6 A voor de auto gereserveerd. De accu kan dus niet de vrijgekomen ruimte innemen. Zonneproductie op die fase kan extra ruimte geven. Het werkelijke laadvermogen kan lager zijn door de planning, meetmarges en overige grenzen.
 

@@ -801,10 +801,14 @@ class CommissioningTest(unittest.TestCase):
         self.assertEqual(step(3), (1380, 1260))
         self.assertEqual(step(4, house=1300), (80, 60))
         self.assertEqual(step(5, house=1600), (0, 0))
-        for t in range(6, 20):
+        for t in range(6, 9):
+            self.assertEqual(step(t), (0, 0))
+        for t in range(9, 20):
             self.assertEqual(step(t), (1380, 0))
         self.assertEqual(step(20), (1380, 1260))
-        for t in range(21, 35):
+        for t in range(21, 24):
+            self.assertEqual(step(t, solar=2990), (1380, 1260))
+        for t in range(24, 35):
             self.assertEqual(step(t, solar=2990), (3680, 1260))
         self.assertEqual(step(35, solar=2990), (3680, 2090))
         row["power_w"] = -300

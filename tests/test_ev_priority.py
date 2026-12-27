@@ -44,7 +44,25 @@ class PriorityTest(unittest.TestCase):
         self.live.update(grid_w=1380, amps=6)
         self.assertEqual(self.observe(), 0)
         self.live.update(grid_w=-2990, amps=13)
+        for t in range(106,109):
+            self.report(t, power=0)
+            self.assertEqual(self.observe(), 0)
+        self.report(109, power=0)
         self.assertEqual(self.observe(), 3680)
+
+    def test_p1_sees_a_pause_before_the_car_does(self):
+        for t in range(100,104):
+            self.report(t)
+            self.observe()
+        self.assertEqual(self.guard.guard(**self.live), 1380)
+        for t in (104,105):
+            self.live.update(grid_w=0, amps=0, now=t, p1_at=t)
+            self.assertEqual(self.guard.guard(**self.live), 1380)
+            self.assertEqual(self.observe(), 1380)
+        self.report(106,power=0)
+        self.assertEqual(self.observe(), 1380)
+        self.live.update(grid_w=1600,amps=7)
+        self.assertEqual(self.guard.guard(**self.live), 0)
 
     def test_stale_signal_startup_contradiction_and_end_delay(self):
         for t in range(100, 131):

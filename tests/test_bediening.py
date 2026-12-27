@@ -577,6 +577,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("laadpaalvoorrang", self.p.final["reason"])
         status = self.hass.states.async_set.call_args.args[-1]
         self.assertEqual(status["ev_limit_w"], 1380)
+        self.assertEqual(status["return_to_auto_ts"], self.t)
         self.assertFalse(status["peak_allowed"])
         self.assertFalse(status["sale_ok"])
         self.assertEqual(status["recovery_w"], 0)
