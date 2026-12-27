@@ -64,7 +64,30 @@ def next_charge(now, rows, horizon):
 class StoppedNearTarget:
     """An ACK is the requested power, not proof of continued physical charging."""
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.first = self.last = self.level = None
+        self.ack_since = self.ack_last = self.ack_power = None
+
+    def confirmed_sample(self, now, started, tc, ack, ta):
+        """Associate an AC sample with this command's uninterrupted readback.
+
+        tc is the source time, not the UI update. Repeated readbacks of an
+        unchanged command must not move its start. Losing confirmation, or
+        a changed power, starts a new observation period. Never write here.
+        """
+        if (not all(numeric(x) for x in (started, tc, ack))
+                or not 0 < started <= tc <= now or now-tc > 10
+                or not 45 < ack <= 3680):
+            self.reset()
+            return False
+        if (self.ack_power != ack or self.ack_since is None
+                or not 0 <= tc-self.ack_last <= 10 or self.ack_since < started):
+            self.first = self.last = self.level = None
+            self.ack_since = tc
+        self.ack_last, self.ack_power = tc, ack
+        return numeric(ta) and self.ack_since <= ta <= now and now-ta <= 5
 
     def observed(self, soc, target, ac_w, at, confirmed_w):
         # Reports use 0.4-point steps. Require primary sample time to advance,
@@ -78,6 +101,151 @@ class StoppedNearTarget:
             self.level = soc,target
         self.last = at
         return at-self.first >= 10
+
+
+class ChargeEndCheck:
+    """Observe the end of one job, without authority to start or extend it."""
+
+    def __init__(self, finished, goal, level, previous_ack=None):
+        self.finished, self.goal = finished, goal
+        self.previous_ack = previous_ack
+        self.fell_back = False
+        self.peak = level if numeric(level) else None
+        self.last_ac = self.last_soc = self.last_ack = self.first = None
+        self.zero = False
+        self.level = self.level_since = None
+        self.samples = 0
+
+    def observe(self, now, *, eligible, ac, ta, soc, ts, ack, tc):
+        """Require confirmed zero, fresh AC and a stable independent SoC series."""
+        if (not eligible or not numeric(now) or not 0 <= now-self.finished <= 105):
+            return "unknown"
+        if numeric(ts) and self.finished <= ts <= now and numeric(soc) and 0 <= soc <= 100:
+            if self.peak is not None and self.peak >= self.goal > soc:
+                self.fell_back = True
+            self.peak = max(self.peak, soc) if self.peak is not None else soc
+        # Do not hide a new setpoint behind a slower SoC or AC report.
+        if numeric(tc) and self.finished <= tc <= now and numeric(ack):
+            if ack == 0:
+                self.previous_ack = 0
+            elif ack != self.previous_ack or ack <= 0:
+                return "changed"
+        fresh = (all(numeric(v) for v in (ac,ta,soc,ts,ack,tc))
+                 and 0 <= soc <= 100 and 0 <= now-ta <= 5 and 0 <= now-ts <= 10 and 0 <= now-tc <= 10
+                 and min(ta,ts,tc) >= self.finished)
+        if not fresh:
+            return "unknown" if self.zero or now-self.finished > 16 else "pending"
+        if ack != 0:
+            return "changed" if self.zero or now-self.finished > 16 else "pending"
+        self.zero = True
+        if abs(ac)>45:
+            if self.first is not None or now-self.finished > 20:
+                return "changed"
+            return "pending"
+        if self.first is None:
+            self.first = ta
+        elif (not 0 <= ta-self.last_ac <= 5 or not 0 <= ts-self.last_soc <= 10
+              or not 0 <= tc-self.last_ack <= 10 or (ts == self.last_soc and soc != self.level)):
+            return "unknown"
+        if soc != self.level:
+            self.level = soc
+            self.level_since = ts
+            self.samples = 0
+        if ts != self.last_soc:
+            self.samples += 1
+        self.last_ac, self.last_soc, self.last_ack = ta, ts, tc
+        if ta-self.first < 45 or ts-self.level_since < 20 or self.samples < 4:
+            return "pending"
+        if self.peak is not None and self.peak > self.goal:
+            return "over"
+        if soc < self.goal:
+            return "under"
+        return "unknown" if self.fell_back else "exact"
+
+
+class ChargeWatch:
+    """Observe physical pauses and estimate a taper. Never supply a control input."""
+
+    def __init__(self):
+        self.count = self.resumed = 0
+        self.last = self.active = None
+        self._previous = self._key = None
+
+    @staticmethod
+    def shadow(context, target, soc, confirmed):
+        # This is the measured dispatch target, not a planner forecast.
+        if not (numeric(soc) and 0 <= soc <= 100 and numeric(target) and 0 < target <= 100):
+            return dict(status="target_unknown", context=context, confirmed_w=confirmed)
+        left = round(target-soc, 6)
+        if left <= 0:
+            proposal = None
+        else:
+            cap = 250 if left <= .4 else 500 if left <= .8 else 1000 if left <= 1.2 else confirmed
+            proposal = min(confirmed, cap)
+        return dict(status="observing" if proposal is not None else "at_target",
+                    context=context, confirmed_w=confirmed, proposed_w=proposal,
+                    target_pct=target, remaining_pct=left)
+
+    def _close(self, result, at=None, ac=None):
+        if self.active is not None:
+            last_idle = self._previous[0]
+            # Unknown tails end at the last witnessed rest sample. Never
+            # count a gap, a timer tick or naloop as measured idle time.
+            end = at if at is not None else last_idle
+            self.last = dict(self.active, last_idle_ts=last_idle, end_ts=end,
+                             duration_s=round(end-self.active["started_ts"], 3),
+                             result=result, end_ac_w=ac)
+            self.resumed += int(result == "resumed")
+        self.active = self._previous = self._key = None
+
+    def summary(self):
+        # Never mutate an object already passed to HA. Do not publish an
+        # elapsed timer every second just to keep the Recorder busy.
+        return dict(count=self.count, resumed=self.resumed, active=self.active, last=self.last)
+
+    def reset(self, reason):
+        self._close(reason)
+        return dict(status="inactive"), self.summary()
+
+    def observe(self, now, at, ac, soc, confirmed, target, context, command):
+        """One call on the existing panel heartbeat. Only fresh AC can advance time."""
+        if not (numeric(now) and numeric(at) and 0 < at <= now and now-at <= 5
+                and numeric(ac) and abs(ac) <= 4500):
+            return self.reset("measurement_gap")
+        if not numeric(confirmed) or not 45 < confirmed <= 3680:
+            return self.reset("not_charging" if confirmed == 0 else "confirmation_lost")
+        shadow = self.shadow(context, target, soc, confirmed)
+        key = command, confirmed, shadow.get("target_pct")
+        if self._previous:
+            previous_at, previous_ac = self._previous
+            if at < previous_at or (at == previous_at and ac != previous_ac):
+                return self.reset("measurement_gap")
+            if at-previous_at > 5:
+                self._close("measurement_gap")
+            elif key != self._key:
+                self._close("request_changed")
+                if at == previous_at:
+                    return shadow, self.summary()
+            elif at == previous_at:
+                return shadow, self.summary()
+        if ac > 45:
+            self._close("direction_changed", at, ac)
+        elif ac < -45:
+            if self.active:
+                self._close("resumed", at, ac)
+        elif self._previous and self._previous[1] < -45:
+            # First rest after physical charging. A delayed start or a solar
+            # order without surplus can never start a pause on its own.
+            left = shadow.get("remaining_pct")
+            hint = ("target_unknown" if left is None else "at_target" if left <= 0
+                    else "near_target" if left <= .4 else "away_from_target")
+            self.count += 1
+            self.active = dict(started_ts=at, context=context, hint=hint,
+                               soc_pct=soc, target_pct=shadow.get("target_pct"), remaining_pct=left,
+                               confirmed_w=confirmed, before_ac_w=self._previous[1], idle_ac_w=ac,
+                               proposed_w=shadow.get("proposed_w"))
+        self._previous, self._key = (at, ac), key
+        return shadow, self.summary()
 
 
 class PeakWindow:
@@ -269,7 +437,7 @@ def sale_info(row, minimum, soc):
 
 def start(data, local, soc, minimum, high, sale_floor):
     if data.keys() - {"action","kind","source","power_w","minutes","end_time","quarter_end",
-                      "target_pct","energy_kwh","override"}:
+                      "target_pct","energy_kwh","override","stop_pct"}:
         raise ValueError("Onbekende opdrachtinstelling.")
     kind, source = data.get("kind"), data.get("source")
     if (kind, source) not in (("charge","grid"), ("charge","mixed"), ("charge","solar"),
@@ -285,6 +453,17 @@ def start(data, local, soc, minimum, high, sale_floor):
         raise ValueError("Kies een vast terugleververmogen.")
     energy = validated(data["energy_kwh"], 0.01, 100) if "energy_kwh" in data else None
     stop = validated(data.get("target_pct", high if kind == "charge" else minimum), 0, 100)
+    # The optional lower HA stop applies to this manual charge only. Never infer a
+    # higher hardware limit from a goal, a saved preference or a previous job.
+    extra = {}
+    if "stop_pct" in data:
+        early = validated(data["stop_pct"], 10, 100, .4)
+        if (kind != "charge" or "target_pct" not in data
+                or not numeric(high) or not numeric(soc) or not 0 <= soc < early < stop <= high <= 100
+                or stop != round(stop*2.5)/2.5 or early != round(early*2.5)/2.5
+                or round(early*2.5)+1 != round(stop*2.5)):
+            raise ValueError("Kies een hoger stopdoel en een bovengrens van precies 0,4 procentpunt daarboven binnen de laadgrens.")
+        extra = {"stop_pct":early}
     if kind == "charge":
         if not (10 <= stop <= high and soc < stop):
             raise ValueError("Kies een hoger doel binnen de laadgrens.")
@@ -306,7 +485,7 @@ def start(data, local, soc, minimum, high, sale_floor):
             raise ValueError("Onvoldoende verkoopruimte na afronding van de accugrens.")
     return dict(kind=kind, source=source, power_w=watts or 3680, target_pct=stop,
                 energy_kwh=energy, override=manual, started_ts=local.timestamp(),
-                until_ts=deadline(data, local), progress_kwh=0.0, amount_eur=0.0,
+                until_ts=deadline(data, local), progress_kwh=0.0, amount_eur=0.0, **extra,
                 **{k:data[k] for k in ("minutes","end_time","quarter_end") if k in data})
 
 

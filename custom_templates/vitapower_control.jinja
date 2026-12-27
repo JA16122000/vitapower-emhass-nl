@@ -590,6 +590,13 @@
           and ((op.get('kind') == 'charge' and op.get('source') in ['mixed','solar','grid'])
             or (op.get('kind') == 'sell' and op.get('source') in ['solar','surplus','fixed','max'])) %}
     {% endif %}
+    {% if ok and 'stop_pct' in op %}
+      {% set stop = op.stop_pct %}
+      {% set ok = op.active and op.kind == 'charge' and op.override is sameas false
+          and stop is number and stop is not boolean and 10 <= stop < op.target_pct <= 100
+          and stop == (stop * 2.5)|round / 2.5 and op.target_pct == ((stop * 2.5)|round + 1) / 2.5
+          and op.until_ts <= op.started_ts + 86400 %}
+    {% endif %}
     {% do returns(op if ok else none) %}
   {% endif %}
 {%- endmacro %}
@@ -745,6 +752,7 @@
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
   {% elif stopping or (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
+        or (timed and 'stop_pct' in op and (soc.value >= op.stop_pct or val.caps[5] < op.target_pct))
         or (op and not timed and mode == 'Laden') %}
     {# No transient full-power request during start, stop or mode changes.
        The last seconds are reserved for the write timeout and short lease. #}
@@ -871,9 +879,11 @@
   {% set planned = row.get('power_w')|float(none) if row is mapping else none %}
   {% set intent = ('laden' if planned > 0 else ('ontladen' if planned < 0 else 'rust'))
       if economic and planned is number else ('prijsbanden' if row is mapping else 'onbekend') %}
+  {% set p1_reason = (p1|as_function)(hw,now_s,explain=true) %}
   {% set reason = 'regelaar_nul' %}
   {% if not enabled %}{% set reason = 'uitgeschakeld' %}
   {% elif paused %}{% set reason = 'wachten_op_herstel' %}
+  {% elif desired is not number and p1_reason != 'ok' %}{% set reason = 'meetgegevens_of_veiligheidscontrole' %}
   {% elif mode == 'Automatisch' and physical_row is none and desired == 0 %}{% set reason = 'nul_na_opdracht' %}
   {% elif mode in ['Automatisch','Verkopen'] and physical_row is none %}{% set reason = 'geen_geldig_plan' %}
   {% elif desired is not number %}{% set reason = 'meetgegevens_of_veiligheidscontrole' %}
@@ -899,7 +909,7 @@
       planned_w=planned,proposed_w=desired,requested_w=request,
       confirmed_w=dispatch.confirmed_w,dispatch_status=dispatch.label,
       readback_w=states('sensor.vp_confirmed_setpoint')|float(none),
-      p1_status=(p1|as_function)(hw,now_s,explain=true),
+      p1_status=p1_reason,
       measured_ac_w=states('sensor.vp_battery_power')|float(none),
       grid_w=states('sensor.vp_grid_power')|float(none),soc_pct=soc,
       ac_reported_at=state_attr('sensor.vp_battery_power','source_reported_ts'),

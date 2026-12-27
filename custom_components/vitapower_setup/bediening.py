@@ -1,7 +1,7 @@
 """Short-lived intents for the existing single writer. No direct battery calls."""
 import asyncio
 from datetime import timedelta
-from math import isfinite
+from math import ceil, floor, isfinite
 from time import time
 from uuid import uuid4
 
@@ -12,14 +12,16 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
-from .reserve import Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
+from .const import DOMAIN, DRIVER
+from .reserve import ChargeEndCheck, ChargeWatch, Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
 WAIT_LIMIT = "reserve_wait_limit_ts"
-NORMAL_STOPS = {"Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
+NO_CHARGE_NEAR_TARGET = "Geen lading gemeten binnen één meetstap van het doel"
+NORMAL_STOPS = {"Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
+                NO_CHARGE_NEAR_TARGET, "Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
                 "Energiehoeveelheid bereikt", "Laden gestopt binnen één meetstap van het doel"}
 
 
@@ -40,6 +42,7 @@ class Panel:
         self.job = None
         self.lock = asyncio.Lock()
         self.peak = PeakWindow()
+        self.charge_watch = ChargeWatch()
         self.recovery = Recovery(startup_at=time() if hass.is_running is False else None,
                                  wait_limit=entry.data.get(WAIT_LIMIT))
         self.stopped = StoppedNearTarget()
@@ -47,6 +50,7 @@ class Panel:
         self.last_minimum = None
         self.notice = ""
         self.final = {}
+        self.end_check = None
         self.last_meters = None
         self.return_to_auto_ts = None
         self.closed = False
@@ -114,6 +118,8 @@ class Panel:
         ack, tc = self.sample("confirmed_setpoint", now, 16, "W")
         if self.value("binary_sensor.vp_dispatch_confirmed") != "on":
             ack = None
+        confirmed = self.entity("sensor.vp_confirmed_setpoint")
+        ack_target = number(confirmed.attributes.get("dispatch_target_pct")) if confirmed else None
         low = number(self.value(self.hw.get("soc_min")))
         high = number(self.value(self.hw.get("soc_max")))
         model_floor = number(self.model.get("soc_min")) or 0
@@ -141,8 +147,92 @@ class Panel:
         idle = (boot is not None and healthy and ack == 0 and abs(ac) <= 45
                 and min(ts, ta, tg, tc) >= boot and self.value("sensor.vp_p1_status") == "ok")
         return dict(soc=soc, minimum=minimum, high=high, guard=guard, healthy=healthy, grid=grid,
-                    ac=ac, ta=ta, tg=tg, ack=ack, idle=idle, rows=rows, sale_floor=floor, available=available,
+                    ac=ac, ta=ta, tg=tg, ts=ts, tc=tc, ack=ack, ack_target=ack_target, idle=idle, rows=rows, sale_floor=floor, available=available,
                     buy=number(row.get("price")), sell=number(row.get("export_price")))
+
+    def dispatch_target(self, now):
+        """Resolve this inverter's current goal even if the sensor has been renamed."""
+        registry = er.async_get(self.hass)
+        eid = self.hw.get("remote_active")
+        source = registry.async_get(eid) if eid else None
+        if (not source or source.platform != DRIVER or source.disabled_by or not source.config_entry_id
+                or not source.device_id or not isinstance(source.unique_id, str)
+                or not source.unique_id.endswith("_dispatch_active")):
+            return None
+        serial = source.unique_id.removesuffix("_dispatch_active")
+        name = registry.async_get_entity_id("sensor", DRIVER, f"{serial}_dispatch_soc_target")
+        row = registry.async_get(name) if name else None
+        if (not row or row.disabled_by or row.config_entry_id != source.config_entry_id
+                or row.device_id != source.device_id):
+            return None
+        sensor = self.entity(name)
+        if (not sensor or sensor.attributes.get("unit_of_measurement") != "%"
+                or not 0 <= now-sensor.last_reported.timestamp() <= 10):
+            return None
+        return number(sensor.state)
+
+    def observe_charge(self, now, v, mode, recovery_w):
+        """Read-only diagnostic path. No extra polling, writes or control calls."""
+        watch = self.charge_watch
+        # This interval is local to diagnostics. An early exit or exception
+        # invalidates it without touching the manual or reserve stop timers.
+        previous = getattr(self, "_observation_ack", None)
+        self._observation_ack = None
+        ta, tc = v.get("ta"), v.get("tc")
+        j = self.job
+        if j:
+            if j["kind"] != "charge" or mode != "Laden" or not now < j["until_ts"]:
+                return watch.reset("command_ended")
+            if not numeric(tc) or tc < j["started_ts"]:
+                return watch.reset("request_changed")
+            context, command = "manual", j["id"]
+        elif mode == "Automatisch":
+            if not numeric(tc) or tc < self.final.get("finished_ts", 0):
+                return watch.reset("command_ended")
+            row = v["rows"][0] if v["rows"] else {}
+            scheduled = ((number(row.get("power_w")) or 0) > 0
+                         and (row.get("lookahead") or row.get("band") == "low"))
+            context = "planned" if scheduled else "recovery" if recovery_w else "automatic"
+            # Plan revision or tariff changes alone are not new dispatches.
+            command = "automatic"
+        else:
+            return watch.reset("command_ended")
+        if self.value("sensor.vp_p1_status") != "ok":
+            return watch.reset("p1_invalid")
+        if not v["healthy"]:
+            return watch.reset("control_or_measurement_lost")
+        ack = v.get("ack")
+        if not numeric(ack) or not 0 <= now-tc <= 10:
+            return watch.reset("confirmation_lost")
+        if ack <= 45:
+            return watch.reset("not_charging")
+        if number(self.value(self.hw.get("writer_number"))) != ack:
+            return watch.reset("request_changed")
+        # Use the target from the same readback as the watts. The registered
+        # target is an independent check, never a substitute during a change.
+        target = v.get("ack_target")
+        registered = self.dispatch_target(now)
+        if (not numeric(target) or not 0 < target <= 100 or not numeric(registered)
+                or abs(target-registered) > 1e-8):
+            _, dips = watch.reset("request_changed")
+            return watch.shadow(context, None, None, ack), dips
+        if j and self.manual_stop.ack_since is None:
+            return watch.reset("request_changed")
+        # AC and ACK reports arrive independently. Only the first matching
+        # confirmation sets the lower bound, not every unchanged renewal.
+        key = command, ack, target
+        since = tc
+        if previous is not None and previous[0] == key:
+            if not 0 <= tc-previous[2] <= 10:
+                return watch.reset("confirmation_lost")
+            since = previous[1]
+        if j:
+            since = max(since, self.manual_stop.ack_since)
+        self._observation_ack = key, since, tc
+        if not numeric(ta) or ta < since:
+            return watch.reset("request_changed")
+        soc = v["soc"] if 0 <= now-v["ts"] <= 8 else None
+        return watch.observe(now, ta, v["ac"], soc, ack, target, context, command)
 
     def price_source(self):
         source = self.value("input_select.vp_price_source")
@@ -169,8 +259,11 @@ class Panel:
         for meter, start_at in ((self.session_meter, j["session_started_ts"]), (self.meter, j["started_ts"])):
             if start_at <= at <= j["until_ts"]:
                 meter.add(at, watts, price, gap, billed=billed, now=now, source=source)
-        j.update(self.totals(self.meter, self.session_meter), actual_w=watts)
-        return watts
+        # A late sample from a superseded command can still belong to
+        # the continuous session. Never attribute it to the new command.
+        current = j["started_ts"] <= at <= min(now, j["until_ts"])
+        j.update(self.totals(self.meter, self.session_meter), actual_w=watts if current else None)
+        return watts if current else 0
 
     def measure(self, now, v):
         j = self.job
@@ -181,9 +274,36 @@ class Panel:
             return "Bediening of meting onderbroken"
         soc = v["soc"]
         if charge:
-            if soc >= min(v["high"], j["target_pct"]):
+            # The driver may have witnessed the target between two panel
+            # samples, before SOC fell back. Only this exact command can end.
+            runtime = getattr(getattr(self, "entry", None), "runtime_data", None)
+            completed = runtime.get("vp_charge_completed_id") if isinstance(runtime, dict) else None
+            goal = j.get("stop_pct", j["target_pct"])
+            if "stop_pct" in j and (v["high"] < j["target_pct"]
+                    or (isinstance(runtime, dict) and runtime.get("vp_charge_limit_changed_id") == j["id"])):
+                return "Laadgrens tijdens de opdracht verlaagd"
+            if (soc >= min(v["high"], goal)
+                    or (isinstance(completed, str) and completed and completed == j.get("id"))):
+                if "stop_pct" in j:
+                    if soc > goal:
+                        return "Laaddoel overschreden"
+                    if soc < goal:
+                        return "Doel kort gemeten, accustand teruggezakt"
                 return "Laaddoel bereikt"
-            if self.manual_stop.observed(soc, j["target_pct"], v["ac"], v["ta"], v.get("ack")):
+            ack = v.get("ack")
+            # The observed setpoint alone cannot distinguish two edits at
+            # the same power. Never use the previous goal's readback.
+            physical_goal = floor(min(v["high"], j["target_pct"])*2.5)/2.5
+            if v.get("ack_target") != physical_goal or (
+                    j["source"] != "grid" and numeric(ack) and ack > j["power_w"]):
+                ack = None
+            current = self.manual_stop.confirmed_sample(now, j["started_ts"], v.get("tc"), ack, v["ta"])
+            if current and v["ac"] < -45:
+                self.charged_after_ack = True
+            if self.manual_stop.observed(soc, goal, v["ac"], v["ta"],
+                                         ack if current else None):
+                if not self.charged_after_ack:
+                    return NO_CHARGE_NEAR_TARGET
                 return "Laden gestopt binnen één meetstap van het doel"
         else:
             q = now//900 * 900
@@ -213,16 +333,50 @@ class Panel:
             cap = number(self.model.get("capacity_wh"))
             if cap and charge:
                 eff = number(self.model.get("charge_efficiency")) or 1
-                estimates.append(max(0,j["target_pct"]-soc)*cap*0.6/(watts*eff))
+                estimates.append(max(0,goal-soc)*cap*0.6/(watts*eff))
             if cap and not charge and j["source"] != "solar" and v["ac"] > 45:
                 eff = number(self.model.get("discharge_efficiency")) or 1
                 estimates.append(max(0,soc-j["target_pct"])*cap*0.6*eff/v["ac"])
         j["eta_min"] = round(min(estimates), 1)
         if watts > 45:
-            self.last_progress = now
+            self.last_progress = v["ta"] if charge else v["tg"]
         elif now-self.last_progress > 180 and j["source"] not in ("solar","surplus"):
             return "Drie minuten zonder meetbare voortgang"
         return ""
+
+    def end_reading(self, now, v, auto):
+        """Monitor a completed charge separately from authorizing the next one."""
+        check = self.end_check
+        if check is None:
+            return
+        try:
+            result = check.observe(now, eligible=auto and v["healthy"] and self.value("sensor.vp_p1_status") == "ok",
+                                   ac=v["ac"], ta=v["ta"], soc=v["soc"], ts=v.get("ts"),
+                                   ack=v.get("ack"), tc=v.get("tc"))
+        except Exception:
+            result = "unknown"
+        if result == "pending":
+            return
+        def percent(level):
+            return format(level,"g").replace(".",",") + "%"
+        goal = percent(check.goal)
+        if result in ("over","under","exact"):
+            verdict = "Eindstand " + percent(check.level) + " · doel " + goal
+            if result == "over":
+                verdict += " · boven doel gemeten " + percent(check.peak)
+            elif result == "under":
+                verdict += " · doel niet gehaald"
+            else:
+                verdict += " · doel bevestigd"
+        else:
+            verdict = "Eindstand niet bevestigd · " + ("nieuwe vermogensopdracht of activiteit"
+                                                      if result == "changed" else "onvoldoende metingen in rust")
+        if self.notice == self.final.get("verdict"):
+            self.notice = verdict
+        self.final = dict(self.final, outcome=result, verdict=verdict, verified_ts=now,
+                          stable_pct=check.level if result in ("over","under","exact") else None,
+                          max_seen_pct=check.peak)
+        self.end_check = None
 
     def publish(self, now, v):
         if self.closed:
@@ -233,6 +387,7 @@ class Panel:
                 not 0 <= now-self.return_to_auto_ts < 5 or not v["healthy"]
                 or mode not in ("Automatisch", self.wanted_mode if self.job else "Automatisch")):
             self.return_to_auto_ts = None
+        self.end_reading(now, v, auto)
         if self.last_meters:
             price = v["buy"] if self.final["kind"] == "charge" else v["sell"]
             for meter in self.last_meters:
@@ -251,30 +406,52 @@ class Panel:
               and attrs.get("session_id") == self.value("input_text.vp_plan_session")
               and attrs.get("price_source") == self.value("input_select.vp_price_source") and now-q < 60):
             plan = None
+        # Planned charging and reserve recovery share the same writer. A
+        # different dispatch must never complete a reserve top-up.
+        row = plan[0] if plan else {}
+        scheduled = ((number(row.get("power_w")) or 0) > 0
+                     and (row.get("lookahead") or row.get("band") == "low"))
+        ack = v.get("ack")
+        recovery_goal = min(ceil(v["minimum"]*2.5)/2.5, floor(v["high"]*2.5)/2.5) if v["healthy"] else None
+        if not (auto and v["healthy"] and self.cfg["enabled"] and not scheduled and plan
+                and v.get("ack_target") == recovery_goal and numeric(ack)
+                and 0 < ack <= self.cfg["recovery_limit_w"] and self.value("sensor.vp_p1_status") == "ok"):
+            ack = None
+        current = self.stopped.confirmed_sample(now, self.recovery.started, v.get("tc"), ack, v["ta"])
         stopped = self.stopped.observed(v["soc"], v["minimum"], v["ac"], v["ta"],
-                                        v.get("ack") if auto and v["healthy"] and self.cfg["enabled"] else None)
+                                        ack if current else None)
         watts = self.recovery.update(now, v["soc"], self.cfg, v["minimum"], v["guard"], plan,
                                      auto and v["healthy"], stopped=stopped, idle=v.get("idle", False))
         status = self.recovery.reason
         if self.job:
             status = "Laden" if self.job["kind"] == "charge" else "Verkopen"
+            if "stop_pct" in self.job:
+                status = "Laden tot " + format(self.job["stop_pct"],"g").replace(".",",") + "%"
             if self.job.get("sale_hold"):
                 status = "Wacht op nieuw verkoopkwartier"
         elif self.notice and not watts:
             status = self.notice
-        floor = self.cfg["peak_floor_pct"]
-        allowed, reason = self.peak.update(now, v["soc"], floor, v["minimum"])
+        peak_floor = self.cfg["peak_floor_pct"]
+        allowed, reason = self.peak.update(now, v["soc"], peak_floor, v["minimum"])
         capacity = number(self.model.get("capacity_wh"))
-        a = dict(self.cfg, minimum_pct=v["minimum"], minimum_changed_ts=self.min_at,
+        high = v.get("high")
+        maximum = high if numeric(high) and v["minimum"] < high <= 100 else None
+        a = dict(self.cfg, minimum_pct=v["minimum"], maximum_pct=maximum, minimum_changed_ts=self.min_at,
                  capacity_kwh=capacity/1000 if capacity and capacity > 0 else None,
                  return_to_auto_ts=self.return_to_auto_ts,
-                 peak_resume_pct=floor+1, peak_allowed=allowed, peak_reason=reason,
+                 peak_resume_pct=peak_floor+1, peak_allowed=allowed, peak_reason=reason,
                  configured_pct=self.cfg["minimum_pct"], recovery_w=watts, active=bool(self.job),
                  status_text=status, reason=self.recovery.reason, wait_until_ts=self.recovery.deadline,
                  predicted_pct=self.recovery.predicted, soc_pct=v["soc"], sale_ok=v["available"] > 0,
                  sale_floor_pct=v["sale_floor"], sale_available_kwh=round(v["available"],3), sale_price=v["sell"], buy_price=v["buy"],
                  friendly_name="VP bediening", last_result=self.final)
         a.update(self.job or {})
+        try:
+            a["charge_shadow"], a["charge_dips"] = self.observe_charge(now, v, mode, watts)
+        except Exception:
+            # An unavailable diagnostic must never interrupt the control heartbeat.
+            a["charge_shadow"] = {"status": "unavailable"}
+            _, a["charge_dips"] = self.charge_watch.reset("observation_error")
         self.hass.states.async_set(ENTITY, status, a)
 
     async def mode(self, value, context=None):
@@ -307,10 +484,54 @@ class Panel:
             self.last_meters = self.meter, self.session_meter
         else:
             self.last_meters = None
+        if j["kind"] == "charge":
+            self.final.update(goal_pct=self.requested_goal, limit_pct=j["target_pct"],
+                              measured_pct=v["soc"], measured_ts=v.get("ts"))
+        verify_end = j["kind"] == "charge" and reason in (
+            "Laaddoel bereikt", "Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
+            "Laden gestopt binnen één meetstap van het doel")
+        if "stop_pct" in j and numeric(v["soc"]):
+            reason += (" · gemeten " + format(v["soc"], "g").replace(".", ",")
+                       + "% · doel " + format(j["stop_pct"], "g").replace(".", ",") + "%")
         self.final.update(reason=reason, finished_ts=time())
         self.notice = reason
+        if verify_end:
+            goal = self.final["goal_pct"]
+            self.end_check = ChargeEndCheck(self.final["finished_ts"], goal, v["soc"], v.get("ack"))
+            # A higher driver sample may already have disappeared from the panel.
+            # Carry it forward only for this command, never for its successor.
+            runtime = self.entry.runtime_data
+            if runtime.get("vp_charge_completed_id") == j["id"]:
+                peak = runtime.get("vp_charge_completed_soc")
+                if numeric(peak) and goal <= peak <= 100:
+                    self.end_check.peak = max(peak, v["soc"])
+                if v["soc"] < goal:
+                    self.end_check.fell_back = True
+            self.notice = "Laden gestopt · eindstand wordt gecontroleerd · doel " + format(goal,"g").replace(".",",") + "%"
+            self.final.update(outcome="pending", verdict=self.notice)
         self.job = None
         self.publish(time(), self.snapshot(time()))
+
+    async def on_charge_sample(self, event):
+        """Wake the existing, serialized controller on a fresh goal report."""
+        j = self.job
+        if (self.closed or not j or j["kind"] != "charge" or self.lock.locked()
+                or self.value(MODE) != "Laden"):
+            return
+        sample = event.data.get("new_state")
+        if (sample is None or sample.attributes.get("restored")
+                or sample.attributes.get("unit_of_measurement") != "%"):
+            return
+        at = number(sample.attributes.get("source_reported_ts"))
+        level = number(sample.state)
+        now = time()
+        if (not numeric(at) or not j["started_ts"] <= at <= now < j["until_ts"]
+                or now-at > 5 or not numeric(level)
+                or not j.get("stop_pct",j["target_pct"]) <= level <= 100):
+            return
+        # No separate writer or stored permission. Re-read all guards and
+        # the current SOC inside tick. The ordinary heartbeat remains active.
+        await self.tick(None)
 
     async def tick(self, _):
         if self.closed or self.lock.locked():
@@ -325,6 +546,15 @@ class Panel:
                 except ValueError as exc:
                     reason = str(exc)
                 if reason:
+                    # Include the primary sample that ended an observed rest.
+                    # finish() expires the job before publishing, so that
+                    # sample would otherwise be lost. Never extend a rest on
+                    # the panel clock or let diagnostics delay a stop.
+                    if self.charge_watch.active is not None:
+                        try:
+                            self.observe_charge(now, v, self.value(MODE), 0)
+                        except Exception:
+                            self.charge_watch.reset("observation_error")
                     await self.finish(reason)
                     return
             self.publish(now, v)
@@ -352,6 +582,15 @@ class Panel:
                 raise HomeAssistantError("Bediening wordt opnieuw geladen.")
             data = dict(call.data)
             action = data.pop("action", None)
+            # A delayed edit or cancellation cannot affect a replacement. The ID
+            # is a precondition only. Every new job gets its own fresh ID.
+            conditional = action in ("start", "stop") and "command_id" in data
+            if conditional:
+                expected = data.pop("command_id")
+                if (not self.job or not isinstance(expected, str) or expected != self.job["id"]
+                        or (action == "start" and (time() >= self.job["until_ts"]
+                                                   or self.value(MODE) != self.wanted_mode))):
+                    raise HomeAssistantError("De actieve opdracht is gewijzigd.")
             if action == "stop":
                 await self.finish("Gestopt", call.context)
                 return
@@ -373,6 +612,13 @@ class Panel:
                     return
                 if action != "start" or not v["healthy"]:
                     raise ValueError("Controleer de hoofdschakelaar, meetgegevens en regelstatus.")
+                if conditional and self.job["kind"] == "charge":
+                    j = self.job
+                    runtime = self.entry.runtime_data
+                    if (v["soc"] >= min(v["high"], j.get("stop_pct", j["target_pct"]))
+                            or ("stop_pct" in j and v["high"] < j["target_pct"])
+                            or j["id"] in (runtime.get("vp_charge_completed_id"), runtime.get("vp_charge_limit_changed_id"))):
+                        raise ValueError("De laadopdracht is beëindigd. Open de bediening opnieuw.")
                 if data.get("kind") == "sell":
                     reason = self.sale_allowed(now, data.get("source"), v["rows"])
                     if reason:
@@ -380,6 +626,8 @@ class Panel:
                 job = start(data, dt_util.now(), v["soc"], v["minimum"], v["high"], v["sale_floor"])
             except ValueError as exc:
                 raise HomeAssistantError(str(exc)) from None
+            if self.end_check is not None:
+                self.end_reading(now, v, False)
             previous = self.job
             if (previous and previous["kind"] == job["kind"] and now < previous["until_ts"]
                     and self.value(MODE) == self.wanted_mode):
@@ -392,7 +640,9 @@ class Panel:
             self.last_progress = now
             self.meter = Meter()
             self.job.update(self.totals(self.meter, self.session_meter))
+            self.requested_goal = job.get("stop_pct", data.get("target_pct", job["target_pct"]))
             self.manual_stop = StoppedNearTarget()
+            self.charged_after_ack = False
             self.notice = ""
             self.wanted_mode = "Laden" if job["kind"] == "charge" else "Verkopen"
             self.publish(time(), v)
@@ -417,5 +667,7 @@ def setup_panel(hass, entry):
     entry.runtime_data["vp_bediening"] = True
     hass.services.async_register(DOMAIN, SERVICE, panel.handle)
     entry.async_on_unload(panel.close)
+    from homeassistant.helpers.event import async_track_state_change_event
+    entry.async_on_unload(async_track_state_change_event(hass, ["sensor.vp_soc"], panel.on_charge_sample))
     entry.async_on_unload(async_track_time_interval(hass, panel.tick, timedelta(seconds=1)))
     panel.publish(time(), panel.snapshot(time()))

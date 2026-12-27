@@ -47,6 +47,7 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         output["recent_dispatch_events"] = [
             row.copy() for row in runtime.controller.recent_dispatch_events
         ]
+        output["dispatch_trace"] = bus.dispatch_trace.diagnostics()
         output["shortened_dispatches"] = bus.shortened_dispatches
         output["last_ack_duration_s"] = (
             bus.last_ack_command.duration if bus.last_ack_command is not None else None

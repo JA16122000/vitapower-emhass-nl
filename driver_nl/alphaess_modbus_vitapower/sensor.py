@@ -552,9 +552,48 @@ class VitaPowerSensor(VitaPowerEntity, SensorEntity):
             return None
         return (max(10, low), high) if max(10, low) < high else None
 
+    def _dispatch_sample(self):
+        """Pair power and target from one cached 0x0880 block, never across sources."""
+        power = None
+        try:
+            if not super().available:
+                return None, None
+            device = self.coordinator.device
+            bus = device.modbus_unit
+            if getattr(bus, "_closed", False):
+                return None, None
+            active = bus.fresh_ack("dispatch_active")
+            if active is not None:
+                # A matched write reply or a release. Check freshness once so
+                # expiry cannot substitute a poll for just one of the fields.
+                _, row = bus.last_seen
+                power = checked("dispatch_power", row.get("dispatch_power"))
+                target = row.get("dispatch_soc_target") if active is True else None
+            else:
+                block = device.dispatch
+                power = checked("dispatch_power", block.power)
+                ack = getattr(bus, "last_seen", None)
+                if ack is not None and ack[0] > self.coordinator.data.captured_s["dispatch"]:
+                    # An expired reply does not make an earlier poll current.
+                    return power, None
+                target = block.soc_target if block.active is True and block.mode == 2 else None
+            target = checked("dispatch_soc_target", target)
+            if power is None or target is None:
+                return power, None
+            # Allow only floating point noise around the native 0.4% steps.
+            canonical = round(target * 2.5) / 2.5
+            return power, canonical if abs(target - canonical) < 1e-9 else None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError, ArithmeticError):
+            return power, None
+
     @property
     def extra_state_attributes(self):
         key = self.entity_description.key
+        if key == "dispatch_power":
+            # Do not attach a new target to an earlier state, even at equal W.
+            sample = self._dispatch_sample()
+            target = sample[1] if sample == getattr(self, "_dispatch_state", None) else None
+            return {"dispatch_target_pct": target}
         if key == "ac_power":
             return {"vitapower_cadence": "ac900_soc4500"}
         if key == "ac_read_interval":
@@ -599,10 +638,13 @@ class VitaPowerSensor(VitaPowerEntity, SensorEntity):
     @property
     @override
     def native_value(self) -> StateType:
+        key = self.entity_description.key
+        if key == "dispatch_power":
+            self._dispatch_state = self._dispatch_sample()
+            return self._dispatch_state[0]
         if not super().available:
             return None
-        key = self.entity_description.key
-        if key in ("dispatch_power","dispatch_duration","dispatch_soc_target"):
+        if key in ("dispatch_duration","dispatch_soc_target"):
             value=self.coordinator.device.modbus_unit.fresh_ack(key)
             if value is not None:
                 return checked(key,value)

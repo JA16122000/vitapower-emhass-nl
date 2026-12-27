@@ -153,7 +153,7 @@ class VitaPowerController:
         operation = self.hass.states.get("sensor.vp_bediening")
         intent = None if operation is None else tuple(operation.attributes.get(k) for k in (
             "active", "id", "started_ts", "until_ts", "kind", "source", "power_w",
-            "target_pct", "override", "minimum_pct", "recovery_w"))
+            "target_pct", "override", "minimum_pct", "recovery_w", "stop_pct"))
         base = (mode, marker("input_text.vp_plan_session"),
                 marker("input_text.vp_release_session"),
                 (marker("input_select.vp_strategy"), profile_context(self.hass), intent))

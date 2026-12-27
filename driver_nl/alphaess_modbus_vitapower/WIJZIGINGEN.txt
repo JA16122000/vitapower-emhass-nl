@@ -1,5 +1,5 @@
-VitaPower NL 0.6.10 voor Home Assistant
-26 december 2026
+VitaPower NL 0.6.11 voor Home Assistant
+27 december 2026
 
 Deze lokale driver is een door VitaPower met EMHASS NL onderhouden
 afgeleide van de AlphaESS VitaPower Modbus-integratie. De eigen en de
@@ -12,6 +12,17 @@ Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d
 Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
 de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
 ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Aanpassingen in 0.6.11
+- Bij handmatig laden bepaalt de kaart standaard de omvormergrens,
+  waar mogelijk één stap boven het gekozen doel. De driver controleert
+  beide waarden en staat na doelbereik geen hervatting van die opdracht toe.
+
+- De P1-waarden worden samen verwerkt vóór de accustand. De snelle
+  doelstop behoudt de normale controles op geldigheid en actualiteit.
+- De diagnose vergelijkt bestaande registermetingen rond laadpauzes.
+  De vermogensafbouw blijft uitsluitend een berekening.
+- Na de doelstop controleert de bediening de gemeten eindstand in rust.
 
 Aanpassingen in 0.6.10
 - Bij normale terugkeer uit een tijdelijke opdracht mag de eigen driver

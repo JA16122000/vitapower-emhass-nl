@@ -1,12 +1,14 @@
 """Isolated NL bootstrap and dispatch tests, with a memory-only unit and HA boundaries."""
 import asyncio
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import importlib
 import importlib.util
 import json
 from pathlib import Path
 import sys
+from time import monotonic
 from types import ModuleType, SimpleNamespace as NS
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -122,6 +124,51 @@ def isolated(unit):
         yield driver
 
 
+def dispatch_sensor(bus):
+    """Load the actual HA-facing power sensor and its availability checks in isolation."""
+    @dataclass(frozen=True, kw_only=True)
+    class Description:
+        key: str
+        translation_key: str | None = None
+        name: str | None = None
+        native_unit_of_measurement: object = None
+        device_class: object = None
+        state_class: object = None
+        entity_category: object = None
+        suggested_display_precision: int | None = None
+
+    class Base:
+        available = True
+
+        @classmethod
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(self, coordinator):
+            self.coordinator = coordinator
+
+    sys.modules["homeassistant.components.sensor"] = NS(
+        SensorDeviceClass=Mock(), SensorEntity=type("Sensor", (), {}),
+        SensorEntityDescription=Description, SensorStateClass=Mock())
+    sys.modules["homeassistant.helpers.entity"] = NS(EntityDescription=object)
+    sys.modules["homeassistant.helpers.update_coordinator"] = NS(CoordinatorEntity=Base)
+    sys.modules["homeassistant.helpers.entity_platform"] = NS(AddConfigEntryEntitiesCallback=object)
+    sys.modules["homeassistant.helpers.event"].async_track_time_change = Mock()
+    sys.modules["homeassistant.helpers.restore_state"] = NS(
+        ExtraStoredData=object, RestoreEntity=type("Restore", (), {}))
+    sys.modules["homeassistant.helpers.typing"] = NS(StateType=object)
+    for key in ("PERCENTAGE", "EntityCategory", "UnitOfElectricCurrent", "UnitOfElectricPotential",
+                "UnitOfEnergy", "UnitOfFrequency", "UnitOfPower", "UnitOfTemperature", "UnitOfTime"):
+        setattr(sys.modules["homeassistant.const"], key, Mock())
+    sensor = importlib.import_module(PACKAGE + ".sensor")
+    block = NS(active=True, mode=2, power=-800, soc_target=20)
+    device = NS(serial_number="TEST", dispatch=block, modbus_unit=bus)
+    data = NS(failed={}, captured_s={"dispatch": monotonic() - 1}, updated={"dispatch"})
+    coordinator = NS(device=device, device_info={}, last_update_success=True, data=data)
+    desc = next(d for d in sensor.SENSOR_DESCRIPTIONS if d.key == "dispatch_power")
+    return sensor.VitaPowerSensor(NS(coordinator_for=lambda group: coordinator), desc)
+
+
 class Transport(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.unit = Unit()
@@ -190,6 +237,77 @@ class Transport(unittest.IsolatedAsyncioTestCase):
         await controller.async_apply()
         self.assertFalse(self.unit.writes)
         return controller
+
+    async def test_dispatch_state_and_target_follow_one_poll_or_reply(self):
+        with isolated(self.unit) as driver:
+            bus = driver.ManagedBus(self.unit)
+            sensor = dispatch_sensor(bus)
+            self.assertEqual(sensor.native_value, -800)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": 20})
+            bus.publish([1, 0, 31200, 0, 32000, 2, 38, 0, 19])
+            # A reply at the same power arriving between property reads cannot
+            # graft a new target onto a previous HA state.
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            self.assertEqual(sensor.native_value, -800)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": 15.2})
+            bus.publish([1, 0, 31500, 0, 32000, 2, 39, 0, 19])
+            self.assertEqual(sensor.native_value, -500)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": 15.6})
+            stamp = bus.last_seen[0]
+            with patch.object(sys.modules[PACKAGE + ".managed"], "monotonic", return_value=stamp+7):
+                self.assertEqual(sensor.native_value, -800)
+                self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            now = monotonic()
+            bus._received[0x0880] = (1, now)
+            sensor.coordinator.data.captured_s["dispatch"] = now
+            self.assertEqual(sensor.native_value, -800)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": 20})
+            self.assertFalse(self.unit.reads or self.unit.writes)
+
+    async def test_dispatch_reply_never_fills_missing_values_from_poll(self):
+        with isolated(self.unit) as driver:
+            bus = driver.ManagedBus(self.unit)
+            sensor = dispatch_sensor(bus)
+            for active, raw, target, expected_power in (
+                    (0, 32000, 0, 0), (1, 0, 38, None), (1, 31200, 251, -800)):
+                bus.publish([active, 0, raw, 0, 32000, 2, target, 0, 19])
+                self.assertEqual(sensor.native_value, expected_power)
+                self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            bus.publish([1, 0, 31200, 0, 32000, 2, 38, 0, 19])
+            del bus.last_seen[1]["dispatch_soc_target"]
+            self.assertEqual(sensor.native_value, -800)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            self.assertFalse(self.unit.reads or self.unit.writes)
+
+    async def test_passive_dispatch_target_requires_current_valid_active_block(self):
+        with isolated(self.unit) as driver:
+            sensor = dispatch_sensor(driver.ReadOnlyBus(self.unit))
+            block = sensor.coordinator.device.dispatch
+            for raw in range(251):
+                block.soc_target = raw * .4
+                self.assertEqual(sensor.native_value, -800)
+                self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": round(raw * .4, 1)})
+            for invalid in (None, "15.2", True, 15.3, 100.4, float("nan")):
+                block.soc_target = invalid
+                self.assertEqual(sensor.native_value, -800)
+                self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            block.soc_target = 15.2
+            for block.mode, block.active in ((0, True), (2, False), (2, None)):
+                self.assertEqual(sensor.native_value, -800)
+                self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            block.active = True
+            sensor.coordinator.data.failed["dispatch"] = "timeout"
+            self.assertIsNone(sensor.native_value)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            sensor.coordinator.data.failed.clear()
+            sensor.coordinator.data.captured_s["dispatch"] -= 11
+            self.assertIsNone(sensor.native_value)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            sensor.coordinator.data.captured_s["dispatch"] = monotonic()
+            sensor.coordinator.device.modbus_unit.close()
+            self.assertIsNone(sensor.native_value)
+            self.assertEqual(sensor.extra_state_attributes, {"dispatch_target_pct": None})
+            self.assertFalse(self.unit.reads or self.unit.writes)
 
     async def test_confirmed_command_and_idempotent_release(self):
         with isolated(self.unit) as driver:
@@ -424,6 +542,271 @@ class Transport(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(private, json.dumps(result))
             history[-1]["kind"] = "changed"
             self.assertNotEqual(ctrl.recent_dispatch_events[-1]["kind"], "changed")
+            self.assertTrue(result["dispatch_trace"]["recent"])
+            result["dispatch_trace"]["recent"][-1]["stage"] = "changed"
+            self.assertNotEqual(ctrl.device.modbus_unit.dispatch_trace.recent[-1]["stage"], "changed")
+
+    async def test_trace_distinguishes_an_active_dip_from_an_inactive_pre_read(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            managed = sys.modules[PACKAGE + ".managed"]
+            ctrl.device.settings.charge_cutoff_soc = 15.6
+            ctrl.device.battery = NS(soc=14.8, max_charge_power=4050)
+            ctrl.device.inverter = NS(ac_power=-1600)
+            clock = Mock(return_value=1000.0)
+            ctrl.readings.data = NS(captured_s={"inverter": 999.7, "battery": 999})
+            with patch.object(managed, "monotonic", clock):
+                await ctrl.async_set_setpoint(1720)
+                await ctrl.async_set_mode("on")
+                ctrl.device.inverter.ac_power = -14
+                ctrl.device.battery.soc = 15.2
+                clock.return_value = 1005
+                await ctrl.async_set_setpoint(1720)
+                trace = bus.dispatch_trace
+                self.assertEqual(trace.recent[-1]["renewal_shadow"], "active")
+                self.assertIsNone(trace.last_charge_end)
+                self.unit.words = [0, 0, 32000, 0, 32000, 0, 0, 0, 90]
+                ctrl.readings.data.captured_s.update(inverter=1009.75, battery=1009.5)
+                clock.return_value = 1010
+                await ctrl.async_set_setpoint(1720)
+            self.assertEqual(len(self.unit.writes), 3)
+            self.assertEqual(len(self.unit.reads), 6)
+            self.assertEqual([w[2] for _, w in self.unit.writes], [30280] * 3)
+            self.assertTrue(all(0 < w[8] <= 21 for _, w in self.unit.writes))
+            row = trace.recent[-1]
+            self.assertEqual(len(trace.anomalies), 1)
+            self.assertEqual(row, trace.anomalies[-1])
+            self.assertFalse(row["pre_active"])
+            self.assertTrue(row["post_active"])
+            self.assertEqual((row["pre_w"], row["post_w"], row["previous_w"]), (0, 1720, 1720))
+            self.assertEqual((row["pre_duration_s"], row["post_duration_s"]), (90, self.unit.words[8]))
+            self.assertEqual((row["target_pct"], row["post_target_pct"]), (15.6, 15.6))
+            self.assertEqual((row["soc_pct"], row["measured_ac_w"], row["bms_charge_w"]),
+                             (15.2, -14, 4050))
+            self.assertEqual((row["battery_age_ms"], row["ac_age_ms"], row["since_ack_ms"]),
+                             (500, 250, 5000))
+            self.assertEqual((row["outcome"], row["renewal_shadow"]), ("accepted", "check_target_stop"))
+            self.assertEqual(trace.last_charge_end["renewal_shadow"], "check_target_stop")
+            self.assertEqual(trace.counters["charge_inactive"], 1)
+            self.assertEqual(trace.counters["same_power_target"], 2)
+            self.assertIsNotNone(datetime.fromisoformat(row["pre_at"]).tzinfo)
+
+    async def test_unchanged_renewal_never_writes_power_after_proven_soc_stop(self):
+        # Exercise the real limit evaluator and real transport, including
+        # a target reached during the pre-read and an already expired command.
+        from test_public_limits import Fixture, NOW, limits
+        for timing in ("first", "second", "inactive"):
+            self.unit = Unit()
+            with self.subTest(timing=timing), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                f = Fixture(mode="Laden")
+                f.config["vp_bediening"] = True
+                f.add("sensor.vp_bediening", "Laden", active=True, id="one", minimum_pct=15,
+                      recovery_w=0, started_ts=NOW-1, until_ts=NOW+120, power_w=1720,
+                      kind="charge", source="mixed", override=False, target_pct=15.6)
+                f.battery.soc = 15.2
+                ctrl.device.battery = f.battery
+
+                def check(_, power):
+                    try:
+                        return limits.permit(f.ctrl, power)
+                    except limits.CeasePower as end:
+                        raise CeasePower(str(end)) from None
+
+                def reached():
+                    self.unit.before_read = None
+                    f.battery.soc = 15.6
+                    if timing == "inactive":
+                        self.unit.words[0] = 0
+
+                with (patch.object(limits, "time", return_value=NOW),
+                      patch.object(limits, "monotonic", return_value=1000),
+                      patch.object(sys.modules[PACKAGE + ".limits"], "permit", check),
+                      patch.object(sys.modules[PACKAGE + ".managed"], "permit", check)):
+                    f.ctrl._grant_context = f.ctrl._request_context()
+                    await ctrl.async_set_setpoint(1720)
+                    await ctrl.async_set_mode("on")
+                    if timing == "first":
+                        reached()
+                    else:
+                        self.unit.before_read = reached
+                    if timing == "inactive":
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_setpoint(1720)
+                        self.assertIsNone(bus.owned)
+                        self.assertIsNone(bus.last_ack_command)
+                        self.assertEqual(bus.dispatch_trace.last_charge_end["renewal_shadow"],
+                                         "do_not_renew_target")
+                    else:
+                        await ctrl.async_set_setpoint(1720)
+                        self.assertEqual(bus.last_ack_power, 0)
+                        self.assertEqual(ctrl.zero_transitions["soc"], 1)
+                    self.assertEqual([w[2] for _, w in self.unit.writes],
+                                     [30280] if timing == "inactive" else [30280, 32000])
+                    self.assertEqual(f.wizard.runtime_data["vp_charge_completed_id"], "one")
+                    # A second call can pass through AUTO before the next
+                    # panel tick. Even a different wattage cannot reopen it.
+                    f.battery.soc = 15.2
+                    with self.assertRaises(Refused):
+                        await ctrl.async_set_setpoint(800)
+                        await ctrl.async_set_mode("on")
+                    self.assertEqual([w[2] for _, w in self.unit.writes if w[0] and w[2] < 32000],
+                                     [30280])
+                    self.assertIsNone(limits.permit(f.ctrl, 0))
+                    f.states["sensor.vp_bediening"].attributes["id"] = "two"
+                    await ctrl.async_set_setpoint(800)
+                    await ctrl.async_set_mode("on")
+                    self.assertEqual(self.unit.words[:3], [1, 0, 31200])
+                    self.assertEqual(bus.last_ack_power, 800)
+                    self.assertNotIn("vp_charge_completed_id", f.wizard.data)
+                    self.assertNotIn('"one"', json.dumps(bus.dispatch_trace.diagnostics()))
+
+    async def test_expired_unknown_and_superseded_charges_are_not_inferred_as_goal_stops(self):
+        for change, expected in (("expired","expiry_possible"), ("stale","insufficient_data"),
+                                 ("different","different_request"), ("early","check_inactive")):
+            self.unit = Unit()
+            with self.subTest(change=change), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                clock = Mock(return_value=1000)
+                ctrl.device.settings.charge_cutoff_soc = 15.6
+                ctrl.device.battery.soc = 15.2 if change != "early" else 14.8
+                with patch.object(sys.modules[PACKAGE + ".managed"], "monotonic", clock):
+                    await ctrl.async_set_setpoint(800)
+                    await ctrl.async_set_mode("on")
+                    self.unit.words[0] = 0
+                    clock.return_value = 1022 if change == "expired" else 1006
+                    ctrl.readings.data = NS(captured_s={"battery": 995 if change=="stale" else 1005})
+                    await ctrl.async_set_setpoint(850 if change == "different" else 800)
+                self.assertEqual(bus.dispatch_trace.last_charge_end["renewal_shadow"], expected)
+                self.assertEqual(len(self.unit.writes), 2)
+                self.assertEqual(len(self.unit.reads), 4)
+
+    async def test_trace_bound_and_observer_error_do_not_affect_control(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            await ctrl.async_set_setpoint(250)
+            await ctrl.async_set_mode("on")
+            bus = ctrl.device.modbus_unit
+            trace = bus.dispatch_trace
+            for n in range(20):
+                self.unit.words[0] = 0
+                await ctrl.async_set_setpoint(250)
+            self.assertEqual((len(trace.recent), len(trace.anomalies)), (16, 16))
+            self.assertEqual(trace.counters["charge_inactive"], 20)
+            self.assertEqual((len(self.unit.reads), len(self.unit.writes)), (42, 21))
+            with patch.object(trace, "capture", side_effect=RuntimeError("sensor.private_id")):
+                await ctrl.async_set_setpoint(0)
+                self.assertEqual(bus.last_ack_power, 0)
+                await ctrl.async_shutdown()
+            self.assertEqual(trace.counters["observer_errors"], 2)
+            self.assertEqual([w[0] for _, w in self.unit.writes[-2:]], [1, 0])
+            self.assertNotIn("sensor.private_id", json.dumps(trace.diagnostics()))
+            self.assertIsNone(bus.owned)
+
+    async def test_active_registers_during_charge_dip_survive_normal_trace_rotation(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            ctrl.device.settings.charge_cutoff_soc = 15.6
+            ctrl.device.battery.soc = 15.2
+            ctrl.device.inverter = NS(ac_power=-1710)
+            bus = ctrl.device.modbus_unit
+            trace = bus.dispatch_trace
+            dips = {}
+            self.hass.states["sensor.vp_bediening"] = NS(attributes={"charge_dips": dips})
+            dip = dict(started_ts=1002, target_pct=15.6, soc_pct=15.2, confirmed_w=1720,
+                       id="job-private", arbitrary="private-field")
+            clock = Mock(return_value=1000)
+            with patch.object(sys.modules[PACKAGE + ".managed"], "time", clock):
+                await ctrl.async_set_setpoint(1720)
+                await ctrl.async_set_mode("on")
+                ctrl.device.inverter.ac_power = -15
+                dips["active"] = dip
+                for t in (1005, 1010):
+                    clock.return_value = t
+                    await ctrl.async_set_setpoint(1720)
+                self.assertEqual(trace.diagnostics()["charge_dip_windows"][0]["samples"][-1]["phase"],
+                                 "open")
+                # The panel end is received after a pre-read. Reclassify
+                # the 1010 sample against the real 1009.7 end timestamp.
+                dips.update(active=None, last=dict(dip, end_ts=1009.7, result="resumed"))
+                ctrl.device.inverter.ac_power = -1690
+                for t in range(1015, 1115, 5):
+                    clock.return_value = t
+                    await ctrl.async_set_setpoint(1720)
+            self.assertEqual((len(self.unit.reads), len(self.unit.writes)), (46, 23))
+            self.assertTrue(all(w[2] == 30280 and w[6] == 39 for _, w in self.unit.writes))
+            self.assertTrue(all(r["measured_ac_w"] == -1690 for r in trace.recent))
+            self.assertFalse(trace.anomalies)
+            self.assertEqual(trace.counters["dip_windows"], 1)
+            snapshot = trace.diagnostics()["charge_dip_windows"]
+            self.assertEqual(len(snapshot), 1)
+            self.assertEqual(snapshot[0]["result"], "resumed")
+            rows = snapshot[0]["samples"]
+            self.assertEqual([r["phase"] for r in rows], ["before", "during", "after"])
+            self.assertTrue(rows[1]["pre_active"])
+            self.assertTrue(rows[1]["post_active"])
+            self.assertEqual((rows[1]["pre_w"], rows[1]["pre_target_pct"]), (1720, 15.6))
+            self.assertNotIn("private", json.dumps(snapshot))
+            rows[1]["pre_w"] = 0
+            self.assertEqual(trace.diagnostics()["charge_dip_windows"][0]["samples"][1]["pre_w"], 1720)
+
+    async def test_short_dips_between_reads_have_no_invented_register_sample(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            dips = {}
+            self.hass.states["sensor.vp_bediening"] = NS(attributes={"charge_dips": dips})
+            trace = ctrl.device.modbus_unit.dispatch_trace
+            clock = Mock(return_value=1000)
+            with patch.object(sys.modules[PACKAGE + ".managed"], "time", clock):
+                await ctrl.async_set_setpoint(800)
+                await ctrl.async_set_mode("on")
+                for t in range(1005, 1040, 5):
+                    clock.return_value = t
+                    dips["last"] = dict(started_ts=t-3, end_ts=t-1, confirmed_w=800,
+                                        result="private-field", soc_pct="sensor.private")
+                    await ctrl.async_set_setpoint(800)
+            report = trace.diagnostics()
+            self.assertEqual(report["counters"]["dip_windows"], 7)
+            self.assertEqual(len(report["charge_dip_windows"]), 4)
+            for window in report["charge_dip_windows"]:
+                self.assertEqual(window["result"], "other")
+                self.assertEqual([r["phase"] for r in window["samples"]], ["before", "after"])
+            self.assertNotIn("private", json.dumps(report))
+            self.assertEqual((len(self.unit.reads), len(self.unit.writes)), (16, 8))
+
+    async def test_long_pause_preserves_edges_and_rejects_restored_or_stale_data(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            dip = dict(started_ts=1001, confirmed_w=800)
+            dips = {"active": dip}
+            panel = NS(attributes={"charge_dips": dips, "restored": True})
+            self.hass.states["sensor.vp_bediening"] = panel
+            trace = ctrl.device.modbus_unit.dispatch_trace
+            clock = Mock(return_value=1000)
+            with patch.object(sys.modules[PACKAGE + ".managed"], "time", clock):
+                await ctrl.async_set_setpoint(800)
+                await ctrl.async_set_mode("on")
+                clock.return_value = 1005
+                await ctrl.async_set_setpoint(800)
+                panel.attributes["restored"] = False
+                clock.return_value = 1020
+                await ctrl.async_set_setpoint(800)
+                self.assertFalse(trace.diagnostics()["charge_dip_windows"])
+                dip["started_ts"] = 1021
+                for t in range(1025, 1085, 5):
+                    clock.return_value = t
+                    await ctrl.async_set_setpoint(800)
+                dips.update(last=dict(dip, end_ts=1083, result="resumed"), active=None)
+                clock.return_value = 1085
+                await ctrl.async_set_setpoint(800)
+            window = trace.diagnostics()["charge_dip_windows"][0]
+            self.assertEqual(window["omitted"], 8)
+            self.assertEqual([r["phase"] for r in window["samples"]],
+                             ["before", "during", "during", "during", "during", "after"])
+            self.assertEqual(trace.counters["observer_errors"], 0)
 
     async def test_unknown_owner_is_not_overwritten_or_stopped(self):
         with isolated(self.unit) as driver:
@@ -450,6 +833,9 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ctrl.device.modbus_unit.accepted, 0)
             self.assertEqual(ctrl.mode, "auto")
             self.assertEqual(ctrl.last_failure_substage, "match_ack")
+            mismatch = ctrl.device.modbus_unit.dispatch_trace.anomalies[0]
+            self.assertEqual((mismatch["stage"], mismatch["outcome"]), ("match_ack", "failed"))
+            self.assertNotEqual(mismatch["requested_w"], mismatch["post_w"])
             self.assertEqual(ctrl.recent_dispatch_events[-1]["release"], "pending")
 
     async def test_replacement_during_read_never_receives_power(self):
@@ -610,7 +996,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.10")
+        self.assertEqual(current["version"], "0.6.11")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

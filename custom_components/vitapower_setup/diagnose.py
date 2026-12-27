@@ -532,7 +532,7 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     if not released:
         action = "Controleer of de accu bereikbaar is. De regeling wacht op een fysieke nulopdracht en vrijgave uit deze Core-sessie."
     elif not eligible:
-        action = "De accu is vrijgegeven. Wacht op een berekening na de vrijgave en de laatste omschakeling naar Automatisch."
+        action = "De opstartcontrole is geslaagd. Wacht op een nieuw plan na het inschakelen of terugkeren naar Automatisch."
     else:
         action = "De driver heeft in deze Core-sessie een neutrale stand bevestigd."
     checks.append(check("release", "Vrijgave na de herstart", "ok" if released and eligible else ("wachten" if armed else "optioneel"), action))
@@ -564,6 +564,12 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     planning_missing = any(c["status"] != "ok" for c in planning)
     if recovering and not planning_missing and all(c["status"] != "ontbreekt" for c in pending):
         status, summary = "wachten", "De sturing is tijdelijk gepauzeerd en controleert het automatische herstel."
+    elif (armed and not planning_missing and released and not eligible
+          and len(pending) == 1 and pending[0]["id"] == "release"
+          and 0 <= now - mode.last_changed.timestamp() <= 30):
+        # A still valid plan can predate the switch back to automatic.
+        # Keep the eligibility check pending until the new plan arrives.
+        status, summary = "wachten", "De planner rekent opnieuw na de overgang naar Automatisch."
     elif planning_missing or (armed and pending):
         status, summary = "ontbreekt", "De installatie vraagt nog aandacht."
     elif not armed or pending:

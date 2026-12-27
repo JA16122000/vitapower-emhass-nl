@@ -456,6 +456,16 @@ for (const [id,state] of [["input_select.vp_mode","Laden"],["input_select.vp_str
   controls.hass=h;
   assert.equal(get("#peak").hidden,true);
 }
+// The browser may be behind the actual start time until the first HA tick.
+for (const offset of [0.0001,0.275,0.989,1.1,60.4]) {
+  for (const minutes of [1,2,15,1440]) {
+    const start = clockNow/1000 + offset;
+    controls.hass=controlHass({...forced,active:true,id:"first",actual_w:0,eta_min:null,
+      started_ts:start,until_ts:start+minutes*60,progress_kwh:0});
+    assert.equal(get("#remaining").textContent.replaceAll(".",""),minutes+" min");
+    assert.equal(get("progress").value,0);
+  }
+}
 const job={...forced, active:true,id:"job1", actual_w:1032, started_ts:clockNow/1000-60,
   until_ts:clockNow/1000+1140, amount_eur:.02, progress_kwh:.14,eta_min:13.4};
 controls.hass=controlHass(job);
@@ -473,7 +483,7 @@ assert.equal(actions.length,0);
 assert.match(get("#notice").textContent,/gewijzigd/);
 get("#cancel").onclick();
 await get("#stop").onclick();
-assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"stop"}]);
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"stop",command_id:"job2"}]);
 controls.hass = controlHass({last_result:{kind:"sell",finished_ts:clockNow/1000,reason:"Gestopt",progress_kwh:.24,amount_eur:.01}});
 assert.match(get("#result").textContent,/Gestopt.*0,24 kWh/);
 controls.hass={...controlHass(), callService:async()=>{throw Error("Beveiliging actief");}};
@@ -523,7 +533,7 @@ for (const preview of [true,false]) {
 
 // Selected mode, dispatch acknowledgement and independent AC reading are distinct.
 const low=peakHass({soc_pct:14.8});
-low.states["sensor.vp_regelstatus"]={state:"Rust",attributes:{measured_ac_w:-3201}};
+low.states["sensor.vp_regelstatus"]={state:"Rust",attributes:{measured_ac_w:-3201,ac_reported_at:clockNow/1000}};
 low.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 0 W"};
 low.states["input_select.vp_netverkoop"]={state:"Uit"};
 controls.hass=low;
@@ -659,6 +669,66 @@ const type=(field,value)=>{
   fields[field].value=value;
   controls.form.oninput({target:fields[field]});
 };
+// Legacy panels publish no maximum. Preserve their ordinary commands and
+// give near-target advice without silently rounding an entered value.
+assert.match(markup,/name="target_pct"[^>]*aria-describedby="targetHint"/);
+assert.match(markup,/id="targetHint"[^>]*role="status"[^>]*aria-atomic="true"/);
+const targetHint = get("#targetHint");
+controls.hass=trialHass();
+controls.choose("charge");
+assert.equal(targetHint.hidden,true);
+assert.equal(targetHint.textContent,"");
+assert.match(get("#submit")["aria-describedby"],/targetHint/);
+for (const [goal,near] of [["15.2",true],["15.6",false],["80",false]]) {
+  type("target_pct",goal);
+  assert.equal(targetHint.hidden,false);
+  assert.equal(targetHint["data-near"],String(near));
+  assert.match(targetHint.textContent,/0,4 procentpunt/);
+  if (near) assert.match(targetHint.textContent,/al stoppen of niet beginnen/);
+  else assert.match(targetHint.textContent,/eerder stoppen/);
+  assert.equal(get("#submit").disabled,false);
+  assert.equal(get("#quantityWarning").hidden,true);
+  assert.equal(fields.target_pct.value,goal);
+  assert.equal(controls.request().target_pct,Number(goal));
+}
+type("target_pct","15.6");
+controls.hass=trialHass({soc_pct:15.2});
+assert.equal(targetHint["data-near"],"true");
+assert.match(targetHint.textContent,/niet beginnen/);
+assert.equal(fields.target_pct.value,"15.6");
+controls.hass=trialHass({soc_pct:15.6});
+assert.equal(targetHint.hidden,true);
+assert.equal(targetHint.textContent,"");
+assert.equal(get("#submit").disabled,true);
+controls.hass=trialHass({soc_pct:14.8});
+assert.equal(targetHint["data-near"],"false");
+assert.equal(fields.target_pct.value,"15.6");
+for (const invalid of ["","14.8","9","100.1","15.01","14.9","15","15.3"]) {
+  type("target_pct",invalid);
+  assert.equal(targetHint.hidden,true);
+  assert.equal(targetHint.textContent,"");
+  assert.equal(get("#submit").disabled,invalid!=="");
+}
+type("target_pct","15");
+await controls.submit();
+assert.equal(actions.length,0);
+get("#targetOptions").children[0].onclick();
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",
+  source:"mixed",power_w:800,minutes:15,target_pct:15.2}]);
+controls.open("charge",{kind:"charge",source:"grid",power_w:800,target_pct:15});
+assert.match(targetHint.textContent,/15%.*15,2%.*niet beginnen/);
+get("#cancel").onclick();
+controls.open("sell",{...forced,target_pct:15});
+assert.equal(targetHint.hidden,true);
+assert.equal(targetHint.textContent,"");
+assert.doesNotMatch(get("#submit")["aria-describedby"],/targetHint/);
+get("#cancel").onclick();
+controls.choose("settings");
+assert.equal(targetHint.hidden,true);
+get("#cancel").onclick();
+assert.equal(actions.length,0);
+
 controls.hass=trialHass();
 controls.choose("charge");
 assert.equal(get("#quantityWarning").hidden,true);
@@ -744,15 +814,112 @@ assert.equal(get("#energyLabel").textContent,"Deze opdracht");
 get("#edit").onclick();
 assert.match(get("#change").textContent,/sessie telt door/);
 get("#cancel").onclick();
-const quiet=trialHass({...current,session_eur:null});
-quiet.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 800 W",attributes:{confirmed_w:800}};
-quiet.states["sensor.vp_regelstatus"]={state:"Laden",attributes:{measured_ac_w:-16}};
-controls.hass=quiet;
-assert.equal(get("#pauseHint").hidden,false);
+const observation={status:"observing",confirmed_w:800,target_pct:15.6,proposed_w:250};
+for(const extra of [{}, {status:"inactive"}, {confirmed_w:750}, {proposed_w:800}, {target_pct:null}]) {
+  const sh=trialHass({...current,charge_shadow:{...observation,...extra}});
+  sh.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 800 W",attributes:{confirmed_w:800}};
+  controls.hass=sh;
+  assert.equal(get("#shadowValue").hidden,!!Object.keys(extra).length);
+  if (!get("#shadowValue").hidden) assert.match(get("#shadowValue").textContent,/Schaduwproef.*15,6%.*250 W.*geen invloed/);
+  else assert.equal(get("#shadowValue").textContent,"");
+}
+// Reproduce an older decision snapshot alongside a newly charging battery.
+const clockS=clockNow/1000;
+const meterW=(watts, at=clockS, more={})=>({state:String(watts),
+  attributes:{unit_of_measurement:"W",source_reported_ts:at,...more}});
+const decisionAC=(watts, at=clockS-4)=>({state:"Laden",attributes:{measured_ac_w:watts,ac_reported_at:at}});
+const liveHass=extra=>{
+  const h=trialHass({...current,session_eur:null,...extra});
+  h.states["input_select.vp_mode"]={state:"Laden"};
+  h.states["binary_sensor.vp_dispatch_confirmed"]={state:"on"};
+  h.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 800 W",attributes:{confirmed_w:800}};
+  h.states["sensor.vp_regelstatus"]=decisionAC(-14);
+  h.states["sensor.vp_battery_power"]=meterW(-1714);
+  return h;
+};
+const acLine=(context,actual,paused=false)=>{
+  if (context) assert.ok(get("#context").textContent.includes("Gemeten "+context),get("#context").textContent);
+  else assert.doesNotMatch(get("#context").textContent,/Gemeten/);
+  assert.equal(get("#actual").textContent,actual);
+  assert.equal(get("#pauseHint").hidden,!paused);
+  if (!paused) assert.equal(get("#pauseHint").textContent,"");
+};
+const chargingNow=liveHass({actual_w:1714});
+controls.hass=chargingNow;
+acLine("-1.714 W","1.714 W");
 assert.match(get("#session").textContent,/bedrag onbekend/);
+// A change to only the live meter must refresh both values. No dip has
+// been observed yet. Charging and discharging have opposite polarities.
+for(const [watts,actual] of [[-14,0],[-45,0],[-46,46],[530,0],[0,0],[-790,790]]) {
+  chargingNow.states["sensor.vp_battery_power"]=meterW(watts);
+  controls.hass=chargingNow;
+  acLine(watts+" W",actual+" W");
+}
+// A snapshot arriving before its corresponding meter update can be newer.
+chargingNow.states["sensor.vp_battery_power"]=meterW(-14,clockS-3);
+chargingNow.states["sensor.vp_regelstatus"]=decisionAC(-810,clockS-1);
+controls.hass=chargingNow;
+acLine("-810 W","810 W");
+// An unavailable source cannot be papered over with a previous reading.
+for(const bad of [meterW("unavailable"),meterW("unknown"),meterW(""),meterW(-74,clockS,{restored:true}),
+                  meterW(-20,clockS,{unit_of_measurement:"kW"})]) {
+  chargingNow.states["sensor.vp_battery_power"]=bad;
+  controls.hass=chargingNow;
+  acLine(null,"—");
+}
+// A sale still shows net P1 export including PV. Its AC context is separate.
+const sellingNow=liveHass(job);
+sellingNow.states["sensor.vp_battery_power"]=meterW(650);
+controls.hass=sellingNow;
+acLine("650 W","1.032 W");
+assert.match(get("#reading").textContent,/P1/);
+
+const dipNow={context:"manual",started_ts:clockS-2,confirmed_w:800};
+const quiet=liveHass({actual_w:0,charge_dips:{active:dipNow}});
+quiet.states["sensor.vp_battery_power"]=meterW(-16);
+controls.hass=quiet;
+acLine("-16 W","0 W",true);
+assert.match(get("#pauseHint").textContent,/vrijwel niet/);
+quiet.states["sensor.vp_battery_power"]=meterW(-800);
+controls.hass=quiet;
+acLine("-800 W","800 W");
+quiet.states["sensor.vp_battery_power"]=meterW(-16);
+quiet.states["binary_sensor.vp_dispatch_confirmed"]={state:"off"};
+controls.hass=quiet;
+acLine("-16 W","0 W");
+quiet.states["binary_sensor.vp_dispatch_confirmed"]={state:"on"};
 quiet.states["sensor.vp_opdrachtstatus"]={state:"Vrijgegeven",attributes:{confirmed_w:0}};
 controls.hass=quiet;
-assert.equal(get("#pauseHint").hidden,true);
+acLine("-16 W","0 W");
+// Start-up and another job's rest event cannot masquerade as a new pause.
+for(const active of [null,{...dipNow,started_ts:clockS-61},{...dipNow,context:"planned"},
+                     {...dipNow,confirmed_w:1200},{...dipNow,started_ts:clockS+1}]) {
+  const warm=liveHass({actual_w:0,charge_dips:{active}});
+  warm.states["sensor.vp_battery_power"]=meterW(-16);
+  controls.hass=warm;
+  acLine("-16 W","0 W");
+}
+for (const bad of [undefined,meterW(-18,clockS-6),meterW(-18,clockS+30),meterW(-14,null)]) {
+  const stale=liveHass({actual_w:0,charge_dips:{active:dipNow}});
+  stale.states["sensor.vp_regelstatus"]=decisionAC(-14, clockS-15);
+  stale.states["sensor.vp_battery_power"]=bad;
+  controls.hass=stale;
+  acLine(null,"—");
+}
+// A time-stamped fallback can display AC during a delivery delay but cannot
+// confirm a physical interruption without a valid meter.
+const fallback=liveHass({actual_w:0,charge_dips:{active:dipNow}});
+delete fallback.states["sensor.vp_battery_power"];
+fallback.states["sensor.vp_regelstatus"]=decisionAC(-16,clockS-1);
+controls.hass=fallback;
+acLine("-16 W","0 W");
+fallback.states["sensor.vp_battery_power"]=meterW("-0.0");
+controls.hass=fallback;
+acLine("0 W","0 W",true);
+const justStarted=liveHass({actual_w:0,started_ts:clockS-.1});
+justStarted.states["sensor.vp_battery_power"]=meterW(-15,clockS-1);
+controls.hass=justStarted;
+acLine(null,"—");
 controls.hass=trialHass(current);
 assert.doesNotMatch(get("#session").textContent,/onbekend/);
 const last={...group,kind:"charge",finished_ts:clockNow/1000,reason:"Gestopt",progress_kwh:.03947,amount_eur:.0075};
@@ -765,4 +932,232 @@ assert.match(get("#result").textContent,/Laatste verkoopopdracht.*bedrag onbeken
 controls.hass=trialHass({last_result:{...last,session_count:1}});
 assert.equal(get("#session").hidden,true);
 assert.equal(get("#session").textContent,"");
+assert.equal(actions.length,0);
+
+// The one displayed and editable target is the user's own goal.
+assert.equal(fields.stop_pct,undefined);
+assert.equal(fields.separate_limit,undefined);
+const separateGoals = {active:true,kind:"charge",source:"mixed",power_w:1720,minutes:3,
+  started_ts:clockS-30,until_ts:clockS+150,id:"separate",soc_pct:15.2,
+  stop_pct:15.6,target_pct:16,progress_kwh:.014,amount_eur:.004};
+const observedTrial = (limit,extra={})=>{
+  const h=trialHass({...separateGoals,...extra,charge_shadow:{...observation,confirmed_w:1720,
+    target_pct:limit,proposed_w:500}});
+  h.states["input_select.vp_mode"]={state:"Laden"};
+  h.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · 1.720 W",attributes:{confirmed_w:1720}};
+  return h;
+};
+controls.hass=observedTrial(16);
+assert.equal(get("#title").textContent,"Laden");
+assert.match(get("#goal").textContent,/1\.720 W.*tot 15,6%/);
+assert.doesNotMatch(get("#goal").textContent,/tot 16%/);
+assert.match(get("#shadowValue").textContent,/Schaduwberekening.*500 W.*geen invloed/);
+assert.doesNotMatch(get("#shadowValue").textContent,/16%/);
+controls.hass=observedTrial(15.6);
+assert.equal(get("#shadowValue").hidden,true);
+assert.equal(get("#shadowValue").textContent,"");
+controls.hass=observedTrial(16);
+get("#edit").onclick();
+assert.equal(get("#change").hidden,false);
+assert.doesNotMatch(get("#change").textContent,/omvormergrens|laadproef/);
+assert.equal(Number(fields.target_pct.value),15.6);
+assert.match(get("#targetHint").textContent,/niet beginnen/);
+assert.equal(get("#submit").textContent,"Opdracht vervangen");
+const replacement={kind:"charge",source:"mixed",power_w:1720,minutes:3,target_pct:15.6};
+assert.deepEqual(json(controls.request()),replacement);
+get("#presetName").value="Gewoon laden";
+controls.savePreset();
+assert.deepEqual(json(controls.personal[0]),["Gewoon laden",replacement]);
+assert.equal(actions.length,0);
+get("#cancel").onclick();
+controls.choose("charge");
+assert.equal(Number(fields.target_pct.value),15.6);
+get("#cancel").onclick();
+// A separately chosen preset retains the requested goal.
+controls.open("charge",standard[1][1]);
+assert.equal(Number(fields.target_pct.value),100);
+assert.doesNotMatch(get("#change").textContent,/omvormergrens/);
+get("#cancel").onclick();
+get("#edit").onclick();
+controls.hass=observedTrial(16,{soc_pct:15.6});
+assert.equal(get("#submit").disabled,true);
+assert.equal(Number(fields.target_pct.value),15.6);
+await controls.submit();
+assert.equal(actions.length,0);
+get("#cancel").onclick();
+controls.hass=observedTrial(16);
+get("#edit").onclick();
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",...replacement,command_id:"separate"}]);
+controls.hass=trialHass({...separateGoals,stop_pct:undefined});
+assert.equal(get("#title").textContent,"Laden");
+assert.match(get("#goal").textContent,/tot 16%/);
+assert.doesNotMatch(get("#goal").textContent,/Stopdoel|Bovengrens/);
+get("#edit").onclick();
+assert.equal(Number(fields.target_pct.value),16);
+assert.doesNotMatch(get("#change").textContent,/omvormergrens/);
+assert.doesNotMatch(get("#submit")["aria-describedby"],/change/);
+get("#cancel").onclick();
+// The result can change once the battery settles, without a new stop.
+const provisional={...last,reason:"Stopdoel gezien"};
+controls.hass=trialHass({last_result:provisional});
+assert.match(get("#result").textContent,/Stopdoel gezien/);
+controls.hass=trialHass({last_result:{...provisional,verdict:"Na stabilisatie 15,6%"}});
+assert.match(get("#result").textContent,/Na stabilisatie 15,6%.*0,039 kWh/);
+assert.doesNotMatch(get("#result").textContent,/Stopdoel gezien/);
+controls.hass=trialHass({last_result:{...provisional,verdict:""}});
+assert.match(get("#result").textContent,/Stopdoel gezien/);
+assert.equal(actions.length,0);
+
+// Every tenth between 10 and 100, including the last ordinary device
+// step. Extra headroom is never used at the expense of a hard limit.
+const limitChoice=vm.runInContext("vpLimitChoice",world);
+for (const maximum_pct of [15.2,15.9,60,99.6,100]) {
+  for(let n=100;n<=1000;n++){
+    const raw=n/10, result=limitChoice(String(raw),{soc_pct:9.6,maximum_pct});
+    if (n%4===0 && raw<=maximum_pct) {
+      const next=(n+4)/10;
+      assert.deepEqual(json(result),next<=maximum_pct ? {stop:raw,limit:next} : {stop:raw});
+    } else {
+      assert.ok(result.error);
+      assert.equal(result.stop,undefined);
+      assert.ok(result.choices.every(x=>x>=10 && x<=maximum_pct && x===Math.round(x*2.5)/2.5));
+    }
+  }
+}
+for (const maximum_pct of [undefined,null,"100",0,true,Infinity,NaN,100.1,15.6,15.9]) {
+  controls.hass=trialHass({maximum_pct});
+  controls.choose("charge");
+  type("target_pct","15.6");
+  assert.equal(get("#submit").disabled,false);
+  assert.doesNotMatch(get("#autoStop").textContent,/extra meetstap/);
+  await controls.submit();
+  assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",
+    power_w:800,minutes:15,target_pct:15.6}]);
+}
+controls.hass=trialHass({maximum_pct:100});
+controls.choose("charge");
+type("target_pct","15");
+assert.equal(fields.target_pct.value,"15");
+assert.equal(get("#submit").disabled,true);
+assert.match(get("#blocked").textContent,/stappen van 0,4/);
+assert.deepEqual(get("#targetOptions").children.map(b=>b.textContent),["Kies 15,2%"]);
+await controls.submit();
+assert.equal(actions.length,0);
+type("target_pct","15.4");
+assert.deepEqual(get("#targetOptions").children.map(b=>b.textContent),["Kies 15,2%","Kies 15,6%"]);
+get("#targetOptions").children[1].onclick();
+assert.equal(fields.target_pct.value,"15.6");
+assert.equal(get("#targetOptions").hidden,true);
+assert.equal(get("#submit").disabled,false);
+assert.match(get("#autoStop").textContent,/Stopt vanzelf bij 15,6%.*extra meetstap.*0,4 procentpunt hoger/);
+assert.doesNotMatch(get("#autoStop").textContent,/16%/);
+assert.equal(actions.length,0);
+// Never substitute a different target as limits and SOC change.
+for (const change of [{maximum_pct:15.5},{maximum_pct:100,soc_pct:15.6}]) {
+  controls.hass=trialHass(change);
+  assert.equal(get("#submit").disabled,true);
+  assert.equal(fields.target_pct.value,"15.6");
+  await controls.submit();
+  assert.equal(actions.length,0);
+}
+controls.hass=trialHass({maximum_pct:15.9});
+assert.equal(get("#submit").disabled,false);
+assert.doesNotMatch(get("#autoStop").textContent,/extra meetstap/);
+controls.hass=trialHass({maximum_pct:16});
+assert.match(get("#autoStop").textContent,/extra meetstap/);
+get("#presetName").value="Doel 15,6";
+controls.savePreset();
+assert.deepEqual(json(controls.personal[0]),["Doel 15,6",
+  {kind:"charge",source:"mixed",power_w:800,minutes:15,target_pct:15.6}]);
+assert.doesNotMatch([...choices.values()].join(""),/stop_pct|command_id|separate_limit/);
+assert.equal(actions.length,0);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",
+  power_w:800,minutes:15,stop_pct:15.6,target_pct:16}]);
+controls.hass=trialHass({maximum_pct:15.6});
+get("#presets").children[0].children[0].onclick();
+assert.equal(Number(fields.target_pct.value),15.6);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",
+  power_w:800,minutes:15,target_pct:15.6}]);
+
+// A legacy 15% shortcut shows its usable step up front. Editing the
+// offered step by hand clears that note and never silently re-rounds.
+controls.hass=trialHass({maximum_pct:100});
+controls.open("charge",standard[0][1]);
+assert.equal(Number(fields.target_pct.value),15.2);
+assert.match(get("#targetHint").textContent,/15%.*15,2%/);
+assert.match(get("#autoStop").textContent,/Stopt vanzelf bij 15,2%/);
+type("target_pct","15");
+assert.equal(get("#targetHint").textContent,"");
+assert.equal(get("#submit").disabled,true);
+get("#cancel").onclick();
+controls.open("charge",standard[0][1]);
+assert.equal(actions.length,0);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",source:"mixed",
+  power_w:800,stop_pct:15.2,target_pct:15.6}]);
+
+// The source, power, duration and kWh stop still apply. Capacity calculations
+// must use the user's lower goal, never the inverter ceiling.
+for (const source of ["solar","mixed","grid"]) {
+  controls.hass=trialHass({maximum_pct:100});
+  controls.open("charge",{source,power_w:760,minutes:30,energy_kwh:.05,target_pct:15.2,
+    end_time:"02:30",quarter_end:true});
+  assert.match(get("#quantityReason").textContent,/0,032 kWh/);
+  await controls.submit();
+  assert.equal(actions.length,0);
+  tick("quantity_ok");
+  assert.match(get("#autoStop").textContent,/Stopt vanzelf bij 15,2%/);
+  await controls.submit();
+  assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",
+    source,power_w:760,minutes:30,energy_kwh:.05,stop_pct:15.2,target_pct:15.6,end_time:"02:30",quarter_end:true}]);
+}
+for (const limits of [{minutes:5},{energy_kwh:.05},{target_pct:100},{target_pct:99.6},{target_pct:60}]) {
+  controls.hass=trialHass({maximum_pct:100});
+  controls.open("charge",{source:"mixed",power_w:800,...limits});
+  const expected=limits.target_pct<100 ? {stop_pct:limits.target_pct,target_pct:limits.target_pct+.4} : limits;
+  assert.match(get("#autoStop").textContent,/Stopt vanzelf/);
+  if (expected.stop_pct) assert.match(get("#autoStop").textContent,/extra meetstap/);
+  else assert.doesNotMatch(get("#autoStop").textContent,/extra meetstap/);
+  assert.equal(actions.length,0);
+  await controls.submit();
+  assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",kind:"charge",
+    source:"mixed",power_w:800,...expected}]);
+}
+// Autofill without a DOM event must never submit an unseen extra step.
+controls.hass=trialHass({maximum_pct:100});
+controls.choose("charge");
+fields.target_pct.value="16";
+await controls.submit();
+assert.equal(actions.length,0);
+assert.match(get("#notice").textContent,/Controleer je laaddoel/);
+assert.match(get("#autoStop").textContent,/Stopt vanzelf bij 16%/);
+get("#cancel").onclick();
+for (const kind of ["settings","sell"]) {
+  controls.choose(kind);
+  assert.equal(get("#targetOptions").hidden,true);
+  assert.doesNotMatch(get("#autoStop").textContent,/extra meetstap/);
+  get("#cancel").onclick();
+}
+// Recompute the hardware step from the lower goal on edit, with the
+// original command id. Block a stale edit if a new job has taken over.
+controls.hass=observedTrial(16,{maximum_pct:100});
+get("#edit").onclick();
+assert.equal(Number(fields.target_pct.value),15.6);
+await controls.submit();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"start",...replacement,stop_pct:15.6,
+  target_pct:16,command_id:"separate"}]);
+get("#edit").onclick();
+controls.hass=observedTrial(16,{maximum_pct:100,id:"changed"});
+await controls.submit();
+assert.equal(actions.length,0);
+assert.match(get("#notice").textContent,/gewijzigd/);
+get("#cancel").onclick();
+await controls.choose("Automatisch");
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"stop",command_id:"changed"}]);
+controls.hass=controlHass({...job,id:undefined});
+await get("#stop").onclick();
+assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"stop"}]);
 assert.equal(actions.length,0);
