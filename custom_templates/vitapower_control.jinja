@@ -139,6 +139,60 @@
   {% endif %}
 {%- endmacro %}
 
+{# Only collect evidence while the automatic plan wants power at confirmed
+   zero. Count distinct, paired source reports, never timer invocations. #}
+{% macro charge_window(hw, now_s, prior, returns) -%}
+  {% if state_attr('sensor.vp_regelstatus','planned_w')|float(0) <= 0
+        or states(hw.writer_number)|float(none) != 0
+        or states('sensor.vp_confirmed_setpoint')|float(none) != 0
+        or not (released|as_function)(hw,now_s) %}
+    {% do returns(none) %}
+  {% else %}
+    {% set meter = (p1|as_function)(hw,now_s) %}
+    {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
+    {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',8,now_s,true,require_report=true) %}
+    {% set run = namespace(ok=true,anchor=(session_start|as_function)(now_s)) %}
+    {% for id,expected,age in [('input_select.vp_mode','Automatisch',0),
+          ('input_boolean.vp_control_enabled','on',0),('input_boolean.vp_control_paused','off',0),
+          ('input_boolean.vp_remote_owned','on',0),(hw.writer_select,hw.remote_option,0),
+          (hw.remote_active,'on',16),(hw.battery_fault,'off',20),(hw.battery_warning,'off',20),
+          (hw.inverter_fault,'off',20),(hw.system_fault,'off',20),
+          (hw.writer_number,none,0),('sensor.vp_confirmed_setpoint',none,0),
+          ('input_text.vp_release_session',none,0)] %}
+      {% set s = states[id] %}
+      {% if s is none or s.attributes.get('restored',false)
+            or (expected and s.state != expected) or (age and (flag|as_function)(id,age,now_s) != expected)
+            or not 0 < as_timestamp(s.last_changed,0) <= now_s %}
+        {% set run.ok = false %}
+      {% else %}
+        {% set run.anchor = [run.anchor,as_timestamp(s.last_changed)]|max %}
+      {% endif %}
+    {% endfor %}
+    {% if not run.ok or none in [meter,ac,ack] or ac.value|abs > 45
+          or now_s-meter.at > 2.5 or (ac.at-meter.at)|abs > 1.5
+          or [ac.at,meter.at,ack.at]|min < run.anchor %}
+      {% do returns(none) %}
+    {% else %}
+      {% set old = prior.attributes.get('charge_window') if prior is defined and prior is not none
+          and not prior.attributes.get('restored',false) and prior.state == 'ok' else none %}
+      {% set room = meter.volts * (states('input_number.vp_main_limit_a')|float(0) - 0.5 - meter.amps) %}
+      {% set fresh = dict(anchor=run.anchor,first=[meter.at,ac.at]|max,p1=meter.at,ac=ac.at,
+                          count=1,base=meter.grid,room=room) %}
+      {% if room < 100 or meter.grid < 0 %}
+        {% do returns(none) %}
+      {% elif old is not mapping or old.get('anchor') != run.anchor
+            or not 0 <= meter.at-old.p1 <= 2.5 or not 0 <= ac.at-old.ac <= 2.5
+            or (old.base-meter.grid)|abs > 100 or (old.room-room)|abs > 100 %}
+        {% do returns(fresh) %}
+      {% elif meter.at > old.p1 and ac.at > old.ac %}
+        {% do returns(dict(old,p1=meter.at,ac=ac.at,count=old.count+1)) %}
+      {% else %}
+        {% do returns(old) %}
+      {% endif %}
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro feedback_context(hw, meter, ac, now_s, returns, start=0) -%}
   {# The actor and peak observer must use the same fresh command/ACK context. #}
   {% set requested = states[hw.writer_number] %}
@@ -176,7 +230,16 @@
         if requested.state|float == 0 and idle is not none and idle.state == 'on'
         and as_timestamp(idle.last_reported,0) >= [ac.at,meter.at]|max
         and (idle_import|as_function)(hw,now_s,idle) else none %}
-    {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',
+    {% set status = states['sensor.vp_p1_status'] %}
+    {% set window = status.attributes.get('charge_window') if status is not none and status.state == 'ok'
+        and not status.attributes.get('restored',false) else none %}
+    {% set stable = window is mapping and window.get('count',0) >= 3 and remote == 'on'
+         and requested.state|float == 0 and ack.value == 0 and ac.value|abs <= 45
+         and meter.at == window.p1 and 0 <= ac.at-window.ac <= 1.5
+         and [window.p1,window.ac]|min >= window.first+3.2
+         and 0 <= now_s-[window.p1,window.ac]|min <= 2.5
+         and (charge_window|as_function)(hw,now_s,status) == window %}
+    {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',stable_zero=stable,
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
         tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at)) %}
@@ -258,7 +321,7 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro charge_request(target, headroom, ac, fb, returns) -%}
+{% macro charge_request(target, headroom, ac, fb, returns, auto_grid=false) -%}
   {# Reductions are immediate. A pending reduction must not be undone using an
      older AC sample while the faster P1 meter already sees the inverter ramp. #}
   {# Compare the same 10 W step as the writer on both takeover checks.
@@ -275,7 +338,8 @@
   {% elif not fb.remote %}
     {# Physical takeover is separately gated on a fresh, confirmed release. #}
     {% do returns(target if fb.previous == 0 and fb.accepted == 0 else 0) %}
-  {% elif ack and actual_settled and usable_ac and meter_caught_up %}
+  {% elif ack and actual_settled and usable_ac and (meter_caught_up or
+        (auto_grid and fb.previous == 0 and fb.accepted == 0 and fb.get('stable_zero',false))) %}
     {# Use only remaining import headroom above the settled request, never the
        apparent headroom created by mismatched samples during a reduction. #}
     {% do returns([target, previous + [0,headroom]|max]|min) %}
@@ -306,7 +370,7 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0) -%}
+{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
@@ -347,9 +411,19 @@
     {% else %}
       {% set wanted = plan_w if band == 'economic_charge' else ([solar, plan_w] | max if band == 'low' else solar) %}
     {% endif %}
+    {% set auto_grid = not recovery and band in ['economic_charge','low'] and plan_w > 0 %}
+    {% if auto_grid and feedback is not none %}
+      {# Leave slack for the second live permit while house load is rising.
+         The shortfall depends on the plan and physical limits, never the
+         magnitude of the previous trim, so a steady load cannot ratchet it. #}
+      {% set room = [0,budget-base]|max %}
+      {% set demand = [plan_w,charge_cap,charge_setting,[16,branch_amps]|min*v_charge,3680]|min %}
+      {% set slack = [300,room*0.25,[0,(demand+100-room)*0.14]|max]|min %}
+      {% set charge = [charge,room-slack]|min %}
+    {% endif %}
     {% set target = [0, [wanted,charge] | min] | max %}
     {% if feedback is not none %}
-      {% set target = (charge_request|as_function)(target,budget-grid_w,ac_w,feedback) %}
+      {% set target = (charge_request|as_function)(target,budget-grid_w,ac_w,feedback,auto_grid=auto_grid) %}
     {% endif %}
     {% do returns(((target / 10) | round(0,'floor') | int) * 10) %}
   {% else %}
@@ -767,6 +841,7 @@
     {% set minimum = [10,val.caps[4],op.get('minimum_pct',10)]|max %}
     {% set maximum = val.caps[5] %}
     {% set recovery_target = minimum %}
+    {% set recovery = false %}
     {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}
     {% if timed and op.kind == 'charge' %}
       {% set maximum = [maximum,(op.target_pct * 2.5)|round(0,'ceil') / 2.5]|min %}
@@ -780,6 +855,7 @@
           and not ((economic or row.band == 'low') and planned > 0) %}
       {% set band = 'economic_charge' %}
       {% set planned = op.recovery_w %}
+      {% set recovery = true %}
       {% set maximum = [maximum,(recovery_target * 2.5)|round(0,'ceil') / 2.5]|min %}
       {% set extra = 0 %}
     {% endif %}
@@ -791,7 +867,7 @@
       {% set maximum = (maximum * 2.5)|round(0,'floor') / 2.5 %}
     {% endif %}
     {% do returns((setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
-        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak)) %}
+        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak,recovery=recovery)) %}
   {% endif %}
 {%- endmacro %}
 

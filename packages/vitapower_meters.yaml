@@ -13,6 +13,16 @@ template:
             {% from 'vp_meter.jinja' import p1_retry %}
             {{ (p1_retry|as_function)(as_timestamp(now())) }}
           {% else %}false{% endif %}
+      - trigger: template
+        value_template: >-
+          {% from 'vp_meter.jinja' import p1_source_loss %}
+          {{ states('sensor.vp_p1_status') == 'ok' and (p1_source_loss|as_function)() }}
+      - trigger: template
+        value_template: >-
+          {% from 'vp_meter.jinja' import p1_load_step %}
+          {{ states('input_select.vp_mode') == 'Automatisch'
+             and states('sensor.vp_confirmed_setpoint')|float(0) > 0
+             and (p1_load_step|as_function)(as_timestamp(now())) }}
     variables: !include ../vitapower/meters.yaml
     sensor:
       # Houd de drie P1-waarden bijeen. Publiceer de accustand pas na de

@@ -30,6 +30,8 @@ Je kunt de API-velden vergelijken met het [oorspronkelijke P1-telegram](https://
 
 Open de geschiedenis van **VP P1 status** (`sensor.vp_p1_status`). De sensor toont `ok` bij een bruikbare set. Tijdens een onderbreking vermeldt hij welke waarde ontbreekt of waarom de metingen niet samen bruikbaar zijn. W staat voor netvermogen, V voor spanning en A voor stroom.
 
+Vanaf 0.6.12 kan de regeling al vóór de volgende secondecontrole reageren als alle drie de gekoppelde bronsensoren tegelijk geen getal meer leveren. Bekijk bij de melding het attribuut `source_loss`. De waarde `true` wijst op gezamenlijk verlies van de drie bronwaarden. De oorzaak kan nog steeds bij de meter, de verbinding of de verwerking in Home Assistant liggen. Bij `false` kan een afzonderlijke waarde nog ontbreken of verouderd zijn. Controleer daarom ook de status zelf. Zonder geldige P1-metingen geeft de regeling de externe sturing vrij.
+
 | Melding | Wat te controleren |
 |---|---|
 | W, V of A ontbreekt | Is de betreffende bronsensor beschikbaar en numeriek? Controleer bij eigen REST-sensoren ook het logboek op time-outs. |

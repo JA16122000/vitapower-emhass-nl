@@ -39,3 +39,25 @@
   {% endfor %}
   {% do returns(pending.stamps|length == 3 and pending.stamps|max-pending.stamps|min <= 0.6) %}
 {%- endmacro %}
+
+{# Wake on complete source loss even before the next clock tick. A partial
+   publication never forms a usable new set by itself. No polling or writes. #}
+{% macro p1_source_loss(returns) -%}
+  {% set missing = namespace(count=0) %}
+  {% for eid in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current'] %}
+    {% set src = state_attr(eid,'source_entity') %}
+    {% if src is string and src.startswith('sensor.') and not is_number(states(src)) %}
+      {% set missing.count = missing.count + 1 %}
+    {% endif %}
+  {% endfor %}
+  {% do returns(missing.count == 3) %}
+{%- endmacro %}
+
+{% macro p1_load_step(now_s, returns) -%}
+  {% set eid = 'sensor.vp_grid_power' %}
+  {% set src = state_attr(eid,'source_entity') %}
+  {% set old = states(eid)|float(none) %}
+  {% set w = (reading|as_function)(dict(entity=src,polarity=state_attr(eid,'source_polarity')), 'power')
+        if src is string and src.startswith('sensor.') else none %}
+  {% do returns(old is number and w is number and w-old >= 500 and (p1_retry|as_function)(now_s)) %}
+{%- endmacro %}

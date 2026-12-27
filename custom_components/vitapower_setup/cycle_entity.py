@@ -13,7 +13,10 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
-from .cycle import FAST_AC_GAP_S, MAX_GAP_S, MAX_W, CycleMeter, restored_interruption, restored_result
+from .cycle import (
+    FAST_AC_GAP_S, MAX_GAP_S, MAX_W, READY_AC_GAP_S, READY_DRIFT_W, READY_STANDBY_W,
+    CycleMeter, restored_interruption, restored_result,
+)
 from .observations import instant, reading, usable
 
 
@@ -55,7 +58,10 @@ class Sample:
     pct: float
     fast: bool
 
-    def failure(self, previous):
+    def standby(self):
+        return self.fast and self.pct >= 99 and -READY_STANDBY_W <= self.watts <= 0
+
+    def failure(self, previous, *, ready=False):
         """Validate continuity before deciding whether this is a new AC interval."""
         if previous:
             if previous.fast != self.fast:
@@ -64,7 +70,13 @@ class Sample:
             soc_gap = self.soc_at - previous.soc_at
             if ac_gap < 0 or soc_gap < 0:
                 return "time_reversed", None
-            if ac_gap > (FAST_AC_GAP_S if self.fast else MAX_GAP_S):
+            # A delayed report may preserve arming only. A change of SoC,
+            # discharge, active charging or any ongoing integral is excluded.
+            idle_pair = (ready and previous.standby() and self.standby()
+                         and previous.pct == self.pct
+                         and abs(self.watts - previous.watts) <= READY_DRIFT_W)
+            limit = FAST_AC_GAP_S if self.fast else MAX_GAP_S
+            if ac_gap > (READY_AC_GAP_S if idle_pair else limit):
                 return "ac_gap", ac_gap
             if soc_gap > MAX_GAP_S:
                 return "soc_gap", soc_gap
@@ -126,6 +138,8 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
         self._reported = None
         self._status_since = None
         self._last_gap = None
+        self._pending_idle_gap = False
+        self._last_idle_gap = None
         self._attr_unique_id = f"{entry.entry_id}_ac_cycle_efficiency"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id + "_observations")},
                                             name="VitaPower metingen en advies")
@@ -140,6 +154,10 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
                  "status_since": self._status_since, **(self._meter.last or {})}
         if self._last_gap:
             attrs["last_gap"] = self._last_gap
+        if self._pending_idle_gap:
+            attrs["pending_idle_gap_since"] = self._seen.ac_at
+        if self._last_idle_gap:
+            attrs["last_idle_gap"] = self._last_idle_gap
         if self._meter.interrupted:
             attrs["interrupted_cycle"] = self._meter.interrupted
         return attrs
@@ -147,7 +165,8 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
     @property
     def extra_restore_state_data(self):
         live = None
-        if self._seen and self._meter.status in ("ready", "measuring", "confirming_full"):
+        if self._seen and not self._pending_idle_gap and self._meter.status in (
+                "ready", "measuring", "confirming_full"):
             # CycleMeter holds numbers, a tuple and immutable-by-convention
             # summaries. Freeze the accumulator independently of future feeds.
             live = LiveCycle(self._source, self._seen, copy(self._meter), self._status_since)
@@ -211,6 +230,7 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
             if seconds is not None:
                 self._last_gap["seconds"] = round(seconds, 3)
         self._seen = None
+        self._pending_idle_gap = False
         self._meter.gap(reason)
 
     def _sample(self):
@@ -225,6 +245,12 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
         fast = power.attributes.get("vitapower_cadence") == "ac900_soc4500"
         ac_at, soc_at = instant(power.last_reported), instant(soc.last_reported)
         ac_limit = FAST_AC_GAP_S if fast else MAX_GAP_S
+        ready = self._meter.status == "ready"
+        # The timer may see the old AC before the next report arrives. Only
+        # wait on an already accepted standby reading, never on a stale new one.
+        if (ready and fast and self._seen and self._seen.standby() and ac_at == self._seen.ac_at
+                and power.attributes.get("source_reported_ts", ac_at) == ac_at):
+            ac_limit = READY_AC_GAP_S
         for name, stamp, limit in (("ac", ac_at, ac_limit), ("soc", soc_at, MAX_GAP_S)):
             if stamp is None or stamp > now:
                 self._gap("invalid_timestamp")
@@ -237,11 +263,22 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
             self._gap("invalid_soc" if pct is None else "invalid_ac")
             return
         sample = Sample(ac_at, soc_at, watts, pct, fast)
-        if failure := sample.failure(self._seen):
+        if failure := sample.failure(self._seen, ready=ready):
             self._gap(*failure)
             return
         if self._seen and ac_at == self._seen.ac_at:
+            if fast and now - ac_at > FAST_AC_GAP_S:
+                if pct != self._seen.pct:
+                    self._gap("ac_gap", now - ac_at)
+                    return
+                self._pending_idle_gap = True
             return
+        self._pending_idle_gap = False
+        if self._seen and fast and ac_at - self._seen.ac_at > FAST_AC_GAP_S:
+            self._last_idle_gap = {
+                "at": ac_at, "seconds": round(ac_at - self._seen.ac_at, 3),
+                "before_w": self._seen.watts, "after_w": watts, "soc_pct": pct,
+            }
         fresh_soc = not self._seen or soc_at > self._seen.soc_at
         self._seen = sample
         self._meter.feed(ac_at, watts, pct, fresh_soc=fresh_soc)

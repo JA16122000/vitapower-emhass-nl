@@ -4,6 +4,10 @@
 # missed polling interval. Timestamps refer to reception, not a device clock.
 MAX_GAP_S = 8
 FAST_AC_GAP_S = 3
+# Fast AC only, before the first discharge. Never use this margin to integrate.
+READY_AC_GAP_S = 4
+READY_STANDBY_W = 45
+READY_DRIFT_W = 10
 MAX_W = 4500  # Reject corrupt readings outside a single 3600 AC inverter's range.
 KWH = 3_600_000
 

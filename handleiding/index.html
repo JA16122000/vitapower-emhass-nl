@@ -141,7 +141,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <ol>
 <li>Kies <strong>Alleen uitlezen zonder EMHASS</strong> en vul het IP-adres van de accu in. De wizard gebruikt poort <strong>502</strong> en Modbus-unit <strong>85</strong>.</li>
 <li>Controleer of de Modbus-verbinding vrij is en bevestig dit. De accu ondersteunt één Modbus TCP-client tegelijk. Gebruik je bijvoorbeeld evcc alleen voor je auto, dan kan dat gewoon. Maakt evcc rechtstreeks verbinding met de accu via Modbus, dan is die verbinding al bezet.</li>
-<li>Rond de wizard af. De installatiehulp plaatst <strong>VitaPower NL 0.6.11</strong> en het statusdashboard. <a href="https://my.home-assistant.io/redirect/tools_yaml/">Controleer de configuratie</a> onder <strong>Hulpmiddelen → YAML</strong>. Kies na een geslaagde controle onder <strong>Instellingen → Systeem</strong> via het aan/uit-symbool <strong>Home Assistant opnieuw starten</strong>.</li>
+<li>Rond de wizard af. De installatiehulp plaatst <strong>VitaPower NL 0.6.12</strong> en het statusdashboard. <a href="https://my.home-assistant.io/redirect/tools_yaml/">Controleer de configuratie</a> onder <strong>Hulpmiddelen → YAML</strong>. Kies na een geslaagde controle onder <strong>Instellingen → Systeem</strong> via het aan/uit-symbool <strong>Home Assistant opnieuw starten</strong>.</li>
 <li>Na de herstart probeert Home Assistant de accu automatisch te koppelen. Open <strong>VitaPower</strong> in de zijbalk. Zie je het laadpercentage en het accuvermogen? Dan ben je klaar.</li>
 </ol>
 <p><strong>Lukt koppelen niet?</strong> Controleer het IP-adres, de netwerkkabel en de vrije Modbus-verbinding. Open <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren</strong> en probeer het opnieuw.</p>
@@ -281,6 +281,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>Je kunt de API-velden vergelijken met het <a href="https://api-documentation.homewizard.com/docs/v1/telegram/">oorspronkelijke P1-telegram</a>. Dat kan helpen onderscheid te maken tussen de slimme meter en de verwerking door de P1-lezer. Gebruik voor die vergelijking ook de telegramtijd; twee opeenvolgende HTTP-verzoeken kunnen een telegramgrens passeren. De <a href="https://api-documentation.homewizard.com/docs/v1/measurement/">HomeWizard-kanaalbeschrijving</a> beschrijft de afzonderlijke meetvelden.</p>
 <h3>Een korte onderbreking terugzoeken</h3>
 <p>Open de geschiedenis van <strong>VP P1 status</strong> (<code>sensor.vp_p1_status</code>). De sensor toont <code>ok</code> bij een bruikbare set. Tijdens een onderbreking vermeldt hij welke waarde ontbreekt of waarom de metingen niet samen bruikbaar zijn. W staat voor netvermogen, V voor spanning en A voor stroom.</p>
+<p>Vanaf 0.6.12 kan de regeling al vóór de volgende secondecontrole reageren als alle drie de gekoppelde bronsensoren tegelijk geen getal meer leveren. Bekijk bij de melding het attribuut <code>source_loss</code>. De waarde <code>true</code> wijst op gezamenlijk verlies van de drie bronwaarden. De oorzaak kan nog steeds bij de meter, de verbinding of de verwerking in Home Assistant liggen. Bij <code>false</code> kan een afzonderlijke waarde nog ontbreken of verouderd zijn. Controleer daarom ook de status zelf. Zonder geldige P1-metingen geeft de regeling de externe sturing vrij.</p>
 <table>
 <thead>
 <tr>
@@ -727,11 +728,14 @@ plan: sensor.vp_plan
 <li><code>measuring</code> betekent dat de meting loopt. Bij <code>confirming_full</code> controleert de sensor of de lading na het bijladen stabiel op 100% blijft.</li>
 <li>Bij <code>source_unavailable</code> ontbreekt een bruikbaar meetpaar. Bekijk <code>last_gap</code> voor het laatste tijdstip en de reden. Een meetonderbreking hoeft geen storing van de accu te betekenen.</li>
 </ul>
-<p>De snelle driver accepteert maximaal drie seconden tussen AC-rapporten en acht seconden tussen rapporten van het accupercentage. Bij een echt meetgat vervalt de lopende poging. De laatste volledige uitslag blijft voor hetzelfde apparaat beschikbaar. Als er nog geen volledig resultaat is, kan de waarde onbekend zijn.</p>
+<p>Bij de snelle driver geldt tijdens het meten en het bevestigen van 100% een maximum van drie seconden tussen AC-rapporten en acht seconden tussen rapporten van het accupercentage. Bij een meetgat vervalt de lopende poging. De laatste volledige uitslag blijft voor hetzelfde apparaat beschikbaar. Als er nog geen volledig resultaat is, kan de waarde onbekend zijn.</p>
+<p><strong>Vóór de eerste ontlading</strong> kan de cyclusmeter sinds 0.6.12 in de stand <code>ready</code> maximaal vier seconden tussen twee snelle AC-rapporten accepteren. Daarvoor moet de accustand gelijk blijven op minstens 99%. Beide vermogens moeten tussen −45 en 0 W liggen en mogen hoogstens 10 W verschillen. Alle andere meetcontroles blijven gelden. Zo hoeft de meter na een kleine vertraging bij bijvoorbeeld 99,6% niet opnieuw op 100% te wachten.</p>
+<p>Ziet de controleklok de vertraging al vóór het nieuwe rapport, dan vermeldt <code>pending_idle_gap_since</code> het tijdstip van de laatste meting. Na een geaccepteerd interval van meer dan drie seconden toont <code>last_idle_gap</code> de duur, beide vermogens, het accupercentage en het tijdstip van herstel. De meter telt over dit interval geen energie mee. Bij een te late meting of een verandering buiten deze voorwaarden vervalt de uitzondering.</p>
 <p>Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont <code>interrupted_cycle</code> het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
-<h2 id="bijwerken-naar-0.6.11">Bijwerken naar 0.6.11</h2>
-<p>Bij handmatig laden vanuit het dashboard geef je één doel op. De regeling berekent de omvormergrens standaard zelf en kan de omvormer één meetstap van 0,4 procentpunt extra ruimte geven. De ingestelde laadlimiet blijft gelden. Ververs een open dashboard na de update. Controleer of het venster <strong>Laden</strong> je doel toont en of de automatische planning weer actueel is.</p>
+<h2 id="bijwerken-naar-0.6.12">Bijwerken naar 0.6.12</h2>
+<p>Bij automatisch gepland laden kan de regeling eerder reageren op een plotselinge verbruiksstijging. Bij weinig netruimte houdt ze een deel daarvan vrij om de kans op een geweigerde opdracht te verkleinen. Hiervoor hoef je niets in te stellen. Na de update kun je bij een laadpauze de <a href="#onderdelen">P1-status</a> en de <a href="#driver">driverdiagnose</a> vergelijken.</p>
+<p>Sinds 0.6.11 geef je bij handmatig laden vanuit het dashboard één doel op. De regeling berekent de omvormergrens standaard zelf en kan de omvormer één meetstap van 0,4 procentpunt extra ruimte geven. De ingestelde laadlimiet blijft gelden. Ververs een open dashboard na de update. Controleer of het venster <strong>Laden</strong> je doel toont en of de automatische planning weer actueel is.</p>
 <p>Gebruik <strong>VitaPower volledige installatie</strong> om de installatiehulp, de beheerde lokale driver en de regelbestanden samen te vernieuwen. Bij alleen uitlezen blijft de sturing uit. Je hoeft de accu niet opnieuw te koppelen.</p>
 <p>Controleer na de herstart <strong>VP bediening</strong>. Vanaf 0.6.10 werken de overdracht naar Automatisch en de sessiemeting met de bijgewerkte bediening, het regelsjabloon en VitaPower NL uit dezelfde volledige installatie. Nieuwe en bijgewerkte installaties met piekopvang gebruiken standaard een aparte piekgrens van 20% en hervatten vanaf 21%. Controleer op de <a href="#dashboard">bedieningskaart</a> de reden bij een blokkade. Ververs een geopende dashboardpagina om de nieuwe kaart te laden.</p>
 <p>Je bestaande minimumreserve, keuze voor automatisch aanvullen en vermogenslimieten blijven behouden. Zonder eerdere instelling is de reserve 10% en staat automatisch aanvullen uit. Een hogere apparaatgrens of een hoger modelminimum blijft gelden. Controleer vóór inschakelen het minimum, het maximale herstelvermogen en de wachttijd. De regeling kan anders direct stroom uit het net afnemen als de accu al onder de ingestelde grens staat. Laat de beveiligingen van het apparaat actief. Een eigen dashboard kan de nieuwe <a href="#dashboard">bedieningskaart</a> apart toevoegen. Automatiseringen die rechtstreeks de stand Laden selecteren moeten over naar de begrensde actie <code>vitapower_setup.opdracht</code>.</p>
@@ -740,14 +744,14 @@ plan: sensor.vp_plan
 <h3 id="overstappen-vanaf-oudere-versies">Overstappen vanaf oudere versies</h3>
 <p><strong>Vanaf 0.6.1</strong> krijg je twee <a href="#dashboard">optionele velden voor Energy Life</a> op het standaarddashboard met planner. Beide beginnen op 0. Je hoeft de installatiehulp niet opnieuw te doorlopen. Zie je de velden na de volledige update nog niet, vernieuw dan de dashboardpagina.</p>
 <p><strong>Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38</strong> omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.</p>
-<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.11 kan <strong>Pre-release</strong> uit blijven staan. De lokale limieten blijven staan.</p>
+<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.12 kan <strong>Pre-release</strong> uit blijven staan. De lokale limieten blijven staan.</p>
 <ul>
 <li><strong>VitaPower automatisch bijwerken staat aan.</strong> Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.</li>
 <li><strong>Je werkt zelf bij.</strong> Kies bij <strong>Instellingen → Updates</strong> de update <strong>VitaPower volledige installatie</strong>. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder <a href="#als-de-marktplaats-vitapower-al-beheert">Als de Marktplaats VitaPower al beheert</a>. Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.</li>
 <li><strong>Je kijkt alleen mee of gebruikt een andere driver.</strong> De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je <a href="#driver">VitaPower NL installeren of bijwerken</a>.</li>
 <li><strong>Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.</strong> Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.</li>
 </ul>
-<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.11</strong> toont. Kijk bij de bijgewerkte driver onder <strong>Vermogen setpoint</strong> naar <code>driver: VitaPower NL 0.6.11</code>. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
+<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.12</strong> toont. Onder <strong>Vermogen setpoint</strong> hoort het attribuut <code>driver</code> nu <strong>VitaPower NL 0.6.12</strong> te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
 <p><strong>Gebruik je eigen tussensensoren?</strong> Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. <a href="#compatibiliteit">De juiste bronnen kiezen</a></p>
 <p>Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de volledige update inschakelt voor een gestuurde installatie. Meekijken kan zonder deze koppeling.</p>
 <h2 id="de-volledige-installatie-automatisch-bijwerken">De volledige installatie automatisch bijwerken</h2>
@@ -1033,6 +1037,10 @@ tarief:
 <p>De driver geeft iedere expliciete opdracht een korte looptijd van maximaal 25 seconden, met 3 seconden transportmarge. De klokwisseling naar een nieuw kwartier maakt die opdracht niet meer ongeldig. Laden blijft laden, ontladen blijft de actuele huisvraag volgen en rust blijft 0 W tijdens het rekenen. Er is geen tussentijdse verplichte rust of fabrieksmodus. Een nieuwe gecontroleerde planrij mag de richting op het bedoelde tijdstip veranderen. Zonder nieuwe expliciete opdrachten, bij een fout, handmatig uit of na een herstart blijft de bestaande vrijgavebeveiliging gelden. De fysieke grenzen en Modbus-wachttijden zijn niet verhoogd.</p>
 <p>De snelle vermogensregeling draait los van EMHASS. Een bevestigde opdracht geeft aan welk vermogen de omvormer heeft geaccepteerd. Het gemeten AC-vermogen laat zien wat de accu op dat moment werkelijk levert. Dat kan nog enkele seconden achterlopen. Ook de P1-meter heeft een eigen meetritme. Als een meting nog de oude situatie laat zien, kan te vroeg bijsturen dezelfde verandering twee keer meetellen.</p>
 <p>Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.</p>
+<h2>Automatisch laden bij een plotselinge stijging van het huisverbruik</h2>
+<p>Een grootverbruiker kan inschakelen terwijl de accu volgens plan laadt. De netafname stijgt dan en er blijft minder ruimte over om de accu te laden. Vanaf 0.6.12 kan een duidelijke stijging al vóór de volgende vaste controle een nieuwe beoordeling starten. De driver toetst een laadopdracht bij de eerste beoordeling en opnieuw vlak voor het schrijven naar de omvormer.</p>
+<p>Bij weinig netruimte houdt de regeling voor gepland laden een marge aan van maximaal 300 W en hoogstens een kwart van de resterende ruimte. Is er bijvoorbeeld nog 800 W ruimte, dan is de marge hoogstens 200 W. De accu kan daardoor iets langzamer laden. Dit verkleint de kans dat een kleine volgende stijging van de huisvraag de opdracht alsnog te groot maakt.</p>
+<p>Na een bevestigde 0 W kan gepland laden eerder hervatten bij minstens drie onafhankelijke, stabiele meetparen over minimaal 3,2 seconden. Voor elk paar moeten zowel de P1-meter als de omvormer een nieuwe meting leveren. Dezelfde waarden opnieuw uitlezen zonder nieuw meetrapport telt niet mee. Het gemeten AC-vermogen moet binnen 45 W van nul liggen. De regeling controleert ook of de netafname en de beschikbare ruimte stabiel blijven. Het attribuut <code>charge_window</code> van <strong>VP P1 status</strong> laat tijdens deze controle zien hoeveel meetparen al meetellen. Er moet nog steeds een geldig laadplan zijn en alle beveiligingen blijven gelden. Bij ongeldige metingen of een communicatiepauze kan de regeling de herstelcontroles niet overslaan.</p>
 <h2>Sneller reageren op korte verbruikspieken</h2>
 <p>Vanaf <strong>0.6.4</strong> werkt dit vanzelf als je <strong>Automatisch</strong> en <strong>Vooruit plannen</strong> gebruikt met een geldige planning en actieve sturing. Er zijn geen nieuwe instellingen nodig.</p>
 <p>Stel dat je koffieapparaat twee keer kort opwarmt. Tijdens de eerste piek verhoogt de accu het vermogen. Zodra het verwarmingselement uitschakelt, kan de netmeter kort teruglevering tonen. De regeling kan nu eerder terugschakelen en bij de tweede piek eerder weer opschakelen.</p>
@@ -1053,7 +1061,11 @@ tarief:
 <td>De gemeten huisvraag volgen en het vermogen aanpassen als de netafname of teruglevering verandert.</td>
 </tr>
 <tr>
-<td>Laden, handmatige bediening, verkoop aan het net of alleen uitlezen</td>
+<td>Gepland laden</td>
+<td>De regeling kan eerder beoordelen hoeveel laadvermogen nog past.</td>
+</tr>
+<tr>
+<td>Handmatige bediening, verkoop aan het net of alleen uitlezen</td>
 <td>De bestaande werkwijze blijft gelden.</td>
 </tr>
 </tbody>
@@ -1302,7 +1314,7 @@ De oudere kwartierknop en automatische verkoop gebruiken onderstaande economisch
 <li>Controleer de configuratie onder <strong>Hulpmiddelen → YAML</strong>. Herstart <strong>Home Assistant Core</strong> als deze slaagt. Ga naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL</strong>. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.</li>
 <li>Zoek <strong>Vermogen setpoint</strong> op bij dit apparaat in <strong>Hulpmiddelen → Statussen</strong>. Het attribuut <strong>opstartbeveiliging</strong> moet <strong>1</strong> zijn. Controleer de meetkoppelingen en volg daarna de instructies voor <a href="#hardware">de eerste fysieke proef</a>.</li>
 </ol>
-<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.11</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via <a href="#dashboard">Energy Life op het dashboard</a>.</p>
+<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.12</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via <a href="#dashboard">Energy Life op het dashboard</a>.</p>
 <h2>Herstel en geavanceerd beheer vanuit de bronbestanden</h2>
 <p>Het meegeleverde hulpprogramma draait op een computer met Python 3.10 of hoger die de HA-configuratiemap kan openen. Het werkt lokaal, ook via een gemounte netwerkshare. Het controleert de volledige inhoud van de drivermap en herkent de oorspronkelijke versies 0.3.0 en 0.4.0, de bekende referentievarianten met beveiliging 1 en de meegeleverde uitgave. Bij een onbekende versie of een eigen wijziging vermeldt het programma de map die je moet vergelijken. Houd Home Assistant op Eigen gebruik zoals hierboven beschreven en laat andere installaties of updates eerst afronden.</p>
 <p>Gebruik in de uitgepakte installatie-zip de onderstaande opdrachten. Werk je vanuit de GitHub-broncode, vervang dan de map <code>driver/nl</code> door <code>driver_nl</code>. In dit voorbeeld staat de configuratie in <code>/config</code>.</p>
@@ -1330,6 +1342,30 @@ py -3 .\driver\nl\beheer.py install H:\
 <p>De meegeleverde driver en Modbus-bibliotheek vallen onder Apache-2.0. De oorspronkelijke copyrightvermeldingen en de beschrijving van de lokale wijzigingen staan in de drivermap. <a href="https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d5c987135a730438b934509ab3d1">Officiële bronversie 0.4.0</a></p>
 <h2>Diagnose van een korte onderbreking</h2>
 <p>Open de integratie <strong>AlphaESS VitaPower (Modbus)</strong> onder <strong>Instellingen → Apparaten &amp; diensten</strong> en download de diagnose. Bij een beheerde driver met sturing bevat <code>recent_dispatch_events</code> de laatste 32 fouten en bevestigde nulovergangen sinds het laden van de driver. Bekijk de tijd in UTC, de gevraagde watts, de stap, de foutsoort en waar van toepassing het resultaat van de vrijgave. De lijst gebruikt vaste codes en bevat geen ruwe fouttekst.</p>
+<p>Bij een geweigerde laadopdracht geeft <code>substage</code> de stap aan. De eerste controle heet <code>first_permit</code>. De tweede controle vlak vóór het schrijven heet <code>second_permit</code>. De beschikbare ruimte kan tussen beide controles veranderen. Vanaf 0.6.12 vermeldt de driver waar mogelijk ook welke grens de opdracht tegenhield.</p>
+<table>
+<thead>
+<tr>
+<th>Veld</th>
+<th>Betekenis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>charge_limiter</code></td>
+<td>De bepalende grens, bijvoorbeeld <code>grid</code> voor de netruimte, <code>branch</code> voor de groep of <code>bms</code> voor de accubeveiliging.</td>
+</tr>
+<tr>
+<td><code>charge_limit_w</code></td>
+<td>Het op dat moment toegestane laadvermogen volgens die grens, naar beneden afgerond op hele watts. Bij geen ruimte staat hier 0 W.</td>
+</tr>
+<tr>
+<td><code>charge_limits_w</code></td>
+<td>De afzonderlijke grenzen die de driver bij deze controle heeft vergeleken.</td>
+</tr>
+</tbody>
+</table>
+<p>Vergelijk het gevraagde vermogen met de grens in dezelfde melding. Een eerdere schatting op het dashboard kan nog op andere metingen berusten. Ontbreken de grensvelden, dan kun je de oorzaak niet uit het gevraagde vermogen alleen afleiden.</p>
 <p>In <code>ac_poll</code> staan het langste ontvangstinterval, het aantal intervallen boven drie seconden en het laatste tijdstip van zo’n onderbreking. <code>interleaved_polls</code> telt hoe vaak een al verschuldigde AC-meting tussen langzame uitlezingen is uitgevoerd. Dit zijn ontvangsttijden in Home Assistant. De fysieke meettijd in de accu blijft onbekend.</p>
 <p>Bij een trage controle kan de resterende looptijd van een opdracht korter worden. <code>shortened_dispatches</code> telt zulke bevestigde opdrachten. De driver verlengt de toestemming niet, schrijft een onbevestigde opdracht niet blind opnieuw en controleert de teruggelezen registers.</p>
 </section><section id="hardware"><h1>Fysieke VitaPower-regeling instellen</h1>
@@ -1372,7 +1408,7 @@ py -3 .\driver\nl\beheer.py install H:\
 </tr>
 </tbody>
 </table>
-<p>Controleer in Statussen dat het attribuut <code>source_reported_ts</code> doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Voor de P1-waarden is maximaal 10 seconden ouderdom en maximaal 0,6 seconde spreiding tussen de drie rapportagetijden toegestaan. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.</p>
+<p>Controleer in Statussen dat het attribuut <code>source_reported_ts</code> doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Bij VitaPower NL mogen de P1-waarden en de bijbehorende rapporten in Home Assistant maximaal 5 seconden oud zijn. Bij de eerdere driver geldt 10 seconden voor de bron. De drie rapportagetijden mogen hoogstens 0,6 seconde uiteenliggen. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.</p>
 <h2>Bedieningsentiteiten koppelen</h2>
 <p>Open in de wizard de stap voor lokale accubediening. De tabel hieronder geeft ook de bijbehorende sleutels in <code>vitapower/hardware.yaml</code>. Zoek onder <strong>Instellingen → Apparaten &amp; diensten → AlphaESS VitaPower → Entiteiten</strong> de functies uit de tabel. Controleer op het apparaat ook de standaard uitgeschakelde entiteiten en activeer benodigde sensoren. Kopieer de daadwerkelijke entity-ID per functie.</p>
 <table>

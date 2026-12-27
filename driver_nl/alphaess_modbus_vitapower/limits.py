@@ -44,6 +44,17 @@ class CeasePower(HomeAssistantError):
     """Normal end of an existing own transfer. Never authorizes another load."""
 
 
+class ChargeRestriction(HomeAssistantError):
+    """Report only fixed limit names and whole watts from the rejecting check."""
+
+    def __init__(self, reason="charge restricted", **ceilings):
+        super().__init__("VitaPower: " + reason)
+        # Determine the actual limiting factor before rounding. A negative
+        # import margin allows zero charge, never a discharge instruction.
+        self.limiter = min(ceilings, key=ceilings.get)
+        self.limits_w = {name: max(0, floor(w)) for name, w in ceilings.items()}
+
+
 def require(ok, reason):
     if not ok:
         raise HomeAssistantError("VitaPower: " + reason)
@@ -454,7 +465,14 @@ def _operation_limits(hass, op, row, mode, low, high, soc, power, base):
                 cap = min(cap, solar)
             elif op["source"] == "grid":
                 cap += solar
-            require(0 < power <= cap, "charge restricted")
+            if not 0 < power <= cap:
+                if power <= 0:
+                    raise ChargeRestriction(direction=0)
+                if op["source"] == "solar":
+                    raise ChargeRestriction(operation=op["power_w"], solar=solar)
+                if op["source"] == "grid":
+                    raise ChargeRestriction(operation_grid_plus_solar=cap)
+                raise ChargeRestriction(operation=cap)
             high = min(high, ceil(op["target_pct"]*2.5)/2.5)
     elif peak_candidate and not _automatic_sale(hass, row, low, soc):
         # An unscheduled peak can carry across a transition to a charging
@@ -470,7 +488,8 @@ def _operation_limits(hass, op, row, mode, low, high, soc, power, base):
     elif mode == "Automatisch" and power > 0 and op["recovery_w"] > 0:
         scheduled = row["power_w"] > 0 and (row.get("lookahead") or row["band"] == "low")
         if not scheduled:
-            require(power <= op["recovery_w"], "charge restricted")
+            if power > op["recovery_w"]:
+                raise ChargeRestriction(recovery=op["recovery_w"])
             high = min(high, ceil(low*2.5)/2.5)
     return ceil(low*2.5)/2.5, floor(high*2.5)/2.5
 
@@ -515,6 +534,8 @@ def permit(ctrl, power):
     wizard, profile, hw, meters, status = installation(h)
     verify_tower(ctrl, hw, meters)
     caps = rd.ac_limits.current(rd.firmware)
+    if power > 0 and caps and caps.charge_w == 0:
+        raise ChargeRestriction("AC limits unavailable", local_ac=0)
     require(caps and min(caps.charge_w, caps.discharge_w) > 0, "AC limits unavailable")
     require(all(state(h, k).state == v for k, v in (
         ("input_boolean.vp_control_enabled", "on"), ("input_boolean.vp_control_paused", "off"),
@@ -569,6 +590,8 @@ def permit(ctrl, power):
         return
     reactive = max(0, (amps * volts) ** 2 - grid ** 2)
     budget_sq = ((main - 0.5) * volts) ** 2 - reactive
+    if power > 0 and budget_sq <= 0:
+        raise ChargeRestriction("no grid headroom", grid=0)
     require(budget_sq > 0, "no grid headroom")
     budget = sqrt(budget_sq)
     base = grid + inv.ac_power
@@ -612,9 +635,14 @@ def permit(ctrl, power):
                 and -power <= base):
             raise CeasePower("plan")
     if power > 0:
-        require(b.soc < high and mode in ("Automatisch", "Laden")
-                and power <= min(caps.charge_w, extra_in, b.max_charge_power, line, budget - base),
-                "charge restricted")
+        if mode not in ("Automatisch", "Laden"):
+            raise ChargeRestriction(mode=0)
+        if not b.soc < high:
+            raise ChargeRestriction(soc=0)
+        ceilings = dict(local_ac=caps.charge_w, extra_ac=extra_in, bms=b.max_charge_power,
+                        branch=line, grid=budget - base)
+        if not power <= min(ceilings.values()):
+            raise ChargeRestriction(**ceilings)
     else:
         require(b.soc > low and mode in ("Automatisch", "Ontladen", "Verkopen")
                 and -power <= min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base),

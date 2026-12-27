@@ -25,7 +25,7 @@ Bij het starten controleert de driver de identiteit van de accu. Hij wacht op tw
 3. Controleer de configuratie onder **Hulpmiddelen → YAML**. Herstart **Home Assistant Core** als deze slaagt. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL**. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.
 4. Zoek **Vermogen setpoint** op bij dit apparaat in **Hulpmiddelen → Statussen**. Het attribuut **opstartbeveiliging** moet **1** zijn. Controleer de meetkoppelingen en volg daarna de instructies voor [de eerste fysieke proef](hardware.md).
 
-Controleer ook het attribuut `driver` op **VitaPower NL 0.6.11**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via [Energy Life op het dashboard](dashboard.md#energy-life).
+Controleer ook het attribuut `driver` op **VitaPower NL 0.6.12**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via [Energy Life op het dashboard](dashboard.md#energy-life).
 
 ## Herstel en geavanceerd beheer vanuit de bronbestanden
 
@@ -78,6 +78,16 @@ De meegeleverde driver en Modbus-bibliotheek vallen onder Apache-2.0. De oorspro
 ## Diagnose van een korte onderbreking
 
 Open de integratie **AlphaESS VitaPower (Modbus)** onder **Instellingen → Apparaten & diensten** en download de diagnose. Bij een beheerde driver met sturing bevat `recent_dispatch_events` de laatste 32 fouten en bevestigde nulovergangen sinds het laden van de driver. Bekijk de tijd in UTC, de gevraagde watts, de stap, de foutsoort en waar van toepassing het resultaat van de vrijgave. De lijst gebruikt vaste codes en bevat geen ruwe fouttekst.
+
+Bij een geweigerde laadopdracht geeft `substage` de stap aan. De eerste controle heet `first_permit`. De tweede controle vlak vóór het schrijven heet `second_permit`. De beschikbare ruimte kan tussen beide controles veranderen. Vanaf 0.6.12 vermeldt de driver waar mogelijk ook welke grens de opdracht tegenhield.
+
+| Veld | Betekenis |
+|---|---|
+| `charge_limiter` | De bepalende grens, bijvoorbeeld `grid` voor de netruimte, `branch` voor de groep of `bms` voor de accubeveiliging. |
+| `charge_limit_w` | Het op dat moment toegestane laadvermogen volgens die grens, naar beneden afgerond op hele watts. Bij geen ruimte staat hier 0 W. |
+| `charge_limits_w` | De afzonderlijke grenzen die de driver bij deze controle heeft vergeleken. |
+
+Vergelijk het gevraagde vermogen met de grens in dezelfde melding. Een eerdere schatting op het dashboard kan nog op andere metingen berusten. Ontbreken de grensvelden, dan kun je de oorzaak niet uit het gevraagde vermogen alleen afleiden.
 
 In `ac_poll` staan het langste ontvangstinterval, het aantal intervallen boven drie seconden en het laatste tijdstip van zo’n onderbreking. `interleaved_polls` telt hoe vaak een al verschuldigde AC-meting tussen langzame uitlezingen is uitgevoerd. Dit zijn ontvangsttijden in Home Assistant. De fysieke meettijd in de accu blijft onbekend.
 

@@ -1,6 +1,7 @@
 # Modified for VitaPower EMHASS offline integration, 2026-12-18. See WIJZIGINGEN.txt.
 """Cached diagnostic summary. Never return raw registers, user settings or IDs."""
 
+from copy import deepcopy
 from time import monotonic
 from .const import CONF_READ_ONLY, DRIVER_VERSION
 from .coordinator import VitaPowerConfigEntry
@@ -45,7 +46,7 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         output["last_failure_stage"] = runtime.controller.last_failure_stage
         output["last_failure_substage"] = runtime.controller.last_failure_substage
         output["recent_dispatch_events"] = [
-            row.copy() for row in runtime.controller.recent_dispatch_events
+            deepcopy(row) for row in runtime.controller.recent_dispatch_events
         ]
         output["dispatch_trace"] = bus.dispatch_trace.diagnostics()
         output["shortened_dispatches"] = bus.shortened_dispatches
