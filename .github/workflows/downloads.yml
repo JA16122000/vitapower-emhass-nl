@@ -47,7 +47,7 @@ jobs:
             git -C "$out" read-tree HEAD
           fi
           python3 tools/downloadstatistieken.py --output "$out" --require-version "${VERSION:-0.6.13}"
-          git -C "$out" add -- README.md downloads.csv totaal.svg laatste.svg
+          git -C "$out" add -- README.md downloads.csv totaal.svg laatste.svg stabiel.svg tikkie.svg
           if ! git -C "$out" diff --cached --quiet; then
             git -C "$out" commit -qm "Werk de downloadcijfers van VitaPower bij"
             git -C "$out" push origin "HEAD:refs/heads/$branch"
