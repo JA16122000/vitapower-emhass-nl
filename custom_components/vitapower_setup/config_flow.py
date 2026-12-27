@@ -132,6 +132,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.phase_conflict_meter = None
         self.shadow_capacity = None
         self.reserve_config = None
+        self.ev_config = None
         self.planning_only = False
         self.export_mode = "keep"
 
@@ -199,6 +200,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 self.load_error = True
         route = user_input and user_input["route"]
         configured = bool(self.before.get("suppliers")) and not self.load_error
+        editing = self._editing()
+        can_ev = (configured and editing and editing.data.get("installation_mode") == "guided"
+                  and not editing.data.get("read_only") and not editing.data.get("profile_change_pending")
+                  and self.before.get("confirmed_profile") in INSTALLATION_PROFILES)
         can_shadow = (configured and self.before.get("hardware", {}).get("installation_profile") == "monitor_only"
                       and not self.before.get("profile_change_pending")
                       and self.before.get("planner", {}).get("model", {}).get("installation_profile") in (None, "monitor_only"))
@@ -210,6 +215,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_read_only()
         elif route == "observations":
             return await self.async_step_observations()
+        elif route == "ev_priority" and can_ev:
+            return await self.async_step_ev_priority()
         elif route == "shadow" and can_shadow:
             self.planning_only = True
             self.edits["planning_only"] = True
@@ -223,7 +230,6 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         else:
             err = {}
         counters = daily_energy_entities(er.async_get(self.hass), self.before)
-        editing = self._editing()
         checks = check_installation(self.hass, config=self.before, daily_energy=counters,
                                     installation_mode=editing.data.get("installation_mode") if editing else None,
                                     supported_profiles=INSTALLATION_PROFILES,
@@ -238,6 +244,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 findings = ""
         if can_shadow:
             routes.insert(1, "shadow")
+        if can_ev:
+            routes.insert(1, "ev_priority")
         routes.append("observations")
         return self._form("user", {vol.Required("route", default=routes[0]): translated_choice(
             "existing_route" if configured else "new_route", routes)}, err, checks=findings)
@@ -574,6 +582,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             self.edits = {"installation_profile": "monitor_only"}
             self.helpers = {}
             self.review = None
+            self.ev_config = None
             if user_input["next"] == "plan":
                 return await self.async_step_monitor_meters()
             return await self.async_step_review()
@@ -1078,6 +1087,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             current = state_value(self.hass, "input_number.vp_" + key)
             val = float(current.state) if current and current.state.replace(".", "", 1).isdigit() else None
             fields[opt(key, min(val, high) if val and val > 0 else None)] = num(0, high, step, unit)
+        ev = self._ev_settings()
+        fields[vol.Required("ev_enabled", default=ev.get("enabled", False))] = sel.BooleanSelector()
         if user_input is not None:
             chosen = {k: v for k, v in user_input.items() if k in HARDWARE}
             errors = {}
@@ -1102,8 +1113,106 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             if chosen:
                 self.edits["hardware"] = chosen
             self.helpers.update({"input_number.vp_" + k: v for k, v in user_input.items() if k in LIMITS})
+            if user_input.get("ev_enabled", ev.get("enabled", False)):
+                return await self.async_step_ev_priority()
+            if ev:
+                if self.edits.get("installation_profile") != self._stored_profile():
+                    # Even a disabled mapping must not suggest the previous phase on a later opt-in.
+                    self.ev_config = {"enabled": False}
+                elif ev.get("enabled"):
+                    self.ev_config = {**ev, "enabled": False}
             return await self.async_step_review()
         return self._form("power", fields)
+
+    def _ev_settings(self):
+        editing = self._editing()
+        return editing.data.get("ev_priority", {}) if editing else {}
+
+    def _ev_errors(self, config, profile):
+        """Check the sources here and again at confirmation. Never infer the phase from a name."""
+        errors = {}
+        fuse = int(profile.partition("@")[2].split("-")[-1]) if "@" in profile else 25
+        for key, low, high in (("max_a", 1, 63), ("margin_a", 0, min(20, fuse - 1))):
+            v = config.get(key)
+            if type(v) not in (int, float) or not low <= v <= high or v != int(v):
+                errors[key] = "ev_" + key
+        meters = {**self.before.get("meters", {}), **self.edits.get("meters", {})}
+        hardware = {**self.before.get("hardware", {}), **self.edits.get("hardware", {})}
+        excluded = {meter.get("entity") for meter in meters.values()} | {
+            eid for eid in hardware.values() if isinstance(eid, str)}
+        registry = er.async_get(self.hass)
+        excluded_devices = {
+            item.device_id for meter in ("grid", "battery")
+            if (eid := meters.get(meter, {}).get("entity")) and (item := registry.async_get(eid))
+            and getattr(item, "device_id", None)
+        }
+        now = datetime.now(UTC)
+        idle = False
+        for key, domain in (("session", "binary_sensor"), ("power", "sensor")):
+            eid = config.get(key)
+            if (not isinstance(eid, str) or not eid.startswith(domain + ".")
+                    or eid.startswith(domain + ".vp_") or eid in excluded):
+                errors[key] = "ev_" + key
+                continue
+            item = registry.async_get(eid)
+            sample = state_value(self.hass, eid, ("W", "kW") if key == "power" else None)
+            try:
+                valid = (sample is not None and not (item and item.platform in (DRIVER, DOMAIN))
+                         and getattr(item, "device_id", None) not in excluded_devices
+                         and 0 <= (now - sample.last_reported).total_seconds() <= 60)
+                if key == "session":
+                    valid = valid and sample.state in ("on", "off")
+                    idle = valid and sample.state == "off"
+                elif valid:
+                    watts = float(sample.state) * (1000 if sample.attributes["unit_of_measurement"] == "kW" else 1)
+                    valid = 0 <= watts <= (config["max_a"] if "max_a" not in errors else 63) * 253
+                    if valid and idle and watts > 10:
+                        errors["session"] = "ev_mismatch"
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                valid = False
+            if not valid:
+                errors[key] = "ev_" + key
+        return errors
+
+    async def async_step_ev_priority(self, user_input=None):
+        """Change only this option on a confirmed installation, or continue the full wizard."""
+        direct = "installation_profile" not in self.edits
+        profile = self.edits.get("installation_profile", self._stored_profile())
+        if profile not in INSTALLATION_PROFILES or self.planning_only:
+            return self.async_abort(reason="ev_profile")
+        phase, _, fuse = profile.partition("@")[2].partition("-")
+        saved = self._ev_settings()
+        fields = {}
+        if direct:
+            fields[vol.Required("enabled", default=saved.get("enabled", False))] = sel.BooleanSelector()
+        fields[opt("session", saved.get("session"))] = entity("binary_sensor")
+        # A previous charging meter may measure a different phase after reconfiguration.
+        fields[opt("power", saved.get("power") if profile == self._stored_profile() else None)] = entity()
+        fields[vol.Required("max_a", default=saved.get("max_a", 16))] = num(1, 63, unit="A")
+        fields[vol.Required("margin_a", default=saved.get("margin_a", 3))] = num(0, 20, unit="A")
+        fields[vol.Required("confirm", default=False)] = sel.BooleanSelector()
+        errors = {}
+        if user_input is not None:
+            enabled = not direct or user_input.get("enabled", saved.get("enabled", False)) is True
+            if enabled:
+                errors = self._ev_errors(user_input, profile)
+                if user_input.get("confirm") is not True:
+                    errors["confirm"] = "ev_confirm"
+            if not errors:
+                config = ({"enabled": True, "session": user_input["session"], "power": user_input["power"],
+                           "max_a": int(user_input["max_a"]), "margin_a": int(user_input["margin_a"])}
+                          if enabled else {**saved, "enabled": False})
+                if direct:
+                    if not await self._driver_profile_confirmed():
+                        return self.async_abort(reason="ev_profile")
+                    if not self._driver_busy():
+                        return self._finish({"ev_priority": config})
+                    errors["base"] = "busy"
+                else:
+                    self.ev_config = config
+                    return await self.async_step_review()
+            fields = self.add_suggested_values_to_schema(vol.Schema(fields), user_input).schema
+        return self._form("ev_priority", fields, errors, phase=phase if phase.startswith("L") else f"1 × {fuse or 25} A")
 
     async def async_step_review(self, user_input=None):
         errors = {}
@@ -1116,6 +1225,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         busy = self._driver_busy() if "installation_profile" in self.edits else self._installation_busy()
         if busy:
             errors["base"] = "busy"
+        elif self.ev_config and self.ev_config["enabled"] and self._ev_errors(
+                self.ev_config, self.edits["installation_profile"]):
+            self.review = None
+            return await self.async_step_ev_priority({**self.ev_config, "confirm": False})
         elif user_input and self.review is not None and user_input.get("save"):
             entry = self._editing()
             update_profile = "installation_profile" in self.edits and (
@@ -1142,6 +1255,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 data = {"changed_files": result["changed"], "pending_helpers": self.helpers}
                 if self.reserve_config is not None and not self.planning_only:
                     data["reserve"] = self.reserve_config
+                if self.ev_config is not None and self.edits.get("installation_profile") in INSTALLATION_PROFILES:
+                    data["ev_priority"] = self.ev_config
                 if revision is not None and revision == entry.data.get("profile_revision"):
                     data["profile_change_pending"] = False
                 if self.install_result.get("driver_backup"):
@@ -1178,6 +1293,10 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                            else f"Reserve {self.reserve_config['minimum_pct']}% (herstel uit)")
             floor = self.reserve_config["peak_floor_pct"]
             choices.append(f"Onverwachte huispieken tot {floor}%, hervatten vanaf {floor+1}%")
+        if self.ev_config is not None:
+            ev = self.ev_config
+            choices.append(f"Laadpaalvoorrang {ev['session']}, {ev['power']}, {ev['max_a']} A, "
+                           f"marge {ev['margin_a']} A" if ev["enabled"] else "Laadpaalvoorrang uit")
         if self.edits.get("supplier"):
             choices.append(self.edits["supplier"])
         for key, val in self.helpers.items():

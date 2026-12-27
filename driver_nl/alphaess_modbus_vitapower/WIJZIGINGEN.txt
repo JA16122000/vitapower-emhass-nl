@@ -1,4 +1,4 @@
-VitaPower NL 0.6.12 voor Home Assistant
+VitaPower NL 0.6.14 voor Home Assistant
 27 december 2026
 
 Deze lokale driver is een door VitaPower met EMHASS NL onderhouden
@@ -12,6 +12,12 @@ Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d
 Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
 de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
 ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Aanpassingen in 0.6.14
+- De optionele laadpaalvoorrang staat standaard uit. Bij een actieve
+  sessie mag alleen gepland bijladen binnen de resterende faseruimte.
+  De driver controleert dit ook vlak voor de Modbus-schrijfactie. Bij
+  ontbrekende toestemming mag er geen nieuwe vermogensopdracht door.
 
 Aanpassingen in 0.6.12
 - Bij een geweigerde laadopdracht meldt de driver waar mogelijk de

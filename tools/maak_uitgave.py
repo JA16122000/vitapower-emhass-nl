@@ -22,7 +22,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
-    "test_downloadstatistieken.py", "test_release_zip.py",
+    "test_downloadstatistieken.py", "test_release_zip.py", "test_ev_priority.py",
     "test_bediening.py", "test_operation_limits.py", "test_p1_recovery.py",
     "test_driver_nl_install.py", "test_driver_read_only.py", "test_public_limits.py", "test_public_transport.py", "public_driver_core_smoke.py",
     "test_peak_evidence.py", "test_coffee_loop.py", "test_idle_import.py",

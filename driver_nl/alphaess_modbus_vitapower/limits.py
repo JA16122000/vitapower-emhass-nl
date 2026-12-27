@@ -494,6 +494,38 @@ def _operation_limits(hass, op, row, mode, low, high, soc, power, base):
     return ceil(low*2.5)/2.5, floor(high*2.5)/2.5
 
 
+def _ev_permission(wizard, op, row, mode, power, *, grid_w, ac_w, volts, amps, main_a, fuse_a, p1_at):
+    """Only narrow an existing grant, including after the Modbus pre-read.
+
+    The panel is a heartbeat, not a reusable licence to charge. The live
+    guard reads the session and phase power again against this permit's
+    own P1 and inverter values. Neither check can relax the other.
+    """
+    config = wizard.data.get("ev_priority", {"enabled": False})
+    enabled = config.get("enabled") if isinstance(config, Mapping) else None
+    if enabled is False and op.get("ev_enabled", False) is False:
+        return
+    guard = wizard.runtime_data.get("ev_guard")
+    if (enabled is not True or op.get("ev_enabled") is not True
+            or "ev_limit_w" not in op or not callable(guard)):
+        raise CeasePower("ev")
+    now = time()
+    try:
+        live = guard(now=now, grid_w=grid_w, ac_w=ac_w, volts=volts, amps=amps,
+                     main_a=main_a, fuse_a=fuse_a, p1_at=p1_at)
+    except Exception:
+        # A failed sensor read can never be interpreted as an idle charger.
+        raise CeasePower("ev") from None
+    for limit in (op["ev_limit_w"], live):
+        if limit is None:
+            continue  # Definite idle as seen by this check only.
+        if not (type(limit) is int and 0 < power <= limit <= MAX_CHARGE_W
+                and mode == "Automatisch" and op["active"] is False
+                and row and (row.get("lookahead") is True or row["band"] == "low")
+                and power <= row["power_w"] and now < timestamp(row["end"])):
+            raise CeasePower("ev")
+
+
 def _continues_house_load(ctrl, grant, current, power):
     """Only the forecast changed. A house discharge follows actual load, not forecast W.
 
@@ -588,6 +620,9 @@ def permit(ctrl, power):
     require(207 <= inv.grid_voltage <= 253 and main > 0.5 and branch > 0, "AC supply")
     if power == 0:
         return
+    _ev_permission(wizard, op, row, mode, power, grid_w=grid, ac_w=inv.ac_power, volts=volts,
+                   amps=amps, main_a=main, fuse_a=profile.fuse_a,
+                   p1_at=float(state(h, "sensor.vp_grid_power").attributes["source_reported_ts"]))
     reactive = max(0, (amps * volts) ** 2 - grid ** 2)
     budget_sq = ((main - 0.5) * volts) ** 2 - reactive
     if power > 0 and budget_sq <= 0:

@@ -533,6 +533,52 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ctrl.last_failure_substage, "pre_read")
             self.assertFalse(self.unit.writes)
 
+    async def test_ev_change_under_bus_lock_can_only_neutralise_the_owned_command(self):
+        # Same command and panel throughout. Only the EV telemetry changes
+        # during the read of the actual physical dispatch registers.
+        for initial, request, live_limit in ((-230, -230, 1380), (800, 800, 500), (0, 800, 0)):
+            self.unit = Unit()
+            with self.subTest(initial=initial, request=request), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                f = Fixture(mode="Automatisch")
+                f.plan.attributes["slots"][0]["power_w"] = request
+                guard, _ = f.ev_priority()
+
+                def check(controller, watts):
+                    try:
+                        return real_limits.permit(f.ctrl, watts)
+                    except real_limits.CeasePower as end:
+                        raise CeasePower(str(end)) from None
+
+                def changed():
+                    self.unit.before_read = None
+                    self.assertTrue(bus._io.locked())
+                    self.assertEqual(guard.call_count, 1)
+                    guard.return_value = live_limit
+
+                with (patch.object(real_limits, "time", return_value=NOW),
+                      patch.object(real_limits, "monotonic", return_value=1000),
+                      patch.object(sys.modules[PACKAGE + ".limits"], "permit", check),
+                      patch.object(sys.modules[PACKAGE + ".managed"], "permit", check)):
+                    f.ctrl._grant_context = f.ctrl._request_context()
+                    await ctrl.async_set_setpoint(initial)
+                    await ctrl.async_set_mode("on")
+                    self.assertEqual(bus.last_ack_power, initial)
+                    guard.reset_mock()
+                    self.unit.before_read = changed
+                    await ctrl.async_set_setpoint(request)
+                    self.assertEqual(guard.call_count, 2)
+                    self.assertEqual((ctrl.mode, ctrl.setpoint, bus.last_ack_power), ("on", 0, 0))
+                    self.assertEqual([w[:3] for _, w in self.unit.writes],
+                                     [[1, 0, 32000-initial], [1, 0, 32000]])
+                    self.assertEqual(ctrl.zero_transitions["ev"], 1)
+                    self.assertEqual(ctrl.dispatch_failures, 0)
+                    event = ctrl.recent_dispatch_events[-1]
+                    self.assertEqual((event["event"], event["kind"], event["substage"]),
+                                     ("zero_confirmed", "ev", "second_permit"))
+                    self.assertEqual(bus.dispatch_trace.recent[-2]["outcome"], "ev_stop")
+
     async def test_second_permit_plan_stop_after_active_and_expired_grants(self):
         for active in (True, False):
             self.unit = Unit()
@@ -1130,7 +1176,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.12")
+        self.assertEqual(current["version"], "0.6.14")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

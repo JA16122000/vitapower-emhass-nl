@@ -240,6 +240,128 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(key, monitor["data_schema"].schema)
         self.hass.services.async_call.assert_not_awaited()
 
+    def _ev_inputs(self):
+        from datetime import UTC, datetime
+        now = datetime.now(UTC)
+        data = {"session": "binary_sensor.car_session", "power": "sensor.car_l3",
+                "max_a": 16.0, "margin_a": 3.0, "confirm": True}
+        samples = {
+            data["session"]: types.SimpleNamespace(state="on", attributes={}, last_reported=now),
+            data["power"]: types.SimpleNamespace(state="3.62", attributes={"unit_of_measurement": "kW"},
+                                                  last_reported=now),
+        }
+        self.hass.states.get.side_effect = samples.get
+        return data, samples
+
+    async def test_ev_default_off_and_activation_requires_review(self):
+        await self.wiz.async_step_user()
+        self.wiz.edits["installation_profile"] = "fixed_8"
+        form = await self.wiz.async_step_power()
+        self.assertFalse(next(k.default for k in form["data_schema"].schema if str(k) == "ev_enabled"))
+        self.assertEqual((await self.wiz.async_step_power({}))["step_id"], "review")
+        self.assertIsNone(self.wiz.ev_config)
+        self.wiz.review = None
+        step = await self.wiz.async_step_power({"ev_enabled": True})
+        self.assertEqual(step["step_id"], "ev_priority")
+        params, samples = self._ev_inputs()
+        form = await self.wiz.async_step_ev_priority({**params, "confirm": False})
+        self.assertIn("confirm", form["errors"])
+        self.assertIsNone(self.wiz.ev_config)
+        form = await self.wiz.async_step_ev_priority(params)
+        self.assertEqual(form["step_id"], "review")
+        self.assertIn("Laadpaalvoorrang", form["description_placeholders"]["selections"])
+        samples[params["session"]].state = "unknown"
+        rejected = await self.wiz.async_step_review({"save": True})
+        self.assertEqual(rejected["step_id"], "ev_priority")
+        self.assertIn("session", rejected["errors"])
+        samples[params["session"]].state = "on"
+        await self.wiz.async_step_ev_priority(params)
+        result = await self.wiz.async_step_review({"save": True})
+        cfg = result["data"]["ev_priority"]
+        self.assertEqual(cfg, {"session": params["session"], "power": params["power"],
+                               "enabled": True, "max_a": 16, "margin_a": 3})
+        self.assertIs(type(cfg["max_a"]), int)
+        self.assertNotIn("ev_priority", self.wiz.edits)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_ev_sources_and_phase_current_are_validated(self):
+        from datetime import timedelta
+        profile = "fixed_16@L3-16"
+        self.wiz.edits["installation_profile"] = profile
+        self.wiz.edits["meters"] = {"grid": {"entity": "sensor.grid"}, "battery": {"entity": "sensor.battery"}}
+        params, samples = self._ev_inputs()
+        p, s = samples[params["power"]], samples[params["session"]]
+        samples["sensor.grid"] = samples["sensor.battery"] = samples["sensor.other_channel"] = p
+        devices = {eid: types.SimpleNamespace(platform="homewizard", device_id="p1")
+                   for eid in ("sensor.grid", "sensor.other_channel")}
+        self.hass.registry.async_get.side_effect = devices.get
+        for key, value in (("session", None), ("session", "sensor.grid"), ("power", None),
+                           ("power", "sensor.grid"), ("power", "sensor.other_channel"),
+                           ("power", "sensor.battery"), ("max_a", 0), ("max_a", True),
+                           ("max_a", 64), ("max_a", float("nan")), ("max_a", 15.5),
+                           ("margin_a", -1), ("margin_a", 16), ("margin_a", 0.1)):
+            with self.subTest(key=key, value=value):
+                form = await self.wiz.async_step_ev_priority({**params, key: value})
+                self.assertIn(key, form["errors"])
+                self.assertEqual(form["description_placeholders"]["phase"], "L3")
+        for unit, value in (("kW", "11"), ("kWh", "2"), ("W", "-1"), ("W", "nan"), ("W", "unavailable")):
+            p.attributes["unit_of_measurement"], p.state = unit, value
+            self.assertIn("power", self.wiz._ev_errors(params, profile))
+        p.state = "3680"
+        self.assertEqual(self.wiz._ev_errors(params, profile), {})
+        s.state = "off"
+        self.assertEqual(self.wiz._ev_errors(params, profile), {"session": "ev_mismatch"})
+        p.state = "0"
+        self.assertEqual(self.wiz._ev_errors(params, profile), {})
+        p.attributes["restored"] = True
+        self.assertIn("power", self.wiz._ev_errors(params, profile))
+        p.attributes.clear()
+        p.attributes["unit_of_measurement"] = "W"
+        p.last_reported -= timedelta(seconds=61)
+        s.last_reported += timedelta(seconds=30)
+        self.assertEqual(set(self.wiz._ev_errors(params, profile)), {"power", "session"})
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_ev_shortcut_preserves_settings_and_checks_control_on_submit(self):
+        self.flow.apply_settings(self.root, {"installation_profile": "fixed_8"})
+        entry = types.SimpleNamespace(data={"installation_mode": "guided", "reserve": {"minimum_pct": 15}})
+        self.wiz.context["source"] = "reconfigure"
+        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
+        self.wiz.async_update_reload_and_abort = Mock()
+        menu = await self.wiz.async_step_reconfigure()
+        self.assertIn("ev_priority", menu["data_schema"].schema["route"].config["options"])
+        form = await self.wiz.async_step_reconfigure({"route": "ev_priority"})
+        self.assertEqual(form["step_id"], "ev_priority")
+        params, samples = self._ev_inputs()
+        with patch.object(self.wiz, "_driver_busy", return_value=True):
+            form = await self.wiz.async_step_ev_priority({**params, "enabled": True})
+            self.assertEqual(form["errors"]["base"], "busy")
+            self.wiz.async_update_reload_and_abort.assert_not_called()
+        await self.wiz.async_step_ev_priority({**params, "enabled": True})
+        saved = self.wiz.async_update_reload_and_abort.call_args.kwargs["data"]
+        self.assertTrue(saved["ev_priority"]["enabled"])
+        self.assertEqual(saved["reserve"], entry.data["reserve"])
+        entry.data = saved
+        samples.clear()
+        await self.wiz.async_step_ev_priority({"enabled": False})
+        disabled = self.wiz.async_update_reload_and_abort.call_args.kwargs["data"]["ev_priority"]
+        self.assertEqual(disabled, {**saved["ev_priority"], "enabled": False})
+        self.wiz.edits["installation_profile"] = "fixed_8@L2-25"
+        form = await self.wiz.async_step_power({})
+        self.assertEqual(form["step_id"], "ev_priority")
+        power = next(k for k in form["data_schema"].schema if str(k) == "power")
+        self.assertFalse(power.description)
+        rejected = await self.wiz.async_step_ev_priority({k: v for k, v in params.items() if k != "power"})
+        self.assertIn("power", rejected["errors"])
+        self.assertEqual(rejected["description_placeholders"]["phase"], "L2")
+        self.assertTrue(entry.data["ev_priority"]["enabled"])
+        with patch.object(self.wiz, "async_step_review", new=AsyncMock()):
+            await self.wiz.async_step_power({"ev_enabled": False})
+            self.assertEqual(self.wiz.ev_config, {"enabled": False})
+        self.wiz.edits["installation_profile"] = "monitor_only"
+        self.assertEqual((await self.wiz.async_step_ev_priority())["reason"], "ev_profile")
+        self.hass.services.async_call.assert_not_awaited()
+
     async def test_planning_alongside_an_external_controller(self):
         await self.wiz.async_step_user()
         with patch.object(self.wiz, "_driver_busy", return_value=True):
@@ -1024,6 +1146,11 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             flow = json.loads((ROOT / "custom_components/vitapower_setup" / path).read_text())["config"]
             self.assertIn("inverter_voltage", flow["step"]["power"]["data"])
             self.assertIn("voltage_unit", flow["error"])
+            self.assertIn("ev_enabled", flow["step"]["power"]["data"])
+            self.assertIn("{phase}", flow["step"]["ev_priority"]["description"])
+            self.assertEqual(set(flow["step"]["ev_priority"]["data"]),
+                             {"enabled", "session", "power", "max_a", "margin_a", "confirm"})
+            self.assertIn("ev_profile", flow["abort"])
 
     async def test_optional_adapters_have_separate_guidance_and_validate_before_saving(self):
         await self.wiz.async_step_user()

@@ -13,6 +13,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
+from .ev_priority import Priority, enabled as ev_enabled
 from .reserve import ChargeEndCheck, ChargeWatch, Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 ENTITY = "sensor.vp_bediening"
@@ -39,6 +40,8 @@ class Panel:
         self.hw = entry.runtime_data.get("hardware", {})
         self.model = entry.runtime_data.get("planner", {}).get("model", {})
         self.cfg = settings(entry.data.get("reserve", {}))
+        ev = entry.data.get("ev_priority", {"enabled": False})
+        self.ev = Priority(hass.states, ev, time()) if ev_enabled(ev) else None
         self.job = None
         self.lock = asyncio.Lock()
         self.peak = PeakWindow()
@@ -149,6 +152,17 @@ class Panel:
         return dict(soc=soc, minimum=minimum, high=high, guard=guard, healthy=healthy, grid=grid,
                     ac=ac, ta=ta, tg=tg, ts=ts, tc=tc, ack=ack, ack_target=ack_target, idle=idle, rows=rows, sale_floor=floor, available=available,
                     buy=number(row.get("price")), sell=number(row.get("export_price")))
+
+    def ev_status(self, now, v):
+        if not self.ev:
+            return None, ""
+        volts, _ = self.sample("voltage", now, 5, "V")
+        amps, _ = self.sample("grid_current", now, 5, "A")
+        profile = self.hw.get("installation_profile")
+        fuse = number(profile.split("-")[-1]) if isinstance(profile, str) and "@" in profile else 25
+        return self.ev.observe(now=now, grid_w=v.get("grid"), ac_w=v.get("ac"),
+                               volts=volts, amps=amps, p1_at=v.get("tg"),
+                               main_a=number(self.value("input_number.vp_main_limit_a")), fuse_a=fuse)
 
     def dispatch_target(self, now):
         """Resolve this inverter's current goal even if the sensor has been renamed."""
@@ -383,6 +397,8 @@ class Panel:
             return
         mode = self.value(MODE)
         auto = mode == "Automatisch" and not self.job
+        ev_limit, ev_reason = self.ev_status(now, v)
+        ev_hold = ev_limit is not None
         if self.return_to_auto_ts is not None and (
                 not 0 <= now-self.return_to_auto_ts < 5 or not v["healthy"]
                 or mode not in ("Automatisch", self.wanted_mode if self.job else "Automatisch")):
@@ -421,7 +437,7 @@ class Panel:
         stopped = self.stopped.observed(v["soc"], v["minimum"], v["ac"], v["ta"],
                                         ack if current else None)
         watts = self.recovery.update(now, v["soc"], self.cfg, v["minimum"], v["guard"], plan,
-                                     auto and v["healthy"], stopped=stopped, idle=v.get("idle", False))
+                                     auto and v["healthy"] and not ev_hold, stopped=stopped, idle=v.get("idle", False))
         status = self.recovery.reason
         if self.job:
             status = "Laden" if self.job["kind"] == "charge" else "Verkopen"
@@ -446,6 +462,15 @@ class Panel:
                  sale_floor_pct=v["sale_floor"], sale_available_kwh=round(v["available"],3), sale_price=v["sell"], buy_price=v["buy"],
                  friendly_name="VP bediening", last_result=self.final)
         a.update(self.job or {})
+        if self.ev:
+            a.update(ev_enabled=True, ev_limit_w=ev_limit, ev_reason=ev_reason)
+            if ev_hold:
+                status = "Laadpaal heeft voorrang"
+                if ev_limit == 0:
+                    status = "Thuisaccu wacht"
+                a.update(status_text=status, peak_allowed=False, peak_reason="Piekopvang geblokkeerd door laadpaalvoorrang.",
+                         sale_ok=False, sale_available_kwh=0, recovery_w=0)
+                watts = 0
         try:
             a["charge_shadow"], a["charge_dips"] = self.observe_charge(now, v, mode, watts)
         except Exception:
@@ -540,6 +565,9 @@ class Panel:
             now = time()
             v = self.snapshot(now)
             if self.job:
+                if self.ev and self.ev_status(now, v)[0] is not None:
+                    await self.finish("Gestopt door laadpaalvoorrang")
+                    return
                 try:
                     reason = (self.measure(now, v) if self.value(MODE) == self.wanted_mode
                               else "Andere stand gekozen")
@@ -612,6 +640,8 @@ class Panel:
                     return
                 if action != "start" or not v["healthy"]:
                     raise ValueError("Controleer de hoofdschakelaar, meetgegevens en regelstatus.")
+                if self.ev and self.ev_status(now, v)[0] is not None:
+                    raise ValueError("Laadpaalvoorrang actief. Wacht tot de laadsessie is afgelopen en de metingen geldig zijn.")
                 if conditional and self.job["kind"] == "charge":
                     j = self.job
                     runtime = self.entry.runtime_data
@@ -656,6 +686,7 @@ class Panel:
     @callback
     def close(self):
         self.closed = True
+        self.entry.runtime_data.pop("ev_guard", None)
         self.hass.services.async_remove(DOMAIN, SERVICE)
         self.hass.states.async_remove(ENTITY)
 
@@ -668,6 +699,14 @@ def setup_panel(hass, entry):
     hass.services.async_register(DOMAIN, SERVICE, panel.handle)
     entry.async_on_unload(panel.close)
     from homeassistant.helpers.event import async_track_state_change_event
+    if panel.ev:
+        entry.runtime_data["ev_guard"] = panel.ev.guard
+        # React to an EV session even between heartbeat ticks. Never write
+        # to the charger or bypass the regular command/driver checks.
+        config = panel.ev.config
+        session = config.get("session") if hasattr(config, "get") else None
+        if isinstance(session, str) and session.startswith("binary_sensor."):
+            entry.async_on_unload(async_track_state_change_event(hass, [session], panel.tick))
     entry.async_on_unload(async_track_state_change_event(hass, ["sensor.vp_soc"], panel.on_charge_sample))
     entry.async_on_unload(async_track_time_interval(hass, panel.tick, timedelta(seconds=1)))
     panel.publish(time(), panel.snapshot(time()))

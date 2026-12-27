@@ -143,7 +143,20 @@
           "branch_limit_a": "Grens van de eigen accugroep (A)",
           "charge_limit_w": "Lokaal toegestaan laadvermogen (W)",
           "discharge_limit_w": "Lokaal toegestaan ontlaadvermogen (W)",
-          "inverter_voltage": "AC-netspanning gemeten op de omvormer (V)"
+          "inverter_voltage": "AC-netspanning gemeten op de omvormer (V)",
+          "ev_enabled": "Laadpaal voorrang geven"
+        }
+      },
+      "ev_priority": {
+        "title": "Voorrang voor de laadpaal",
+        "description": "Tijdens de laadsessie mag de thuisaccu alleen volgens plan bijladen met de ruimte die overblijft op de accufase **{phase}**. De accu mag dan niet ontladen. De regeling bedient de laadpaal zelf niet.\n\nKies een sessiesignaal dat ook bij een laadpauze aan blijft. Meet het laadvermogen van de auto uitsluitend op de accufase. Een driefasentotaal is ongeschikt. Beide sensoren moeten ook in rust minstens elke 60 seconden rapporteren. Bijladen tijdens de sessie vereist een vermogensmeting van hooguit 5 seconden oud, binnen 2 seconden van de P1-meting.\n\nVul de maximale laadstroom op deze fase in en kies de totale marge onder de hoofdzekering. Lagere bestaande grenzen blijven gelden.",
+        "data": {
+          "enabled": "Laadpaal voorrang geven",
+          "session": "Laadsessie actief, inclusief pauzes",
+          "power": "Actueel laadvermogen auto op de accufase (W of kW)",
+          "max_a": "Maximale laadstroom auto op de accufase",
+          "margin_a": "Veiligheidsmarge onder de hoofdzekering",
+          "confirm": "Bij inschakelen bevestig ik dat de meting alleen de auto op de juiste fase betreft en de sessie ook tijdens pauzes actief blijft"
         }
       },
       "review": {
@@ -323,7 +336,13 @@
       "observation_percentages": "De twee prijsbanden mogen samen hooguit 100% beslaan.",
       "solcast_details": "Kies dagsensoren met gevulde halfuurdetails.",
       "read_only_address": "Vul het lokale IPv4-adres van de accu in, zonder poort of webadres.",
-      "read_only_confirm": "Controleer eerst of de Modbus-verbinding vrij is en bevestig de installatie."
+      "read_only_confirm": "Controleer eerst of de Modbus-verbinding vrij is en bevestig de installatie.",
+      "ev_session": "Kies een aparte aan/uit-sensor voor de laadsessie die de afgelopen 60 seconden heeft gerapporteerd.",
+      "ev_power": "Kies een aparte meting van de auto in W of kW op de accufase, hooguit 60 seconden oud en passend bij de maximale laadstroom.",
+      "ev_max_a": "Kies een heel aantal ampère van 1 tot en met 63.",
+      "ev_margin_a": "Kies 0 tot en met 20 hele ampères, lager dan de hoofdzekering per fase.",
+      "ev_confirm": "Controleer en bevestig de accufase en het sessiesignaal.",
+      "ev_mismatch": "De sessie staat uit terwijl de auto meer dan 10 W afneemt. Controleer beide bronnen."
     },
     "abort": {
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
@@ -331,7 +350,8 @@
       "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap.",
       "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap.",
       "read_only_existing": "Er is al een koppeling of een regeling aanwezig. Deze blijft ongewijzigd. Kies het statusdashboard om bestaande metingen te bekijken.",
-      "read_only_conflict": "De wizard kon de bestanden of driver niet veilig plaatsen. Controleer je bestaande installatie en dashboardconfiguratie."
+      "read_only_conflict": "De wizard kon de bestanden of driver niet veilig plaatsen. Controleer je bestaande installatie en dashboardconfiguratie.",
+      "ev_profile": "Controleer eerst het aansluitprofiel en de P1-metingen via Mijn opstelling, meters en planner instellen. De laadpaalinstellingen zijn niet gewijzigd."
     },
     "create_entry": {
       "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan **Configuratie controleren** en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren.",
@@ -364,7 +384,8 @@
         "shadow": "Proefplanning naast mijn bestaande regeling instellen",
         "manage": "Pakketbestanden en dashboard bijwerken",
         "status": "Alleen de installatiecheck bekijken",
-        "observations": "Metingen en virtueel advies"
+        "observations": "Metingen en virtueel advies",
+        "ev_priority": "Laadpaalvoorrang instellen"
       }
     },
     "after_install": {

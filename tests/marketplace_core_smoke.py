@@ -148,6 +148,38 @@ async def compare_configured_observations(hass, entry):
         assert actual == value, (key, state.state, value)
 
 
+async def check_ev_priority_form(hass, entry):
+    """Use the real reconfigure flow and selectors without a battery or an EV connection."""
+    from custom_components.vitapower_setup.setup_files import apply_settings
+
+    assert "ev_priority" not in entry.data
+    await hass.async_add_executor_job(apply_settings, CONFIG, {"installation_profile": "fixed_8"})
+    session = "binary_sensor.smoke_ev_session"
+    power = "sensor.smoke_ev_on_battery_phase"
+    hass.states.async_set(session, "on")
+    hass.states.async_set(power, "2.75", {"unit_of_measurement": "kW"})
+    for enabled in (True, False):
+        flow = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id})
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"route": "ev_priority"})
+        assert flow["step_id"] == "ev_priority" and not flow.get("errors"), flow
+        inputs = {"enabled": enabled, "session": session, "power": power,
+                  "max_a": 16.0, "margin_a": 3.0, "confirm": False}
+        if enabled:
+            flow = await hass.config_entries.flow.async_configure(flow["flow_id"], inputs)
+            assert flow["errors"].get("confirm") == "ev_confirm", flow
+            inputs["confirm"] = True
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], inputs)
+        assert flow["type"] == FlowResultType.ABORT and not flow.get("errors"), flow
+        await hass.async_block_till_done()
+        config = entry.data["ev_priority"]
+        assert config["enabled"] is enabled and config["power"] == power
+        assert type(config["max_a"]) is int and type(config["margin_a"]) is int
+        panel = hass.states.get("sensor.vp_bediening")
+        assert panel is not None and panel.attributes.get("ev_enabled", False) is enabled
+        assert hass.states.is_state("input_boolean.vp_control_enabled", "off")
+
+
 async def frontend(hass, guided):
     """Use the same dashboard and HTTP requests as a signed-in HA frontend."""
     user = await hass.auth.async_create_user("Marketplace test", group_ids=[GROUP_ID_ADMIN])
@@ -296,6 +328,7 @@ async def exercise(route, restart):
                 for limit in LIMITS:
                     state = hass.states.get("input_number.vp_" + limit)
                     assert state is not None and float(state.state) == 0, (limit, state)
+                await check_ev_priority_form(hass, entry)
             else:
                 assert not hass.states.get("input_boolean.vp_control_enabled")
                 assert not hass.states.get("automation.vp_regulate")

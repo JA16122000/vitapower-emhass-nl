@@ -370,7 +370,7 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false) -%}
+{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false, ev_limit_w=none) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
@@ -385,7 +385,8 @@
   {% set v_charge = [inverter_volts, volts]|min if inverter_volts is number and 207 <= inverter_volts <= 253 else 0 %}
   {% set charge = [3680, charge_setting, charge_cap, [16, branch_amps]|min * v_charge, budget - base] | min %}
   {% set discharge = [3680, discharge_cap, branch_w, budget + base] | min %}
-  {% if budget_sq <= 0 %}
+  {% if budget_sq <= 0 or (ev_limit_w is not none and
+        (recovery or band not in ['low','economic_charge'] or plan_w <= 0 or ev_limit_w <= 0)) %}
     {% do returns(0) %}
   {% elif band in ['high','economic_house','sale','peak'] and soc > minimum %}
     {# Match live net household demand, rounding down so the command does not request export. #}
@@ -422,6 +423,9 @@
       {% set charge = [charge,room-slack]|min %}
     {% endif %}
     {% set target = [0, [wanted,charge] | min] | max %}
+    {# Retain the ordinary headroom margin. Apply the EV ceiling and the
+       plan before feedback so takeover compares identical 10 W steps. #}
+    {% if ev_limit_w is not none %}{% set target = [target,plan_w,ev_limit_w]|min %}{% endif %}
     {% if feedback is not none %}
       {% set target = (charge_request|as_function)(target,budget-grid_w,ac_w,feedback,auto_grid=auto_grid) %}
     {% endif %}
@@ -729,9 +733,24 @@
           and last.get('finished_ts') is number and changed <= last.finished_ts <= now_s))) %}
 {%- endmacro %}
 
+{% macro ev_ceiling(op, returns) -%}
+  {# Older panels have no EV fields. An enabled panel explicitly reports
+     null for an idle session. A missing or invalid ceiling means hold 0 W. #}
+  {% if op is not mapping or op.get('ev_enabled') is sameas false
+        or ('ev_enabled' not in op and 'ev_limit_w' not in op) %}
+    {% do returns(none) %}
+  {% elif op.get('ev_enabled') is sameas true and 'ev_limit_w' in op
+        and (op.ev_limit_w is none or (op.ev_limit_w is integer and 0 <= op.ev_limit_w <= 3680)) %}
+    {% do returns(op.ev_limit_w) %}
+  {% else %}
+    {% do returns(0) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
   {% set mode = states('input_select.vp_mode') %}
   {% set op = (operation|as_function)(now_s) %}
+  {% set ev_limit = (ev_ceiling|as_function)(op) %}
   {% set timed = op is mapping and op.get('active',false) %}
   {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby'} %}
   {% set row = (plan_row|as_function)(now_s, physical=physical) if mode in ['Automatisch','Verkopen'] else none %}
@@ -790,7 +809,7 @@
       and not state_attr(hw.writer_select,'restored')
       and [meter.at,soc.at,ac.at,ack.at]|min >= start) %}
   {% set peak = 0 %}
-  {% if mode == 'Automatisch' and economic and band in ['standby','economic_charge'] and meter is mapping and fb is mapping %}
+  {% if ev_limit is none and mode == 'Automatisch' and economic and band in ['standby','economic_charge'] and meter is mapping and fb is mapping %}
     {% set floor = (peak_floor|as_function)(op,row) %}
     {% if floor is number and soc is mapping and soc.value > (floor * 2.5)|round(0,'ceil') / 2.5 %}
       {% set active = states('binary_sensor.vp_huispiek') == 'on' %}
@@ -825,6 +844,11 @@
         or not 0 <= soc.value <= 100 or not 0 <= val.caps[4] < val.caps[5] <= 100
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
+  {% elif ev_limit is not none and (timed or mode != 'Automatisch' or strategy not in ['Vooruit plannen','Prijsbanden']
+        or row is not mapping or now_s >= (timestamp|as_function)(row.end)) %}
+    {# Only the current automatic quarter may share the phase with the car.
+       The previous plan's normal 60-second bridge is not charging permission. #}
+    {% do returns(0) %}
   {% elif stopping or (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
         or (timed and 'stop_pct' in op and (soc.value >= op.stop_pct or val.caps[5] < op.target_pct))
         or (op and not timed and mode == 'Laden') %}
@@ -867,7 +891,7 @@
       {% set maximum = (maximum * 2.5)|round(0,'floor') / 2.5 %}
     {% endif %}
     {% do returns((setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
-        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak,recovery=recovery)) %}
+        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak,recovery=recovery,ev_limit_w=ev_limit)) %}
   {% endif %}
 {%- endmacro %}
 

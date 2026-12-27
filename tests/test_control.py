@@ -1,5 +1,6 @@
 """Offline regression checks for the actual Home Assistant control templates."""
 
+import importlib.util
 import math
 import unittest
 from datetime import datetime, timezone
@@ -190,6 +191,25 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.advice("economic_charge", plan_w=80, feedback=fb), 0)
         self.assertEqual(self.advice("economic_charge", plan_w=78, charge_cap=69, feedback=fb), 60)
         self.assertEqual(self.advice("economic_charge", plan_w=78, soc=95, feedback=fb), 0)
+
+    def test_ev_limit_never_widens_a_live_charge_and_cannot_recreate_issue_47(self):
+        for ceiling in range(3681):
+            previous = 0
+            for _ in range(2):
+                fb = self.feedback(previous=previous, accepted=0, remote=False)
+                previous = self.advice("economic_charge", plan_w=3680, charge_setting=3680,
+                                       charge_cap=3680, feedback=fb, ev_limit_w=ceiling)
+                self.assertEqual(previous, ceiling // 10 * 10, ceiling)
+        # An EV ceiling must not reduce the ordinary P1 margin and so raise
+        # the final command. Re-evaluate under load as well as at takeover.
+        for grid in (0, 3000, 4500, 5200, 5800):
+            args = dict(grid_w=grid, amps=grid/230, ac_w=-500, plan_w=2997,
+                        feedback=self.feedback(previous=500, accepted=500))
+            normal = self.advice("economic_charge", **args)
+            for ceiling in (0, 77, 503, 900, 1300, 2200, 2900, 3680):
+                with self.subTest(grid=grid, ceiling=ceiling):
+                    self.assertEqual(self.advice("economic_charge", ev_limit_w=ceiling, **args),
+                                     min(normal, ceiling // 10 * 10))
 
     def test_charge_reduction_is_not_reversed_by_an_older_ac_sample(self):
         # A load step was followed by a 3220 W command. P1 already sees the
@@ -674,7 +694,7 @@ class CommissioningTest(unittest.TestCase):
         self.states[self.status_id].attributes["confirmed_profile"] = None
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 
-    def test_issue_47_takeover_for_a_fixed_16_kwh_profile_on_l3(self):
+    def prepare_l3_plan(self, power=2097):
         profile = "fixed_16@L3-25"
         self.hw["installation_profile"] = profile
         self.states[self.status_id].attributes["confirmed_profile"] = profile
@@ -694,25 +714,203 @@ class CommissioningTest(unittest.TestCase):
         edge = self.now_s // 900 * 900
         for entity in self.states.values():
             entity.last_changed = dt(self.now_s - 38)
+        row = dict(start=edge, end=edge+900, band="low", power_w=power, lookahead=True)
+        self.add("sensor.vp_plan", "ready", valid=True, installation_profile=profile,
+                 session_id=self.states("input_text.vp_plan_session"), price_source="Test",
+                 prices_updated_at=dt(self.now_s - 35).isoformat(),
+                 solve_started_at=dt(self.now_s - 30).isoformat(),
+                 generated_at=dt(self.now_s - 29).isoformat(),
+                 valid_until=dt(edge + 900).isoformat(), slots=[row])
+        return row
+
+    def test_issue_47_takeover_for_a_fixed_16_kwh_profile_on_l3(self):
+        row = self.prepare_l3_plan()
         for plan, expected in ((70, 70), (78, 70), (2090, 2090), (2097, 2090)):
             with self.subTest(plan=plan):
-                self.add("sensor.vp_plan", "ready", valid=True, installation_profile=profile,
-                         session_id=self.states("input_text.vp_plan_session"), price_source="Test",
-                         prices_updated_at=dt(self.now_s - 35).isoformat(),
-                         solve_started_at=dt(self.now_s - 30).isoformat(),
-                         generated_at=dt(self.now_s - 29).isoformat(),
-                         valid_until=dt(edge + 900).isoformat(),
-                         slots=[dict(start=edge, end=edge+900, band="low", power_w=plan, lookahead=True)])
+                row["power_w"] = plan
                 writer = self.states[self.hw["writer_number"]]
                 writer.state = "0"
                 for _ in range(4):
                     request = self.current(self.hw, self.now_s, physical=True)
                     self.assertEqual(request, expected)
                     writer.state = str(request)
-                    writer.last_changed = dt(self.now_s - 1)
+                    writer.last_changed = datetime.fromtimestamp(self.now_s - 1, timezone.utc)
                     plan_id = self.states.attr("sensor.vp_plan", "solve_started_at")
                     self.assertTrue(self.permitted(self.hw, self.now_s, "Automatisch", plan_id, request, self.now_s))
 
+        self.states["sensor.vp_grid_current"].attributes["source_entity"] = "sensor.test_current_l1"
+        self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+
+    def prepare_ev(self, *, owned=True):
+        row = self.prepare_l3_plan()
+        if owned:
+            self.states[self.hw["writer_select"]].state = "on"
+            self.states[self.hw["remote_active"]].state = "on"
+        self.states[self.hw["writer_number"]].attributes.update(driver="VitaPower NL test", step=10)
+        self.add("sensor.vp_bediening", "Automatisch", minimum_pct=15, recovery_w=0, active=False,
+                 ev_enabled=True, ev_limit_w=1387, peak_floor_pct=20, peak_resume_pct=21, peak_allowed=True)
+        return row, self.states["sensor.vp_bediening"].attributes
+
+    def test_ev_priority_on_l3_under_load_then_resume_with_real_feedback(self):
+        # Use the actual EV observer, bus guard and HA control template together.
+        spec = importlib.util.spec_from_file_location(
+            "ev_priority", RELEASE / "custom_components/vitapower_setup/ev_priority.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        row, op = self.prepare_ev()
+        cfg = dict(enabled=True, session="binary_sensor.ev", power="sensor.ev_l3", max_a=16, margin_a=3)
+        self.add(cfg["session"], "on")
+        self.add(cfg["power"], "3680", "W")
+        priority = module.Priority(self.states, cfg, self.now_s-1)
+        writer = self.states[self.hw["writer_number"]]
+        ack = self.states["sensor.vp_confirmed_setpoint"]
+
+        def step(tick, house=0, solar=0, ev=3680, session="on"):
+            now = self.now_s + tick
+            at = datetime.fromtimestamp(now, timezone.utc)
+            # The prior setpoint has reached the inverter by this observation.
+            ac = -int(writer.state)
+            grid = house + ev - solar - ac
+            amps = abs(grid)/230
+            self.states[cfg["session"]].state = session
+            self.states[cfg["power"]].state = str(ev)
+            self.states["sensor.vp_grid_power"].state = str(grid)
+            self.states["sensor.vp_grid_current"].state = str(amps)
+            self.states["sensor.vp_battery_power"].state = str(ac)
+            for item in self.states.values():
+                item.last_reported = at
+                if "source_reported_ts" in item.attributes:
+                    item.attributes["source_reported_ts"] = now
+            live = dict(now=now, grid_w=grid, ac_w=ac, volts=230, amps=amps,
+                        main_a=22.5, fuse_a=25, p1_at=now)
+            cap, _ = priority.observe(**live)
+            op["ev_limit_w"] = cap
+            request = self.current(self.hw, now, physical=True)
+            self.assertEqual(priority.guard(**live), cap)
+            if cap is not None:
+                self.assertTrue(0 <= request <= min(cap, max(0, row["power_w"])))
+            if str(request) != writer.state:
+                writer.state = ack.state = str(request)
+                writer.last_changed = ack.last_changed = at
+            return cap, request
+
+        for t in range(3):
+            self.assertEqual(step(t), (0, 0))
+        # 25 A minus 3 A margin and 16 A for the car leaves at most
+        # 1,380 W. The existing controller leaves additional headroom.
+        self.assertEqual(step(3), (1380, 1260))
+        self.assertEqual(step(4, house=1300), (80, 60))
+        self.assertEqual(step(5, house=1600), (0, 0))
+        for t in range(6, 20):
+            self.assertEqual(step(t), (1380, 0))
+        self.assertEqual(step(20), (1380, 1260))
+        for t in range(21, 35):
+            self.assertEqual(step(t, solar=2990), (3680, 1260))
+        self.assertEqual(step(35, solar=2990), (3680, 2090))
+        row["power_w"] = -300
+        self.assertEqual(step(36, house=800, ev=0), (1380-800, 0))
+        for t in range(37, 67):
+            self.assertEqual(step(t, house=800, ev=0, session="off"), (0, 0))
+        self.assertEqual(step(67, house=800, ev=0, session="off"), (None, -800))
+
+    def test_ev_only_planned_charge_while_car_has_priority_on_l3(self):
+        row, op = self.prepare_ev()
+        self.add("binary_sensor.vp_huispiek", "on")
+        row["forecast_net_w"] = 100
+        for watts, expected in ((2097, 1380), (78, 70), (0, 0), (-300, 0)):
+            with self.subTest(plan=watts):
+                row["power_w"] = watts
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
+        # An ongoing session may include a pause. Only an explicit release
+        # permits the normal automatic household demand to resume.
+        op["ev_limit_w"] = 0
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        op["ev_limit_w"] = None
+        self.assertLess(self.current(self.hw, self.now_s, physical=True), 0)
+        op.update(ev_enabled=False, ev_limit_w=0)
+        self.assertLess(self.current(self.hw, self.now_s, physical=True), 0)
+
+    def test_ev_price_bands_never_convert_surplus_into_unplanned_charging(self):
+        row, op = self.prepare_ev()
+        self.states["input_select.vp_strategy"].state = "Prijsbanden"
+        self.states["sensor.vp_grid_power"].state = "-2000"
+        self.states["sensor.vp_grid_current"].state = "9"
+        row.update(lookahead=False, power_w=451)
+        for band, expected in (("low", 450), ("middle", 0), ("unknown", 0), ("high", 0)):
+            row["band"] = band
+            with self.subTest(band=band):
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), expected)
+        row.update(band="low", power_w=0)
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        op["ev_limit_w"] = None
+        self.assertGreater(self.current(self.hw, self.now_s, physical=True), 0)
+
+    def test_ev_blocks_recovery_idle_solar_and_unplanned_manual_operations(self):
+        row, op = self.prepare_ev()
+        row.update(power_w=0, solar_charge_soc_limit=80)
+        self.states["sensor.vp_grid_power"].state = "-800"
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        self.states["sensor.vp_grid_power"].state = "800"
+        self.states["sensor.vp_soc"].state = "12"
+        op["recovery_w"] = 300
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        op["ev_limit_w"] = None
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 300)
+        op.update(ev_limit_w=1380, recovery_w=0)
+        self.states["sensor.vp_soc"].state = "50"
+        self.states["input_select.vp_mode"].state = "Ontladen"
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        self.add("input_text.vp_kookstatus", "")
+        self.add("input_select.vp_netverkoop", "Alleen met knop")
+        self.states["input_select.vp_netverkoop"].last_changed = datetime.fromtimestamp(self.now_s-15, timezone.utc)
+        for mode, kind, source, goal in (("Laden", "charge", "mixed", 95), ("Verkopen", "sell", "fixed", 20)):
+            with self.subTest(mode=mode):
+                self.states["input_select.vp_mode"].state = mode
+                op.update(active=True, id="job", kind=kind, source=source, power_w=500, target_pct=goal,
+                          override=True, started_ts=self.now_s-5, until_ts=self.now_s+300)
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+                op["ev_limit_w"] = None
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), 500 if mode == "Laden" else -1000)
+                op["ev_limit_w"] = 1380
+
+    def test_ev_rechecks_the_ceiling_at_takeover_and_before_write(self):
+        _, op = self.prepare_ev(owned=False)
+        plan_id = self.states.attr("sensor.vp_plan", "solve_started_at")
+        request = self.current(self.hw, self.now_s, physical=True)
+        self.assertEqual(request, 1380)
+        self.states[self.hw["writer_number"]].state = str(request)
+        permit = lambda w: self.permitted(self.hw, self.now_s, "Automatisch", plan_id, w, self.now_s)
+        self.assertTrue(permit(request))
+        op["ev_limit_w"] = 605
+        self.assertFalse(permit(request))
+        self.assertTrue(permit(600))
+        op["ev_limit_w"] = 0
+        self.assertTrue(permit(0))
+        self.assertFalse(permit(600))
+        op["ev_limit_w"] = 1380
+        self.states[self.hw["charge_limit"]].state = "377"
+        self.assertTrue(permit(370))
+        self.states["sensor.vp_soc"].state = "95"
+        self.assertTrue(permit(0))
+
+    def test_ev_invalid_cap_holds_zero_without_weakening_any_safety_release(self):
+        _, op = self.prepare_ev()
+        for bad in (True, False, -10, 3710, 500.0, "1380", "unknown", [], {}):
+            with self.subTest(value=bad):
+                op["ev_limit_w"] = bad
+                self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        del op["ev_limit_w"]
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        op.update(ev_enabled="on", ev_limit_w=None)
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), 0)
+        op.update(ev_enabled=True, ev_limit_w=0)
+        for sensor in ("sensor.vp_grid_power", "sensor.vp_bediening", self.hw["battery_fault"]):
+            with self.subTest(sensor=sensor):
+                item = self.states[sensor]
+                original = item.last_reported
+                item.last_reported = datetime.fromtimestamp(self.now_s-31, timezone.utc)
+                self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
+                item.last_reported = original
         self.states["sensor.vp_grid_current"].attributes["source_entity"] = "sensor.test_current_l1"
         self.assertIsNone(self.current(self.hw, self.now_s, physical=True))
 
@@ -748,6 +946,11 @@ class CommissioningTest(unittest.TestCase):
                     if "source_reported_ts" in state.attributes:
                         state.attributes["source_reported_ts"] = self.now_s-1
                 self.assertEqual(self.current(self.hw,self.now_s,physical=True), running)
+                self.add("sensor.vp_bediening", "Automatisch", minimum_pct=15, recovery_w=0, active=False,
+                         ev_enabled=True, ev_limit_w=2000)
+                self.states["sensor.vp_bediening"].last_reported = dt(self.now_s-1)
+                self.assertEqual(self.current(self.hw,self.now_s,physical=True), 0)
+                del self.states["sensor.vp_bediening"]
                 plan_id = self.states.attr("sensor.vp_plan","solve_started_at")
                 self.assertTrue(self.permitted(self.hw,self.now_s,"Automatisch",plan_id,running,self.now_s))
                 for entity, bad in (("input_boolean.vp_control_enabled","off"),
