@@ -85,6 +85,36 @@ class DownloadStatistics(unittest.TestCase):
         self.assertEqual(self.badge("totaal.svg"), "downloads onbekend")
         self.assertEqual(self.badge("laatste.svg"), "downloads 0.6.2 onbekend")
 
+    def test_calendar_order_and_beta_badge_despite_mislabel_or_republication(self):
+        # Old releases can have a more recent publication time than new ones.
+        self.respond([
+            release(10, 1, tag_name="0.6.15"),
+            release(9, 2, tag_name="2027.1.0b1"),
+            release(8, 3, tag_name="2027.1.0"),
+            release(7, 4, tag_name="2027.9.11"),
+            release(6, 5, tag_name="2027.10.0b2"),
+            release(5, 6, tag_name="2027.10.0b10", prerelease=True),
+            release(4, 7, tag_name="2027.10.0"),
+            release(3, 8, tag_name="2027.12.1"),
+            release(2, 9, tag_name="2028.1.0b1"),
+            release(1, 10, tag_name="2028.1.0", prerelease=True),
+        ])
+        stats.generate(self.out, "2028.1.0b1")
+        rows = self.csv_rows()
+        self.assertEqual([r["versie"] for r in rows],
+                         ["2028.1.0", "2028.1.0b1", "2027.12.1", "2027.10.0", "2027.10.0b10",
+                          "2027.10.0b2", "2027.9.11", "2027.1.0", "2027.1.0b1", "0.6.15"])
+        self.assertEqual([r["kanaal"] for r in rows[:3]], ["bèta", "bèta", "stabiel"])
+        self.assertEqual(self.badge("laatste.svg"), "downloads 2027.12.1 8")
+        self.assertEqual(self.badge("totaal.svg"), "downloads 55")
+
+    def test_only_betas_and_unknown_tags_do_not_claim_stable_badge(self):
+        self.respond([release(1, 1, tag_name="2027.1.0b1"), release(2, 2, tag_name="2027.13.0"),
+                      release(3, 3, tag_name="0.3.0-beta"), release(4, 4, tag_name="2027.2.0rc1")])
+        stats.generate(self.out)
+        self.assertEqual(self.badge("laatste.svg"), "downloads stabiel onbekend")
+        self.assertEqual(self.badge("totaal.svg"), "downloads 10")
+
     def test_zero_and_untracked_newer_release(self):
         self.respond([release(1, 0), release(2)])
         stats.generate(self.out, "0.6.1")

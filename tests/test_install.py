@@ -97,6 +97,48 @@ class Install(unittest.TestCase):
             self.assertNotIn("planner/config.json", original)
             self.assertTrue(all(len(d) == 64 and d in hashes[path] for path, d in original.items()))
 
+    def test_manual_upgrade_accepts_pre_calendar_manifest_and_calendar_successors(self):
+        # The last release before separate stable and beta settings.
+        rel = Path("custom_components/vitapower_setup/manifest.json")
+        target = self.dst / rel
+        target.parent.mkdir(parents=True)
+        template = b"""{
+  "domain": "vitapower_setup",
+  "name": "VitaPower installatiehulp",
+  "after_dependencies": ["hassio", "marketplace"],
+  "categories": [
+    "energy.solar_batteries",
+    "energy.energy_prices"
+  ],
+  "codeowners": [
+    "@JA16122000"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/JA16122000/vitapower-emhass-nl#readme",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/JA16122000/vitapower-emhass-nl/issues",
+  "version": "%s"
+}
+"""
+
+        def manifest(version):
+            return template % version.encode()
+
+        target.write_bytes(manifest("0.6.14"))
+        hashes = prior_hashes()
+        self.assertIn(digest(target), hashes[rel.as_posix()])
+        for version in ("0.6.15", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
+            self.src.write_bytes(manifest(version))
+            install(self.dst, [(self.src, rel)], update=True, old=hashes)
+            self.assertEqual(target.read_bytes(), manifest(version))
+            # Each subsequent release includes the preceding published fingerprints.
+            hashes[rel.as_posix()].add(digest(target))
+        target.write_bytes(b"local edit")
+        with self.assertRaises(ValueError):
+            install(self.dst, [(self.src, rel)], update=True, old=hashes)
+        self.assertEqual(target.read_bytes(), b"local edit")
+
     def test_upgrade_original_02_manifest_preserves_customization_and_repeats(self):
         # Original 0.2 manifest, including whitespace. Its hash is part of the published old release.
         new_manifest = Path("custom_components/vitapower_setup/manifest.json")

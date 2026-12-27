@@ -217,6 +217,75 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.wiz._abort_if_unique_id_configured = Mock()
         self.enterContext(patch.object(self.flow.er, "async_get", return_value=self.hass.registry))
 
+    async def test_new_setup_requests_beta_visibility_without_enabling_beta_installation(self):
+        form = await self.wiz.async_step_user()
+        fields = form["data_schema"].schema
+        default = next(k.default for k in fields if str(k) == "auto_update_enabled")
+        self.assertIs(default() if callable(default) else default, True)
+        self.assertEqual(fields["show_beta_releases"].config["options"], ["yes", "no"])
+        for params in ({}, {"show_beta_releases": True}, {"show_beta_releases": "maybe"}):
+            result = await self.wiz.async_step_user({"route": "status", **params})
+            self.assertEqual(result["errors"], {"show_beta_releases": "choose_beta_visibility"})
+        for auto in (True, False):
+            for visible in ("yes", "no"):
+                result = await self.wiz.async_step_user(
+                    {"route": "status", "auto_update_enabled": auto, "show_beta_releases": visible})
+                self.assertEqual(result["data"], {
+                    "auto_update_enabled": auto, "show_beta_releases": visible == "yes"})
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_reconfigure_preserves_update_choices_and_absent_legacy_keys(self):
+        self.wiz.context["source"] = "reconfigure"
+        entry = types.SimpleNamespace(data={})
+        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
+        self.wiz.async_update_reload_and_abort = Mock()
+        for prefs in ({}, {"auto_update_prereleases": True},
+                      {"auto_update_enabled": False, "show_beta_releases": True}):
+            entry.data = prefs
+            form = await self.wiz.async_step_reconfigure()
+            self.assertEqual(set(form["data_schema"].schema), {"route"})
+            self.assertNotIn("install_beta", form["data_schema"].schema["route"].config["options"])
+            self.wiz._finish({"supplier": "test"})
+            self.assertEqual(self.wiz.async_update_reload_and_abort.call_args.kwargs["data"],
+                             {**prefs, "supplier": "test"})
+
+    async def test_beta_confirmation_is_bound_to_version_and_manager(self):
+        self.wiz.context["source"] = "reconfigure"
+        manager = types.SimpleNamespace(beta_offer={"tag_name": "2027.1.0b1"}, install_beta=AsyncMock(return_value=True))
+        entry = types.SimpleNamespace(data={}, runtime_data={"release_updater": manager})
+        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
+        menu = await self.wiz.async_step_reconfigure()
+        self.assertIn("install_beta", menu["data_schema"].schema["route"].config["options"])
+        step = self.wiz.async_step_install_beta
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
+        with patch.object(self.wiz, "_installation_busy", return_value=True):
+            form = await self.wiz.async_step_reconfigure({"route": "install_beta"})
+        self.assertEqual(form["step_id"], "install_beta")
+        self.assertTrue(form["description_placeholders"]["release_url"].endswith("/2027.1.0b1"))
+        key, = form["data_schema"].schema
+        self.assertIs(key.default() if callable(key.default) else key.default, False)
+        self.assertEqual((await step({"confirm": False}))["reason"], "beta_cancelled")
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
+        await step()
+        manager.beta_offer["tag_name"] = "2027.1.0b2"
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
+        await step()
+        entry.runtime_data["release_updater"] = types.SimpleNamespace(beta_offer=manager.beta_offer)
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
+        entry.runtime_data["release_updater"] = manager
+        manager.install_beta.assert_not_awaited()
+        await step()
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_started")
+        manager.install_beta.assert_awaited_once_with("2027.1.0b2")
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
+        manager.install_beta.return_value = False
+        await step()
+        self.assertEqual((await step({"confirm": True}))["reason"], "beta_failed")
+        for missing in (None, {}, {"tag_name": "2027.1.0"}, {"tag_name": "other"}):
+            manager.beta_offer = missing
+            self.assertEqual((await step())["reason"], "beta_unavailable")
+        self.hass.services.async_call.assert_not_awaited()
+
     async def test_peak_floor_default_edit_validation_and_monitor_only(self):
         self.wiz.edits["installation_profile"] = "fixed_8"
         key = "reserve_peak_floor_pct"
@@ -366,7 +435,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
     async def test_planning_alongside_an_external_controller(self):
         await self.wiz.async_step_user()
         with patch.object(self.wiz, "_driver_busy", return_value=True):
-            step = await self.wiz.async_step_user({"route": "shadow"})
+            step = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "shadow"})
             self.assertEqual(step["step_id"], "monitor_meters")
             self.assertNotIn("confirmed", step["data_schema"].schema)
             self.assertNotIn("installation_profile", self.wiz.edits)
@@ -378,7 +447,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             self.hass.services.async_call.assert_not_awaited()
 
     async def test_observations_configure_without_physical_commands(self):
-        step = await self.wiz.async_step_user({"route": "observations"})
+        step = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "observations"})
         self.assertEqual(step["step_id"], "observations")
         chosen = {"battery": "sensor.selected_battery", "soh": "sensor.health", "limit_a": 11,
                   "charge_w": 800, "discharge_w": 800, "low_pct": 35, "high_pct": 70,
@@ -389,7 +458,8 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("soh", (await self.wiz.async_step_observations(chosen))["errors"])
         self.hass.registry.async_get.return_value = None
         result = await self.wiz.async_step_observations(chosen)
-        self.assertEqual(result["data"], {"observations": chosen})
+        self.assertEqual(result["data"], {"observations": chosen,
+                                          "auto_update_enabled": True, "show_beta_releases": False})
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_emhass_progress_and_consent(self):
@@ -406,7 +476,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.flow, "async_emhass_status", AsyncMock(return_value="repository_missing")) as status, \
                 patch.object(self.flow, "async_install_emhass", AsyncMock(side_effect=install)) as installer:
             await self.wiz.async_step_user()
-            self.assertEqual((await self.wiz.async_step_user({"route": "status"}))["type"], "create_entry")
+            self.assertEqual((await self.wiz.async_step_user({"show_beta_releases": "no", "route": "status"}))["type"], "create_entry")
             self.wiz.install_mode = "guided"
             self.wiz.install_result = {"driver_backup": "backup-one"}
             select = await self.wiz.async_step_installed({"next": "emhass"})
@@ -486,19 +556,19 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         text = page["description_placeholders"]["checks"].lower()
         for expected in ("emhass", "p1", "modbus"):
             self.assertIn(expected, text)
-        result = await self.wiz.async_step_user({"route": "status"})
+        result = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "status"})
         self.assertEqual(result["type"], "create_entry")
-        self.assertEqual(result["data"], {})
+        self.assertEqual(result["data"], {"auto_update_enabled": True, "show_beta_releases": False})
         self.hass.services.async_call.assert_not_awaited()
         self.assertFalse((self.root / "planner/config.json").exists())
 
     async def test_missing_release_can_still_add_status_without_writes(self):
         (self.root / "vitapower/leveranciers.yaml").unlink()
         await self.wiz.async_step_user()
-        page = await self.wiz.async_step_user({"route": "guided"})
+        page = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
         self.assertEqual(page["step_id"], "install")
         self.assertFalse((self.root / "vitapower/leveranciers.yaml").exists())
-        result = await self.wiz.async_step_user({"route": "status"})
+        result = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "status"})
         self.assertEqual(result["type"], "create_entry")
         self.hass.services.async_call.assert_not_awaited()
 
@@ -507,7 +577,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         shutil.rmtree(self.root / "planner")
         (self.root / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
         await self.wiz.async_step_user()
-        return await self.wiz.async_step_user({"route": route})
+        return await self.wiz.async_step_user({"show_beta_releases": "no", "route": route})
 
     async def test_reader_places_only_dashboard_and_driver_and_pairs_once(self):
         form = await self._fresh_marketplace("read_only")
@@ -736,7 +806,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_prevents_self_referential_meter_and_mixing_up_power(self):
         await self.wiz.async_step_user()
-        form = await self.wiz.async_step_user({"route": "guided"})
+        form = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
         self.assertEqual(form["step_id"], "installation_profile")
         meters = await self.wiz.async_step_installation_profile({
             "phases": "1", "inverters": "1", "modules": "0", "connection": "fixed"})
@@ -752,13 +822,13 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(guard=guard):
                 await self.wiz.async_step_user()
                 self.hass.states.is_state.side_effect = lambda key, value: key == guard and value == "on"
-                page = await self.wiz.async_step_user({"route": "guided"})
+                page = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
                 self.assertEqual(page["errors"]["base"], "busy")
                 self.hass.services.async_call.assert_not_awaited()
 
     async def _to_review(self):
         await self.wiz.async_step_user()
-        await self.wiz.async_step_user({"route": "guided"})
+        await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
         await self.wiz.async_step_installation_profile({
             "phases": "1", "inverters": "1", "modules": "1", "connection": "fixed"})
         self.assertEqual((await self.wiz.async_step_meters({}))["step_id"], "price")

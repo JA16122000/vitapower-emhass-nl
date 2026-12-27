@@ -1,5 +1,6 @@
 """Release transitions in disposable directories with synthetic release subjects and drivers."""
 import hashlib
+from datetime import date
 import json
 from pathlib import Path
 import runpy
@@ -56,10 +57,63 @@ class UpstreamReleaseTest(unittest.TestCase):
             planner.assert_called_once()
 
     def test_stays_on_beta_channel(self):
-        self.assertEqual(release.next_beta("0.5.0b9"), "0.5.0b10")
-        self.assertEqual(release.next_beta("1.1.4"), "1.1.5b1")
+        today = date(2026, 12, 31)
+        self.assertEqual(release.next_beta("0.5.0b9", today), "0.5.0b10")
+        self.assertEqual(release.next_beta("1.1.4", today), "1.1.5b1")
         with self.assertRaises(ValueError):
-            release.next_beta("latest")
+            release.next_beta("latest", today)
+
+    def test_calendar_beta_starts_over_each_month_and_year(self):
+        jan = date(2027, 1, 1)
+        self.assertEqual(release.next_beta("0.6.15", jan), "2027.1.0b1")
+        self.assertEqual(release.next_beta("0.6.16b2", jan), "2027.1.0b1")
+        self.assertEqual(release.next_beta("2027.1.0b9", jan), "2027.1.0b10")
+        self.assertEqual(release.next_beta("2027.1.0", jan), "2027.1.1b1")
+        self.assertEqual(release.next_beta("2027.9.2b1", date(2027, 10, 1)), "2027.10.0b1")
+        self.assertEqual(release.next_beta("2027.12.2", date(2028, 1, 1)), "2028.1.0b1")
+        with self.assertRaises(ValueError):
+            release.next_beta("2027.2.0", jan)
+
+    def test_actual_publish_step_validates_calendar_before_writing_notes(self):
+        dec, jan = date(2026, 12, 31), date(2027, 1, 1)
+        for today, version, accepted in (
+            (dec, "0.6.15", True), (dec, "2027.1.0b1", False), (dec, "2027.1.0", False),
+            (jan, "2027.1.0b1", True), (jan, "2027.1.0", True), (jan, "0.6.16", False),
+            (jan, "2027.01.0", False), (jan, "2027.1.0b0", False), (jan, "2027.13.0", False),
+            (jan, "2027.0.0", False), (jan, "2027.1.0-rc1", False), (jan, "2027.2.0", False),
+        ):
+            notes, out = self.root / (version + ".md"), self.root / (version + ".txt")
+            notes.write_text("Uitgave", encoding="utf-8")
+            argv = ["tool", "--github-notes", str(notes), "--output", str(out)]
+            with self.subTest(version=version, today=today), patch.object(release, "release_date", return_value=today), \
+                 patch.object(sys, "argv", argv):
+                if accepted:
+                    release.main()
+                    self.assertEqual(out.read_text(encoding="utf-8"), "Uitgave")
+                else:
+                    with self.assertRaises(ValueError):
+                        release.main()
+                    self.assertFalse(out.exists())
+
+    def test_beta_notes_preserve_stable_intro_badges_and_news(self):
+        path = self.root / "README.md"
+        prefix = "Installatieknop en aankondiging **2027.1.0**\n"
+        suffix = "\nDownloadbadge\n<!-- vp-news:start -->\nNieuw in **0.6.15**\n<!-- vp-news:end -->\n"
+        path.write_text(prefix + "De huidige pakketversie is **0.6.15**." + suffix, encoding="utf-8")
+        for old, new in (("0.6.15", "2027.1.0b1"), ("2027.1.0b1", "2027.1.0b2"), ("2027.1.0b2", "2027.1.0")):
+            release.update_docs(self.root, old, new, [])
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith(prefix + f"De huidige pakketversie is **{new}**."))
+            self.assertTrue(text.endswith(suffix))
+            self.assertEqual("Bèta voor handmatige installatie" in text, "b" in new)
+            self.assertNotIn(f"docs/releases/{old}.md", text)
+
+    def test_workflow_publishes_betas_as_prereleases_after_calendar_check(self):
+        workflow = (ROOT / ".github/workflows/controle.yml").read_text(encoding="utf-8")
+        self.assertIn('flags+=(--prerelease)', workflow)
+        self.assertIn('"${flags[@]}" --title', workflow)
+        self.assertLess(workflow.index('--github-notes "$notes"'), workflow.index('gh release create "$version"'))
+        self.assertNotIn('flags+=(--latest)', workflow)
 
     def test_distribution_snapshot_uses_deployed_bytes_and_version(self):
         archive = self.root / release.INSTALLER

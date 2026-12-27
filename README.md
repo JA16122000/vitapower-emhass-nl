@@ -10,7 +10,9 @@ Met deze integratie volg je je **AlphaESS VitaPower 3600 AC** in Home Assistant.
 
 Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen, meetvoorbeelden en suggesties zijn welkom.
 
-De huidige pakketversie is **0.6.14**.
+> **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
+
+De huidige pakketversie is **0.6.15**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -20,11 +22,13 @@ De huidige pakketversie is **0.6.14**.
 [![Steun de ontwikkeling via Tikkie](https://img.shields.io/badge/Steun%20via%20Tikkie-007f76?logo=githubsponsors&logoColor=white)](https://tikkie.me/pay/u23194hdu4596oe647vk)
 <!-- ha-marketplace:exclude-end -->
 
-## Nieuw in 0.6.14 · Voorrang voor je laadpaal
+<!-- vp-news:start -->
+## Nieuw in 0.6.15 · Zelf kiezen of je bèta’s wilt zien
 
-De optie staat **standaard uit**. Met een geschikte sessiesensor en een vermogensmeting op de accufase kun je de auto voorrang geven. Tijdens de laadsessie ontlaadt de regeling de thuisaccu niet. Bijladen mag alleen volgens plan en binnen de resterende ruimte.
+Bij een nieuwe installatie staat automatisch bijwerken van stabiele versies **aan**. De installatiehulp vraagt of je ook bèta’s wilt zien. Iedere bèta vraagt je afzonderlijke bevestiging. Bij een bestaande installatie blijft je keuze voor automatische updates behouden.
 
-[Laadpaalvoorrang instellen](docs/onderdelen.md#laadpaalvoorrang) · [Wijzigingen en updateadvies](docs/releases/0.6.14.md)
+[Wijzigingen en updateadvies](docs/releases/0.6.15.md) · [Bèta’s bekijken en installeren](docs/bijwerken.md#een-testversie-proberen)
+<!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
 
@@ -160,7 +164,7 @@ Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft ge
 
 **[VitaPower installatiehulp openen](https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup)** · [Installatie stap voor stap](docs/installatie.md) · [Een eerdere versie bijwerken](docs/bijwerken.md)
 
-Vanaf **0.5.0b25** kun je **VitaPower automatisch bijwerken** inschakelen. De installatie neemt dan gepubliceerde projectupdates binnen ongeveer vijf minuten over, inclusief pakketten, grafiek en de al beheerde bewaakte driver. Je eigen instellingen blijven behouden. De fysieke regeling wordt voor de update vrijgegeven en hervat pas na de controles. [Automatische updates instellen](docs/bijwerken.md#de-volledige-installatie-automatisch-bijwerken)
+**VitaPower automatisch bijwerken** controleert elke vijf minuten of er een stabiele uitgave is. De volledige update omvat de installatiehulp, pakketten, grafiek en een al beheerde bewaakte driver. Je eigen instellingen blijven behouden. De fysieke regeling wordt voor de update vrijgegeven en hervat pas na de controles. [Automatische updates instellen](docs/bijwerken.md#de-volledige-installatie-automatisch-bijwerken)
 
 Je vindt de Marktplaats sinds Home Assistant 2026.11 onder **Instellingen → Marktplaats**. Gebruik je de menu’s, kies dan **Toevoegen via link** en plak `https://github.com/JA16122000/vitapower-emhass-nl`. Kies als type **Integratie**. Gebruik de directe link zolang het project nog niet via de algemene catalogus te vinden is. [Home Assistant over de Marktplaats](https://www.home-assistant.io/integrations/marketplace/)
 

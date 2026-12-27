@@ -110,7 +110,10 @@ def publish(artifact):
     git("apply", "--cached", "--binary", "--whitespace=nowarn", str(artifact / "candidate.patch"))
     package = validate_index()
     lock = json.loads(git("show", ":" + LOCK))
-    digest = hashlib.sha256(base.encode() + b"\n" + json.dumps(lock, sort_keys=True).encode()).hexdigest()
+    # A pending proposal may get a new calendar version next month without
+    # changes to the base commit or dependency pins. Keep both branches intact.
+    digest = hashlib.sha256(base.encode() + b"\n" + package.encode() + b"\n"
+                            + json.dumps(lock, sort_keys=True).encode()).hexdigest()
     branch = "onderhoud/upstream-" + digest
     ref = "refs/heads/" + branch
     tree = git("write-tree").decode().strip()

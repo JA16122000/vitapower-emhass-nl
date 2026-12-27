@@ -13,7 +13,20 @@
         "title": "Set up VitaPower",
         "description": "To connect a new battery for monitoring, choose **Read only without EMHASS**. If already connected, choose the status dashboard. Guided setup prepares planning and control. [Installation guide]({guide_url})\n\n{checks}",
         "data": {
-          "route": "Setup route"
+          "route": "Setup route",
+          "auto_update_enabled": "Install stable updates automatically",
+          "show_beta_releases": "Would you like to receive beta releases?"
+        },
+        "data_description": {
+          "auto_update_enabled": "VitaPower checks for updates every five minutes. Installing an update may restart Home Assistant.",
+          "show_beta_releases": "Choosing Yes shows available betas. Each beta requires separate manual confirmation before installation."
+        }
+      },
+      "install_beta": {
+        "title": "Install a beta release",
+        "description": "You are about to install **{version}**. A beta may contain bugs. Home Assistant may restart and temporarily interrupt battery control. Read [the release notes]({release_url}) first. Confirmation applies only to this version.",
+        "data": {
+          "confirm": "I want to install this beta now"
         }
       },
       "meters": {
@@ -299,6 +312,7 @@
       }
     },
     "error": {
+      "choose_beta_visibility": "Choose Yes or No to indicate whether to show available betas.",
       "busy": "Release battery control and wait until both controller guards are off.",
       "meter_invalid": "Choose a current external source with the correct unit.",
       "different_measurements": "Use different physical sources for AC power and dispatch readback.",
@@ -345,6 +359,11 @@
       "ev_mismatch": "The EV session is off while charging power exceeds 10 W. Check both sources."
     },
     "abort": {
+      "beta_cancelled": "Cancelled. No beta will be installed.",
+      "beta_unavailable": "This beta is unavailable. Check whether beta releases are visible and wait for the next update check.",
+      "beta_changed": "The offered version or installation has changed. Reopen setup and check the version.",
+      "beta_started": "Installation of the confirmed beta has started. Follow its progress in VitaPower volledige installatie.",
+      "beta_failed": "VitaPower could not install the confirmed beta. Check VitaPower volledige installatie before trying again.",
       "already_configured": "Already installed. Use Reconfigure to continue.",
       "status_saved": "The installation check remains available.",
       "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes.",
@@ -362,6 +381,12 @@
     }
   },
   "selector": {
+    "beta_visibility": {
+      "options": {
+        "yes": "Yes",
+        "no": "No"
+      }
+    },
     "phase_mismatch": {
       "options": {
         "monitor": "Save monitoring only",
@@ -371,6 +396,7 @@
     },
     "new_route": {
       "options": {
+        "install_beta": "Review and install the available beta",
         "read_only": "Read only without EMHASS",
         "monitor": "Monitor with a status dashboard",
         "guided": "Set up planning and prepare local control",
@@ -380,6 +406,7 @@
     },
     "existing_route": {
       "options": {
+        "install_beta": "Review and install the available beta",
         "guided": "Configure my installation, meters and planner",
         "shadow": "Compare plans alongside my existing controller",
         "manage": "Install or update the package and dashboard",

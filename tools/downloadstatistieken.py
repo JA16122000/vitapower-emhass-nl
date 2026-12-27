@@ -25,6 +25,19 @@ class Release(NamedTuple):
     downloads: int | None
 
 
+def version_key(tag):
+    """Use the VitaPower version, independent of upload or backfill order."""
+    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:(b|rc)([1-9][0-9]*)|-beta)?", tag)
+    if not match:
+        return ()
+    first, second, third, kind, sequence = match.groups()
+    if int(first) >= 1000 and (len(first) != 4 or int(first) < 2027
+                              or not 1 <= int(second) <= 12 or second.startswith("0")):
+        return ()
+    stage = 0 if kind == "b" or tag.endswith("-beta") else 1 if kind == "rc" else 2
+    return int(first), int(second), int(third), stage, int(sequence or 0)
+
+
 def releases():
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "VitaPower-statistieken"}
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -66,7 +79,10 @@ def parse_release(item):
         downloads = matches[0]["download_count"]
         if type(downloads) is not int or downloads < 0:
             raise ValueError(f"Ongeldige downloadteller voor {tag}.")
-    return Release(tag, published.astimezone(timezone.utc), item["prerelease"], downloads)
+    key = version_key(tag)
+    # Either the GitHub flag or a test suffix is enough to exclude a beta.
+    beta = item["prerelease"] is not False or bool(key and key[3] < 2)
+    return Release(tag, published.astimezone(timezone.utc), beta, downloads)
 
 
 def number(count):
@@ -96,14 +112,14 @@ def badge(label, value):
 
 def generate(output, require_version=None):
     # Valideer de volledige reeks voor we de vorige statistieken vervangen.
-    rows = sorted(releases(), key=lambda row: (row.published, row.tag), reverse=True)
+    rows = sorted(releases(), key=lambda row: (version_key(row.tag), row.published, row.tag), reverse=True)
     if not rows or len({row.tag for row in rows}) != len(rows):
         raise ValueError("Geen gepubliceerde releases of dubbele versienamen.")
     counted = [row for row in rows if row.downloads is not None]
     if require_version and not any(row.tag == require_version for row in counted):
         raise ValueError(f"Geen gepubliceerde {ASSET} voor {require_version}.")
     total = number(sum(row.downloads for row in counted) if counted else None)
-    latest = next((row for row in rows if not row.beta), None)
+    latest = next((row for row in rows if not row.beta and version_key(row.tag)), None)
     label = f"downloads {latest.tag}" if latest else "downloads stabiel"
     body = [
         "# Downloads van VitaPower met EMHASS",

@@ -85,6 +85,22 @@ class Policy(unittest.TestCase):
         self.assertIsNone(updater.version_key("main"))
 
 
+    def test_calendar_order_and_separate_channels(self):
+        keys = ["0.6.15", "2027.1.0b1", "2027.1.0b10", "2027.1.0", "2027.1.1",
+                "2027.9.10", "2027.10.0", "2027.12.9", "2028.1.0b1", "2028.1.0"]
+        self.assertEqual(sorted(reversed(keys), key=updater.version_key), keys)
+        for invalid in ("2026.12.0", "2027.0.0", "2027.13.0", "2027.01.0", "2027.1.0b0",
+                        "2027.1.0b", "2027.1.0.b1", "1" * 5000 + ".2.3"):
+            self.assertIsNone(updater.version_key(invalid))
+        rows = [release("2027.1.0"), release("2027.1.1b2"), release("2027.1.2b3", prerelease=False),
+                release("2027.2.0", prerelease=True), release("2027.3.0", draft=True),
+                release("2027.4.0rc1"), release("2028.1.0", prerelease=None)]
+        self.assertEqual(updater.newest_release(rows)["tag_name"], "2027.1.0")
+        self.assertEqual(updater.newest_release(rows, True)["tag_name"], "2027.1.1b2")
+        self.assertIsNone(updater.newest_release(rows[1:]))
+        self.assertEqual(updater.INTERVAL.total_seconds(), 300)
+
+
 class Transactions(unittest.TestCase):
     def test_changed_installer_requires_restart_before_any_new_script_executes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -179,7 +195,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         drivers = patch.object(updater, "release_driver", return_value="managed")
         self.driver_preflight = drivers.start()
         self.addCleanup(drivers.stop)
-        disk = patch.object(updater, "disk_version", return_value="0.5.0b25")
+        disk = patch.object(updater, "disk_version", return_value="0.5.25")
         self.disk = disk.start()
         self.addCleanup(disk.stop)
         preview = patch.object(updater, "prepare_release", return_value=object())
@@ -192,12 +208,154 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         async def executor(fn, *args):
             return fn(*args)
         self.hass.async_add_executor_job = executor
-        self.manager = self.manager_for("0.5.0b24")
+        self.manager = self.manager_for("0.5.24")
         registry.async_get_entity_id.return_value = "update.marketplace_vitapower"
         self.addCleanup(lambda: setattr(registry.async_get_entity_id, "return_value", None))
         boundary = patch.dict(sys.modules, {"homeassistant.components": stubs["homeassistant.components"]})
         boundary.start()
         self.addCleanup(boundary.stop)
+
+    def use_releases(self, *rows):
+        self.manager.fetch_latest = updater.ReleaseUpdater.fetch_latest.__get__(self.manager)
+        response = Mock()
+        response.json = AsyncMock(return_value=list(rows))
+        client = Mock()
+        client.get.return_value = AsyncMock()
+        client.get.return_value.__aenter__.return_value = response
+        clients = patch.object(updater, "async_get_clientsession", return_value=client)
+        clients.start()
+        self.addCleanup(clients.stop)
+
+    async def test_legacy_beta_setting_migrates_only_to_visibility(self):
+        self.entry.data.update(auto_update_prereleases=True, release_update_applied="0.5.24")
+        self.hass.is_running = False
+        self.entry.async_on_unload = Mock()
+        self.manager.start()
+        self.assertTrue(self.manager.show_betas)
+        self.assertFalse(self.entry.data["auto_update_prereleases"])
+        self.use_releases(release("2027.1.0b1"), release("0.5.24"))
+        await self.manager.check()
+        await self.manager.check(install=True)
+        self.assertEqual(self.manager.latest["tag_name"], "0.5.24")
+        self.assertEqual(self.manager.beta_offer["tag_name"], "2027.1.0b1")
+        self.manager.set_show_betas(False)
+        self.assertIsNone(self.manager.beta_offer)
+        self.assertFalse(await self.manager.install_beta("2027.1.0b1"))
+        self.assertTrue(self.manager.enabled)
+        self.hass.services.async_call.assert_not_awaited()
+        self.manager.release_control.assert_not_awaited()
+        self.entry.data.pop("auto_update_enabled")
+        self.assertFalse(self.manager.enabled)
+
+    async def test_stable_wins_even_when_a_newer_beta_is_visible(self):
+        self.manager.set_show_betas(True)
+        self.use_releases(release("0.5.25"), release("2027.1.0b2"))
+        self.preview.return_value = None
+        await self.manager.check()
+        self.assertEqual(self.manager.pending["version"], "0.5.25")
+        self.assertNotIn("confirmed_beta", self.manager.pending)
+
+    async def test_beta_is_pinned_and_continues_only_that_transaction_after_restart(self):
+        self.entry.data.update(show_beta_releases=True, auto_update_enabled=False, release_update_applied="0.5.24")
+        target = "2027.1.0b1"
+        self.use_releases(release("0.5.24"), release(target))
+        await self.manager.check()
+        self.assertFalse(await self.manager.install_beta("2027.1.0b2"))
+        self.hass.services.async_call.assert_not_awaited()
+        self.preview.return_value = None
+        with patch.object(updater, "disk_version", side_effect=["0.5.24", target, target, target]):
+            self.assertTrue(await self.manager.install_beta(target))
+        self.hass.services.async_call.assert_any_await("update", "install", {
+            "entity_id": "update.marketplace_vitapower", "version": target}, blocking=True)
+        self.assertEqual(self.manager.pending["confirmed_beta"], target)
+        after = self.manager_for(target)
+        async def new_release():
+            after.latest = release("0.5.24")
+            after.beta = release("2027.1.0b2")
+        after.fetch_latest = new_release
+        with patch.object(updater, "apply_release", return_value={"changed": [], "driver_backup": None}), \
+             patch.object(updater, "verify_release"):
+            await after.check()
+        self.assertFalse(after.pending)
+        self.assertEqual(self.entry.data["release_update_applied"], target)
+        self.assertEqual(after.beta_offer["tag_name"], "2027.1.0b2")
+        self.entry.data["auto_update_enabled"] = True
+        await after.check()
+        self.assertFalse(after.pending)
+        self.assertFalse(await after.install_beta(target))
+
+    async def test_confirmation_is_invalid_after_publication_changes(self):
+        self.entry.data.update(show_beta_releases=True)
+        for row in (release("2027.1.0b2"), release("2027.1.0"), release("2027.1.0b1", draft=True),
+                    release("2027.1.0b1", prerelease=False)):
+            self.manager.beta = release("2027.1.0b1")
+            self.manager.latest = release("0.5.24")
+            self.use_releases(release("0.5.24"), row)
+            self.assertFalse(await self.manager.install_beta("2027.1.0b1"))
+        self.manager.release_control.assert_not_awaited()
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_beta_without_matching_approval_cannot_resume_or_download(self):
+        for stage in ("download", "activate", "verify"):
+            self.entry.data["release_update_pending"] = {
+                "version": "2027.1.0b2", "stage": stage, "confirmed_beta": "2027.1.0b1"}
+            await self.manager.check()
+            self.assertIsNotNone(self.manager.error)
+        self.manager.release_control.assert_not_awaited()
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_stable_supersedes_installed_beta_and_calendar_preview_runs(self):
+        for old, new in (("0.6.15", "2027.1.0"), ("2027.1.0b10", "2027.1.0"),
+                         ("2027.9.3", "2027.10.0"), ("2027.12.7", "2028.1.0")):
+            self.entry.data.update(release_update_applied=old, release_update_pending=None)
+            self.manager = self.manager_for(old)
+            self.use_releases(release(new), release(new + "b10"))
+            self.disk.return_value = new
+            self.preview.reset_mock()
+            self.preview.return_value = None
+            await self.manager.check()
+            self.preview.assert_called_once()
+            self.assertEqual(self.manager.pending["version"], new)
+
+    async def test_no_repeat_of_a_fresh_install_or_incomplete_setup(self):
+        self.manager.running_version = "0.5.25"
+        with patch.object(updater, "verify_release", side_effect=ValueError("incomplete")):
+            await self.manager.check()
+        self.assertNotIn("release_update_applied", self.entry.data)
+        with patch.object(updater, "verify_release") as verify:
+            await self.manager.check()
+            verify.assert_called_once()
+        self.assertEqual(self.entry.data.pop("release_update_applied"), "0.5.25")
+        self.manager.running_version = "0.5.24"
+        self.entry.data.pop("installation_mode")
+        await self.manager.check()
+        self.hass.services.async_call.assert_not_awaited()
+        self.manager.release_control.assert_not_awaited()
+
+    async def test_manual_beta_not_replaced_by_stable_during_restart_when_auto_is_off(self):
+        target = "2027.1.0b1"
+        self.entry.data.update(auto_update_enabled=False, release_update_pending={
+            "stage": "verify", "version": target, "confirmed_beta": target, "resume": False})
+        self.manager.running_version = target
+        self.use_releases(release("2027.1.0"), release(target))
+        with patch.object(updater, "verify_release") as verify:
+            await self.manager.check()
+            verify.assert_called_once()
+        self.assertEqual(self.entry.data["release_update_applied"], target)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_many_newer_betas_do_not_hide_stable_release(self):
+        rows = [release(f"2027.1.0b{n}") for n in range(1, 31)]
+        response = Mock()
+        response.json = AsyncMock(side_effect=[rows, release("0.6.15")])
+        client = Mock()
+        client.get.return_value = AsyncMock()
+        client.get.return_value.__aenter__.return_value = response
+        with patch.object(updater, "async_get_clientsession", return_value=client):
+            await updater.ReleaseUpdater.fetch_latest(self.manager)
+        self.assertEqual(self.manager.latest["tag_name"], "0.6.15")
+        self.assertEqual(self.manager.beta["tag_name"], "2027.1.0b30")
+        self.assertTrue(client.get.call_args.args[0].endswith("/releases/latest"))
 
     async def test_startup_listener_has_one_owner_until_unload(self):
         # Core emits started once. A self-removing listener must not also be
@@ -243,14 +401,14 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         manager.validate = AsyncMock()
         manager.maybe_resume = AsyncMock()
         async def fetch():
-            manager.latest = release("0.5.0b25")
-            manager.published_versions = {"0.5.0b25", "0.5.0b26"}
+            manager.latest = release("0.5.25")
+            manager.published_versions = {"0.5.25", "0.5.26"}
         manager.fetch_latest = fetch
         return manager
 
     async def test_compatible_upgrade_prepares_before_hold_and_verifies_after_one_restart(self):
         events = []
-        self.disk.return_value = "0.5.0b24"
+        self.disk.return_value = "0.5.24"
         reviewed = object()
         async def service(domain, action, data, **kwargs):
             events.append(action)
@@ -276,39 +434,39 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.entry.data["driver_backup"], "backup")
             verify.assert_not_called()
             self.hass.data = {}
-            second = self.manager_for("0.5.0b25")
+            second = self.manager_for("0.5.25")
             await second.check()
             verify.assert_called_once()
             second.validate.assert_awaited_once()
             self.assertEqual(events.count("restart"), 1)
             self.assertIsNone(second.pending)
-            self.assertEqual(self.entry.data["release_update_applied"], "0.5.0b25")
+            self.assertEqual(self.entry.data["release_update_applied"], "0.5.25")
             self.assertTrue(self.entry.data["release_update_resume"])
 
     async def test_incompatible_installer_uses_two_restart_boundaries_and_only_then_marks_applied(self):
         self.preview.return_value = None
-        versions = iter(("0.5.0b24", "0.5.0b25", "0.5.0b25", "0.5.0b25"))
+        versions = iter(("0.5.24", "0.5.25", "0.5.25", "0.5.25"))
         with patch.object(updater, "disk_version", side_effect=lambda: next(versions)), \
              patch.object(updater, "apply_release", return_value={"changed": ["packages/control"], "driver_backup": "backup"}) as apply, \
              patch.object(updater, "verify_release") as verify:
             await self.manager.check()
             self.hass.services.async_call.assert_any_await("update", "install", {
-                "entity_id": "update.marketplace_vitapower", "version": "0.5.0b25"}, blocking=True)
+                "entity_id": "update.marketplace_vitapower", "version": "0.5.25"}, blocking=True)
             self.assertEqual(self.entry.data["release_update_pending"]["stage"], "activate")
             self.assertNotIn("release_update_applied", self.entry.data)
             apply.assert_not_called()  # Changed installer must load first.
             self.hass.data = {}  # First actual HA restart.
-            second = self.manager_for("0.5.0b25")
+            second = self.manager_for("0.5.25")
             await second.check()
             self.assertEqual(self.entry.data["release_update_pending"]["stage"], "verify")
             self.assertEqual(self.entry.data["driver_backup"], "backup")
             verify.assert_not_called()
             self.hass.data = {}  # Driver and package restart.
-            third = self.manager_for("0.5.0b25")
+            third = self.manager_for("0.5.25")
             await third.check()
             verify.assert_called_once()
             self.assertIsNone(self.entry.data["release_update_pending"])
-            self.assertEqual(self.entry.data["release_update_applied"], "0.5.0b25")
+            self.assertEqual(self.entry.data["release_update_applied"], "0.5.25")
             self.assertTrue(self.entry.data["release_update_resume"])
             self.assertEqual(sum(call.args[:2] == ("homeassistant", "restart") for call in self.hass.services.async_call.await_args_list), 2)
 
@@ -317,7 +475,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         await self.manager.check()
         self.manager.release_control.assert_not_awaited()
         self.entry.data["auto_update_enabled"] = True
-        self.manager.running_version = "0.5.0b26"
+        self.manager.running_version = "0.5.26"
         await self.manager.check()
         self.manager.release_control.assert_not_awaited()
         self.manager.fetch_latest = AsyncMock(side_effect=ConnectionError("private detail"))
@@ -326,7 +484,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private detail", self.manager.error)
 
     async def test_discovery_warning_threshold_and_recovery(self):
-        self.entry.data["release_update_applied"] = "0.5.0b25"
+        self.entry.data["release_update_applied"] = "0.5.25"
         notification.async_create.reset_mock()
         notification.async_dismiss.reset_mock()
         self.manager.fetch_latest = AsyncMock(side_effect=TimeoutError("private URL"))
@@ -341,7 +499,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private URL", self.manager.error)
         self.manager.release_control.assert_not_awaited()
         async def recover():
-            self.manager.latest = release("0.5.0b25")
+            self.manager.latest = release("0.5.25")
         self.manager.fetch_latest = recover
         await self.manager.check()
         self.assertEqual(self.manager.check_failures, 0)
@@ -361,14 +519,14 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.entry.data["release_update_pending"])
 
     async def test_preparation_errors_leave_control_and_profile_alone(self):
-        self.disk.return_value = "0.5.0b24"
+        self.disk.return_value = "0.5.24"
         self.hass.services.async_call.side_effect = TimeoutError("private URL")
         await self.manager.check()
         self.assertIsNone(self.manager.pending)
         self.assertIn("voorbereiding", self.manager.error)
         self.assertNotIn("private", self.manager.error)
         self.manager.release_control.assert_not_awaited()
-        self.disk.return_value = "0.5.0b25"
+        self.disk.return_value = "0.5.25"
         self.preview.side_effect = ValueError("private config")
         await self.manager.check()
         self.assertIsNone(self.manager.pending)
@@ -381,7 +539,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         def version():
             if self.preview.called:
                 self.entry.data.update(auto_update_enabled=False)
-            return "0.5.0b25"
+            return "0.5.25"
         self.disk.side_effect = version
         await self.manager.check()
         self.assertIsNone(self.manager.pending)
@@ -389,8 +547,8 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_disabling_while_recovering_cancels_automatic_resume(self):
-        self.entry.data["release_update_pending"] = {"version": "0.5.0b25", "stage": "download", "resume": True}
-        self.disk.return_value = "0.5.0b24"
+        self.entry.data["release_update_pending"] = {"version": "0.5.25", "stage": "download", "resume": True}
+        self.disk.return_value = "0.5.24"
         async def service(domain, action, data, **kwargs):
             if action == "install":
                 self.disk.return_value = data["version"]
@@ -414,9 +572,9 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         async def fetch():
             gate.set()
             await asyncio.sleep(0.01)
-            self.manager.latest = release("0.5.0b25")
+            self.manager.latest = release("0.5.25")
         self.manager.fetch_latest = fetch
-        with patch.object(updater, "disk_version", return_value="0.5.0b25"), \
+        with patch.object(updater, "disk_version", return_value="0.5.25"), \
              patch.object(updater, "apply_release", return_value={"changed": [], "driver_backup": None}), \
              patch.object(updater, "verify_release"):
             first = asyncio.create_task(self.manager.check())
@@ -426,29 +584,29 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.manager.release_control.assert_awaited_once()
 
     async def test_newer_published_component_finishes_an_older_held_transaction(self):
-        self.entry.data["release_update_pending"] = {"version": "0.5.0b25", "stage": "activate", "resume": True}
-        manager = self.manager_for("0.5.0b26")
+        self.entry.data["release_update_pending"] = {"version": "0.5.25", "stage": "activate", "resume": True}
+        manager = self.manager_for("0.5.26")
         with patch.object(updater, "apply_release", return_value={"changed": [], "driver_backup": None}), \
              patch.object(updater, "verify_release"):
             await manager.check()
-        self.assertEqual(self.entry.data["release_update_applied"], "0.5.0b26")
+        self.assertEqual(self.entry.data["release_update_applied"], "0.5.26")
         self.assertIsNone(self.entry.data["release_update_pending"])
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_different_disk_version_cannot_cause_a_restart_loop(self):
-        self.entry.data["release_update_pending"] = {"version": "0.5.0b26", "stage": "activate", "resume": True}
-        with patch.object(updater, "disk_version", return_value="0.5.0b25"):
+        self.entry.data["release_update_pending"] = {"version": "0.5.26", "stage": "activate", "resume": True}
+        with patch.object(updater, "disk_version", return_value="0.5.25"):
             await self.manager.check()
         self.assertIsNotNone(self.manager.error)
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_published_repair_supersedes_a_held_release_without_arming(self):
-        self.entry.data["release_update_pending"] = {"version": "0.5.0b24", "stage": "activate", "resume": True}
-        with patch.object(updater, "disk_version", return_value="0.5.0b25"), \
+        self.entry.data["release_update_pending"] = {"version": "0.5.24", "stage": "activate", "resume": True}
+        with patch.object(updater, "disk_version", return_value="0.5.25"), \
              patch.object(updater, "apply_release", return_value={"changed": [], "driver_backup": None}), \
              patch.object(updater, "verify_release"):
             await self.manager.check()
-        self.assertEqual(self.entry.data["release_update_pending"]["version"], "0.5.0b25")
+        self.assertEqual(self.entry.data["release_update_pending"]["version"], "0.5.25")
         self.assertEqual(self.entry.data["release_update_pending"]["stage"], "activate")
         self.assertTrue(self.entry.data["release_update_pending"]["resume"])
         self.hass.services.async_call.assert_awaited_once_with("homeassistant", "restart", {}, blocking=True)

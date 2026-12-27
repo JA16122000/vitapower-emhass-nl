@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from ipaddress import IPv4Address, IPv4Network
 from datetime import UTC, datetime
 from functools import partial
@@ -119,6 +120,9 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.review = None
         self.load_error = False
         self.install_mode = None
+        self.update_preferences = {}
+        self.beta_version = None
+        self.beta_manager = None
         self.read_only_preview = None
         self.install_preview = None
         self.install_result = {}
@@ -185,9 +189,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             if "pending_helpers" in entry_data:
                 data["pending_helpers"] = {**editing.data.get("pending_helpers", {}), **entry_data["pending_helpers"]}
             return self.async_update_reload_and_abort(editing, data=data)
-        if entry_data and entry_data.get("read_only"):
+        # Only new entries use the choices on the first page. Reconfiguration
+        # above preserves existing settings, including absent legacy keys.
+        entry_data = {**(entry_data or {}), **self.update_preferences}
+        if entry_data.get("read_only"):
             return self.async_create_entry(title=TITLE, data=entry_data, description="read_only")
-        return self.async_create_entry(title=TITLE, data=entry_data or {})
+        return self.async_create_entry(title=TITLE, data=entry_data)
 
     async def async_step_user(self, user_input=None):
         if not self._editing():
@@ -201,6 +208,17 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         route = user_input and user_input["route"]
         configured = bool(self.before.get("suppliers")) and not self.load_error
         editing = self._editing()
+        err = {}
+        if not editing and user_input is not None:
+            beta = user_input.get("show_beta_releases")
+            if beta not in ("yes", "no"):
+                err["show_beta_releases"] = "choose_beta_visibility"
+                route = None
+            else:
+                self.update_preferences = {
+                    "auto_update_enabled": user_input.get("auto_update_enabled", True) is True,
+                    "show_beta_releases": beta == "yes",
+                }
         can_ev = (configured and editing and editing.data.get("installation_mode") == "guided"
                   and not editing.data.get("read_only") and not editing.data.get("profile_change_pending")
                   and self.before.get("confirmed_profile") in INSTALLATION_PROFILES)
@@ -209,6 +227,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                       and self.before.get("planner", {}).get("model", {}).get("installation_profile") in (None, "monitor_only"))
         if route == "status":
             return self._finish()
+        if route == "install_beta" and editing:
+            return await self.async_step_install_beta()
         if route and self._installation_busy():
             err = {"base": "busy"}
         elif route == "read_only":
@@ -227,8 +247,6 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             self.install_mode = "monitor" if route == "monitor" else "guided"
             self.install_preview = None
             return await self.async_step_install()
-        else:
-            err = {}
         counters = daily_energy_entities(er.async_get(self.hass), self.before)
         checks = check_installation(self.hass, config=self.before, daily_energy=counters,
                                     installation_mode=editing.data.get("installation_mode") if editing else None,
@@ -247,11 +265,51 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         if can_ev:
             routes.insert(1, "ev_priority")
         routes.append("observations")
-        return self._form("user", {vol.Required("route", default=routes[0]): translated_choice(
-            "existing_route" if configured else "new_route", routes)}, err, checks=findings)
+        if editing and self._beta_offer()[1]:
+            routes.append("install_beta")
+        fields = {vol.Required("route", default=routes[0]): translated_choice(
+            "existing_route" if configured else "new_route", routes)}
+        if not editing:
+            fields[vol.Required("auto_update_enabled", default=True)] = sel.BooleanSelector()
+            fields[vol.Required("show_beta_releases")] = translated_choice("beta_visibility", ["yes", "no"])
+        return self._form("user", fields, err, checks=findings)
 
     async def async_step_reconfigure(self, user_input=None):
         return await self.async_step_user(user_input)
+
+    def _beta_offer(self):
+        entry = self._editing()
+        runtime = getattr(entry, "runtime_data", None)
+        manager = runtime.get("release_updater") if isinstance(runtime, dict) else None
+        offer = getattr(manager, "beta_offer", None)
+        version = offer.get("tag_name") if isinstance(offer, dict) else None
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+b[0-9]+", version):
+            return None, None
+        return manager, version
+
+    async def async_step_install_beta(self, user_input=None):
+        """Only the exact version shown in this flow may be confirmed."""
+        if user_input is not None and user_input.get("confirm") is not True:
+            self.beta_manager = None
+            return self.async_abort(reason="beta_cancelled")
+        manager, version = self._beta_offer()
+        if not version:
+            return self.async_abort(reason="beta_unavailable")
+        if user_input is None:
+            self.beta_manager, self.beta_version = manager, version
+            return self._form("install_beta", {
+                vol.Required("confirm", default=False): sel.BooleanSelector(),
+            }, version=version,
+                release_url=f"https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/{version}")
+        if manager is not self.beta_manager or version != self.beta_version:
+            return self.async_abort(reason="beta_changed")
+        # Consume this confirmation before awaiting the installation.
+        self.beta_manager = None
+        try:
+            accepted = await manager.install_beta(self.beta_version)
+        except (HomeAssistantError, OSError, ValueError, RuntimeError):
+            accepted = False
+        return self.async_abort(reason="beta_started" if accepted is True else "beta_failed")
 
     def _read_only_blocked(self):
         # A disabled driver, a pending guided install or a controller with missing
