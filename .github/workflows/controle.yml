@@ -1,10 +1,15 @@
 name: Pakket controleren
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: [downloadstatistieken]
+  pull_request:
 permissions:
   contents: read
 jobs:
   controle:
     runs-on: ubuntu-latest
+    outputs:
+      asset_sha: ${{ steps.release_zip.outputs.sha }}
     timeout-minutes: 55
     env:
       CORE_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
@@ -33,7 +38,11 @@ jobs:
       - name: Bouw de distributie en controleer de ZIP-bestanden
         run: |
           python tools/maak_uitgave.py "$RUNNER_TEMP/vp-uitgave"
+          python tools/maak_release_zip.py "$RUNNER_TEMP/vp-uitgave"
           for bestand in "$RUNNER_TEMP"/vp-uitgave/*.zip; do unzip -tq "$bestand"; done
+      - name: Bewaar de vingerafdruk van de te testen Marktplaats-ZIP
+        id: release_zip
+        run: echo "sha=$(sha256sum "$RUNNER_TEMP/vp-uitgave/vitapower_setup.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Controleer HA-configuratie in een lege Core-installatie
         shell: bash
         run: |
@@ -64,14 +73,14 @@ jobs:
           touch "$testmap/.vp-core-smoke"
           docker run --rm --network none -v "$testmap:/config" -v "$PWD/tests:/qa:ro" --entrypoint python \
             "$CORE_IMAGE" /qa/core_smoke.py
-      - name: Installeer beide Marktplaatsroutes vanaf alleen de integratiemap en herstart Core
+      - name: Installeer beide Marktplaatsroutes uit de release-ZIP en herstart Core
         shell: bash
         run: |
           set -euo pipefail
           for route in monitor guided; do
             testmap="$(mktemp -d)"
-            mkdir "$testmap/custom_components"
-            cp -R custom_components/vitapower_setup "$testmap/custom_components/"
+            mkdir -p "$testmap/custom_components/vitapower_setup"
+            unzip -q "$RUNNER_TEMP/vp-uitgave/vitapower_setup.zip" -d "$testmap/custom_components/vitapower_setup"
             cat > "$testmap/configuration.yaml" <<'YAML'
           default_config:
           homeassistant:
@@ -111,6 +120,8 @@ jobs:
       - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235
   publish-release:
     needs: [controle, hacs, hassfest]
+    outputs:
+      version: ${{ steps.publicatie.outputs.version }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -121,8 +132,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Publiceer de geteste versie met de bijbehorende versienotities
+        id: publicatie
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSET_SHA: ${{ needs.controle.outputs.asset_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -136,11 +149,31 @@ jobs:
           fi
           notes="docs/releases/$version.md"
           [[ -s "$notes" ]] || { echo "Versienotities voor $version ontbreken."; exit 1; }
-          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          asset="$RUNNER_TEMP/vitapower_setup.zip"
+          python3 tools/maak_release_zip.py "$RUNNER_TEMP"
+          echo "$ASSET_SHA  $asset" | sha256sum --check -
+          verify_asset() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$version" |
+              jq -e --arg hash "sha256:$ASSET_SHA" '
+                [.assets[] | select(.name == "vitapower_setup.zip" and .state == "uploaded" and .digest == $hash)] | length == 1'
+          }
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            verify_asset
+            exit 0
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" >/dev/null 2>&1; then
             echo "De tag bestaat al. Controleer de bijbehorende release op GitHub."
             exit 1
           fi
           python3 tools/prepare_upstream_release.py --github-notes "$notes" --output "$RUNNER_TEMP/vp-github-release.md"
-          gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "$version" "$asset" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             "${flags[@]}" --title "VitaPower met EMHASS $version" --notes-file "$RUNNER_TEMP/vp-github-release.md"
+          verify_asset
+  statistieken:
+    needs: publish-release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/downloads.yml
+    with:
+      version: ${{ needs.publish-release.outputs.version }}

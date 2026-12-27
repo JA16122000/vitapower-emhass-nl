@@ -1,0 +1,54 @@
+name: Downloadstatistieken
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vitapower-downloadstatistieken
+  cancel-in-progress: false
+
+jobs:
+  bijwerken:
+    if: github.ref == 'refs/heads/main' && github.repository == 'JA16122000/vitapower-emhass-nl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Werk alleen het openbare versieoverzicht en de badges bij
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          branch=downloadstatistieken
+          out="$(mktemp -d)"
+          git init -q -b "$branch" "$out"
+          git -C "$out" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$out" config credential.helper '!gh auth git-credential'
+          git -C "$out" config user.name 'github-actions[bot]'
+          git -C "$out" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          heads="$(git -C "$out" ls-remote --heads origin "refs/heads/$branch")"
+          if [[ -n "$heads" ]]; then
+            git -C "$out" fetch -q --depth=1 origin "refs/heads/$branch"
+            git -C "$out" reset --soft FETCH_HEAD
+            git -C "$out" read-tree HEAD
+          fi
+          python3 tools/downloadstatistieken.py --output "$out" --require-version "${VERSION:-0.6.13}"
+          git -C "$out" add -- README.md downloads.csv totaal.svg laatste.svg
+          if ! git -C "$out" diff --cached --quiet; then
+            git -C "$out" commit -qm "Werk de downloadcijfers van VitaPower bij"
+            git -C "$out" push origin "HEAD:refs/heads/$branch"
+          fi
