@@ -15,6 +15,209 @@ def numeric(value):
     return (type(value) is int and abs(value) <= 10**15) or (type(value) is float and isfinite(value))
 
 
+class DischargeWatch:
+    """Compare acknowledged discharge with fresh AC. Only restrict the single writer.
+
+    No new command, release, mode change or stored permission. Even a retry
+    is just a ceiling on a new, independently permitted house request.
+    """
+    def __init__(self):
+        self.status = "idle"
+        self.since = self.last_ac = self.phase_at = self.zero_at = None
+        self.request = self.retries = self.samples = self.good = 0
+        self.events = self.attempts = self.recovered = self.failed = 0
+        self.rearming = False
+        self.normal_since = None
+        self.retry_limit = None
+        self.eligible_since = None
+        self.interrupted = 0
+        self.last = None
+        self.cutoff = None
+        self.held_floor = self.above_ts = None
+        self.near_since = self.near_target = None
+
+    def clear(self, status="idle"):
+        self.status = status
+        self.cutoff = None
+        self.near_since = self.near_target = None
+        self.eligible_since = None
+        self.retry_limit = None
+        self.since = self.phase_at = self.zero_at = None
+        self.request = self.retries = self.samples = self.good = 0
+
+    def report(self, now, ac):
+        status = self.status
+        messages = {
+            "stalled": "Opdracht bevestigd, maar geen ontlading gemeten. Controleer de omvormer.",
+            "near_floor": "Afgifte uitgebleven bij de ontlaadgrens. Geen herpoging bij deze grens.",
+            "retry_wait": "Wachten op bevestigde rust en verse metingen.",
+            "retry": "Eén begrensde poging voor het huisverbruik.",
+            "blocked": "Automatische ontlading gepauzeerd. Controleer de omvormer. Laden blijft mogelijk.",
+        }
+        return dict(status=status, fault=status in messages, requested_w=self.request,
+                    measured_w=ac if numeric(ac) else None, retries=self.retries,
+                    duration_s=int(max(0, now-self.since)) if self.since is not None else 0,
+                    reason=messages.get(status, ""), events=self.events, attempts=self.attempts,
+                    retry_limit_w=self.retry_limit, recovered=self.recovered, failed=self.failed,
+                    interrupted=self.interrupted, last=self.last, target_pct=self.cutoff, held_floor_pct=self.held_floor,
+                    soc_pct=self.last.get("soc_pct") if self.cutoff is not None else None)
+
+    def block(self, now, interrupted=False):
+        self.status = "blocked"
+        if interrupted:
+            self.interrupted += 1
+        else:
+            self.failed += 1
+        self.last = dict(at=now, result="interrupted" if interrupted else "blocked",
+                         requested_w=self.request, retry_limit_w=self.retry_limit)
+
+    def observe(self, now, v, *, auto, allowed, valid, reset=False, guard_floor=False):
+        ac, ack, ta, tg, tc = (v.get(k) for k in ("ac", "ack", "ta", "tg", "tc"))
+        guarded = self.status in ("near_floor", "retry_wait", "retry", "blocked")
+        if reset or (guarded and not auto):
+            self.clear()
+            self.held_floor = self.above_ts = None
+            self.rearming = False
+            self.normal_since = None
+            self.last_ac = None
+            return self.report(now, ac)
+        fresh = (valid and all(numeric(x) for x in (ac, ack, ta, tg, tc, v.get("grid")))
+                 and 0 <= now-ta <= 2.5 and 0 <= now-tg <= 2.5
+                 and abs(ta-tg) <= 2 and 0 <= now-tc <= 8)
+        gap = self.last_ac is not None and (not numeric(ta) or ta < self.last_ac or ta-self.last_ac > 4)
+        if not fresh or gap:
+            self.near_since = self.near_target = self.above_ts = None
+            self.normal_since = None
+            self.eligible_since = None
+            if not guarded and (gap or self.last_ac is None or now-self.last_ac > 4):
+                self.clear("unknown")
+            if self.status == "retry" and (gap or not valid or now-self.phase_at > 30):
+                self.block(now, interrupted=True)
+            self.zero_at = None
+            self.good = 0
+            if gap:
+                self.last_ac = None
+            return self.report(now, ac)
+        # A return to confirmed zero ends the attempt even if the same
+        # physical reading is still current. Do not start another ramp.
+        if self.status == "retry" and self.retry_limit is not None and ack == 0:
+            self.block(now, interrupted=True)
+        if self.last_ac == ta:
+            return self.report(now, ac)
+        self.last_ac = ta
+        soc, target = v.get("soc"), v.get("ack_target")
+        if self.held_floor is not None:
+            ts = v.get("ts")
+            if not (numeric(soc) and soc > self.held_floor+.400001 and numeric(ts) and 0 <= now-ts <= 20):
+                self.above_ts = None
+            elif self.above_ts is None:
+                self.above_ts = ts
+            elif ts > self.above_ts:
+                self.held_floor = self.above_ts = None
+        if self.status == "near_floor":
+            # A zero readback can carry the current SoC as its target.
+            # Keep the original discharge cutoff across new plans and gaps.
+            if self.held_floor is None:
+                self.clear()
+            elif allowed and ack == 0 and self.request >= 100 and numeric(v.get("minimum")) and (
+                    ceil(v["minimum"]*2.5)/2.5 < self.cutoff):
+                # A planned house request with a genuinely lower cutoff
+                # still has to wait for rest and pass the bounded retry.
+                self.status, self.phase_at = "retry_wait", now
+                self.cutoff = None
+            return self.report(now, ac)
+        if self.rearming:
+            # Two good retry samples allow normal regulation, not a new
+            # attempt. Require a full minute of actual supply to rearm.
+            if ack > 0 and ac < -45:
+                self.rearming = False
+            if ack <= -50 and ac > 45 and abs(ac+ack) <= max(45, -ack*.15):
+                if self.normal_since is None:
+                    self.normal_since = ta
+                if ta-self.normal_since >= 60:
+                    self.rearming = False
+            else:
+                self.normal_since = None
+        if self.status == "blocked":
+            # Mere zero readbacks, price changes or new P1 telegrams must
+            # not rearm a failed request. A real charge starts a new cycle.
+            if ack > 0 and ac < -45:
+                self.clear()
+            return self.report(now, ac)
+        if guarded:
+            if self.status == "retry_wait":
+                if ack > 0 and ac < -45:
+                    self.clear()
+                elif not allowed or ack != 0 or abs(ac) > 45 or min(ta, tg, tc) <= self.phase_at:
+                    self.zero_at = None
+                    if ack < 0 and now-self.phase_at > 30:
+                        self.block(now, interrupted=True)
+                elif self.zero_at is None:
+                    self.zero_at = ta
+                elif min(ta, tg, tc) >= self.zero_at+15 and v["grid"] >= 120:
+                    self.status, self.phase_at = "retry", now
+            else:
+                if (not allowed or ack > 0 or ac < -45 or v["grid"] < -45
+                        or ack < -min(300, self.request, self.retry_limit or 300)):
+                    self.block(now, interrupted=True)
+                elif now-self.phase_at > 30:
+                    self.block(now, interrupted=self.retry_limit is None)
+                else:
+                    if ack < 0:
+                        if self.retry_limit is None:
+                            self.retries = 1
+                            self.attempts += 1
+                        self.retry_limit = -ack
+                    ok = (min(ta, tg, tc) > self.phase_at and ack <= -50 and ac > 45
+                          and abs(ac+ack) <= max(45, -ack*.15))
+                    self.good = self.good+1 if ok else 0
+                    if self.good >= 2:
+                        self.recovered += 1
+                        self.last = dict(at=now, result="recovered", requested_w=self.request,
+                                         retry_limit_w=self.retry_limit, ac_w=ac)
+                        self.rearming = True
+                        self.normal_since = None
+                        self.clear("ok")
+            return self.report(now, ac)
+        if ack > -50 or ac > 45:
+            self.clear("ok" if ack <= -50 else "idle")
+            return self.report(now, ac)
+        if self.since is None:
+            self.since, self.status = ta, "pending"
+        self.samples += 1
+        self.request = -ack
+        if self.status == "pending" and ta-self.since >= 20 and self.samples >= 5:
+            self.status = "stalled"
+            self.events += 1
+            self.last = dict(at=now, result="stalled", requested_w=-ack,
+                             ac_w=ac, grid_w=v["grid"], soc_pct=v.get("soc"),
+                             target_pct=v.get("ack_target"))
+        if (auto and guard_floor and abs(ac) <= 45
+                and numeric(soc) and numeric(target) and 10 <= target < 100
+                and 0 <= soc <= target + .400001):
+            if self.near_target != target:
+                self.near_target, self.near_since = target, ta
+        else:
+            self.near_since = self.near_target = None
+        if self.status == "stalled" and self.near_since is not None and ta-self.near_since >= 20:
+            self.status, self.cutoff, self.held_floor = "near_floor", target, target
+            self.above_ts = None
+            self.last = dict(at=now, result="near_floor", requested_w=-ack, ac_w=ac,
+                             grid_w=v["grid"], soc_pct=soc, target_pct=target)
+            return self.report(now, ac)
+        eligible = auto and allowed and abs(ac) <= 45 and v["grid"] >= 120 and ack <= -100
+        if not eligible:
+            self.eligible_since = None
+        elif self.eligible_since is None:
+            self.eligible_since = ta
+        if self.status == "stalled" and eligible and ta-self.eligible_since >= 25:
+            if self.rearming:
+                self.block(now)
+            else:
+                self.status, self.phase_at = "retry_wait", now
+        return self.report(now, ac)
+
+
 def validated(value, lo, hi, step=0):
     if not numeric(value) or not lo <= value <= hi or (step and abs(round(value/step)-value/step) > 1e-6):
         raise ValueError(f"Kies een geldige waarde tussen {lo:g} en {hi:g}.")

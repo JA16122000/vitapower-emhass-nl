@@ -33,6 +33,142 @@ def rows(q=Q, when=2):
             for i in range(6)]
 
 
+class DischargeWatchTest(unittest.TestCase):
+    def setUp(self):
+        self.watch = r.DischargeWatch()
+
+    def sample(self, t, ack=-2580, ac=-15, grid=574, auto=True, allowed=True,
+               valid=True, reset=False, guard_floor=False, **other):
+        v = dict(ta=t, tc=t, tg=t, ac=ac, grid=grid, ack=ack, soc=20.4, ack_target=15.2)
+        v.update(other)
+        return self.watch.observe(t, v, auto=auto, allowed=allowed, valid=valid, reset=reset, guard_floor=guard_floor)
+
+    def wait(self):
+        for t in range(26):
+            a = self.sample(t, ack=-2580 if t < 16 else -540)
+            self.assertEqual(a["fault"], t >= 20)
+        self.assertEqual(a["status"], "retry_wait")
+        self.assertEqual(a["requested_w"], 540)
+
+    def retry(self):
+        self.wait()
+        for t in range(26, 42):
+            a = self.sample(t, ack=0)
+            self.assertEqual(a["status"], "retry_wait" if t < 41 else "retry")
+        self.assertEqual(a["attempts"], 0)
+
+    def test_recovery_requires_two_physical_samples(self):
+        self.retry()
+        self.assertEqual(self.sample(42, -300, 298)["status"], "retry")
+        self.assertEqual(self.sample(42, -300, 298)["status"], "retry")
+        a = self.sample(43, -300, 297)
+        self.assertEqual((a["status"], a["recovered"], a["events"]), ("ok", 1, 1))
+        self.assertFalse(a["fault"])
+
+    def test_no_loop_if_inverter_remains_idle(self):
+        self.retry()
+        for t in range(42, 500):
+            a = self.sample(t, ack=-300 if t < 74 else 0)
+        self.assertEqual((a["status"], a["attempts"], a["failed"]), ("blocked", 1, 1))
+        self.assertEqual(self.sample(500, 200, -190)["status"], "idle")
+
+    def test_short_recovery_cannot_rearm_a_retry_loop(self):
+        for duration in (2, 59, 62):
+            self.setUp()
+            self.retry()
+            for t in (42, 43):
+                self.sample(t, -300, 297)
+            for t in range(44, 44+duration):
+                self.sample(t, -650, 642)
+            for t in range(44+duration, 70+duration):
+                a = self.sample(t)
+            self.assertEqual(a["attempts"], 1)
+            self.assertEqual(a["status"], "blocked" if duration < 61 else "retry_wait")
+
+    def test_no_retry_without_rest_or_fresh_ack(self):
+        self.wait()
+        for t in range(26, 59):
+            a = self.sample(t, ack=0, tc=24)
+        self.assertEqual((a["status"], a["attempts"]), ("retry_wait", 0))
+
+    def test_interruption_is_not_a_second_start_or_a_failed_discharge(self):
+        self.retry()
+        self.assertEqual(self.sample(42, -180)["retry_limit_w"], 180)
+        for t in range(43, 55):
+            a = self.sample(t, ack=0 if t%2 else -180)
+            self.assertEqual((a["status"], a["attempts"], a["interrupted"], a["failed"]),
+                             ("blocked", 1, 1, 0))
+
+    def test_wait_for_fresh_inputs_and_current_house_plan(self):
+        self.wait()
+        self.assertEqual(self.sample(31, ack=0)["status"], "retry_wait")
+        for t in range(32, 80):
+            a = self.sample(t, ack=0, allowed=t!=48, grid=60)
+            self.assertEqual(a["status"], "retry_wait")
+        self.assertEqual(self.sample(80, ack=0)["status"], "retry")
+
+    def test_eligibility_must_be_continuous(self):
+        for kw in (dict(auto=False), dict(allowed=False), dict(ac=-2200)):
+            self.setUp()
+            for t in range(27):
+                self.sample(t, **kw)
+            for t in range(27, 52):
+                self.assertEqual(self.sample(t)["status"], "stalled")
+            self.assertEqual(self.sample(52)["status"], "retry_wait")
+
+    def test_last_step_holds_original_floor_across_zero_and_missing_measurements(self):
+        for target in (15.2, 20):
+            self.setUp()
+            for t in range(21):
+                a = self.sample(t, ack=-610, ac=-15, grid=611, allowed=False, guard_floor=True,
+                                ack_target=target, soc=target+.4)
+                self.assertEqual(a["status"], "pending" if t < 20 else "near_floor")
+            for t in range(21, 155):
+                a = self.sample(t, ack=0, ack_target=target+.4, soc=target+.4, allowed=False,
+                                guard_floor=True, valid=not 65 <= t <= 78)
+                self.assertEqual((a["status"], a["attempts"], a["target_pct"], a["requested_w"]),
+                                 ("near_floor", 0, target, 610))
+            for t in (155, 156):
+                a = self.sample(t, ack=200, ac=-184, soc=target+.8, ts=155)
+                self.assertEqual(a["status"], "near_floor")
+            self.assertEqual(self.sample(157, ack=0, soc=target+.8, ts=157)["status"], "idle")
+
+    def test_floor_change_requires_full_new_observation_and_lower_plan_requires_rest(self):
+        for t in range(42):
+            a = self.sample(t, allowed=False, guard_floor=True, ack_target=15.2 if t < 21 else 20)
+            self.assertEqual(a["status"], "pending" if t < 20 else "stalled" if t < 41 else "near_floor")
+        self.assertEqual(self.sample(42, ack=0, minimum=20)["status"], "near_floor")
+        for t in range(43, 60):
+            a = self.sample(t, ack=0, minimum=15)
+            self.assertEqual(a["status"], "retry_wait" if t < 59 else "retry")
+        for t in (60, 61):
+            a = self.sample(t, ack=-300, ac=296)
+        self.assertEqual((a["status"], a["attempts"], a["held_floor_pct"]), ("ok", 1, 20))
+
+    def test_diagnostic_only_when_floor_guard_disabled_or_manual_or_export(self):
+        for kw in (dict(auto=False), dict(allowed=False, ack_target=20), dict(grid=-90)):
+            self.setUp()
+            for t in range(70):
+                a = self.sample(t, **kw)
+            self.assertEqual((a["status"], a["attempts"]), ("stalled", 0))
+
+    def test_no_evidence_from_repeated_ac_or_missing_p1_or_charging(self):
+        for kw in (dict(ta=0), dict(valid=False), dict(ack=None), dict(ack=1800, ac=-1800)):
+            self.setUp()
+            for t in range(70):
+                a = self.sample(t, **kw)
+            self.assertFalse(a["fault"])
+        self.assertEqual(self.sample(70, -600, 0)["status"], "pending")
+        self.assertEqual(self.sample(71, -600, 587)["status"], "ok")
+
+    def test_abort_retry_when_plan_or_grid_changes(self):
+        for kw in (dict(allowed=False), dict(grid=-150), dict(ack=-310)):
+            self.setUp()
+            self.retry()
+            self.assertEqual(self.sample(42, **kw)["status"], "blocked")
+            self.assertEqual(self.sample(43, reset=True)["status"], "idle")
+
+
 class ChargeWatchTest(unittest.TestCase):
     def setUp(self):
         self.watch = r.ChargeWatch()

@@ -890,6 +890,72 @@ const clockS=clockNow/1000;
 const meterW=(watts, at=clockS, more={})=>({state:String(watts),
   attributes:{unit_of_measurement:"W",source_reported_ts:at,...more}});
 const decisionAC=(watts, at=clockS-4)=>({state:"Laden",attributes:{measured_ac_w:watts,ac_reported_at:at}});
+// A register acknowledgement is not proof of discharge. Show the controller's
+// judgement, including a deliberate recovery stop, without issuing a command.
+{
+  const stalled={status:"stalled",fault:true,requested_w:2580,measured_w:-15,duration_s:385,
+    retries:0,reason:"De omvormer heeft de opdracht bevestigd maar levert geen vermogen."};
+  const monitor=(change={},mode="Automatisch",actual="Ontladen",confirmed=-2580,extra={})=>{
+    const h=peakHass({soc_pct:20.4,peak_allowed:true,peak_reason:"Accustand laat piekopvang toe.",
+      discharge_watch:{...stalled,...change},...extra});
+    h.states["input_select.vp_mode"]={state:mode};
+    h.states["sensor.vp_opdrachtstatus"]={state:"Bevestigd · "+confirmed+" W",attributes:{confirmed_w:confirmed}};
+    h.states["sensor.vp_regelstatus"]={...decisionAC(-15),state:actual};
+    h.states["sensor.vp_battery_power"]=meterW(-15);
+    return h;
+  };
+  const cleared=()=>{
+    assert.equal(get("#dischargeNotice").hidden,true);
+    for (const id of ["Title","Reading","Reason"]) assert.equal(get("#discharge"+id).textContent,"");
+  };
+  for (const mode of ["Automatisch","Ontladen","Verkopen"]) {
+    controls.hass=monitor({},mode,mode==="Verkopen"?"Verkopen":"Ontladen",-2580,mode==="Verkopen"?job:{});
+    assert.equal(get("#dischargeNotice").hidden,false);
+    assert.equal(get("#dischargeTitle").textContent,"Ontlading blijft uit");
+    assert.equal(get("#dischargeReading").textContent,"Ontlaadverzoek 2.580 W · Gemeten AC -15 W · 6 min");
+    assert.equal(get("#dischargeReason").textContent,stalled.reason);
+    if (mode!=="Verkopen") assert.match(get("#context").textContent,/Ontladen gevraagd · Bevestigd/);
+  }
+  controls.hass=monitor({status:"retry_wait",duration_s:26},"Automatisch","Rust",0);
+  assert.match(get("#dischargeTitle").textContent,/Wachten/);
+  assert.match(get("#dischargeReading").textContent,/26 s/);
+  controls.hass=monitor({status:"retry",fault:false,requested_w:620,retries:1,reason:""},
+    "Automatisch","Ontladen",-620);
+  assert.match(get("#dischargeTitle").textContent,/poging bezig/);
+  assert.match(get("#dischargeReading").textContent,/620 W/);
+  assert.equal(get("#dischargeReason").textContent,"");
+  controls.hass=monitor({status:"blocked",requested_w:0,measured_w:null,reason:"Controleer de omvormer."},
+    "Automatisch","Rust",0);
+  assert.match(get("#dischargeTitle").textContent,/geblokkeerd/);
+  assert.match(get("#dischargeReading").textContent,/AC-meting ontbreekt/);
+  assert.doesNotMatch(get("#dischargeReading").textContent,/0 W/);
+  // The final step above the target is a hold, not a successful discharge.
+  const nearFloor={status:"near_floor",fault:true,target_pct:15.2,soc_pct:15.6,requested_w:610,measured_w:-15};
+  controls.hass=monitor(nearFloor,"Automatisch","Rust",0,{soc_pct:15.6});
+  assert.equal(get("#dischargeNotice").hidden,false);
+  assert.match(get("#dischargeTitle").textContent,/Geen afgifte.*ontlaadgrens/);
+  assert.match(get("#dischargeReading").textContent,/Laatste verzoek 610 W · Gemeten AC -15 W/);
+  assert.equal(get("#dischargeReason").textContent,"Accu 15,6% · Doel 15,2% · Geen nieuwe poging binnen deze marge.");
+  assert.match(get("#context").textContent,/Rust · Bevestigd · 0 W/);
+  for (const h of [monitor(nearFloor,"Ontladen"),monitor({...nearFloor,fault:false}),monitor({status:"ok",fault:false})]) {
+    controls.hass=h;
+    cleared();
+  }
+  for (const status of ["idle","pending","ok","unknown"]) {
+    controls.hass=monitor({status,duration_s:2,fault:false});
+    cleared();
+  }
+  const disarmed=monitor();
+  disarmed.states["input_boolean.vp_control_enabled"]={state:"off"};
+  for (const h of [disarmed,monitor({fault:false}),monitor({},"Stand-by"),
+      monitor({},"Automatisch","Rust",0),monitor({},"Laden"),monitor({},"Automatisch","Laden",800),
+      monitor({},"Automatisch","Ontladen",800),monitor({status:"retry_wait"},"Verkopen"),
+      monitor({},"Automatisch","Ontladen",-2580,{restored:true}),peakHass()]) {
+    controls.hass=h;
+    cleared();
+  }
+  assert.equal(actions.length,0);
+}
 const liveHass=extra=>{
   const h=trialHass({...current,session_eur:null,...extra});
   h.states["input_select.vp_mode"]={state:"Laden"};
