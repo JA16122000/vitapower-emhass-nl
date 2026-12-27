@@ -1,11 +1,205 @@
 """VitaPower NL transport. One HA unit, one command path, matched acknowledgements."""
+from collections import Counter, deque
+from collections.abc import Mapping
 from dataclasses import replace
-from time import monotonic
+from datetime import datetime, timezone
+from math import isfinite
+from time import monotonic, time
 from homeassistant.exceptions import HomeAssistantError
 from modbus_connection import ModbusError
 from .passive import ReadOnlyBus
 from .vendor.alphaess_modbus_vitapower.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import permit,require
+from .limits import CeasePower,permit,require
+
+
+def _number(value):
+    return value if type(value) in (int, float) and isfinite(value) else None
+
+
+def _stamp(at):
+    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _snapshot(row, prefix, words):
+    """No register dumps. Convert the power to HA's sign (positive charge)."""
+    if words is None:
+        return
+    raw = (words[1] << 16) + words[2]
+    row[prefix + "_active"] = bool(words[0])
+    row[prefix + "_w"] = 32000 - raw if raw else None
+    row[prefix + "_target_pct"] = round(words[6] * 0.4, 1)
+    row[prefix + "_duration_s"] = (words[7] << 16) + words[8]
+
+
+class DispatchTrace:
+    """Observe existing pre-reads and readbacks only. Never authorize a write."""
+
+    def __init__(self):
+        self.recent = deque(maxlen=16)
+        self.anomalies = deque(maxlen=16)
+        self.counters = Counter()
+        self.last_charge_end = None
+        self._ack_at = None
+        self._pre_reads = deque(maxlen=16)
+        self._dip_windows = deque(maxlen=4)
+
+    def diagnostics(self):
+        return {"recent": [r.copy() for r in self.recent],
+                "anomalies": [r.copy() for r in self.anomalies],
+                "charge_dip_windows": [self._window_summary(w) for w in self._dip_windows],
+                "counters": dict(self.counters)}
+
+    @staticmethod
+    def _window_summary(window):
+        # Use the final AC boundaries. An end can arrive one panel tick after
+        # the pre-read. A read at either side is not evidence inside the dip.
+        report = {k: v for k, v in window.items() if k != "_reads"}
+        report["samples"] = samples = []
+        for ts, row in window["_reads"]:
+            phase = ("before" if ts < window["started_ts"] else
+                     "after" if window["end_ts"] is not None and ts >= window["end_ts"]
+                     else "during" if window["end_ts"] is not None else "open")
+            samples.append(dict(phase=phase, **{k: row[k] for k in (
+                "pre_at", "pre_active", "pre_w", "pre_target_pct", "since_ack_ms",
+                "previous_duration_s", "requested_w", "post_active", "post_w",
+                "post_target_pct", "post_duration_s", "at", "outcome", "soc_pct",
+                "measured_ac_w", "bms_charge_w", "battery_age_ms", "ac_age_ms") if k in row}))
+            if phase == "after":
+                break
+        return report
+
+    def _observe_dips(self, ctrl, now):
+        """Join existing AC observations and pre-reads, with no extra I/O."""
+        panel = ctrl.hass.states.get("sensor.vp_bediening")
+        if not panel or panel.attributes.get("restored"):
+            return
+        dips = panel.attributes.get("charge_dips")
+        if not isinstance(dips, Mapping):
+            return
+        for key in ("last", "active"):
+            dip = dips.get(key)
+            if not isinstance(dip, Mapping):
+                continue
+            start = _number(dip.get("started_ts"))
+            end = _number(dip.get("end_ts")) if key == "last" else None
+            if (start is None or not 0 < start <= now or
+                    (key == "last" and (end is None or not start <= end <= now))):
+                continue
+            window = next((w for w in self._dip_windows if w["started_ts"] == start), None)
+            if window is None:
+                # Do not import a stale last event from a previous session.
+                confirmed = _number(dip.get("confirmed_w"))
+                if now - start > 15 or confirmed is None or not 45 < confirmed <= 3680:
+                    continue
+                window = dict(started_ts=start, end_ts=None, result=None, confirmed_w=confirmed,
+                              target_pct=_number(dip.get("target_pct")),
+                              soc_pct=_number(dip.get("soc_pct")), omitted=0, _reads=[])
+                self._dip_windows.append(window)
+                self.counters["dip_windows"] += 1
+            reads = window["_reads"]
+            if window["end_ts"] is not None and (end is None or now - end > 15
+                                                  or (reads and reads[-1][0] >= end)):
+                continue
+            if end is not None:
+                result = dip.get("result")
+                window["end_ts"] = end
+                window["result"] = result if type(result) is str and result in (
+                    "resumed", "command_ended", "not_charging", "measurement_gap",
+                    "direction_changed", "request_changed", "confirmation_lost",
+                    "control_or_measurement_lost", "p1_invalid", "observation_error") else "other"
+            for ts, row in self._pre_reads:
+                if ts < start-15 or (reads and ts <= reads[-1][0]):
+                    continue
+                if ts < start:
+                    reads[:] = [(ts, row)]  # Just the closest preceding read.
+                    continue
+                if end is not None and ts > end+15:
+                    break
+                reads.append((ts, row))
+                if len(reads) > 6:
+                    # Preserve both edges of a long pause and disclose truncation.
+                    del reads[3]
+                    window["omitted"] += 1
+                if end is not None and ts >= end:
+                    break
+
+    def capture(self, ctrl, previous, command, start, before, pre_at, pre_clock,
+                after, wrote, outcome, stage):
+        """A lost grant is observed only at pre-read. Its end time and cause are unknown."""
+        now = monotonic()
+        elapsed = pre_clock - self._ack_at if pre_clock is not None and self._ack_at is not None else None
+        self._ack_at = now if outcome == "accepted" else None
+        dev = ctrl.device
+        battery = getattr(dev, "battery", None)
+        soc = _number(getattr(battery, "soc", None))
+        ac = _number(getattr(getattr(dev, "inverter", None), "ac_power", None))
+        captured = getattr(getattr(ctrl.readings, "data", None), "captured_s", {})
+
+        def age(group):
+            stamp = _number(captured.get(group))
+            return round(1000 * (now - stamp), 1) if stamp is not None and stamp <= now else None
+
+        valid = type(command) is DispatchCommand
+        same = (valid and previous is not None and previous.power == command.power
+                and previous.soc_raw == command.soc_raw)
+        inactive = before is not None and not before[0] and previous is not None
+        ended = inactive and previous.power < 0
+        wall = time()
+        row = {
+            "pre_at": _stamp(pre_at) if pre_at is not None else None,
+            "at": _stamp(wall), "stage": stage, "outcome": outcome,
+            "elapsed_ms": round(1000 * (now-start), 1), "write_attempted": wrote,
+            "previous_w": -previous.power if previous is not None else None,
+            "target_pct": previous.target_soc if previous is not None else None,
+            "previous_duration_s": previous.duration if previous is not None else None,
+            "since_ack_ms": round(1000 * elapsed, 1) if elapsed is not None else None,
+            "requested_w": -command.power if valid else None,
+            "requested_target_pct": command.target_soc if valid else None,
+            "requested_duration_s": command.duration if valid else None,
+            "same_power_target": same, "inactive_after_ack": inactive,
+            "soc_pct": soc, "measured_ac_w": ac, "bms_charge_w": _number(
+                getattr(battery, "max_charge_power", None)),
+            "battery_age_ms": age("battery"), "ac_age_ms": age("inverter"),
+        }
+        _snapshot(row, "pre", before)
+        _snapshot(row, "post", after)
+        # No power decision here. An inactive register alone cannot distinguish
+        # expiry, an internal stop, or another controller releasing the unit.
+        advice = "different_request"
+        if same and command.power < 0 and before is not None:
+            if outcome == "soc_stop":
+                advice = "do_not_renew_target"
+            elif outcome != "accepted":
+                advice = "unconfirmed"
+            elif not inactive:
+                advice = "active"
+            elif elapsed is None or elapsed >= previous.duration:
+                advice = "expiry_possible"
+            elif soc is None or row["battery_age_ms"] is None or row["battery_age_ms"] > 8000:
+                advice = "insufficient_data"
+            elif 0 < previous.target_soc - soc <= 0.400001:
+                advice = "check_target_stop"
+            else:
+                advice = "check_inactive"
+        row["renewal_shadow"] = advice
+        self.recent.append(row)
+        self.counters["observed"] += 1
+        if same:
+            self.counters["same_power_target"] += 1
+        if inactive or outcome in ("failed", "soc_stop"):
+            self.anomalies.append(row)
+        if ended:
+            self.counters["charge_inactive"] += 1
+            self.last_charge_end = {k: row[k] for k in (
+                "pre_at", "previous_w", "target_pct", "soc_pct", "measured_ac_w",
+                "requested_w", "outcome", "renewal_shadow", "since_ack_ms",
+                "previous_duration_s", "battery_age_ms", "ac_age_ms")}
+        if advice == "check_target_stop":
+            self.counters["check_target_stop"] += 1
+        if pre_at is not None:
+            self._pre_reads.append((pre_at, row))
+        self._observe_dips(ctrl, wall)
+
 
 class ManagedBus(ReadOnlyBus):
     def __init__(self,unit):
@@ -25,6 +219,7 @@ class ManagedBus(ReadOnlyBus):
         self.last_ack_command=None
         self.shortened_dispatches=0
         self.submit_step=None
+        self.dispatch_trace = DispatchTrace()
 
     def fresh_ack(self,key):
         if self.last_seen is None or self._closed:
@@ -60,16 +255,21 @@ class ManagedBus(ReadOnlyBus):
             require(not self._closed and self.controller is not None, 'link closed')
             ctrl=self.controller
             start=monotonic()
+            previous = self.last_ack_command
+            current = reply = pre_at = pre_clock = None
+            writes = self.dispatch_writes
+            outcome = "failed"
             try:
                 self.submit_step = "pre_read"
                 current=await self._readback()
+                pre_clock = monotonic()
+                pre_at = time()
                 self.submit_step = "ownership"
                 require(not self._closed, 'link closed')
                 if current[0]!=0 and current!=self.owned and current!=self.pending:
                     self.owned=self.pending=None
                     raise HomeAssistantError('VitaPower: another dispatch is active')
                 if command is None:
-                    reply=current
                     if current[0]!=0:
                         self.dispatch_writes += 1
                         self.submit_step = "release_write"
@@ -79,10 +279,11 @@ class ManagedBus(ReadOnlyBus):
                         if reply[0]!=0:
                             raise ModbusError('Release unconfirmed')
                     self.owned=self.pending=None
-                    self.publish(reply)
+                    self.publish(current if reply is None else reply)
                     self.released+=1
                     self.last_ack_power=None
                     self.last_ack_command=None
+                    outcome = "released" if reply is not None else "already_inactive"
                     return
                 self.submit_step = "request_check"
                 require(type(command) is DispatchCommand and 1<=command.duration<=21,
@@ -134,8 +335,19 @@ class ManagedBus(ReadOnlyBus):
                 self.last_ack_command = command
                 self.last_ack_ms=round((monotonic()-start)*1000,1)
                 self.last_ack_power=-command.power
+                outcome = "accepted"
             except BaseException as error:
-                from .limits import CeasePower
-                if not isinstance(error, CeasePower):
+                if isinstance(error, CeasePower):
+                    outcome = "soc_stop" if str(error) == "soc" else "plan_stop"
+                else:
                     self.rejected+=1
                 raise
+            finally:
+                try:
+                    self.dispatch_trace.capture(ctrl, previous, command, start, current,
+                                                pre_at, pre_clock, reply,
+                                                self.dispatch_writes != writes,
+                                                outcome, self.submit_step)
+                except Exception:
+                    # Never replace a transport result or cancel a valid release.
+                    self.dispatch_trace.counters["observer_errors"] += 1

@@ -39,9 +39,19 @@ opdracht:
       selector:
         number: {min: 0.01, max: 100, step: 0.01, mode: box}
     target_pct:
-      name: Doelpercentage
+      name: Doelpercentage of bovengrens van de omvormer
       selector:
         number: {min: 10, max: 100, step: 0.1, mode: box}
+    stop_pct:
+      name: Stopdoel voor de dashboardopdracht
+      description: De kaart berekent deze combinatie automatisch. Bij eigen aanroepen met stop_pct moet target_pct exact 0,4 procentpunt hoger zijn. De accu kan door uitloop boven het stopdoel eindigen.
+      selector:
+        number: {min: 10, max: 99.6, step: 0.4, mode: box}
+    command_id:
+      name: Kenmerk van de actieve opdracht
+      description: Bij stoppen of vervangen kun je het huidige opdrachtkenmerk meesturen om een nieuwere opdracht te beschermen.
+      selector:
+        text:
     override:
       name: Ik accepteer verkoop zonder gegarandeerde marge of huisreserve
       selector:

@@ -104,6 +104,23 @@ class TemplateOperation(unittest.TestCase):
         self.s["sensor.vp_grid_power"].state = "unavailable"
         self.assertIsNone(self.current())
 
+    def test_separate_charge_ceiling_never_changes_the_controller_stop(self):
+        self.settled()
+        self.s["sensor.vp_soc"].state = "79.6"
+        self.assertEqual(self.current(stop_pct=80, target_pct=80.4),800)
+        with patch.object(self.s[self.hw["soc_max"]],"state","80"):
+            self.assertEqual(self.current(),0)
+        for delta in (dict(stop_pct=79.6), dict(stop_pct=79.99), dict(stop_pct=True),
+                      dict(override=True), dict(target_pct=80.8), dict(kind="sell",source="fixed")):
+            with self.subTest(delta=delta), patch.dict(self.op, delta):
+                self.assertIsNone(self.current())
+        for pct in (80,80.4):
+            self.s["sensor.vp_soc"].state = str(pct)
+            for source in ("mixed", "grid", "solar"):
+                self.assertEqual(self.current(source=source),0)
+        self.s["sensor.vp_grid_power"].state = "unavailable"
+        self.assertIsNone(self.current())
+
     def test_recovery_begins_from_neutral_and_stops_at_rounded_cutoff(self):
         self.s["input_select.vp_mode"].state = "Automatisch"
         self.assertTrue(self.mock.neutral(self.hw, self.t))
@@ -416,6 +433,90 @@ class PhysicalOperation(unittest.TestCase):
         f.battery.soc = 15.2
         with self.assertRaises(limits.CeasePower):
             limits.permit(f.ctrl, 10)
+
+    def test_explicit_lower_stop_never_raises_hardware_limit(self):
+        f = self.fixture(target_pct=16, stop_pct=15.6, power_w=1720)
+        f.battery.soc = 15.2
+        self.assertEqual(limits.permit(f.ctrl, 800),16)
+        for delta in (dict(stop_pct=15.2),dict(stop_pct=True),dict(stop_pct=15.5),
+                      dict(stop_pct=16),dict(target_pct=100.4,stop_pct=100),
+                      dict(power_w=3690),dict(until_ts=NOW+86400),dict(source="solar"),
+                      dict(override=True), dict(stop_pct=15.599999999),dict(target_pct=16.000000001)):
+            with self.subTest(delta=delta), patch.dict(f.op.attributes, delta), self.assertRaises(Denied):
+                limits.permit(f.ctrl,800)
+        f.battery.soc=15.6
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl,800)
+        self.assertEqual(f.wizard.runtime_data["vp_charge_completed_id"], "one")
+        f.battery.soc=15.2
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl,800)
+        self.assertIsNone(limits.permit(f.ctrl,0))
+
+    def test_lower_hardware_cutoff_permanently_revokes_the_manual_pair(self):
+        f = self.fixture(target_pct=80.4,stop_pct=80)
+        with patch.object(f.device.settings, "charge_cutoff_soc", 80.3):
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl,800)
+        self.assertNotIn("vp_charge_completed_id",f.config)
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl,800)
+        self.assertIsNone(limits.permit(f.ctrl,0))
+        f.op.attributes["id"]="next"
+        self.assertEqual(limits.permit(f.ctrl,800),80.4)
+
+    def test_manual_pair_keeps_power_and_source_limits_and_never_restarts(self):
+        for source,cap in (("grid",1000),("mixed",800),("solar",200)):
+            f = self.fixture(source=source,target_pct=100,stop_pct=99.6,until_ts=NOW+86399)
+            f.states["sensor.vp_grid_power"].state = "-230"
+            self.assertEqual(limits.permit(f.ctrl, cap),100)
+            with self.assertRaises(Denied):
+                limits.permit(f.ctrl,cap+10)
+            f.battery.soc=99.6
+            f.states["sensor.vp_grid_power"].state = "230"
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl,cap)
+            self.assertEqual(f.config["vp_charge_completed_soc"],99.6)
+            f.battery.soc=99.2
+            f.states["sensor.vp_grid_power"].state = "-230"
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl,cap)
+            self.assertIsNone(limits.permit(f.ctrl,0))
+        for mode,attrs in (("Automatisch",dict(active=False,recovery_w=800)),
+                           ("Verkopen",dict(kind="sell",source="fixed",override=True))):
+            f=self.fixture(mode,target_pct=80.4,stop_pct=80,**attrs)
+            with self.assertRaises(Denied):
+                limits.permit(f.ctrl,800 if mode=="Automatisch" else -800)
+
+    def test_only_verified_manual_charge_target_latches_completion(self):
+        f = self.fixture(target_pct=15.6)
+        key = "vp_charge_completed_id"
+        f.battery.soc = 15.2
+        self.assertEqual(limits.permit(f.ctrl, 800), 15.6)
+        with patch.object(f.device.settings, "charge_cutoff_soc", 15.2):
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl, 800)
+        self.assertNotIn(key, f.config)
+        f.battery.soc = 15.6
+        self.assertIsNone(limits.permit(f.ctrl, 0))
+        for obj, prop, value in ((f.op, "last_reported", when(NOW-6)),
+                                 (f.battery, "warning", 1), (f.readings, "available", set())):
+            with self.subTest(prop=prop), patch.object(obj, prop, value), self.assertRaises(Denied):
+                limits.permit(f.ctrl, 800)
+        self.assertNotIn(key, f.config)
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, 800)
+        self.assertEqual(f.config[key], "one")
+        f.battery.soc = 14.8
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, 100)
+        f.op.attributes["id"] = "replacement"
+        self.assertEqual(limits.permit(f.ctrl, 800), 15.6)
+        f = self.fixture("Automatisch", active=False, recovery_w=800)
+        f.battery.soc = 15.2
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, 800)
+        self.assertNotIn(key, f.config)
 
     def test_explicit_override_never_unlocks_solar_or_ignores_house_and_cutoff(self):
         f = self.fixture("Verkopen", kind="sell", source="fixed", power_w=500)

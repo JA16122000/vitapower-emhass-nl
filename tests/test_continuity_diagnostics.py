@@ -42,6 +42,42 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
               slots=[dict(start=q,end=q+900,band="middle",power_w=power,lookahead=True,
                           solver_min_soc_pct=20,reserve_credit_wh=800,soc_start_pct=50)])
 
+    def test_goal_event_uses_complete_p1_and_does_not_bypass_bad_telemetry(self):
+        from pathlib import Path
+        f = self.fixture
+        self.automatic_plan(0)
+        f.states["input_select.vp_mode"].last_changed = datetime.fromtimestamp(f.now_s-.4, timezone.utc)
+        f.add("input_boolean.vp_remote_owned", "on")
+        f.states[f.hw["writer_select"]].state = "on"
+        f.states[f.hw["remote_active"]].state = "on"
+        f.states[f.hw["writer_number"]].attributes.update(driver="VitaPower NL test")
+        for key in (f.hw["writer_number"], "sensor.vp_confirmed_setpoint"):
+            f.states[key].last_changed = datetime.fromtimestamp(f.now_s-20, timezone.utc)
+        f.add("sensor.vp_bediening", "Gestopt", minimum_pct=15, recovery_w=0, active=False,
+              return_to_auto_ts=f.now_s-.5, last_result=dict(kind="charge", finished_ts=f.now_s-.2))
+        f.states["sensor.vp_bediening"].last_reported = datetime.fromtimestamp(f.now_s-.1, timezone.utc)
+        yaml = (Path(__file__).resolve().parents[1]/"packages"/"vitapower_meters.yaml").read_text(encoding="utf8")
+        order = [line.split("default_entity_id: ")[1] for line in yaml.splitlines() if "default_entity_id: " in line]
+        p1 = ["sensor.vp_grid_power","sensor.vp_voltage","sensor.vp_grid_current"]
+        self.assertEqual(order[:3],p1)
+        self.assertIn("sensor.vp_confirmed_setpoint",order[:-1])
+        self.assertEqual(order[-1],"sensor.vp_soc")
+        for key in p1:
+            f.states[key].attributes["source_reported_ts"] = f.now_s-1.04
+        for key in order:
+            if key in p1:
+                f.states[key].attributes["source_reported_ts"] = f.now_s-.05
+                if key != p1[-1]:
+                    self.assertIsNone(self.snapshot()["proposed_w"])
+                    self.assertIn("0,6 s",self.snapshot()["p1_status"])
+                    self.assertEqual(self.snapshot()["reason"],"meetgegevens_of_veiligheidscontrole")
+            if key == "sensor.vp_soc":
+                self.assertEqual(self.snapshot()["p1_status"],"ok")
+                self.assertEqual(self.snapshot()["proposed_w"],0)
+                self.assertEqual(self.snapshot()["reason"],"nul_na_opdracht")
+        f.states[p1[-1]].attributes["source_reported_ts"] -= 1
+        self.assertIsNone(self.snapshot()["proposed_w"])
+
     def test_normal_return_to_auto_is_distinct_from_a_missing_plan(self):
         f = self.fixture
         self.automatic_plan(1720)

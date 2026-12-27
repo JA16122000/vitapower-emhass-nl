@@ -33,6 +33,90 @@ def rows(q=Q, when=2):
             for i in range(6)]
 
 
+class ChargeWatchTest(unittest.TestCase):
+    def setUp(self):
+        self.watch = r.ChargeWatch()
+
+    def point(self, sec, ac, soc=15.2, ack=1720, target=15.6, command="one", age=0):
+        return self.watch.observe(NOW+sec+age, NOW+sec, ac, soc, ack, target, "manual", command)
+
+    def test_taper_steps_clip_to_ack_and_never_round_up(self):
+        for soc, wanted in [(14, 1720), (14.4, 1000), (14.8, 500), (15.2, 250),
+                            (15.6, None), (16, None)]:
+            for ack in (100, 250, 350, 500, 710, 1000, 1720):
+                shadow = self.watch.shadow("manual", 15.6, soc, ack)
+                self.assertEqual(shadow["proposed_w"], None if wanted is None else min(wanted, ack))
+                self.assertEqual(shadow["confirmed_w"], ack)
+        for target in (None, False, float("nan"), 0, 110):
+            shadow, _ = self.point(1, -800, target=target)
+            self.assertEqual(shadow["status"], "target_unknown")
+            self.assertNotIn("proposed_w", shadow)
+
+    def test_replay_short_rest_at_last_step_then_real_end(self):
+        # Representative source report offsets. No new time from repeated
+        # publication of the same measurement. No 10 s filter on observation.
+        for t, ac in [(0,-134), (.903,-38), (2.741,-20), (3.607,-14), (5.410,-13),
+                      (6.330,-16), (8.482,-15), (8.482,-15), (8.615,-290), (10.439,-828)]:
+            shadow, dips = self.point(t, ac)
+            self.assertEqual(shadow["proposed_w"], 250)
+            if t == .903:
+                first = dips
+        self.assertEqual((dips["count"],dips["resumed"]),(1,1))
+        self.assertEqual(dips["last"]["duration_s"], 7.712)
+        self.assertEqual(dips["last"]["result"], "resumed")
+        self.assertEqual(dips["last"]["hint"], "near_target")
+        self.assertEqual(dips["last"]["confirmed_w"], 1720)
+        self.assertEqual(dips["last"]["remaining_pct"], .4)
+        self.assertNotIn("result", first["active"])
+        self.assertNotIn("'one'", repr(dips))
+        for t in range(11, 25):
+            _, pending = self.point(t, -14)
+            self.assertEqual(pending["active"]["started_ts"], NOW+11)
+        _, done = self.watch.reset("command_ended")
+        self.assertEqual((done["count"], done["resumed"]),(2,1))
+        self.assertEqual(done["last"]["duration_s"],13)
+        self.assertEqual(done["last"]["result"], "command_ended")
+        self.assertEqual(first["resumed"], 0)
+
+    def test_boundaries_end_without_implying_recovery(self):
+        for t, ac, kwargs, result in [
+                (9, -100, {}, "measurement_gap"), (2, -1500, {}, "measurement_gap"),
+                (1, -15, {}, "measurement_gap"), (3, -100, {"age": 5.1}, "measurement_gap"),
+                (3, -100, {"ack": None}, "confirmation_lost"), (3, -100, {"ack":0}, "not_charging"),
+                (3, -100, {"ack": 800}, "request_changed"), (3, -100, {"target":16}, "request_changed"),
+                (3, -100, {"command":"other"}, "request_changed"), (3, 200, {}, "direction_changed")]:
+            with self.subTest(t=t, ac=ac, **kwargs):
+                self.setUp()
+                self.point(0, -500)
+                self.point(1, -45)
+                self.point(2, 45)
+                _, dips = self.point(t, ac, **kwargs)
+                self.assertEqual(dips["last"]["result"], result)
+                self.assertEqual(dips["resumed"], 0)
+                self.assertIsNone(dips["active"])
+                if result != "direction_changed":
+                    self.assertEqual(dips["last"]["duration_s"], 1)
+
+    def test_no_false_start_no_double_count_and_no_restore(self):
+        for t in range(15):
+            _, dips = self.point(t, -10)
+        self.assertEqual(dips["count"], 0)
+        self.point(15, -550)
+        self.point(16, -5)
+        for age in range(6):
+            _, dips = self.point(16, -5, age=age)
+        self.assertEqual(dips["count"],1)
+        self.assertIsNone(dips["last"])
+        self.setUp()
+        _, dips = self.point(17,-100)
+        self.assertEqual(dips, dict(count=0, resumed=0, last=None, active=None))
+        for i in range(1,25):
+            self.point(16+i*2,-5)
+            _, dips = self.point(17+i*2,-100)
+        self.assertEqual((dips["count"],dips["resumed"]), (24,24))
+        self.assertLess(len(repr(dips)),600)
+
+
 class ReserveTest(unittest.TestCase):
     def setUp(self):
         self.cfg = r.settings(dict(enabled=True, minimum_pct=15))
@@ -548,10 +632,11 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             await self.p.tick(None)
         attrs=lambda:self.hass.states.async_set.call_args.args[2]
         self.assertEqual(attrs()["recovery_w"],800)
-        self.v.update(soc=14.8,ack=800)
+        self.states["sensor.vp_p1_status"]="ok"
+        self.v.update(soc=14.8,ack=800,ack_target=15.2)
         for n in range(1,25):
             self.t+=1
-            self.v.update(ta=self.t,ac=-800 if n < 4 else -15)
+            self.v.update(ta=self.t,tc=self.t,ac=-800 if n < 4 else -15)
             await self.p.tick(None)
             self.assertEqual(attrs()["recovery_w"],800 if n<14 else 0)
             if n>=14:self.v.update(ack=0)
@@ -564,13 +649,301 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             await self.p.tick(None)
         self.assertEqual(attrs()["recovery_w"],800)
 
+    async def test_planned_ack_and_wrong_limit_do_not_end_recovery(self):
+        self.p.cfg = r.settings(dict(minimum_pct=15, enabled=True, delay_s=0))
+        self.states["sensor.vp_p1_status"]="ok"
+        await self.sample(NOW, soc=13.6, ack=0)
+        for n in range(1,36):
+            await self.sample(NOW+n, soc=14.8, ack=1720 if n<12 else 800, ac=-15, tc=NOW+n,
+                              ack_target=100 if n<24 else 15.2, rows=rows(when=0 if n<12 or n>=24 else 2))
+            self.assertIsNone(self.p.recovery.finished_at)
+            self.assertIsNone(self.p.stopped.first)
+        for n in range(36,47):
+            await self.sample(NOW+n, rows=rows(), tc=NOW+n)
+        self.assertEqual(self.p.recovery.finished_at,14.8)
+
+    async def test_wrong_ack_energy_does_not_prove_this_command_charged(self):
+        self.v.update(soc=14.8)
+        await self.call(kind="charge", source="mixed", power_w=800, target_pct=15.2, minutes=5)
+        for n in range(1,14):
+            await self.sample(NOW+n, tc=NOW+n, ack=800, ack_target=100 if n<3 else 15.2,
+                              ac=-820 if n<3 else -15)
+        self.assertGreater(self.p.final["session_kwh"],0)
+        self.assertEqual(self.p.final["reason"],self.b.NO_CHARGE_NEAR_TARGET)
+
+    async def test_lower_stop_requires_explicit_adjacent_percentages_and_is_not_sticky(self):
+        self.v.update(soc=14.8,ack=1720,ack_target=16)
+        base = dict(kind="charge",source="mixed",power_w=1720,minutes=3,target_pct=16,stop_pct=15.6)
+        for delta in (dict(target_pct=100.4,stop_pct=100),dict(target_pct=16.1),
+                      dict(stop_pct=15.2), dict(stop_pct=True),dict(stop_pct=None),
+                      dict(stop_pct=15.5),dict(stop_pct=16),dict(minutes=1441),
+                      dict(source="surplus"),dict(stop_pct=14.8,target_pct=15.2),dict(power_w=3690),
+                      dict(kind="sell",source="solar"),dict(override=True),dict(energy_kwh=0),
+                      dict(stop_pct=15.600000001),dict(target_pct=16.000000001)):
+            with self.subTest(delta=delta), self.assertRaises(RuntimeError):
+                await self.call(**{**base, **delta})
+            self.assertIsNone(self.p.job)
+        await self.call(**base)
+        self.assertEqual(self.p.job["target_pct"],16)
+        self.assertEqual(self.p.job["stop_pct"],15.6)
+        attrs = self.hass.states.async_set.call_args.args[2]
+        self.assertEqual(attrs["status_text"], "Laden tot 15,6%")
+        self.assertEqual((attrs["stop_pct"],attrs["target_pct"]), (15.6,16))
+        for n in range(1,13):
+            await self.sample(NOW+n,soc=15.2,tc=NOW+n,ac=-1720)
+        self.assertEqual(self.mode,"Laden")
+        await self.sample(NOW+13,soc=15.6,ts=NOW+13,tc=NOW+13)
+        self.assertIsNone(self.p.job)
+        self.assertEqual(self.mode,"Automatisch")
+        self.assertEqual(self.p.final["measured_pct"],15.6)
+        self.assertEqual(self.p.final["goal_pct"],15.6)
+        self.assertEqual(self.p.final["limit_pct"],16)
+        self.assertIn("Laaddoel bereikt",self.p.final["reason"])
+        await self.sample(NOW+14,soc=15.2)
+        self.assertIsNone(self.p.job)
+        del base["stop_pct"]
+        await self.call(**base)
+        await self.sample(NOW+15,soc=15.6,tc=NOW+15)
+        self.assertNotIn("stop_pct", self.p.job)
+        self.assertEqual(self.mode,"Laden")
+
+    async def test_goal_at_physical_ceiling_requires_verified_rest_and_never_restarts(self):
+        self.states["sensor.vp_p1_status"]="ok"
+        for goal,stable,expected in ((100,99.6,"under"), (100,100,"exact"),
+                                     (79.6,79.2,"under"), (79.6,79.6,"exact")):
+            below = round(goal-.4,1)
+            self.v.update(soc=below, high=goal, ac=-12, ack=0, ack_target=goal)
+            await self.call(kind="charge", source="mixed", power_w=800, target_pct=goal)
+            self.assertNotIn("stop_pct",self.p.job)
+            t = self.t
+            await self.sample(t+1, ac=-800, ack=800, tc=t+1, ts=t+1)
+            await self.sample(t+2, soc=goal, tc=t+2, ts=t+2)
+            self.assertIsNone(self.p.job)
+            self.assertEqual(self.p.final["outcome"], "pending")
+            self.assertEqual((self.p.final["goal_pct"],self.p.final["limit_pct"]), (goal,goal))
+            self.assertNotIn("doel bevestigd", self.p.notice)
+            calls = self.hass.services.async_call.await_count
+            for n in range(3,55):
+                await self.sample(t+n,soc=stable,ac=-12,tc=t+n,ts=t+n,ack=0)
+                self.assertEqual(self.mode,"Automatisch")
+                self.assertIsNone(self.p.job)
+            self.assertEqual(self.hass.services.async_call.await_count,calls)
+            self.assertEqual(self.p.final["outcome"],expected)
+            self.assertEqual("doel bevestigd" in self.p.notice,expected=="exact")
+
+    async def test_manual_pair_respects_maximum_source_and_earliest_limit(self):
+        attrs = lambda: self.hass.states.async_set.call_args.args[2]
+        args = dict(kind="charge", power_w=3200, minutes=15, stop_pct=79.6, target_pct=80,
+                    quarter_end=True, energy_kwh=.01)
+        for high in (None, 101, 15, True, float("nan")):
+            self.v.update(healthy=False,high=high)
+            await self.p.tick(None)
+            self.assertIsNone(attrs()["maximum_pct"])
+        self.v.update(soc=79.2, high=79.9, healthy=True)
+        with self.assertRaises(RuntimeError):
+            await self.call(source="grid", **args)
+        self.v.update(high=80)
+        for source in ("mixed", "grid", "solar"):
+            await self.call(source=source, **args)
+            j = self.p.job
+            self.assertEqual((j["source"],j["stop_pct"],j["target_pct"],j["power_w"]), (source,79.6,80,3200))
+            self.assertEqual(attrs()["maximum_pct"],80)
+            self.assertEqual(j["until_ts"], Q+900)
+            self.assertNotIn("proef",attrs()["status_text"].lower())
+            t = self.t
+            await self.sample(t+1, ac=-3200)
+            await self.sample(t+13, ac=-3200)
+            self.assertIsNone(self.p.job)
+            self.assertTrue(self.p.final["reason"].startswith("Energiehoeveelheid bereikt"))
+        self.v.update(high=100)
+        await self.call(kind="charge", source="solar", stop_pct=99.6, target_pct=100)
+        self.assertEqual(self.p.job["until_ts"], self.t+86400)
+        await self.call("stop")
+        with self.assertRaises(RuntimeError):
+            await self.call(kind="charge", source="solar", stop_pct=99.6, minutes=1)
+
+    async def test_delayed_conditional_edit_cannot_restart_or_replace_another_command(self):
+        args = dict(kind="charge", source="mixed", minutes=5, stop_pct=60, target_pct=60.4)
+        await self.call(**args)
+        first = self.p.job["id"]
+        await self.call(command_id=first, **args)
+        second = self.p.job["id"]
+        self.assertNotEqual(first, second)
+        self.assertNotIn("command_id", self.p.job)
+        for invalid in (first, True, None, ""):
+            with self.assertRaises(RuntimeError):
+                await self.call(command_id=invalid, **args)
+            self.assertEqual(self.p.job["id"], second)
+        self.t += 300
+        with self.assertRaises(RuntimeError):
+            await self.call(command_id=second, **args)
+        await self.p.tick(None)
+        self.assertIsNone(self.p.job)
+        with self.assertRaises(RuntimeError):
+            await self.call(command_id=second, **args)
+        await self.call(**args)
+        latest = self.p.job["id"]
+        await self.sample(self.t+1,soc=60)
+        await self.sample(self.t+2,soc=59.6)
+        with self.assertRaises(RuntimeError):
+            await self.call(command_id=latest, **args)
+        self.assertIsNone(self.p.job)
+        self.assertEqual(self.mode, "Automatisch")
+
+    async def test_driver_completion_before_panel_blocks_edit_and_preserves_peak(self):
+        self.states["sensor.vp_p1_status"]="ok"
+        args = dict(kind="charge", source="mixed", minutes=5, stop_pct=60, target_pct=60.4)
+        for peak,level,outcome in ((60.4,60,"over"), (60,59.6,"unknown")):
+            self.v.update(soc=59.6)
+            await self.call(**args)
+            current = self.p.job["id"]
+            self.p.entry.runtime_data.update(vp_charge_completed_id=current, vp_charge_completed_soc=peak)
+            with self.assertRaises(RuntimeError):
+                await self.call(command_id=current, **args)
+            t=self.t+1
+            await self.sample(t,soc=level,tc=t,ts=t,ack=800)
+            self.assertIsNone(self.p.job)
+            for n in range(1,52):
+                await self.sample(t+n,soc=60,ac=-12,tc=t+n,ts=t+n,ack=0)
+            self.assertEqual(self.p.final["outcome"],outcome)
+            self.assertEqual(self.p.final["max_seen_pct"],peak)
+
+    async def test_manual_pair_never_inherits_a_lower_inverter_cutoff_as_success(self):
+        self.v.update(soc=14.8,ack=1720,ack_target=16)
+        await self.call(kind="charge",source="mixed",power_w=1720,minutes=3,target_pct=16,stop_pct=15.6)
+        await self.sample(NOW+1,soc=15.2,high=15.2,tc=NOW+1)
+        self.assertIsNone(self.p.job)
+        self.assertIn("verlaagd",self.p.final["reason"])
+        self.v["high"] = 100
+        await self.call(kind="charge",source="solar",target_pct=80.4,stop_pct=80)
+        self.p.entry.runtime_data["vp_charge_limit_changed_id"] = self.p.job["id"]
+        await self.sample(NOW+2,tc=NOW+2)
+        self.assertIsNone(self.p.job)
+        self.assertIn("verlaagd",self.p.final["reason"])
+
+    async def test_event_uses_same_guarded_stop_and_rejects_stale_report(self):
+        self.states["sensor.vp_p1_status"]="ok"
+        self.v.update(soc=15.6,ack_target=16.4,ack=1720)
+        await self.call(kind="charge",source="mixed",power_w=1720,minutes=3,target_pct=16.4,stop_pct=16)
+        def event(level=16, at=NOW+.3, restored=False, unit="%"):
+            sample = types.SimpleNamespace(state=str(level),attributes=dict(
+                source_reported_ts=at,unit_of_measurement=unit,restored=restored))
+            return types.SimpleNamespace(data={"new_state":sample})
+        self.t = NOW+.33
+        self.v.update(soc=16,ts=NOW+.3,tc=NOW+.2,ta=NOW+.15)
+        for wrong in (event(at=NOW-.5),event(level=15.6),event(restored=True),
+                      event(at=NOW+1),event(unit="W"),event(level="unavailable")):
+            await self.p.on_charge_sample(wrong)
+            self.assertEqual(self.mode,"Laden")
+        async with self.p.lock:
+            await self.p.on_charge_sample(event())
+        self.assertEqual(self.mode,"Laden")
+        await self.p.on_charge_sample(event())
+        self.assertEqual(self.mode,"Automatisch")
+        self.assertEqual(self.p.final["finished_ts"],NOW+.33)
+        self.assertEqual(self.p.final["outcome"],"pending")
+        await self.p.on_charge_sample(event())
+        self.assertEqual(self.hass.services.async_call.await_count,2)
+
+    async def test_end_reading_observes_only_and_detects_a_later_increase(self):
+        for later,expected in [(16.4,"over"), (16.0,"exact"), (15.6,"under")]:
+            self.v.update(soc=15.6,ack_target=16.4,ack=1720)
+            self.states['sensor.vp_p1_status']="ok"
+            await self.call(kind="charge",source="mixed",power_w=1720,minutes=3,target_pct=16.4,stop_pct=16)
+            t=self.t+1
+            await self.sample(t,tc=t,ts=t,soc=16,ac=-1720)
+            original=self.p.final
+            self.assertEqual(original["outcome"],"pending")
+            self.assertNotIn("bereikt",self.p.notice)
+            calls=self.hass.services.async_call.await_count
+            for n in range(1,61):
+                ts=t+5*(n//5)
+                await self.sample(t+n,tc=t+n,ts=ts,ack=0 if n>=2 else 1720,
+                                  soc=later if n>=5 else 16, ac=-600 if n<7 else -15)
+                if n<52:self.assertEqual(self.p.final["outcome"],"pending")
+            self.assertEqual(self.p.final["outcome"],expected)
+            self.assertEqual(self.p.final["stable_pct"],later)
+            self.assertEqual(self.hass.services.async_call.await_count,calls)
+            self.assertEqual(self.p.notice,self.p.final["verdict"])
+            self.assertEqual(original["outcome"],"pending")
+            self.assertEqual("doel bevestigd" in self.p.notice,expected=="exact")
+            self.assertIsNone(self.p.job)
+
+    async def test_no_false_end_confirmation_on_rebound_or_changed_dispatch_during_runout(self):
+        def observe(n,ack=0,soc=16,ts=None):
+            return monitor.observe(NOW+n,eligible=True,ac=-15,ta=NOW+n,soc=soc,
+                                   ts=NOW+n if ts is None else ts,ack=ack,tc=NOW+n)
+        for ack in (800,-1720,250):
+            monitor=r.ChargeEndCheck(NOW,16,16,1720)
+            self.assertEqual(observe(1,1720,ts=NOW-1),"pending")
+            self.assertEqual(observe(2,ack,ts=NOW-1),"changed")
+        monitor=r.ChargeEndCheck(NOW,16,16,1720)
+        self.assertEqual(observe(1,ts=NOW-1),"pending")
+        self.assertEqual(observe(2,1720,ts=NOW-1),"changed")
+        monitor=r.ChargeEndCheck(NOW,16,16,1720)
+        for n in range(1,46):
+            self.assertEqual(observe(n,soc=15.6 if n==7 else 16),"pending")
+        self.assertEqual(observe(46),"unknown")
+
+    async def test_end_reading_rejects_missing_evidence_and_replacement(self):
+        for mutation, expected in ((dict(ack=800),"changed"),(dict(ac=-120),"changed"),
+                                   (dict(ts=NOW),"unknown"),(dict(healthy=False),"unknown"),
+                                   (dict(tc=NOW),"unknown"),(dict(ta=NOW),"unknown")):
+            monitor=r.ChargeEndCheck(NOW,16,16)
+            def observe(n,**edits):
+                row=dict(eligible=True,ac=-13,ta=NOW+n,soc=16,ts=NOW+n,ack=0,tc=NOW+n)
+                if "healthy" in edits:edits["eligible"]=edits.pop("healthy")
+                return monitor.observe(NOW+n,**{**row,**edits})
+            for n in range(1,15):self.assertEqual(observe(n),"pending")
+            self.assertEqual(observe(15,**mutation),expected)
+        self.v.update(soc=14.8,ack_target=15.2,ack=800)
+        self.states['sensor.vp_p1_status']="ok"
+        await self.call(kind="charge",source="mixed",power_w=800,minutes=3,target_pct=15)
+        await self.sample(NOW+1,soc=15.2,ts=NOW+1,tc=NOW+1)
+        self.assertEqual(self.p.final["goal_pct"],15)
+        self.assertEqual(self.p.final["limit_pct"],15.2)
+        await self.call(kind="charge",source="mixed",power_w=800,minutes=3,target_pct=16)
+        self.assertIsNone(self.p.end_check)
+        self.assertEqual(self.p.final["outcome"],"unknown")
+        self.assertTrue(self.p.job)
+
+    async def test_trial_idle_and_conditional_cancellation(self):
+        self.v.update(soc=14.8,ack=1720,ack_target=16)
+        args = dict(kind="charge",source="mixed",power_w=1720,minutes=3,target_pct=16,stop_pct=15.6)
+        await self.call(**args)
+        old = self.p.job["id"]
+        await self.call(**args)
+        with self.assertRaises(RuntimeError):
+            await self.call("stop",command_id=old)
+        await self.sample(NOW+1,soc=14.8,tc=NOW+1,ac=-1720)
+        for n in range(2,13):
+            await self.sample(NOW+n,soc=15.2,tc=NOW+n,ac=-14)
+            if n<12:self.assertIsNotNone(self.p.job)
+        self.assertIsNone(self.p.job)
+        self.assertIn("meetstap",self.p.final["reason"])
+        self.assertNotIn("bereikt",self.p.final["reason"])
+        await self.call(**args)
+        await self.call("stop",command_id=self.p.job["id"])
+        self.assertIsNone(self.p.job)
+
+    async def test_trial_stop_never_calls_overshoot_or_rebound_exact(self):
+        for end,expected in [(16,"overschreden"), (15.2,"teruggezakt")]:
+            self.v.update(soc=14.8,ack=1720,ack_target=16)
+            await self.call(kind="charge",source="mixed",power_w=1720,minutes=3,target_pct=16,stop_pct=15.6)
+            if end < 15.6:
+                self.p.entry.runtime_data["vp_charge_completed_id"] = self.p.job["id"]
+            await self.sample(self.t+1,soc=end,tc=self.t)
+            self.assertIsNone(self.p.job)
+            self.assertIn(expected,self.p.final["reason"])
+            self.assertEqual(self.p.return_to_auto_ts,self.t)
+
     async def test_manual_charge_stops_on_real_idle_near_target(self):
         self.v.update(soc=10.8)
         await self.call(kind="charge",source="mixed",minutes=15,target_pct=15)
-        self.v.update(soc=14.8,ack=800,ac=-15)
+        self.v.update(soc=14.8,ack=800,ac=-15,ack_target=15.2)
         for n in range(11):
             self.t+=1
-            self.v.update(ta=self.t)
+            self.v.update(ta=self.t,tc=self.t)
             await self.p.tick(None)
         self.assertEqual(self.mode,"Automatisch")
         self.assertIn("meetstap",self.p.final["reason"])
@@ -597,7 +970,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             soc = 39.6 if idle else 39.2
             measured = 0 if idle else requested
             price = .1911533 if delta < 0 else .189677
-            await self.sample(self.t, ac=-measured if measured else -15, soc=soc, ack=requested, grid=2400,
+            await self.sample(self.t, ac=-measured if measured else -15, soc=soc, ack=requested, ack_target=40, tc=self.t, grid=2400,
                               buy=None if 0 <= delta < 4 else price)
             if previous is not None:
                 part = (previous+measured)/7200000
@@ -709,6 +1082,246 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         await self.sample(NOW+9)
         self.assertIsNone(self.p.return_to_auto_ts)
 
+    def setup_diagnostics(self):
+        self.p.hw.update(remote_active="binary_sensor.own", writer_number="number.setpoint")
+        self.states.update({"sensor.vp_p1_status":"ok", "number.setpoint":"800"})
+        self.v.update(ts=NOW, tc=NOW, ack=800, ack_target=15.2, ac=-798, soc=14.8)
+        values = {"binary_sensor.own": "demo_dispatch_active",
+                  "sensor.renamed":"demo_dispatch_soc_target"}
+        self.links = {e: types.SimpleNamespace(disabled_by=None, config_entry_id="own",
+                       device_id="battery", platform=self.b.DRIVER, unique_id=u)
+                      for e,u in values.items()}
+        registry = self.b.er.async_get.return_value
+        registry.async_get.side_effect = self.links.get
+        registry.async_get_entity_id.side_effect = lambda kind, platform, uid: next(
+            (k for k,v in values.items() if v == uid),None)
+        self.target=types.SimpleNamespace(state="15.2", last_reported=datetime.fromtimestamp(NOW,UTC),
+                                          attributes={"unit_of_measurement":"%"})
+        self.p.entity=lambda eid: self.target if eid == "sensor.renamed" else None
+        return lambda:self.hass.states.async_set.call_args.args[2]
+
+    async def test_shadow_diagnostics_do_not_mutate_manual_request_or_meter(self):
+        status=self.setup_diagnostics()
+        await self.call(kind="charge",source="mixed",power_w=800,target_pct=15.2,minutes=10)
+        self.hass.states.async_set.reset_mock()
+        for n, level in enumerate((-798, -16, -15, -780),1):
+            await self.sample(NOW+n, ac=level)
+            attrs = status()
+            self.assertEqual(attrs["power_w"],800)
+            self.assertEqual(attrs["charge_shadow"]["proposed_w"],250)
+            self.assertEqual(attrs["charge_shadow"]["context"],"manual")
+        self.assertEqual(attrs["charge_dips"]["resumed"],1)
+        self.assertEqual(attrs["actual_w"],780)
+        self.assertAlmostEqual(self.p.meter.energy,(798+780)/7200000)
+        self.assertEqual(self.hass.states.async_set.call_count,4)
+        self.assertEqual(self.hass.services.async_call.await_count,1)
+        self.assertEqual(self.mode,"Laden")
+        await self.sample(NOW+5, ac=-12)
+        await self.call("stop")
+        self.assertEqual(status()["charge_dips"]["last"]["result"],"command_ended")
+        self.assertEqual(status()["charge_shadow"]["status"],"inactive")
+        self.assertEqual(self.mode,"Automatisch")
+
+    async def test_confirmed_charge_that_never_started_is_not_a_resumed_dip(self):
+        status = self.setup_diagnostics()
+        await self.call(kind="charge", source="mixed", power_w=800, target_pct=15.2, minutes=5)
+        for n in range(1, 12):
+            self.target.last_reported = datetime.fromtimestamp(NOW+n, UTC)
+            await self.sample(NOW+n, ts=NOW+n, tc=NOW+n, ac=-15)
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertEqual(self.p.final["reason"], self.b.NO_CHARGE_NEAR_TARGET)
+        self.assertEqual(self.p.final["progress_kwh"], 0)
+        self.assertEqual(status()["charge_dips"]["count"], 0)
+        self.assertEqual(self.p.return_to_auto_ts, NOW+11)
+
+    async def test_same_power_after_edit_still_requires_the_new_hardware_target(self):
+        self.v.update(soc=15.6, ack=250, ac=-15, ta=NOW, tc=NOW)
+        await self.call(kind="charge", source="mixed", power_w=250, target_pct=16, minutes=3)
+        for n in range(1, 24):
+            target = 18.4 if n < 12 else None if n == 12 else 16.0
+            await self.sample(NOW+n, tc=NOW+n, ack_target=target)
+            if n < 13:
+                self.assertIsNone(self.p.manual_stop.first)
+            if n < 23:
+                self.assertEqual(self.mode, "Laden")
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertEqual(self.p.final["reason"], self.b.NO_CHARGE_NEAR_TARGET)
+
+    async def test_new_goal_rejects_pre_command_and_pre_ack_rest(self):
+        self.v.update(soc=15.6, ack=250, ack_target=16, ac=-15, ta=NOW-3, tc=NOW-1)
+        await self.call(kind="charge", source="mixed", power_w=250, target_pct=16, minutes=3)
+        self.t = NOW+1
+        await self.p.tick(None)
+        self.assertIsNone(self.p.manual_stop.first)
+        await self.sample(NOW+2, tc=NOW+1.8)
+        self.assertEqual(self.p.manual_stop.first, NOW+2)
+        for n in range(3, 12):
+            await self.sample(NOW+n, tc=NOW+n)
+            self.assertEqual(self.mode, "Laden")
+        await self.sample(NOW+12, tc=NOW+12)
+        self.assertEqual(self.mode, "Automatisch")
+
+    async def test_actual_250_w_start_uses_only_samples_since_confirmation(self):
+        # Seconds relative to a real command. The AC sample at 0.48 s was
+        # observed before the 0.87 s HA confirmation. Do not use it as rest.
+        self.v.update(soc=15.6, ack=250, ac=-15)
+        await self.call(kind="charge", source="mixed", power_w=250, target_pct=16, minutes=3)
+        self.v.update(ack_target=16)
+        for wall, ac, tc in ((1.11,.48,.87), (3.11,2.29,.87), (4.11,3.20,.87),
+                             (6.11,5.92,5.79), (9.11,8.60,5.79), (12.11,11.31,10.81)):
+            self.t = NOW+wall
+            self.v.update(ta=NOW+ac, tc=NOW+tc)
+            await self.p.tick(None)
+            self.assertEqual(self.mode, "Laden")
+        self.assertEqual(self.p.manual_stop.first, NOW+2.29)
+        # Synthetic continuation. No assumption about what the hardware
+        # would have done after the original command ended.
+        await self.sample(NOW+12.28, tc=NOW+10.81)
+        self.assertEqual(self.mode, "Laden")
+        await self.sample(NOW+12.30, tc=NOW+10.81)
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertEqual(self.p.final["reason"], self.b.NO_CHARGE_NEAR_TARGET)
+
+    async def test_late_first_charge_interrupts_rest_before_ten_seconds(self):
+        self.v.update(soc=15.6, ack=250, ac=-15)
+        await self.call(kind="charge", source="mixed", power_w=250, target_pct=16, minutes=3)
+        for n in range(1, 13):
+            await self.sample(NOW+n, tc=NOW+n, ack_target=15.6 if n < 3 else 16)
+        await self.sample(NOW+12.99, tc=NOW+12.9, ack_target=16, ac=-249)
+        self.assertIsNone(self.p.manual_stop.first)
+        await self.sample(NOW+14, tc=NOW+14, ack_target=16, ac=-251)
+        self.assertEqual(self.mode, "Laden")
+        await self.sample(NOW+15, soc=16)
+        self.assertEqual(self.p.final["reason"], "Laaddoel bereikt")
+
+    async def test_edit_ack_loss_and_power_change_start_fresh_rest_intervals(self):
+        self.v.update(soc=15.6, ack=800, ack_target=16, ac=-15)
+        cmd = dict(kind="charge", source="mixed", power_w=1720, target_pct=16, minutes=3)
+        await self.call(**cmd)
+        for n in range(1, 11):
+            await self.sample(NOW+n, tc=NOW+n)
+        await self.call(**cmd)
+        await self.sample(NOW+11, tc=NOW+9)
+        self.assertIsNone(self.p.manual_stop.first)
+        for n in range(12, 34):
+            ack = None if n == 21 else 800 if n < 26 else 1720
+            await self.sample(NOW+n, tc=NOW+n, ack=ack)
+            self.assertEqual(self.mode, "Laden")
+        self.assertEqual(self.p.manual_stop.first, NOW+26)
+        await self.sample(NOW+34, tc=NOW+34, ac=-700)
+        self.assertIsNone(self.p.manual_stop.first)
+        await self.sample(NOW+35, tc=NOW+35, soc=16)
+        self.assertEqual(self.p.final["reason"], "Laaddoel bereikt")
+
+    async def test_prior_power_sample_only_updates_continuous_session(self):
+        self.v.update(soc=15.6, ack=800, ac=-800)
+        cmd = dict(kind="charge", source="mixed", power_w=800, target_pct=16, minutes=3)
+        await self.call(**cmd)
+        await self.sample(NOW+1, tc=NOW+1)
+        self.t = NOW+3
+        await self.call(**cmd)
+        self.t = NOW+4
+        self.v.update(ta=NOW+2, tc=NOW+2)
+        await self.p.tick(None)
+        self.assertEqual(self.p.last_progress, NOW+3)
+        self.assertIsNone(self.p.job["actual_w"])
+        self.assertEqual(self.p.meter.energy, 0)
+        self.assertGreater(self.p.session_meter.energy, 0)
+
+    async def test_record_final_idle_sample_without_extending_stop(self):
+        status = self.setup_diagnostics()
+        await self.call(kind="charge", source="mixed", power_w=800, target_pct=15.2, minutes=5)
+        for n in range(1, 13):
+            self.target.last_reported = datetime.fromtimestamp(NOW+n, UTC)
+            await self.sample(NOW+n, ts=NOW+n, tc=NOW+n, ac=-790 if n == 1 else -15)
+            if n < 12:
+                self.assertEqual(self.mode, "Laden")
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertEqual(self.p.final["reason"], "Laden gestopt binnen één meetstap van het doel")
+        observed = status()["charge_dips"]
+        self.assertEqual((observed["count"], observed["resumed"]), (1, 0))
+        self.assertEqual(observed["last"]["duration_s"], 10)
+        self.assertEqual(observed["last"]["last_idle_ts"], NOW+12)
+        self.assertEqual(observed["last"]["result"], "command_ended")
+
+    async def test_monitor_follows_registered_dispatch_target_only(self):
+        status=self.setup_diagnostics()
+        self.v.update(rows=rows(when=0))
+        await self.sample(NOW)
+        self.assertEqual(status()["charge_shadow"]["context"],"planned")
+        self.assertEqual(status()["charge_shadow"]["proposed_w"],250)
+        for field,val in [("device_id","other"),("config_entry_id","other"),("disabled_by","user")]:
+            with patch.object(self.links["sensor.renamed"],field,val):
+                await self.sample(NOW+1)
+                self.assertEqual(status()["charge_shadow"]["status"],"target_unknown")
+        for field, val in [("state","unavailable"), ("attributes",{"unit_of_measurement":"W"}),
+                           ("last_reported",datetime.fromtimestamp(NOW-11, UTC))]:
+            with patch.object(self.target,field,val):
+                await self.sample(NOW+2)
+                self.assertEqual(status()["charge_shadow"]["status"],"target_unknown")
+        self.mode="Verkopen"
+        await self.sample(NOW+3)
+        self.assertEqual(status()["charge_shadow"]["status"],"inactive")
+
+    async def test_shadow_fault_does_not_interrupt_heartbeat_or_recovery(self):
+        status=self.setup_diagnostics()
+        self.p.cfg.update(enabled=True, minimum_pct=15, delay_s=0)
+        self.v.update(soc=14,rows=[])
+        await self.sample(NOW)
+        self.assertEqual(status()["charge_shadow"]["context"],"recovery")
+        with patch.object(self.p, "dispatch_target", side_effect=RuntimeError("no target")):
+            await self.sample(NOW+1)
+            self.assertEqual(status()["charge_shadow"]["status"],"unavailable")
+        await self.sample(NOW+2)
+        self.assertEqual(status()["charge_shadow"]["proposed_w"],800)
+        self.assertEqual(status()["recovery_w"],800)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_shadow_excludes_unconfirmed_stale_p1_and_writer_change(self):
+        status=self.setup_diagnostics()
+        await self.sample(NOW)
+        await self.sample(NOW+1, ac=-15)
+        self.states["sensor.vp_p1_status"]="unknown"
+        await self.sample(NOW+2)
+        self.assertEqual(status()["charge_dips"]["last"]["result"],"p1_invalid")
+        self.states["sensor.vp_p1_status"]="ok"
+        self.states["number.setpoint"]="0"
+        await self.sample(NOW+3)
+        self.assertEqual(status()["charge_shadow"]["status"],"inactive")
+        self.states["number.setpoint"]="800"
+        await self.sample(NOW+4,tc=NOW-7)
+        self.assertEqual(status()["charge_shadow"]["status"],"inactive")
+        await self.sample(NOW+5,ack=None)
+        self.assertEqual(status()["charge_shadow"]["status"],"inactive")
+        self.assertEqual(status()["charge_dips"]["resumed"],0)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_driver_witness_ends_only_same_charge_despite_soc_rebound(self):
+        self.v.update(soc=15.2, ac=-14, ack=800)
+        data = dict(kind="charge", source="mixed", target_pct=15.6, power_w=800, minutes=5)
+        await self.call(**data)
+        token = self.p.job["id"]
+        runtime = self.p.entry.runtime_data
+        for n, value in enumerate((None, "", "other", True),1):
+            runtime["vp_charge_completed_id"] = value
+            await self.sample(NOW+n)
+            self.assertEqual(self.p.job["id"], token)
+        runtime["vp_charge_completed_id"] = token
+        await self.sample(NOW+5, soc=14.8)
+        self.assertIsNone(self.p.job)
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertEqual(self.p.final["reason"], "Laaddoel bereikt")
+        self.assertEqual(self.p.return_to_auto_ts, NOW+5)
+        await self.call(**data)
+        await self.sample(NOW+6)
+        self.assertNotEqual(self.p.job["id"], token)
+        self.assertEqual(self.mode, "Laden")
+        # The marker has no meaning for a sale, even with a matching id.
+        await self.call(kind="sell",source="solar",minutes=1)
+        runtime["vp_charge_completed_id"] = self.p.job["id"]
+        await self.sample(NOW+7)
+        self.assertEqual(self.mode, "Verkopen")
+
     async def test_user_permissions_before_mutations(self):
         self.hass.auth.async_get_user=AsyncMock(return_value=None)
         self.context.user_id="denied"
@@ -717,3 +1330,83 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.hass.config_entries.async_update_entry.assert_not_called()
         with self.assertRaises(PermissionError):await self.call(kind="charge",source="mixed",minutes=3)
         self.assertIsNone(self.p.job)
+
+    async def test_auto_observation_waits_for_ac_after_first_matching_ack_only(self):
+        status = self.setup_diagnostics()
+        self.v.update(rows=rows(when=0), ta=NOW+.3, tc=NOW+.8, ac=-820)
+        self.t = NOW+1
+        await self.p.tick(None)
+        self.assertEqual(status()["charge_shadow"]["status"], "inactive")
+        await self.sample(NOW+2, ac=-15)
+        self.assertEqual(status()["charge_dips"]["count"], 0)
+        await self.sample(NOW+3, ac=-795)
+        # An unchanged renewal and a new plan revision can both arrive
+        # before the next distinct AC reading. Neither is a new charge.
+        self.t = NOW+4
+        self.v.update(tc=NOW+3.8, rows=rows(when=0))
+        await self.p.tick(None)
+        await self.sample(NOW+5, ac=-15)
+        self.t = NOW+6
+        self.v.update(tc=NOW+5.8)
+        await self.p.tick(None)
+        await self.sample(NOW+7, ac=-784)
+        dips = status()["charge_dips"]
+        self.assertEqual((dips["count"], dips["resumed"]), (1, 1))
+        self.assertEqual(dips["last"]["duration_s"], 2)
+        self.assertEqual(dips["last"]["context"], "planned")
+        self.assertEqual(self.hass.states.async_set.call_count, 7)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_shadow_rejects_crossed_targets_then_observes_new_recovery(self):
+        status = self.setup_diagnostics()
+        await self.sample(NOW, rows=rows(when=0))
+        await self.sample(NOW+1, ac=-15)
+        await self.sample(NOW+2, tc=NOW+2, ack_target=100)
+        self.assertEqual(status()["charge_shadow"]["status"], "target_unknown")
+        self.assertNotIn("proposed_w", status()["charge_shadow"])
+        self.assertEqual(status()["charge_dips"]["last"]["result"], "request_changed")
+        await self.sample(NOW+3, ac=-805, tc=NOW+3, ack_target=None)
+        self.assertEqual(status()["charge_shadow"]["status"], "target_unknown")
+        self.target.state = "15.600000000000001"
+        self.v.update(rows=[], tc=NOW+3.9, ack_target=15.6)
+        shadow, _ = self.p.observe_charge(NOW+4, self.v, "Automatisch", 800)
+        self.assertEqual(shadow["status"], "inactive")
+        self.v.update(ta=NOW+5, ac=-15)
+        shadow, dips = self.p.observe_charge(NOW+5, self.v, "Automatisch", 800)
+        self.assertEqual((shadow["context"], shadow["target_pct"], shadow["proposed_w"]),
+                         ("recovery", 15.6, 500))
+        self.assertEqual((dips["count"], dips["resumed"]), (1, 0))
+        self.assertIsNone(dips["active"])
+
+    async def test_new_power_or_target_at_equal_power_needs_new_ac(self):
+        status = self.setup_diagnostics()
+        await self.sample(NOW)
+        for n, watts, target in ((1, 800, 15.6), (4, 700, 15.6)):
+            self.target.state = str(target)
+            self.states["number.setpoint"] = str(watts)
+            self.t = NOW+n
+            self.v.update(ta=self.t-.5, tc=self.t-.1, ac=-758, ack=watts, ack_target=target)
+            await self.p.tick(None)
+            self.assertEqual(status()["charge_shadow"]["status"], "inactive")
+            await self.sample(self.t+1, ac=-10)
+            self.assertEqual(status()["charge_dips"]["count"], 0)
+            await self.sample(self.t+1, ac=-700)
+        await self.sample(NOW+7, ac=-10)
+        self.assertEqual(status()["charge_dips"]["count"], 1)
+        self.assertEqual(status()["charge_dips"]["active"]["confirmed_w"], 700)
+
+    async def test_shadow_target_mismatch_cannot_reset_manual_stop(self):
+        status = self.setup_diagnostics()
+        await self.call(kind="charge", source="mixed", power_w=800, target_pct=15.2, minutes=5)
+        await self.sample(NOW+1, tc=NOW+1)
+        await self.sample(NOW+2, ac=-15)
+        self.target.state = "100"
+        await self.sample(NOW+3, tc=NOW+3)
+        self.assertEqual(status()["charge_shadow"]["status"], "target_unknown")
+        self.assertIsNone(status()["charge_dips"]["active"])
+        self.assertEqual(self.p.manual_stop.first, NOW+2)
+        self.target.state = "15.2"
+        await self.sample(NOW+4, tc=NOW+4)
+        self.assertEqual(status()["charge_shadow"]["status"], "observing")
+        self.assertEqual(self.p.manual_stop.first, NOW+2)
+        self.assertEqual(self.mode, "Laden")

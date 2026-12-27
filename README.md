@@ -1,6 +1,6 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-Huidige pakketversie: **0.6.10**.
+Huidige pakketversie: **0.6.11**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
@@ -30,6 +30,14 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.11
+
+Bij **Laden** kies je één laaddoel. De kaart berekent standaard de omvormergrens en geeft de omvormer waar mogelijk één meetstap van 0,4 procentpunt extra ruimte. Home Assistant stopt op het gekozen doel. Door uitloop kan de accu hoger eindigen. De ingestelde maximale acculading blijft gelden.
+
+De kaart controleert na de doelstop de werkelijke eindstand. De regeling verwerkt de P1-waarden vóór de accustand en herkent korte laadpauzes met hervatting. Een voorstel om het vermogen af te bouwen blijft een berekening.
+
+[Wat verandert er en waarom?](docs/releases/0.6.11.md) · [Accubediening](docs/dashboard.md#accubediening-met-zes-knoppen) · [Bijwerken](docs/bijwerken.md)
 
 ## Nieuw in 0.6.10
 
@@ -71,7 +79,7 @@ Op het dashboard kun je laden of verkopen tot een gekozen tijd, hoeveelheid ener
 
 ## Sinds 0.6.3
 
-Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.10 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
+Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.11 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
 
 [Aan de slag met alleen uitlezen](docs/installatie.md#alleen-uitlezen-zonder-emhass) · [Wijzigingen in 0.6.3](docs/releases/0.6.3.md)
 

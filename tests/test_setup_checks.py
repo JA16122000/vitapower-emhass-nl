@@ -280,6 +280,26 @@ class Diagnostics(unittest.TestCase):
         writer.attributes.update(opstartbeveiliging=1, restored=True)
         self.assertEqual(self.item("driver_guard")["status"], "ontbreekt")
 
+    def test_return_to_auto_is_waiting_only_for_a_recent_mode_switch(self):
+        self.prepare()
+        states = self.hass.states
+        states["input_boolean.vp_control_enabled"] = state("on")
+        mode = states["input_select.vp_mode"]
+        mode.last_changed = datetime.fromtimestamp(self.now - 1, NL)
+        report = self.report()
+        self.assertEqual(report["status"], "wachten")
+        self.assertEqual(self.item("release")["status"], "wachten")
+        self.assertNotIn("accu is vrijgegeven", report["next_step"])
+        self.assertIn("Automatisch", report["summary"])
+        states["input_text.vp_release_session"].state = "pending"
+        self.assertEqual(self.report()["status"], "ontbreekt")
+        states["input_text.vp_release_session"].state = states["input_text.vp_plan_session"].state
+        states["sensor.vp_plan"].attributes["solve_started_at"] = self.now - 45
+        mode.last_changed = datetime.fromtimestamp(self.now - 31, NL)
+        self.assertEqual(self.report()["status"], "ontbreekt")
+        states["sensor.vp_plan"].attributes["solve_started_at"] = self.now - 3
+        self.assertEqual(self.report()["status"], "gereed")
+
     def test_voltage_p1_and_plan_release_are_independent_requirements(self):
         self.prepare()
         v = self.hass.states[self.settings["hardware"]["inverter_voltage"]]

@@ -26,6 +26,7 @@ class Normalization(unittest.TestCase):
             state_attr=lambda key, name: getattr(self.states.get(key), "attributes", {}).get(name),
             as_timestamp=lambda value, default: value.timestamp() if value else default,
         )
+        self.env = env
         self.macros = env.get_template("vp_meter.jinja").module
         self.report = datetime(2024, 1, 1, tzinfo=timezone.utc)
         self.source = {"entity": "sensor.example", "polarity": 1}
@@ -52,6 +53,19 @@ class Normalization(unittest.TestCase):
         self.assertEqual(self.macros.source_time(self.source).strip(), "None")
         self.source["polarity"] = 0
         self.assertIsNone(self.read(5, "W", "power"))
+
+    def test_verified_target_is_read_from_the_same_power_meter(self):
+        template = (Path(__file__).resolve().parents[1] / "packages" / "vitapower_meters.yaml").read_text(encoding="utf8")
+        body = template.split("default_entity_id: sensor.vp_confirmed_setpoint")[1]
+        line = next(x for x in body.splitlines() if x.strip().startswith("dispatch_target_pct:"))
+        render = self.env.from_string(line.split(": ", 1)[1].strip('"')).render
+        self.source["polarity"] = -1
+        self.assertEqual(self.read(-250, "W", "power"), 250)
+        self.assertEqual(render(confirmed=self.source), "None")
+        attrs = self.states["sensor.example"].attributes
+        for target in (15.6,16,16.4):
+            attrs["dispatch_target_pct"] = target
+            self.assertEqual(float(render(confirmed=self.source)), target)
 
     def test_missing_source(self):
         output = []

@@ -1,5 +1,7 @@
 # Het VitaPower-dashboard
 
+De kaart **Accubediening** toont de actuele acculading, de bevestigde opdracht en het gemeten vermogen. Bij [handmatig laden](#het-laaddoel-kiezen) kies je één doel en berekent de regeling de omvormergrens.
+
 Kies tijdens het instellen **Meekijken met een statusdashboard** voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. **Planning en lokale sturing voorbereiden** levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je **VitaPower** in de zijbalk. Beide routes gebruiken `/vitapower-accu` op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. [Installatiehandleiding](installatie.md)
 
 De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.
@@ -43,10 +45,22 @@ type: custom:vitapower-bediening
 
 1. Kies bij **Laden** een bron. Bij **Zon en net** begrens je het totale laadvermogen. Bij **Netstroom plus beschikbare zon** begrens je alleen het extra vermogen uit het net. Met **Alleen zonneoverschot** volgt het laadvermogen het gemeten overschot.
 2. Bij **Verkopen** kun je het zonneoverschot laten teruglopen terwijl de accu rust. Voor verkoop uit de accu controleer je eerst je teruglevertarief en de [verkoopinstellingen](planner.md#vooruit-plannen-en-een-avondoverschot-verkopen). **Alleen accuoverschot** houdt rekening met de berekende avondvraag. **Vast naar het net** mikt op een netto terugleververmogen, ook als het huisverbruik verandert. **Maximaal naar het net** benut de beschikbare ruimte. Voor die laatste twee keuzes moet je per opdracht uitdrukkelijk accepteren dat ook een ongunstige verkoop en gebruik van de avondreserve mogelijk zijn. De ingestelde minimumlading en elektrische beveiligingen blijven gelden.
-3. Kies een vermogen in watt (W) en één of meer eindvoorwaarden. Een hoeveelheid in kilowattuur (kWh) is de geladen energie aan de AC-zijde of de gemeten teruglevering op de P1-meter, inclusief aanwezige zonneproductie. Eindtijd volgt de tijdzone van Home Assistant. **Einde van dit kwartier** betekent de eerstvolgende kwartiergrens. De eerste bereikte grens stopt de opdracht, uiterlijk na 24 uur. Het apparaat rapporteert de acculading in stappen. Een doel van 15% kan daardoor uitkomen op 15,2%.
+3. Kies een vermogen in watt (W) en één of meer eindvoorwaarden. Een hoeveelheid in kilowattuur (kWh) is de geladen energie aan de AC-zijde of de gemeten teruglevering op de P1-meter, inclusief aanwezige zonneproductie. Eindtijd volgt de tijdzone van Home Assistant. **Einde van dit kwartier** betekent de eerstvolgende kwartiergrens. De eerste bereikte grens stopt de opdracht, uiterlijk na 24 uur. Het apparaat rapporteert de acculading in stappen van 0,4 procentpunt. Controleer het getoonde doel voordat je start.
 4. Controleer de instellingen. Druk op **Start nu** om te beginnen. **Sluiten** verstuurt niets. Bij een actieve opdracht staat er **Opdracht vervangen**. Als een blokkade geldt, lees je de reden in het venster. De voortgang toont onder meer het gemeten vermogen, de energie en een kosten- of opbrengstindicatie. De kostenschatting telt bij laden alleen het gemeten netaandeel mee. De verkoopindicatie gebruikt de netto teruglevering en het teruglevertarief. Ook de resterende tijd is een schatting. **Aanpassen** opent een vervangende opdracht waarvan tijd en hoeveelheid opnieuw beginnen. **Stoppen** hervat de automatische planning. Na een herstart wordt een tijdelijke opdracht niet opnieuw gestart.
 
-Wil je kort bijladen? Kies **Laden**, **Zon en net**, 800 W en 15%. Wis het aantal minuten of vul een extra tijdslimiet in. Controleer de actuele acculading voor je begint.
+Wil je kort bijladen? Kies **Laden**, **Zon en net**, 800 W en een haalbaar doel boven de huidige lading, bijvoorbeeld 60%. Wis het aantal minuten of vul een extra tijdslimiet in. Controleer de actuele acculading voor je begint.
+
+### Het laaddoel kiezen
+
+Kies bij **Laden** bijvoorbeeld **15,6%** en druk op **Start nu**. Home Assistant vraagt om te stoppen bij de eerste bruikbare meting op of boven 15,6%. De bediening regelt automatisch dat de omvormer waar mogelijk één meetstap extra ruimte krijgt, in dit voorbeeld tot 16%. Dat verkleint de kans dat de omvormer te vroeg stopt. Door meetvertraging of uitloop kan de eindstand hoger liggen dan je doel.
+
+De kaart gebruikt dit standaard bij alle drie de handmatige laadbronnen. De omvormergrens blijft binnen de maximale acculading en 100%. Als de extra meetstap niet past, geldt het doel zelf als bovengrens. De automatische planning, het reserveherstel en verkoop blijven ongewijzigd.
+
+De accu rapporteert in stappen van 0,4 procentpunt. Bij bijvoorbeeld 15% zijn 14,8% en 15,2% de naastliggende meetstappen. Kies altijd een bereikbaar doel boven de huidige lading. Een eerdere tijd- of energiegrens blijft voorgaan.
+
+Na een doelstop volgt een controle van het nulpunt en de werkelijke accustand. De kaart wacht op minimaal 45 seconden gemeten rust, bevestigd 0 W en een stabiele accustand. Een meetgat of een opvolgende opdracht kan de uitslag onzeker maken. De controle start geen nieuwe laadbeurt.
+
+Gebruik je de actie `vitapower_setup.opdracht`? Het dashboard stuurt voor de extra meetstap automatisch `stop_pct` als stopdoel en `target_pct` als omvormergrens mee. Bestaande eigen automatiseringen die alleen `target_pct` meesturen houden precies die bovengrens. Bij vervangen of stoppen kun je met `command_id` de actuele `id` uit `sensor.vp_bediening` controleren.
 
 ### Hoeveelheid en sessietotaal
 
@@ -58,7 +72,7 @@ Voor een interval dat over de kwartiergrens loopt, verdeelt VitaPower het netaan
 
 ### Als het vermogen tijdelijk terugvalt
 
-De kaart toont apart wat er is bevestigd en wat de omvormer doet. Bij een bevestigde laadopdracht boven 45 W en gemeten AC-vermogen tussen −45 en +45 W verschijnt een melding. Een daling rond het doel kan van de omvormer zelf komen. De automatische planning bepaalt tijdens de tijdelijke laadopdracht niet het laadvermogen. De bestaande elektrische grenzen en beveiligingen blijven gelden.
+De kaart toont apart wat er is bevestigd en wat de omvormer doet. Na werkelijk laden herkent de kaart een terugval tot tussen −45 en +45 W bij een nog bevestigde laadopdracht. De schaduwberekening toont bij het naderen van de omvormergrens een mogelijk lager vermogen. Ze verandert de laadopdracht niet. Een daling rond het doel kan van de omvormer zelf komen. De automatische planning bepaalt tijdens de tijdelijke laadopdracht niet het laadvermogen. De bestaande elektrische grenzen en beveiligingen blijven gelden.
 
 Bij een normale stop kan VitaPower NL maximaal vijf seconden actief 0 W vragen terwijl een geldig nieuw automatisch plan wordt berekend. De regelstatus kan daarbij `nul_na_opdracht` melden. Dit vereist een nog actieve eigen opdracht en een geldig plan van het huidige kwartier waarvan alleen de moduswissel nieuwer is. Bij een fout of verlopen plan blijft de veiligheidsstop gelden.
 

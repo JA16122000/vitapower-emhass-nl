@@ -355,8 +355,15 @@ def _operation(hass, wizard, session, mode):
                      or (mode == "Verkopen" and op.get("kind") == "sell"
                          and op.get("source") in ("fixed", "max", "surplus", "solar"))),
                 "invalid operation")
+        if "stop_pct" in op:
+            goal, limit = op["stop_pct"], op["target_pct"]
+            require(mode == "Laden" and not op["override"]
+                    and op["until_ts"] <= op["started_ts"] + 86400
+                    and finite(goal) and 10 <= goal < limit <= 100
+                    and goal == round(goal*2.5)/2.5 and limit == round(limit*2.5)/2.5
+                    and round(goal*2.5)+1 == round(limit*2.5), "invalid charge stop")
     else:
-        require(mode != "Laden", "charge not requested")
+        require(mode != "Laden" and "stop_pct" not in op, "charge not requested")
     return op
 
 
@@ -566,6 +573,26 @@ def permit(ctrl, power):
     budget = sqrt(budget_sq)
     base = grid + inv.ac_power
     line = branch * min(volts, inv.grid_voltage)
+    if power > 0 and mode == "Laden" and op.get("active") and op["kind"] == "charge":
+        # A lower physical ceiling invalidates this pair of percentages. A
+        # subsequent setting change cannot restore the same authorization.
+        if "stop_pct" in op and (high < op["target_pct"]
+                or wizard.runtime_data.get("vp_charge_limit_changed_id") == op["id"]):
+            wizard.runtime_data["vp_charge_limit_changed_id"] = op["id"]
+            raise CeasePower("soc")
+        # Both permit checks see fresh readings. If one sees the requested
+        # target, the same live job cannot start again on a lower SOC report
+        # before the panel's next tick. A shorter hardware cutoff, one step
+        # below target, or an inactive register alone is not proof of completion.
+        # The optional lower stop never increases the physical grant.
+        if b.soc >= op.get("stop_pct", op["target_pct"]):
+            previous = wizard.runtime_data.get("vp_charge_completed_soc")
+            same = wizard.runtime_data.get("vp_charge_completed_id") == op["id"]
+            wizard.runtime_data["vp_charge_completed_soc"] = max(previous, b.soc) if same and finite(previous) else b.soc
+            wizard.runtime_data["vp_charge_completed_id"] = op["id"]
+            raise CeasePower("soc")
+        if wizard.runtime_data.get("vp_charge_completed_id") == op["id"]:
+            raise CeasePower("soc")
     low, high = _operation_limits(h, op, row, mode, low, high, b.soc, power, base)
     if (power > 0 and b.soc >= high and mode in ("Automatisch", "Laden")) or (
             power < 0 and b.soc <= low and mode in ("Automatisch", "Ontladen", "Verkopen")):
