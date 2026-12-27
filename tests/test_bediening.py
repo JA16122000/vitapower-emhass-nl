@@ -460,6 +460,26 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((domain,service),("input_select","select_option"))
         self.mode=data["option"]
 
+    def test_only_configured_writer_provides_the_driver_label(self):
+        writer = types.SimpleNamespace(state="0", attributes={"driver": "VitaPower NL 0.6.14"})
+        self.hass.states.get.side_effect = lambda name: writer if name == "number.linked" else None
+        self.p.entity = self.b.Panel.entity.__get__(self.p)
+        def read():
+            self.p.publish(self.t, self.v)
+            return self.hass.states.async_set.call_args.args[2].get("driver")
+        self.assertIsNone(read())
+        self.p.hw["writer_number"] = "number.linked"
+        self.assertEqual(read(), "VitaPower NL 0.6.14")
+        writer.attributes["driver"] = "VitaPower NL 2027.1.0b1"
+        self.assertEqual(read(), "VitaPower NL 2027.1.0b1")
+        writer.attributes["restored"] = True
+        self.assertIsNone(read())
+        writer.attributes = {"driver": "untrusted text"}
+        self.assertIsNone(read())
+        writer.state = "unavailable"
+        writer.attributes = {"driver": "VitaPower NL 0.6.14"}
+        self.assertIsNone(read())
+
     async def call(self,action="start",**data):
         await self.p.handle(types.SimpleNamespace(data=dict(action=action,**data),context=self.context))
 

@@ -3,6 +3,7 @@ import hashlib
 from datetime import date
 import json
 from pathlib import Path
+import re
 import runpy
 import shutil
 import sys
@@ -94,6 +95,30 @@ class UpstreamReleaseTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         release.main()
                     self.assertFalse(out.exists())
+
+    def test_readme_keeps_each_stable_release_once_in_numeric_order(self):
+        # A beta proposal changes the package line, not the stable news.
+        stable = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+        versions = [p.stem for p in (ROOT / "docs/releases").glob("*.md")
+                    if stable.fullmatch(p.stem) and release.parts(p.stem) >= (0, 6, 14, 0)]
+        expected = sorted(versions, key=release.parts, reverse=True)
+        self.assertIn("0.6.14", expected)
+        lines = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+        start, end, dashboard = "<!-- vp-news:start -->", "<!-- vp-news:end -->", "## Zo ziet het dashboard eruit"
+        for marker in (start, end, dashboard):
+            self.assertEqual(lines.count(marker), 1, marker)
+        first, last, examples = (lines.index(marker) for marker in (start, end, dashboard))
+        headings = [(i, m[1]) for i, line in enumerate(lines)
+                    if (m := re.match(rf"^## Nieuw in ({stable.pattern})(?:\s|$)", line))]
+        old_news = [i for i, version in headings if version == "0.6.13"]
+        self.assertEqual(len(old_news), 1, "0.6.13")
+        archive = old_news[0]
+        self.assertTrue(first < last < examples < archive)
+        news = [(i, version) for i, version in headings if release.parts(version) >= (0, 6, 14, 0)]
+        self.assertEqual([version for _, version in news], expected)
+        self.assertTrue(first < news[0][0] < last, expected[0])
+        for i, version in news[1:]:
+            self.assertTrue(examples < i < archive, version)
 
     def test_beta_notes_preserve_stable_intro_badges_and_news(self):
         path = self.root / "README.md"

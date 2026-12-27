@@ -2,6 +2,7 @@
 import asyncio
 from datetime import timedelta
 from math import ceil, floor, isfinite
+import re
 from time import time
 from uuid import uuid4
 
@@ -462,6 +463,14 @@ class Panel:
                  sale_floor_pct=v["sale_floor"], sale_available_kwh=round(v["available"],3), sale_price=v["sell"], buy_price=v["buy"],
                  friendly_name="VP bediening", last_result=self.final)
         a.update(self.job or {})
+        # Report only the driver of the configured writer. Never infer its
+        # version from the installation helper or from another battery.
+        writer = self.hw.get("writer_number")
+        device = self.entity(writer) if isinstance(writer, str) and writer.startswith("number.") else None
+        if device and device.state not in ("unavailable", "unknown"):
+            label = device.attributes.get("driver")
+            if isinstance(label, str) and re.fullmatch(r"VitaPower NL [0-9]{1,4}\.[0-9]{1,6}\.[0-9]{1,6}(?:(?:b|rc)[0-9]{1,6})?", label):
+                a["driver"] = label
         if self.ev:
             a.update(ev_enabled=True, ev_limit_w=ev_limit, ev_reason=ev_reason)
             if ev_hold:

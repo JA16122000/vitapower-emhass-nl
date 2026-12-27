@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import stat
 import tempfile
 from zipfile import ZipFile
@@ -165,9 +166,10 @@ def _versioned_module(url, revision):
     return path + "?" + "&".join(params) + fragment_mark + fragment
 
 
-def _register_module(text):
+def _register_module(text, revision=None):
     key, node = _lookup(text, ("frontend", "extra_module_url"))
-    revision = _module_revision()
+    if revision is None:
+        revision = _module_revision()
     url = _versioned_module(MODULE, revision)
     if node is None:
         return _add(text, ("frontend",), "extra_module_url:\n  - " + url)
@@ -195,6 +197,28 @@ def _register_module(text):
         modules = json.dumps([node.value, url], ensure_ascii=False)
         return text[:node.start_mark.index] + modules + text[node.end_mark.index:]
     return _insert(text, key, node, "- " + url, sequence=True)
+
+
+def module_revision_change(before, after, previous, revision):
+    """Prove the complete config diff is an existing card's cache key only."""
+    if not before or not after or before == after or not previous or previous == revision:
+        return None
+    text = before.decode("utf-8-sig")
+    _, node = _lookup(text, ("frontend", "extra_module_url"))
+    items = node.value if isinstance(node, SequenceNode) else [node]
+    urls = [item.value for item in items if isinstance(item, ScalarNode) and item.tag == YAML + "str"
+            and _versioned_module(item.value, revision) is not None]
+    if len(urls) != 1:
+        return None
+    old = urls[0]
+    if parse_qs(urlsplit(old).query, keep_blank_values=True).get("vp_rev") != [previous]:
+        return None
+    # Registration can quote the original scalar. Preserve all other bytes,
+    # including custom URL options, surrounding comments and any UTF-8 BOM.
+    prefix = b"\xef\xbb\xbf" if before.startswith(b"\xef\xbb\xbf") else b""
+    if prefix + _register_module(text, revision).encode() != after:
+        return None
+    return old, _versioned_module(old, revision), previous, revision
 
 
 def _relative_include(source, parent):

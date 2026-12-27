@@ -35,6 +35,10 @@ Dezelfde blokken staan als losse bestanden in `dashboard/kaarten/`, bijvoorbeeld
 
 ## Accubediening met zes knoppen
 
+Naast **Accubediening** staat het pakketnummer van de volledige installatie, bijvoorbeeld **Pakket 0.6.16**. Het nummer komt uit Home Assistant. Tijdens een update verschijnt het nieuwe nummer pas zodra de volledige installatie is bevestigd. Is de informatie niet eenduidig beschikbaar, controleer dan **VitaPower volledige installatie** bij de installatiehulp.
+
+Onder **Technische informatie** vind je het pakketnummer en de versie van de gekoppelde accudriver. De driver heeft zijn eigen nummer en kan bij meerdere pakketversies gelijk blijven. Ontbreekt de koppeling of geeft de driver geen herkenbare versie door, dan staat er **Niet beschikbaar**.
+
 **Automatisch** hervat de planning. **Ontladen** volgt de actuele huisvraag. **Rust** vraagt 0 W zolang de sturing actief is. **Laden** en **Verkopen** openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop **Reserve** opent de instellingen voor de minimale acculading, automatisch bijladen en de piekgrens.
 
 ```yaml

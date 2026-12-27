@@ -102,6 +102,25 @@ class Policy(unittest.TestCase):
 
 
 class Transactions(unittest.TestCase):
+    def test_only_an_existing_module_revision_can_be_applied_live(self):
+        config = sys.modules["vp_release_tests.marketplace_config"]
+        old, new = "1234567890abcdef", "234567890abcdef0"
+        url = f"{config.MODULE}?custom=1&vp_rev={old}#card"
+        raw = "\ufefffrontend:\r\n  extra_module_url:\r\n    - " + url + "  # keep\r\n    - /local/custom.js\r\n"
+        after = config._register_module(raw.removeprefix("\ufeff"), new)
+        updated = ("\ufeff" + after).encode()
+        change = config.module_revision_change
+        self.assertEqual(change(raw.encode(), updated, old, new), (url, url.replace(old,new), old,new))
+        for content in (updated + b"\n", updated.replace(b"custom=1", b"custom=2"),
+                        updated.replace(b"keep", b"other"), updated[3:], updated + b"history:\n"):
+            self.assertIsNone(change(raw.encode(), content, old, new))
+        self.assertIsNone(change(raw.encode(), updated, new, old))
+        for original in ("frontend:\n", raw + "    - " + url + "\n", raw.replace(old,"other"),
+                         raw.replace(old,old+"&vp_rev="+old)):
+            before = original.removeprefix("\ufeff")
+            result = config._register_module(before,new)
+            self.assertIsNone(change(before.encode(),result.encode(),old,new))
+
     def test_changed_installer_requires_restart_before_any_new_script_executes(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "changed.zip"
@@ -356,6 +375,79 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.latest["tag_name"], "0.6.15")
         self.assertEqual(self.manager.beta["tag_name"], "2027.1.0b30")
         self.assertTrue(client.get.call_args.args[0].endswith("/releases/latest"))
+
+    def module_fixture(self):
+        old, new = "1234567890abcdef", "234567890abcdef0"
+        previous = f"{updater.MODULE}?custom=1&vp_rev={old}"
+        desired = previous.replace(old,new)
+        result = {"driver_backup": None, "changed": [updater.CARD_PATH, updater.CONFIG,
+                  "www/vitapower-hulp/index.html"], "module_change": (previous,desired,old,new)}
+        self.entry.runtime_data["frontend_revision"] = old
+        urls = {previous, "/local/other.js"}
+        self.hass.data["urls"] = SimpleNamespace(urls=urls)
+        frontend = SimpleNamespace(DATA_EXTRA_MODULE_URL="urls",
+                                   remove_extra_js_url=lambda h,u: urls.remove(u),
+                                   add_extra_js_url=lambda h,u: urls.add(u))
+        self.enterContext(patch.object(stubs["homeassistant.components"], "frontend", frontend, create=True))
+        return result, urls, frontend
+
+    async def test_same_boot_docs_and_card_still_verify_before_resume(self):
+        result, urls, _ = self.module_fixture()
+        previous, desired, old, new = result["module_change"]
+        self.entry.data["release_update_pending"] = {"version": "0.5.25", "stage": "activate", "resume": True}
+        after = self.manager_for("0.5.25")
+        with patch.object(updater, "apply_release", return_value=result), patch.object(updater, "verify_release") as verify:
+            await after.check()
+            verify.assert_called_once()
+        after.validate.assert_awaited_once()
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertEqual(urls, {desired, "/local/other.js"})
+        self.assertEqual(self.entry.runtime_data["frontend_revision"],new)
+        self.assertEqual(self.entry.data["release_update_applied"], "0.5.25")
+        self.assertIsNone(after.pending)
+        self.assertTrue(self.entry.data["release_update_resume"])
+
+    async def test_docs_only_after_installer_restart_needs_no_second_boot(self):
+        self.preview.return_value = None
+        with patch.object(updater, "apply_release", return_value={
+                "driver_backup":None, "changed":["www/vitapower-hulp/index.html"]}), \
+             patch.object(updater, "verify_release") as verify:
+            await self.manager.check()
+            verify.assert_not_called()
+            self.hass.data = {}
+            await self.manager_for("0.5.25").check()
+            verify.assert_called_once()
+        self.hass.services.async_call.assert_awaited_once_with("homeassistant", "restart", {}, blocking=True)
+        self.assertEqual(self.entry.data["release_update_applied"], "0.5.25")
+
+    async def test_live_update_rejects_unrelated_changes_or_ambiguous_module(self):
+        result, urls, frontend = self.module_fixture()
+        for other in ("packages/vitapower_control.yaml", "custom_templates/vitapower_control.jinja",
+                      "custom_components/alphaess_modbus_vitapower", "www/unrelated.js", "unknown"):
+            self.assertFalse(self.manager.activate_static_files(dict(result,changed=result["changed"]+[other])))
+        self.assertFalse(self.manager.activate_static_files(dict(result,driver_backup="id")))
+        self.assertFalse(self.manager.activate_static_files(dict(result,module_change=None)))
+        self.assertFalse(self.manager.activate_static_files(dict(result,changed=[updater.CONFIG])))
+        self.assertFalse(self.manager.activate_static_files(dict(result,changed=[updater.CARD_PATH])))
+        previous, desired, old, new = result["module_change"]
+        urls.add(desired)
+        self.assertFalse(self.manager.activate_static_files(result))
+        urls.remove(previous)
+        self.assertFalse(self.manager.activate_static_files(result))
+        self.assertEqual(self.entry.runtime_data["frontend_revision"],old)
+
+    async def test_failed_module_registration_keeps_restart_and_verification_boundary(self):
+        result, urls, frontend = self.module_fixture()
+        frontend.add_extra_js_url = Mock(side_effect=RuntimeError("unsupported"))
+        self.entry.data["release_update_pending"] = {"version": "0.5.25", "stage": "activate", "resume": True}
+        after = self.manager_for("0.5.25")
+        with patch.object(updater, "apply_release", return_value=result), patch.object(updater, "verify_release") as verify:
+            await after.check()
+            verify.assert_not_called()
+        self.hass.services.async_call.assert_awaited_once_with("homeassistant", "restart", {}, blocking=True)
+        self.assertEqual(after.pending["stage"], "verify")
+        self.assertNotIn("release_update_applied", self.entry.data)
+        self.assertEqual(self.entry.runtime_data["frontend_revision"], result["module_change"][2])
 
     async def test_startup_listener_has_one_owner_until_unload(self):
         # Core emits started once. A self-removing listener must not also be

@@ -128,12 +128,16 @@ class Install(unittest.TestCase):
         target.write_bytes(manifest("0.6.14"))
         hashes = prior_hashes()
         self.assertIn(digest(target), hashes[rel.as_posix()])
-        for version in ("0.6.15", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
+        for version in ("0.6.15", "0.6.16", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
             self.src.write_bytes(manifest(version))
             install(self.dst, [(self.src, rel)], update=True, old=hashes)
             self.assertEqual(target.read_bytes(), manifest(version))
-            # Each subsequent release includes the preceding published fingerprints.
-            hashes[rel.as_posix()].add(digest(target))
+            if version == "0.6.15":
+                # This real predecessor must already be in the shipped catalogue.
+                self.assertIn(digest(target), hashes[rel.as_posix()])
+            else:
+                # Simulate the next release adding its predecessor.
+                hashes[rel.as_posix()].add(digest(target))
         target.write_bytes(b"local edit")
         with self.assertRaises(ValueError):
             install(self.dst, [(self.src, rel)], update=True, old=hashes)

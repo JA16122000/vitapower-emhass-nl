@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
 import aiohttp
 from homeassistant import bootstrap
@@ -224,6 +225,37 @@ async def frontend(hass, guided):
                 assert sha256(served).hexdigest()[:16] == revision, "HTTP served a different graph version"
                 assert b'customElements.define("vitapower-plan-card"' in served
                 assert b'requestGraphReload' in served
+                assert b'packageVersion' in served and b'driverVersion' in served
+            # Replay a stale card registration on the same running, disposable
+            # Core. The index and the live update entity must both follow it.
+            from homeassistant.components import frontend as ha_frontend
+            from custom_components.vitapower_setup.release_files import CARD_PATH
+            from custom_components.vitapower_setup.marketplace_config import CONFIG as CONFIG_FILE
+
+            manager = entry.runtime_data["release_updater"]
+            previous = "0123456789abcdef"
+            old_url = CARD_URL + "?vp_rev=" + previous
+            original = hass.data[DATA_EXTRA_MODULE_URL].urls
+            ha_frontend.remove_extra_js_url(hass, modules[0])
+            ha_frontend.add_extra_js_url(hass, old_url)
+            entry.runtime_data["frontend_revision"] = previous
+            manager.save()
+            assert hass.states.get(update_id).attributes["vitapower_graph_revision"] == previous
+            # The CI config has no interactive onboarding session.
+            with patch.object(ha_frontend.onboarding, "async_is_onboarded", return_value=True):
+                async with client.get(HTTP + "/") as response:
+                    assert response.status == 200 and old_url in await response.text()
+                assert manager.activate_static_files({
+                    "changed": [CONFIG_FILE, CARD_PATH, "www/vitapower-hulp/index.html"],
+                    "module_change": (old_url, modules[0], previous, revision)})
+                manager.save()
+                assert hass.data[DATA_EXTRA_MODULE_URL].urls == original
+                assert hass.states.get(update_id).attributes["vitapower_graph_revision"] == revision
+                async with client.get(HTTP + "/") as response:
+                    index = await response.text()
+                    assert response.status == 200 and modules[0] in index and old_url not in index
+                async with client.get(HTTP + modules[0]) as response:
+                    assert response.status == 200 and await response.read() == served
         else:
             assert not modules
 
