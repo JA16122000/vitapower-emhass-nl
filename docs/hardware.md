@@ -14,7 +14,7 @@ Kies de meters in de wizard via **Mijn opstelling, meters en planner instellen**
 | `sensor.vp_soc` | Laadpercentage van de batterij | 0 tot 100% |
 | `sensor.vp_confirmed_setpoint` | Fysiek teruggelezen doelvermogen in W, laden positief | +300 W. Bij de onsmam-integratie is de tekenfactor van **Dispatch-vermogen** −1 |
 
-Controleer in Statussen dat het attribuut `source_reported_ts` doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Voor de P1-waarden is maximaal 10 seconden ouderdom en maximaal 0,6 seconde spreiding tussen de drie rapportagetijden toegestaan. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.
+Controleer in Statussen dat het attribuut `source_reported_ts` doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Bij VitaPower NL mogen de P1-waarden en de bijbehorende rapporten in Home Assistant maximaal 5 seconden oud zijn. Bij de eerdere driver geldt 10 seconden voor de bron. De drie rapportagetijden mogen hoogstens 0,6 seconde uiteenliggen. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.
 
 ## Bedieningsentiteiten koppelen
 

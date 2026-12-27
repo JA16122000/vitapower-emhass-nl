@@ -181,6 +181,152 @@ class Efficiency(unittest.TestCase):
         self.assertAlmostEqual(obj._meter._out_ws, 3600, places=2)
         return obj
 
+    def standby_ready(self, watts=-15):
+        obj = self.entity()
+        self.fast_sample(-15, 100)
+        self.added(obj)
+        self.now += 1
+        self.fast_sample(watts, 99.6)
+        obj._refresh(None)
+        self.assertEqual(obj._meter.status, "ready")
+        return obj
+
+    def test_fast_standby_jitter_preserves_arming_without_energy(self):
+        for interval in (3, 3.047, 3.130, 3.196, 4):
+            with self.subTest(interval=interval):
+                obj = self.standby_ready()
+                before = obj.extra_state_attributes
+                self.now += interval
+                self.fast_sample(-17, 99.6, skew=interval)
+                obj._refresh(None)
+                attrs = obj.extra_state_attributes
+                self.assertEqual(attrs["status"], "ready")
+                self.assertEqual(attrs["status_since"], before["status_since"])
+                self.assertNotIn("last_gap", attrs)
+                if interval == 3:
+                    self.assertEqual(attrs, before)
+                else:
+                    self.assertEqual(attrs["last_idle_gap"], {
+                        "seconds": interval, "at": obj._seen.ac_at, "soc_pct": 99.6,
+                        "before_w": -15, "after_w": -17})
+                self.now += 1
+                self.fast_sample(850, 99.6)
+                obj._refresh(None)
+                self.assertEqual(obj._meter.status, "measuring")
+                self.assertEqual(obj._meter._start, obj._seen.ac_at)
+                self.assertEqual((obj._meter._in_ws, obj._meter._out_ws), (0, 0))
+                self.assertIsNone(obj.native_value)
+
+    def test_fast_standby_timer_waits_once_for_actual_report(self):
+        obj = self.standby_ready(-45)
+        old = obj._seen
+        for age in (3.047, 3.13, 3.196):
+            self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + age, timezone.utc)
+            obj._refresh(None)
+            self.assertIs(obj._seen, old)
+            self.assertEqual(obj.extra_state_attributes["pending_idle_gap_since"], old.ac_at)
+            self.assertNotIn("last_idle_gap", obj.extra_state_attributes)
+            self.assertIsNone(obj.extra_restore_state_data)
+        self.assertEqual(obj.async_write_ha_state.call_count, 1)
+        self.now += 4
+        self.fast_sample(-35, 99.6)
+        obj._changed(SimpleNamespace(data={"entity_id": self.ids[0],
+                                          "new_state": self.hass.states[self.ids[0]]}))
+        obj._refresh(None)
+        self.assertEqual(obj.extra_state_attributes["last_idle_gap"]["seconds"], 4)
+        self.assertNotIn("pending_idle_gap_since", obj.extra_state_attributes)
+        self.assertEqual(obj._meter.status, "ready")
+        self.assertIsNone(obj.native_value)
+
+    def test_fast_standby_rejects_long_gaps_and_transitions(self):
+        for delay, watts, pct in ((4.001, -15, 99.6), (6.521, -15, 99.6), (30, -15, 99.6),
+                                   (3.13, 1, 99.6), (3.13, -26, 99.6), (3.13, -15, 99.2),
+                                   (3.13, -15, 100), (3.13, -3200, 99.6)):
+            with self.subTest(seconds=delay, watts=watts, pct=pct):
+                obj = self.standby_ready()
+                self.now += delay
+                self.fast_sample(watts, pct)
+                obj._refresh(None)
+                self.assertEqual(obj.extra_state_attributes["last_gap"]["reason"], "ac_gap")
+                self.assertEqual(obj.extra_state_attributes["last_gap"]["seconds"], delay)
+                self.assertEqual(obj._meter.status, "waiting_full")
+                self.assertNotIn("last_idle_gap", obj.extra_state_attributes)
+                self.assertIsNone(obj.native_value)
+
+    def test_pending_standby_expires_without_a_valid_pair(self):
+        for fault in ("expired", "changed_soc", "invalid_soc", "missing", "source", "cadence",
+                      "skew", "stale_new_ac", "stale_source", "discharging"):
+            with self.subTest(fault=fault):
+                obj = self.standby_ready()
+                self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + 3.13, timezone.utc)
+                obj._refresh(None)
+                self.assertIn("pending_idle_gap_since", obj.extra_state_attributes)
+                ac, soc = (self.hass.states[eid] for eid in self.ids)
+                if fault == "expired":
+                    self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + 4.001, timezone.utc)
+                elif fault == "changed_soc":
+                    soc.last_reported = self.mod.dt_util.utcnow.return_value
+                    soc.state = "99.2"
+                elif fault == "invalid_soc":
+                    soc.state = "101"
+                elif fault == "missing":
+                    obj._changed(SimpleNamespace(data={"new_state": None}))
+                elif fault == "source":
+                    self.entry.runtime_data["meters"]["battery"]["entity"] = "sensor.other"
+                    obj._refresh(None)
+                    self.entry.runtime_data["meters"]["battery"]["entity"] = self.ids[0]
+                elif fault == "cadence":
+                    del ac.attributes["vitapower_cadence"]
+                elif fault == "stale_new_ac":
+                    ac.last_reported = datetime.fromtimestamp(self.now + 0.02, timezone.utc)
+                elif fault == "stale_source":
+                    ac.attributes["source_reported_ts"] = self.now - 0.1
+                else:
+                    self.now += 3.9
+                    self.fast_sample(1 if fault == "discharging" else -15, 99.6,
+                                     skew=-1.1 if fault == "skew" else 0)
+                    self.mod.dt_util.utcnow.return_value = datetime.fromtimestamp(self.now + 1.1, timezone.utc)
+                obj._refresh(None)
+                self.assertNotIn("pending_idle_gap_since", obj.extra_state_attributes)
+                self.assertNotIn("last_idle_gap", obj.extra_state_attributes)
+                self.assertIn("last_gap", obj.extra_state_attributes)
+                self.assertEqual(obj._meter.status, "waiting_full")
+
+    def test_ready_margin_cannot_start_from_charge_or_cross_a_restart(self):
+        for watts, after in ((-46, -45), (-45, -46), (-3200, -3200)):
+            obj = self.standby_ready(watts)
+            self.now += 3.196
+            self.fast_sample(after, 99.6)
+            obj._refresh(None)
+            self.assertEqual(obj.extra_state_attributes["last_gap"]["reason"], "ac_gap")
+        first = self.standby_ready()
+        snapshot = first.extra_restore_state_data
+        self.now += 3.196
+        self.fast_sample(-15, 99.6)
+        for saved in (snapshot, Mock(as_dict=snapshot.as_dict)):
+            later = self.entity()
+            later.saved = saved
+            self.added(later)
+            self.assertEqual(later._meter.status, "waiting_full")
+            self.assertNotIn("last_idle_gap", later.extra_state_attributes)
+            self.assertIsNone(later.native_value)
+
+    def test_fast_standby_tolerance_never_extends_an_integral_or_confirms_full(self):
+        for soc in (80, 100):
+            obj = self.fast_discharge()
+            for pct in (80, soc):
+                self.now += 1
+                self.fast_sample(-15, pct)
+                obj._refresh(None)
+            self.assertEqual(obj._meter.status, "measuring" if soc == 80 else "confirming_full")
+            before = obj._meter.partial("ac_gap")
+            self.now += 3.047
+            self.fast_sample(-15, soc)
+            obj._refresh(None)
+            self.assertEqual(obj.extra_state_attributes["interrupted_cycle"], before)
+            self.assertNotIn("last_idle_gap", obj.extra_state_attributes)
+            self.assertIsNone(obj.native_value)
+
     def late_soc(self, delay):
         # The full poll completed, but the last AC report is still on screen.
         ac = self.hass.states[self.ids[0]]

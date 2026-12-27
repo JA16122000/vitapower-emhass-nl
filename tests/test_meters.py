@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from test_control import as_function
+
 
 class States(dict):
     def __call__(self, key):
@@ -20,6 +22,7 @@ class Normalization(unittest.TestCase):
         directory = Path(__file__).resolve().parents[1] / "custom_templates"
         env = Environment(loader=FileSystemLoader(directory), undefined=StrictUndefined,
                           extensions=["jinja2.ext.do"])
+        env.filters["as_function"] = as_function
         env.globals.update(
             states=self.states,
             is_number=lambda v: v != "unknown" and math.isfinite(float(v)),

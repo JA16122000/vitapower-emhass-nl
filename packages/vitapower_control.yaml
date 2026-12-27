@@ -213,6 +213,13 @@ template:
         state: >-
           {% from 'vitapower_control.jinja' import p1 %}
           {{ (p1|as_function)(hw,as_timestamp(now()),explain=true) }}
+        attributes:
+          source_loss: >-
+            {% from 'vp_meter.jinja' import p1_source_loss %}
+            {{ (p1_source_loss|as_function)() }}
+          charge_window: >-
+            {% from 'vitapower_control.jinja' import charge_window %}
+            {{ (charge_window|as_function)(hw,as_timestamp(now()),this) }}
   - triggers:
       - trigger: state
         entity_id: sensor.vp_battery_power
@@ -464,6 +471,16 @@ automation:
         to: 'ok'
         id: p1_recovered
       - trigger: state
+        entity_id: sensor.vp_p1_status
+        from: 'ok'
+        id: p1_lost
+      # Laatste kanaal in de meetset. Alleen een duidelijke stijging tijdens
+      # automatisch laden wekt de normale controles vervroegd.
+      - trigger: state
+        entity_id: sensor.vp_grid_current
+        id: load_step
+        to:
+      - trigger: state
         entity_id: input_boolean.vp_control_enabled
         to: 'on'
       - trigger: state
@@ -492,7 +509,14 @@ automation:
           {% set fast = selected in ['Ontladen','Verkopen'] or row is mapping or
              (selected == 'Laden' and state_attr('sensor.vp_bediening','active') is true) %}
           {% set tick = trigger.id|default('') if trigger is defined else '' %}
-          {{ tick not in ['nom','normal'] or (tick=='nom') == fast }}
+          {% if tick == 'load_step' %}
+            {{ selected == 'Automatisch' and states('sensor.vp_confirmed_setpoint')|float(0) > 0
+               and trigger.from_state is not none and trigger.to_state is not none
+               and is_number(trigger.from_state.state) and is_number(trigger.to_state.state)
+               and trigger.to_state.state|float - trigger.from_state.state|float >= 1 }}
+          {% else %}
+            {{ tick not in ['nom','normal'] or (tick=='nom') == fast }}
+          {% endif %}
     actions:
       - action: script.vp_apply_control
 

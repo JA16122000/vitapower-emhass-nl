@@ -12,6 +12,14 @@ De snelle vermogensregeling draait los van EMHASS. Een bevestigde opdracht geeft
 
 Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.
 
+## Automatisch laden bij een plotselinge stijging van het huisverbruik
+
+Een grootverbruiker kan inschakelen terwijl de accu volgens plan laadt. De netafname stijgt dan en er blijft minder ruimte over om de accu te laden. Vanaf 0.6.12 kan een duidelijke stijging al vóór de volgende vaste controle een nieuwe beoordeling starten. De driver toetst een laadopdracht bij de eerste beoordeling en opnieuw vlak voor het schrijven naar de omvormer.
+
+Bij weinig netruimte houdt de regeling voor gepland laden een marge aan van maximaal 300 W en hoogstens een kwart van de resterende ruimte. Is er bijvoorbeeld nog 800 W ruimte, dan is de marge hoogstens 200 W. De accu kan daardoor iets langzamer laden. Dit verkleint de kans dat een kleine volgende stijging van de huisvraag de opdracht alsnog te groot maakt.
+
+Na een bevestigde 0 W kan gepland laden eerder hervatten bij minstens drie onafhankelijke, stabiele meetparen over minimaal 3,2 seconden. Voor elk paar moeten zowel de P1-meter als de omvormer een nieuwe meting leveren. Dezelfde waarden opnieuw uitlezen zonder nieuw meetrapport telt niet mee. Het gemeten AC-vermogen moet binnen 45 W van nul liggen. De regeling controleert ook of de netafname en de beschikbare ruimte stabiel blijven. Het attribuut `charge_window` van **VP P1 status** laat tijdens deze controle zien hoeveel meetparen al meetellen. Er moet nog steeds een geldig laadplan zijn en alle beveiligingen blijven gelden. Bij ongeldige metingen of een communicatiepauze kan de regeling de herstelcontroles niet overslaan.
+
 ## Sneller reageren op korte verbruikspieken
 
 Vanaf **0.6.4** werkt dit vanzelf als je **Automatisch** en **Vooruit plannen** gebruikt met een geldige planning en actieve sturing. Er zijn geen nieuwe instellingen nodig.
@@ -22,7 +30,8 @@ Stel dat je koffieapparaat twee keer kort opwarmt. Tijdens de eerste piek verhoo
 | --- | --- |
 | Gepland rustkwartier | De extra vraag boven de prognose opvangen als de acculading dat toelaat. De piekopvang stopt standaard bij 20% en mag vanaf 21% weer beginnen. De piek begint vanaf 500 W extra vraag en eindigt bij 100 W of minder zodra de metingen de daling bevestigen. |
 | Gepland ontladen voor het huis | De gemeten huisvraag volgen en het vermogen aanpassen als de netafname of teruglevering verandert. |
-| Laden, handmatige bediening, verkoop aan het net of alleen uitlezen | De bestaande werkwijze blijft gelden. |
+| Gepland laden | De regeling kan eerder beoordelen hoeveel laadvermogen nog past. |
+| Handmatige bediening, verkoop aan het net of alleen uitlezen | De bestaande werkwijze blijft gelden. |
 
 **Wanneer mag de accu eerder bijsturen?**
 

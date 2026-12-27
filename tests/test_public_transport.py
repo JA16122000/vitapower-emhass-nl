@@ -14,14 +14,11 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from modbus_connection import ModbusError
+from test_public_limits import Denied as Refused, Fixture, NOW, limits as real_limits
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "driver_nl" / "alphaess_modbus_vitapower"
 PACKAGE = "_public_vitapower_nl"
-
-
-class Refused(Exception):
-    pass
 
 
 class Retry(Refused):
@@ -116,6 +113,7 @@ def isolated(unit):
                 require(ctrl._grant_context == ctrl._request_context(), "power request superseded")
 
         stub(PACKAGE + ".limits", permit=permit, require=require, CeasePower=CeasePower,
+             ChargeRestriction=real_limits.ChargeRestriction,
              profile_context=lambda hass: hass.profile)
         spec = importlib.util.spec_from_file_location(PACKAGE, DRIVER / "__init__.py")
         driver = importlib.util.module_from_spec(spec)
@@ -167,6 +165,66 @@ def dispatch_sensor(bus):
     coordinator = NS(device=device, device_info={}, last_update_success=True, data=data)
     desc = next(d for d in sensor.SENSOR_DESCRIPTIONS if d.key == "dispatch_power")
     return sensor.VitaPowerSensor(NS(coordinator_for=lambda group: coordinator), desc)
+
+
+class ChargeRefusalDetails(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(real_limits, "time", return_value=NOW))
+        self.enterContext(patch.object(real_limits, "monotonic", return_value=1000))
+
+    def restriction(self, fixture, watts, name, ceiling, reason="charge restricted"):
+        with self.assertRaises(real_limits.ChargeRestriction) as caught:
+            real_limits.permit(fixture.ctrl, watts)
+        err = caught.exception
+        self.assertEqual(str(err), "VitaPower: " + reason)
+        self.assertEqual((err.limiter, err.limits_w[name]), (name, ceiling))
+        self.assertTrue(all(type(w) is int and w >= 0 for w in err.limits_w.values()))
+        return err.limits_w
+
+    def test_ac_bms_branch_and_grid_at_and_above_boundary(self):
+        f = Fixture()
+        f.states["input_number.vp_charge_limit_w"].state = "1320"
+        f.hw["charge_ac_limit"] = "sensor.private_limiter"
+        extra = f.add("sensor.private_limiter", 1300.8, unit_of_measurement="W")
+        f.battery.max_charge_power = 1300.4
+        # Both limits floor to 1300 W. The BMS is actually tighter.
+        caps = self.restriction(f, 1301, "bms", 1300)
+        self.assertEqual(caps, dict(grid=5405, local_ac=1320, extra_ac=1300, bms=1300, branch=3680))
+        self.assertEqual(real_limits.permit(f.ctrl, 1300), 100)
+        f.battery.max_charge_power = 3600
+        self.restriction(f, 1301, "extra_ac", 1300)
+        extra.state = "3500"
+        self.restriction(f, 1321, "local_ac", 1320)
+        f.states["input_number.vp_branch_limit_a"].state = "5"
+        self.restriction(f, 1151, "branch", 1150)
+        self.assertEqual(real_limits.permit(f.ctrl, 1150), 100)
+        f.states["sensor.vp_grid_power"].state = "5750"
+        f.states["sensor.vp_grid_current"].state = "25"
+        self.restriction(f, 10, "grid", 0)
+        f.states["sensor.vp_grid_current"].state = "40"
+        self.restriction(f, 10, "grid", 0, "no grid headroom")
+        f.states["input_number.vp_charge_limit_w"].state = "0"
+        self.restriction(f, 10, "local_ac", 0, "AC limits unavailable")
+
+    def test_operation_solar_recovery_and_wrong_mode(self):
+        f = Fixture()
+        operation = f.add("sensor.vp_bediening", "Laden", active=True, id="private-job",
+                          minimum_pct=15, recovery_w=0, started_ts=NOW-1, until_ts=NOW+120,
+                          power_w=800, kind="charge", source="mixed", override=False, target_pct=80)
+        self.restriction(f, 810, "operation", 800)
+        self.restriction(f, -10, "direction", 0)
+        operation.attributes["source"] = "solar"
+        f.states["sensor.vp_grid_power"].state = "-230"
+        self.restriction(f, 210, "solar", 205)
+        operation.attributes["source"] = "grid"
+        self.restriction(f, 1010, "operation_grid_plus_solar", 1005)
+        self.assertEqual(real_limits.permit(f.ctrl, 1005), 80)
+        f = Fixture(mode="Automatisch")
+        f.plan.attributes["slots"][0]["power_w"] = 0
+        f.add("sensor.vp_bediening", "Automatisch", active=False, minimum_pct=15, recovery_w=300)
+        f.battery.soc = 11
+        self.restriction(f, 310, "recovery", 300)
+        self.restriction(Fixture(mode="Stand-by"), 50, "mode", 0)
 
 
 class Transport(unittest.IsolatedAsyncioTestCase):
@@ -545,6 +603,82 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result["dispatch_trace"]["recent"])
             result["dispatch_trace"]["recent"][-1]["stage"] = "changed"
             self.assertNotEqual(ctrl.device.modbus_unit.dispatch_trace.recent[-1]["stage"], "changed")
+
+    async def test_charge_refusal_at_each_permit_snapshots_only_the_rejecting_limits(self):
+        # Recorded samples around the load step, not the driver's exact inputs
+        # at refusal. Move AC by one watt to cross the first boundary.
+        before = (5628, 235.3, 23.918, -3161)
+        step = (7587, 233.8, 32.451, -3159)
+        changed = (7587, 233.8, 32.451, -3158)
+        later = (4627, 236, 19.606, -20)
+        for phase, watts, sample, ceiling in (
+                ("first_permit", 1300, changed, 1299),
+                ("second_permit", 1190, later, 1174)):
+            self.unit = Unit()
+            with self.subTest(phase=phase), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                f = Fixture("fixed_8@single-25", mode="Automatisch")
+                f.plan.attributes["slots"][0]["power_w"] = 3200
+                bus = ctrl.device.modbus_unit
+
+                def update(values):
+                    grid, volts, amps, inverter = values
+                    f.states["sensor.vp_grid_power"].state = str(grid)
+                    f.states["sensor.vp_voltage"].state = str(volts)
+                    f.states["sensor.vp_grid_current"].state = str(amps)
+                    f.device.inverter.ac_power = inverter
+                    self.unit.before_read = None
+
+                def check(_, power):
+                    return real_limits.permit(f.ctrl, power)
+
+                with (patch.object(real_limits, "time", return_value=NOW),
+                      patch.object(real_limits, "monotonic", return_value=1000),
+                      patch.object(sys.modules[PACKAGE + ".limits"], "permit", check),
+                      patch.object(sys.modules[PACKAGE + ".managed"], "permit", check)):
+                    f.ctrl._grant_context = f.ctrl._request_context()
+                    update(before)
+                    await ctrl.async_set_setpoint(3200)
+                    await ctrl.async_set_mode("on")
+                    update(step)
+                    self.assertEqual(check(ctrl, 1300), 100)
+                    if phase == "first_permit":
+                        update(sample)
+                    else:
+                        self.unit.before_read = lambda: update(sample)
+                    with self.assertRaisesRegex(Refused, "dispatch refused or unconfirmed"):
+                        await ctrl.async_set_setpoint(watts)
+                    self.assertEqual([words[0] for _, words in self.unit.writes], [1, 0])
+                    self.assertIsNone(bus.owned)
+                    self.assertEqual((ctrl.mode, ctrl.setpoint), ("auto", 0))
+                    event = ctrl.recent_dispatch_events[-1]
+                    self.assertEqual((event["substage"], event["requested_w"], event["release"]),
+                                     (phase, watts, "confirmed"))
+                    self.assertEqual((event["kind"], event["charge_limiter"], event["charge_limit_w"]),
+                                     ("charge restricted", "grid", ceiling))
+                    self.assertEqual(event["charge_limits_w"], dict(
+                        grid=ceiling, local_ac=3680, extra_ac=3680, branch=3680, bms=3680))
+                    # Only a separate, fresh request inside the limit can resume.
+                    await ctrl.async_set_setpoint(1140)
+                    await ctrl.async_set_mode("on")
+                    self.assertEqual(bus.last_ack_power, 1140)
+                    self.assertEqual(len(ctrl.recent_dispatch_events), 1)
+
+                coordinator = Coordinator(self.hass, self.entry, "test", ctrl.device, None, None)
+                coordinator.last_update_success = False
+                coordinator._period = 0.9
+                coordinator.data = None
+                self.entry.runtime_data = NS(controller=ctrl, readings=coordinator, settings=coordinator)
+                diag = importlib.import_module(PACKAGE + ".diagnostics")
+                calls = len(self.unit.reads), len(self.unit.writes)
+                result = await diag.async_get_config_entry_diagnostics(self.hass, self.entry)
+                self.assertEqual((len(self.unit.reads), len(self.unit.writes)), calls)
+                for private in ("sensor.", "test-unit", "fixed_8", self.entry.data["host"]):
+                    self.assertNotIn(private, json.dumps(result))
+                saved = result["recent_dispatch_events"][-1]
+                self.assertEqual(saved, event)
+                saved["charge_limits_w"]["grid"] = 0
+                self.assertEqual(event["charge_limits_w"]["grid"], ceiling)
 
     async def test_trace_distinguishes_an_active_dip_from_an_inactive_pre_read(self):
         with isolated(self.unit) as driver:
@@ -996,7 +1130,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.11")
+        self.assertEqual(current["version"], "0.6.12")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
+from .limits import ChargeRestriction
 from .vendor.alphaess_modbus_vitapower import DispatchCommand, VitaPower
 from .vendor.alphaess_modbus_vitapower.dispatch import DISPATCH_ADDRESS
 
@@ -383,6 +384,9 @@ class VitaPowerController:
             self.last_failure_kind = _failure_kind(err)
             row = self._record_event("failure", stage, substage, self.last_failure_kind,
                                      requested, started)
+            if isinstance(err, ChargeRestriction):
+                row.update(charge_limiter=err.limiter, charge_limit_w=err.limits_w[err.limiter],
+                           charge_limits_w=err.limits_w.copy())
             needs_release = (bus.owned is not None or bus.pending is not None
                              or self.device.dispatch_command is not None)
             row["release"] = "pending" if needs_release else "not_required"
