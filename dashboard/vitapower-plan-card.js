@@ -1016,7 +1016,9 @@ const VP_FORM = `
   input[type=checkbox] { width:20px; height:20px; min-height:auto; margin:0; flex:none; accent-color:var(--primary-color) }
   label.check { display:flex; align-items:center; min-height:40px; gap:10px }
   .note { border-left:3px solid var(--primary-color); background:var(--secondary-background-color); padding:10px; margin-top:12px; font-size:.9rem; line-height:1.45 }
-  #consent,#quantityWarning,#targetHint[data-near="true"] { border-color:var(--warning-color,#ed9e00) }
+  #consent,#quantityWarning,#targetHint[data-near="true"],#dischargeNotice { border-color:var(--warning-color,#ed9e00) }
+  #dischargeNotice { border-radius:8px; background:color-mix(in srgb,var(--warning-color,#ed9e00) 12%,transparent) }
+  #dischargeReading { margin-top:4px; font-variant-numeric:tabular-nums }
   #targetOptions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px }
   #session,#pauseHint { font-weight:500; line-height:1.4; margin-top:8px }
   #session { font-variant-numeric:tabular-nums }
@@ -1037,6 +1039,11 @@ const VP_FORM = `
     <p id="peak" hidden></p>
     <p id="state" class="small"></p>
   </div>
+  <section id="dischargeNotice" class="note" hidden>
+    <strong id="dischargeTitle" role="status"></strong>
+    <p id="dischargeReading"></p>
+    <p id="dischargeReason"></p>
+  </section>
   <div class="modes"></div>
   <p id="shadowValue" hidden></p>
   <p id="session" hidden></p>
@@ -1170,6 +1177,23 @@ function vpLiveAC(meter, status, start = 0) {
     if (fresh(at, w) && (!sample || at > sample.at)) sample = {at, w:w || 0, live:!!sample};
   }
   return sample;
+}
+
+// Only the controller knows whether a confirmed request remained unfulfilled.
+// During a deliberate recovery pause the current request may already be 0 W.
+function vpDischargeTitle(a, master, mode, actual, confirmed) {
+  const watch = a?.discharge_watch;
+  if (!watch || master !== "on" || !["Automatisch","Ontladen","Verkopen"].includes(mode) ||
+      (a.active && a.kind === "charge") || actual === "Laden" || confirmed > 0) return "";
+  if (mode === "Automatisch" && !a.active) {
+    if (watch.status === "near_floor" && watch.fault === true) return "Geen afgifte vlak boven de ontlaadgrens";
+    if (watch.status === "retry_wait") return "Ontlading blijft uit. Wachten op een nieuwe poging.";
+    if (watch.status === "retry") return "Nieuwe ontlaadpoging bezig";
+  }
+  if (watch.fault !== true) return "";
+  if (watch.status === "blocked") return "Hervatting van ontladen geblokkeerd";
+  if (watch.status === "stalled" && actual !== "Rust" && confirmed !== 0) return "Ontlading blijft uit";
+  return "";
 }
 
 class VitaPowerBediening extends HTMLElement {
@@ -1313,7 +1337,22 @@ class VitaPowerBediening extends HTMLElement {
     this.put("soc", vpFmt(a?.soc_pct,"%"));
     this.put("mode", mode === "Stand-by" ? "Rust" : mode || "Stand onbekend");
     const actual = vpCurrent(status);
-    this.put("context", [master !== "on" && "Fysieke sturing uit", actual || "Regelstatus onbekend",
+    const watch = a?.discharge_watch, issue = vpDischargeTitle(a, master, mode, actual, confirmed);
+    this.find("#dischargeNotice").hidden = !issue;
+    this.put("dischargeTitle", issue);
+    const request = watch?.requested_w, seconds = watch?.duration_s;
+    const nearFloor = watch?.status === "near_floor";
+    this.put("dischargeReading", issue ? [
+      Number.isFinite(request) && request > 0 && (nearFloor ? "Laatste verzoek " : "Ontlaadverzoek ") + vpFmt(request," W",0),
+      Number.isFinite(watch.measured_w) ? "Gemeten AC " + vpFmt(watch.measured_w," W",0) : "AC-meting ontbreekt",
+      Number.isFinite(seconds) && seconds >= 1 && (seconds < 60 ? vpFmt(Math.floor(seconds)," s",0)
+        : vpFmt(Math.floor(seconds/60)," min",0)),
+    ].filter(Boolean).join(" · ") : "");
+    this.put("dischargeReason", issue && nearFloor
+      ? "Accu " + vpFmt(watch.soc_pct,"%") + " · Doel " + vpFmt(watch.target_pct,"%") + " · Geen nieuwe poging binnen deze marge."
+      : issue && typeof watch.reason === "string" ? watch.reason : "");
+    const operation = issue && actual === "Ontladen" ? "Ontladen gevraagd" : actual;
+    this.put("context", [master !== "on" && "Fysieke sturing uit", operation || "Regelstatus onbekend",
       ack || "Opdrachtstatus onbekend", Number.isFinite(measured) && "Gemeten " + vpFmt(measured," W",0)]
       .filter(Boolean).join(" · "));
     const hasPeak = vpPeakFloor(a?.peak_floor_pct);

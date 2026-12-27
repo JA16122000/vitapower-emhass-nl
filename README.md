@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.16**.
+De huidige pakketversie is **0.6.17**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,11 +23,11 @@ De huidige pakketversie is **0.6.16**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.16 · Minder herstarts en de pakketversie op je dashboard
+## Nieuw in 0.6.17 · Als de omvormer ontladen bevestigt maar geen stroom levert
 
-Bij **Accubediening** zie je welke pakketversie bij jou draait. De versie van de accudriver staat apart onder **Technische informatie**. Na het laden van de installatiehulp hoeft Home Assistant niet meer opnieuw te starten voor alleen de handleiding. De updater kan ook de accukaart direct vernieuwen als alle controles slagen.
+Blijft de levering na een bevestigde ontlaadopdracht uit? Dan waarschuwt **Accubediening** je. Alleen bij automatisch ontladen voor je eigen huis kan de regeling het één keer opnieuw proberen. Daalt je huisverbruik, dan verlaagt de regeling het gevraagde vermogen eerder.
 
-[Wijzigingen en updateadvies](docs/releases/0.6.16.md) · [Zo controleer je de versie](docs/dashboard.md#accubediening-met-zes-knoppen)
+[Wanneer probeert de regeling het opnieuw?](docs/releases/0.6.17.md) · [Bijwerken](docs/bijwerken.md)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
@@ -52,6 +52,12 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.16 · Minder herstarts en de pakketversie op je dashboard
+
+Bij **Accubediening** zie je welke pakketversie bij jou draait. De versie van de accudriver staat apart onder **Technische informatie**. Na het laden van de installatiehulp hoeft Home Assistant niet meer opnieuw te starten voor alleen de handleiding. De updater kan ook de accukaart direct vernieuwen als alle controles slagen.
+
+[Wijzigingen en updateadvies](docs/releases/0.6.16.md) · [Zo controleer je de versie](docs/dashboard.md#accubediening-met-zes-knoppen)
 
 ## Nieuw in 0.6.15 · Zelf kiezen of je bèta’s wilt zien
 

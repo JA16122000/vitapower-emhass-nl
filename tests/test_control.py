@@ -297,6 +297,76 @@ class ControlTest(unittest.TestCase):
     def test_settled_increase_can_use_only_new_import(self):
         self.assertEqual(self.discharge(1200, 1000, 200, 500, self.feedback()), 700)
 
+    def test_stalled_discharge_replays_measured_evening_pairs(self):
+        # Replay each observation independently with a long-running ACK.
+        # The third pair uses simultaneous samples to test the zero-skew boundary.
+        for previous, grid, ac, skew, expected in (
+            (1290, 570, -15, .080, 550),
+            (2580, 558, -14, -.530, 540),
+            (730, 694, -15, 0, 670),
+            (730, 705, -17, -.301, 680),
+        ):
+            for band in ("economic_house", "high"):
+                with self.subTest(previous=previous, grid=grid, band=band):
+                    fb = self.feedback(previous=-previous, accepted=-previous, ack_at=99,
+                                       meter_at=99+skew, ac_at=99)
+                    self.assertEqual(self.advice(band, plan_w=-previous, grid_w=grid, ac_w=ac,
+                                                 soc=20.4, minimum=15.2, feedback=fb), -expected)
+
+    def test_stall_trim_requires_fresh_coherent_post_response_pair_and_ack(self):
+        fb = self.feedback(previous=-2580, accepted=-2580, command_at=83, accepted_at=84,
+                           meter_at=99, ac_at=99, ack_at=99)
+
+        def request(**changes):
+            return self.advice("economic_house", grid_w=558, ac_w=-14, feedback=fb | changes)
+
+        self.assertEqual(request(), -540)
+        self.assertEqual(request(remote=False), 0)
+        self.assertEqual(request(accepted=-1290), 0)
+        for changes in (
+            dict(command_at=84.01), dict(accepted_at=84.01),
+            dict(ack_at=None), dict(ack_at=91), dict(ack_at=101),
+            dict(meter_at=97, ac_at=97, accepted_at=79, command_at=78),
+            dict(meter_at=100, ac_at=97.9, accepted_at=79, command_at=78),
+            dict(meter_at=100.1), dict(ac_at=100.1),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(request(**changes), -2580)
+        self.assertEqual(request(meter_at=100, ac_at=98, accepted_at=79, command_at=78), -540)
+
+    def test_stall_trim_is_absolute_downward_only_and_preserves_limits(self):
+        fb = self.feedback(previous=-730, accepted=-730, meter_at=99, ac_at=99, ack_at=99)
+
+        def request(grid, ac=-15, **changes):
+            return self.advice("economic_house", grid_w=grid, ac_w=ac, feedback=fb, **changes)
+
+        self.assertEqual(request(1800), -730)  # No increase from an ACK alone.
+        self.assertEqual(request(720), -730)   # Ignore 25 W of noise.
+        self.assertEqual(request(715), -700)
+        self.assertEqual(request(300, ac=46), -730)  # Partial response is not idle.
+        self.assertEqual(request(300, ac=-46), -730)
+        self.assertEqual(request(600, discharge_cap=250), -250)
+        self.assertEqual(request(600, soc=10), 0)
+        self.assertEqual(request(600, amps=30), 0)
+        self.assertEqual(request(600, ev_limit_w=1200), 0)
+        self.assertEqual(request(10), 0)
+        self.assertEqual(request(694), -670)
+        fb.update(previous=-670, accepted=-670, command_at=97, accepted_at=98)
+        self.assertEqual(request(350), -670)  # A trim starts its own observation.
+        fb.update(now_s=120, meter_at=119, ac_at=119, ack_at=119)
+        self.assertEqual(request(694), -670)  # Same demand, no cumulative subtraction.
+        self.assertEqual(request(705), -670)
+        self.assertEqual(request(350), -330)
+
+    def test_stall_trim_respects_peak_forecast_stop_and_sale(self):
+        fb = self.feedback(previous=-1290, accepted=-1290, meter_at=99, ac_at=99, ack_at=99)
+        row = dict(lookahead=True, power_w=0, forecast_net_w=300)
+        for plan in (0, 500):
+            for grid, expected in ((570, 255), (2500, 1290), (415, 0)):
+                self.assertEqual(self.peak(row | dict(power_w=plan), dict(value=grid, at=99),
+                                           dict(value=-15, at=99), True, feedback=fb), expected)
+        self.assertEqual(self.advice("sale", grid_w=570, ac_w=-15, feedback=fb, export_w=1500), -1290)
+
     def test_charge_to_discharge_reversal_requires_valid_ac_confirmation(self):
         fb = self.feedback(previous=1380, accepted=1380, command_at=95,
                            accepted_at=96, ac_at=98, meter_at=99, charging_since=75)
@@ -722,6 +792,86 @@ class CommissioningTest(unittest.TestCase):
                  generated_at=dt(self.now_s - 29).isoformat(),
                  valid_until=dt(edge + 900).isoformat(), slots=[row])
         return row
+
+    def test_stalled_setpoint_uses_automatic_mode_only_and_rechecks_before_writing(self):
+        row = self.prepare_l3_plan(power=-730)
+        row["band"] = "high"
+        for key in ("writer_select", "remote_active"):
+            self.states[self.hw[key]].state = "on"
+        self.states[self.hw["writer_number"]].state = "-730"
+        self.states["sensor.vp_confirmed_setpoint"].state = "-730"
+        self.states["sensor.vp_grid_power"].state = "705"
+        self.states["sensor.vp_grid_current"].state = "3.1"
+        self.states["sensor.vp_battery_power"].state = "-17"
+        self.states["sensor.vp_soc"].state = "20.4"
+        plan_id = self.states.attr("sensor.vp_plan", "solve_started_at")
+        for strategy in ("Vooruit plannen", "Prijsbanden"):
+            self.states["input_select.vp_strategy"].state = strategy
+            row["lookahead"] = strategy == "Vooruit plannen"
+            self.assertEqual(self.current(self.hw, self.now_s, physical=True), -680)
+            self.assertTrue(self.permitted(self.hw, self.now_s, "Automatisch", plan_id, -680, self.now_s))
+            self.assertFalse(self.permitted(self.hw, self.now_s, "Automatisch", plan_id, -730, self.now_s))
+        self.states["input_select.vp_mode"].state = "Ontladen"
+        self.assertEqual(self.current(self.hw, self.now_s, physical=True), -730)
+
+    def test_watch_limits_only_newly_authorized_discharge(self):
+        row = self.prepare_l3_plan(power=-475)
+        self.add("input_select.vp_netverkoop", "Uit")
+        watch = dict(status="retry_wait", requested_w=730)
+        self.add("sensor.vp_bediening", "Reserve op peil", minimum_pct=15, recovery_w=0,
+                 active=False, discharge_watch=watch)
+        for key in ("writer_select", "remote_active"):
+            self.states[self.hw[key]].state = "on"
+        self.states["sensor.vp_grid_power"].state = "705"
+        self.states["sensor.vp_grid_current"].state = "3.1"
+        self.states["sensor.vp_battery_power"].state = "-17"
+        self.states["sensor.vp_soc"].state = "20.4"
+        actual = lambda: self.current(self.hw, self.now_s, physical=True)
+        for status, expected in [("idle", -680), ("near_floor", 0), ("retry_wait", 0), ("retry", -300), ("blocked", 0)]:
+            watch["status"] = status
+            self.assertEqual(actual(), expected)
+        watch.update(status="ok", held_floor_pct=20)
+        self.assertEqual(actual(), -680)
+        watch["held_floor_pct"] = 15.2
+        self.assertEqual(actual(), 0)
+        row["power_w"] = 300
+        self.assertEqual(actual(), 300)
+        row["power_w"] = -475
+        del watch["held_floor_pct"]
+        watch["status"] = "retry"
+        ack = self.states["sensor.vp_confirmed_setpoint"]
+        reported = ack.attributes["source_reported_ts"]
+        ack.attributes["source_reported_ts"] = self.now_s - 8.01
+        self.assertEqual(actual(), 0)
+        ack.attributes["source_reported_ts"] = reported
+        watch["retry_limit_w"] = 180
+        self.assertEqual(actual(), 0)
+        watch["retry_limit_w"] = None
+        writer = self.states[self.hw["writer_number"]]
+        old_at = writer.last_changed
+        writer.state = "-250"
+        writer.last_changed = datetime.fromtimestamp(self.now_s-.6, timezone.utc)
+        self.assertEqual(actual(), -250)
+        writer.last_changed = old_at
+        self.assertEqual(actual(), 0)
+        writer.state = "0"
+        self.states["sensor.vp_grid_power"].state = "224"
+        self.assertEqual(actual(), -170)
+        self.states["sensor.vp_soc"].state = "15.6"
+        self.assertEqual(actual(), 0)
+        self.states["sensor.vp_soc"].state = "20.4"
+        self.states["sensor.vp_grid_power"].state = "unavailable"
+        self.assertIsNone(actual())
+        self.states["sensor.vp_grid_power"].state = "705"
+        watch["status"] = "blocked"
+        row["power_w"] = 300
+        self.assertEqual(actual(), 300)
+        self.states["input_select.vp_mode"].state = "Stand-by"
+        self.assertEqual(actual(), 0)
+        self.states["input_select.vp_mode"].state = "Automatisch"
+        row["power_w"] = -475
+        watch["status"] = "idle"
+        self.assertEqual(actual(), -680)
 
     def test_issue_47_takeover_for_a_fixed_16_kwh_profile_on_l3(self):
         row = self.prepare_l3_plan()

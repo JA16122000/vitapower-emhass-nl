@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
 from .ev_priority import Priority, enabled as ev_enabled
-from .reserve import ChargeEndCheck, ChargeWatch, Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
+from .reserve import ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
@@ -47,6 +47,7 @@ class Panel:
         self.lock = asyncio.Lock()
         self.peak = PeakWindow()
         self.charge_watch = ChargeWatch()
+        self.discharge_watch = DischargeWatch()
         self.recovery = Recovery(startup_at=time() if hass.is_running is False else None,
                                  wait_limit=entry.data.get(WAIT_LIMIT))
         self.stopped = StoppedNearTarget()
@@ -486,6 +487,21 @@ class Panel:
             # An unavailable diagnostic must never interrupt the control heartbeat.
             a["charge_shadow"] = {"status": "unavailable"}
             _, a["charge_dips"] = self.charge_watch.reset("observation_error")
+        # Observe every acknowledged discharge, but only restrict automatic
+        # house support. Never revive an expired plan, sale or peak request.
+        target = v.get("ack_target")
+        floor_pct = ceil(v["minimum"]*2.5)/2.5
+        valid = v["healthy"] and self.value("sensor.vp_p1_status") == "ok"
+        regular = (auto and not ev_hold and not watts and self.value("input_select.vp_netverkoop") == "Uit"
+                   and numeric(row.get("power_w")) and row["power_w"] < 0
+                   and (row.get("lookahead") is True or row.get("band") == "high"))
+        allowed = (regular and valid and v["soc"] > floor_pct+.400001
+                   and (v.get("ack") == 0 or (numeric(target) and target == floor_pct)))
+        a["discharge_watch"] = self.discharge_watch.observe(
+            now, v, auto=auto, allowed=allowed, valid=valid,
+            guard_floor=auto and self.value("input_select.vp_netverkoop") == "Uit",
+            reset=mode in ("Stand-by", "Laden") or (auto and scheduled and v.get("ack", None) == 0
+                                                   and self.discharge_watch.status not in ("blocked", "near_floor")))
         self.hass.states.async_set(ENTITY, status, a)
 
     async def mode(self, value, context=None):

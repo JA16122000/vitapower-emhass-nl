@@ -247,7 +247,7 @@
 {%- endmacro %}
 
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
-{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false) -%}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false, trim_stalled=false) -%}
   {% set previous_w = [0, -fb.previous] | max %}
   {% set hold = [previous_w, ceiling] | min %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
@@ -305,6 +305,16 @@
     {% set mixed_ramp = fb.ac_at > fb.command_at + 0.2
         and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15 %}
     {% do returns(hold if mixed_ramp and not plateau else [hold, target]|min) %}
+  {% elif trim_stalled and ack and previous_w >= 50 and ac|abs <= 45 and physical_grid is number and physical_grid >= 0
+        and ack_at is number and 0 <= fb.now_s-ack_at <= 8 and ack_at >= [fb.command_at,fb.accepted_at]|max
+        and 0 <= fb.now_s-fb.meter_at <= 2.5 and 0 <= fb.now_s-fb.ac_at <= 2.5
+        and (fb.meter_at-fb.ac_at)|abs <= 2
+        and [fb.meter_at,fb.ac_at]|min >= [fb.command_at,fb.accepted_at]|max + 15 %}
+    {# A confirmed register is not proof of delivery. With continuous AC
+       polling P1 never gets 3.2 s ahead. After a full response window use
+       the absolute live demand, never a cumulative correction. Ignore
+       changes below 30 W. Each trim starts a new observation window. #}
+    {% do returns(target if target <= hold - 30 else hold) %}
   {% elif not settled and ack and usable_ac and fb.meter_at >= fb.ac_at + 3.2 and ac + 60 < previous_w and target < previous_w - [100, previous_w * 0.10]|max
         and (not observe_rise or fb.ac_at >= fb.accepted_at + 3.2 or fb.now_s - fb.command_at >= 15) %}
     {# A fresh, time-aligned decrease in house demand can cancel an unfinished rise
@@ -363,14 +373,14 @@
          before this observation, or become a second, artificial power cap. #}
       {% set error = grid.value - [0,row.forecast_net_w]|max %}
       {% do returns((discharge_request|as_function)(target,3680,error,ac.value,feedback,stop=target==0,observe_rise=true,physical_grid=grid.value,
-          fast_follow=row.power_w==0)) %}
+          fast_follow=row.power_w==0,trim_stalled=true)) %}
     {% else %}
       {% do returns(target) %}
     {% endif %}
   {% endif %}
 {%- endmacro %}
 
-{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false, ev_limit_w=none) -%}
+{% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false, ev_limit_w=none, manual_discharge=false) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
@@ -403,7 +413,8 @@
       {% set house_follow = band in ['high','economic_house'] %}
       {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback,
           observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10,
-          fast_follow=band=='economic_house',resume_house=band=='economic_house') %}
+          fast_follow=band=='economic_house',resume_house=band=='economic_house',
+          trim_stalled=house_follow and not manual_discharge) %}
     {% endif %}
     {% do returns(-((target / 10) | round(0,'floor') | int * 10)) %}
   {% elif band in ['low','middle','manual_charge','economic_charge'] and soc < maximum %}
@@ -890,8 +901,45 @@
       {% set minimum = (minimum * 2.5)|round(0,'ceil') / 2.5 %}
       {% set maximum = (maximum * 2.5)|round(0,'floor') / 2.5 %}
     {% endif %}
-    {% do returns((setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
-        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak,recovery=recovery,ev_limit_w=ev_limit)) %}
+    {% set result = (setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
+        charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak,recovery=recovery,ev_limit_w=ev_limit,
+        manual_discharge=mode=='Ontladen') %}
+    {% set watch = op.get('discharge_watch') %}
+    {% set held = watch.get('held_floor_pct') if watch is mapping else none %}
+    {% if result < 0 and mode == 'Automatisch' and not timed and watch is mapping
+          and held is number and held is not boolean and (minimum >= held
+              or band not in ['economic_house','high'] or planned >= 0 or extra >= 10) %}
+      {# A regular request with a lower cutoff cannot re-enable the old peak. #}
+      {% do returns(0) %}
+    {% elif result < 0 and mode == 'Automatisch' and not timed and watch is mapping
+          and watch.get('status') in ['near_floor','retry_wait','blocked','retry'] %}
+      {# This is only a brake. An expired heartbeat, unknown P1 or invalid
+         plan must still follow the existing safety and release paths. #}
+      {% set cap = watch.get('requested_w') %}
+      {% set first = watch.get('retry_limit_w') %}
+      {# The writer may report its first small step before the independent
+         readback. Only hold or lower that step for at most two seconds. #}
+      {% set pending = first is none and -300 <= fb.previous <= -50 and fb.accepted == 0
+           and 0 <= now_s-fb.command_at <= 2 %}
+      {% if watch.status == 'retry' and cap is number and cap is not boolean and 100 <= cap <= 3680
+            and (first is none or (first is number and first is not boolean and 50 <= first <= 300
+                 and fb.previous < 0 and fb.accepted < 0))
+            and band in ['economic_house','high'] and planned < 0 and extra < 10
+            and states('input_select.vp_netverkoop') == 'Uit' and ev_limit is none
+            and soc.value > minimum + 0.400001 and meter.grid >= 0
+            and fb.remote and (fb.accepted == fb.previous or pending) and 0 <= now_s-fb.ack_at <= 8
+            and 0 <= now_s-meter.at <= 2.5 and 0 <= now_s-ac.at <= 2.5
+            and (meter.at-ac.at)|abs <= 2 %}
+        {% set available = [0, meter.grid+ac.value-30]|max %}
+        {% set bound = [first if first is number else 300,cap,-result,available,
+                        -fb.previous if fb.previous < 0 else 300]|min %}
+        {% do returns(-((bound/10)|round(0,'floor')|int * 10) if bound >= 50 else 0) %}
+      {% else %}
+        {% do returns(0) %}
+      {% endif %}
+    {% else %}
+      {% do returns(result) %}
+    {% endif %}
   {% endif %}
 {%- endmacro %}
 
