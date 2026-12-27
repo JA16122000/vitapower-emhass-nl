@@ -15,12 +15,14 @@ INSTALL_NAME = "Home-Assistant-installatie.zip"
 SOURCE_NAME = f"AlphaESS-VitaPower-EMHASS-NL-{VERSION}-GitHub.zip"
 PREFIX = "vitapower-emhass-nl/"
 TOOLS = (
+    "downloadstatistieken.py", "maak_release_zip.py",
     "installeren.py", "maak_installatiemap.py", "maak_handleiding.py", "maak_marktplaatspakket.py", "maak_uitgave.py",
     "check_emhass_upstream.py", "sync_driver_upstream.py", "upstream_releases.py", "upstream.json",
     "prepare_dependency_update.py", "prepare_upstream_release.py", "upstream_ci.py", "upstream_candidate.py", "upstream_followup.py",
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_downloadstatistieken.py", "test_release_zip.py",
     "test_bediening.py", "test_operation_limits.py", "test_p1_recovery.py",
     "test_driver_nl_install.py", "test_driver_read_only.py", "test_public_limits.py", "test_public_transport.py", "public_driver_core_smoke.py",
     "test_peak_evidence.py", "test_coffee_loop.py", "test_idle_import.py",
@@ -38,7 +40,8 @@ def source_files(root):
     """Gebruik voor de bron-ZIP dezelfde publieke runtimebestanden als de installatie."""
     source = {path for path, _ in files(root, tibber=True, nordpool=True)}
     source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".github/FUNDING.yml", ".gitignore", ".gitattributes",
-                                           ".github/BRONBEWAKING.md", ".github/workflows/controle.yml", ".github/workflows/upstream.yml"))
+                                           ".github/BRONBEWAKING.md", ".github/workflows/controle.yml", ".github/workflows/upstream.yml",
+                                           ".github/workflows/downloads.yml"))
     source.update(root / "docs" / f"{chapter}.md" for chapter in CHAPTERS)
     source.add(root / "docs" / "releases" / (VERSION + ".md"))
     source.update(root / "tools" / name for name in TOOLS)

@@ -1,9 +1,11 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-De huidige pakketversie is **0.6.12**.
+De huidige pakketversie is **0.6.13**.
 
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
+[![Totaal aantal ZIP-downloads sinds 0.6.13](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/totaal.svg)](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken)
+[![Downloads van de nieuwste stabiele versie](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/laatste.svg)](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken)
 [![Steun de ontwikkeling via Tikkie](https://img.shields.io/badge/Steun%20via%20Tikkie-007f76?logo=githubsponsors&logoColor=white)](https://tikkie.me/pay/u23194hdu4596oe647vk)
 
 Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren kan de accu het gemeten huisverbruik volgen. Het dashboard laat zien wat EMHASS plant, wat de accu werkelijk doet en hoeveel vermogen er nog door je P1-meter gaat.
@@ -30,6 +32,14 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.13
+
+Vanaf deze versie haalt de Marktplaats de installatiehulp op als één ZIP-bestand. GitHub telt hoe vaak dat bestand wordt gedownload. Updates en herhaalde downloads tellen mee. De cijfers geven dus geen aantal unieke gebruikers. De integratie stuurt geen gebruiksgegevens naar de ontwikkelaar.
+
+De tellers worden na publicatie en daarna elk uur bijgewerkt. De 52 eerdere versies hebben geen afzonderlijke teller en staan als *onbekend* in het overzicht.
+
+[Downloads per versie](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken) · [CSV downloaden](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/downloads.csv) · [Wat verandert er bij installatie?](docs/releases/0.6.13.md)
 
 ## Nieuw in 0.6.12
 
