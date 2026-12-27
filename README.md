@@ -33,11 +33,11 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
 
-## Nieuw in 0.6.13
+## Nieuw in 0.6.13 · Downloadtellers op GitHub
 
-Vanaf deze versie haalt de Marktplaats de installatiehulp op als één ZIP-bestand. GitHub telt hoe vaak dat bestand wordt gedownload. Updates en herhaalde downloads tellen mee. De cijfers geven dus geen aantal unieke gebruikers. De integratie stuurt geen gebruiksgegevens naar de ontwikkelaar.
+**Gebruik je 0.6.12? Dan kun je deze update overslaan.** De accuregeling blijft gelijk.
 
-De tellers worden na publicatie en daarna elk uur bijgewerkt. De 52 eerdere versies hebben geen afzonderlijke teller en staan als *onbekend* in het overzicht.
+De Marktplaats haalt de installatiebestanden voortaan op als één ZIP. GitHub telt de downloads, ook bij updates en herhaalde downloads. De tellers worden elk uur bijgewerkt.
 
 [Downloads per versie](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken) · [CSV downloaden](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/downloads.csv) · [Wat verandert er bij installatie?](docs/releases/0.6.13.md)
 
