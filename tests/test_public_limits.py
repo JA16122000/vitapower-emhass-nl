@@ -6,7 +6,7 @@ import runpy
 import sys
 from types import ModuleType, SimpleNamespace as NS
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "driver_nl" / "alphaess_modbus_vitapower"
@@ -145,6 +145,15 @@ class Fixture:
         self.rows[eid] = NS(platform=limits.DOMAIN, config_entry_id="battery", device_id="tower",
                             disabled_by=None, unique_id=f"test-unit_{key}")
         return eid
+
+    def ev_priority(self, panel_limit=None, live_limit=None):
+        self.wizard.data["ev_priority"] = dict(enabled=True, session="binary_sensor.session",
+                                               power="sensor.ev_l3", max_a=16, margin_a=3)
+        guard = Mock(return_value=live_limit)
+        self.config.update(vp_bediening=True, ev_guard=guard)
+        op = self.add("sensor.vp_bediening", "Automatisch", active=False, minimum_pct=15,
+                      recovery_w=0, ev_enabled=True, ev_limit_w=panel_limit)
+        return guard, op.attributes
 
 
 class TestLimits(unittest.TestCase):
@@ -308,6 +317,125 @@ class TestLimits(unittest.TestCase):
         with self.assertRaises(limits.CeasePower):
             limits.permit(f.ctrl, -10)
         limits.permit(f.ctrl, 0)
+
+    def test_ev_off_and_pre_feature_installations_keep_existing_permissions(self):
+        f = Fixture(mode="Ontladen")
+        f.config["ev_guard"] = Mock(side_effect=AssertionError("unused"))
+        limits.permit(f.ctrl, -230)
+        f.wizard.data["ev_priority"] = {"enabled": False}
+        limits.permit(f.ctrl, -230)
+        f.config["ev_guard"].assert_not_called()
+        # No heartbeat must never pass as a pre-feature install when enabled.
+        f.wizard.data["ev_priority"]["enabled"] = True
+        self.deny(f, -230)
+        self.assertIsNone(limits.permit(f.ctrl, 0))
+
+    def test_ev_each_check_uses_live_phase_data_and_strictest_charge_limit(self):
+        f = Fixture(mode="Automatisch")
+        f.plan.attributes["slots"][0]["power_w"] = 2200
+        f.device.inverter.ac_power = -300
+        f.states["sensor.vp_grid_power"].attributes["source_reported_ts"] = str(NOW-1.1)
+        f.states["input_number.vp_main_limit_a"].state = "22.5"
+        guard, op = f.ev_priority(1380, 1470)
+        limits.permit(f.ctrl, 1380)
+        guard.assert_called_once_with(now=NOW, grid_w=230, ac_w=-300, volts=230, amps=1,
+                                      main_a=22.5, fuse_a=25, p1_at=NOW-1.1)
+        self.deny(f, 1390)
+        guard.return_value = 590
+        self.deny(f, 600)
+        limits.permit(f.ctrl, 590)
+        guard.return_value = None
+        self.deny(f, 1390)
+        op["ev_limit_w"] = None
+        guard.return_value = 0
+        self.deny(f, 10)
+        self.deny(f, -10)
+        guard.return_value = None
+        limits.permit(f.ctrl, 2200)
+        # A permissive EV limit never overrides the BMS, wiring, or P1.
+        guard.return_value = 3680
+        f.battery.max_charge_power = 500
+        self.deny(f, 510)
+        limits.permit(f.ctrl, 500)
+        f.states["sensor.vp_voltage"].attributes["source_reported_ts"] = NOW-6
+        self.deny(f, 500)
+
+    def test_ev_limits_do_not_grant_power_without_a_current_positive_charge_plan(self):
+        f = Fixture(mode="Automatisch")
+        guard, op = f.ev_priority(None, 3680)
+        row = f.plan.attributes["slots"][0]
+        limits.permit(f.ctrl, 70)
+        self.deny(f, 80)  # Never bypass the 78 W plan with a wider live cap.
+        row["power_w"] = 0
+        op.update(peak_allowed=True, peak_floor_pct=20, peak_resume_pct=21)
+        self.deny(f, -10)
+        self.deny(f, 10)
+        op.update(recovery_w=300)
+        f.battery.soc = 11
+        self.deny(f, 200)
+        f.battery.soc = 50
+        op.update(recovery_w=0)
+        row.update(power_w=-500)
+        self.deny(f, -100)
+        self.deny(f, 10)
+        f.states["input_select.vp_strategy"].state = "Prijsbanden"
+        row.update(power_w=900, lookahead=False, band="middle")
+        self.deny(f, 300)
+        row.update(band="low")
+        limits.permit(f.ctrl, 300)
+        guard.return_value = None
+        row.update(power_w=-500, band="high")
+        limits.permit(f.ctrl, -100)
+        for mode, watts in (("Laden", 300), ("Verkopen", -300), ("Ontladen", -300)):
+            with self.subTest(mode=mode):
+                f = Fixture(mode=mode)
+                _, op = f.ev_priority(3680, None)
+                if mode == "Laden":
+                    op.update(active=True, id="job", kind="charge", source="mixed", power_w=800,
+                              target_pct=90, override=True, started_ts=NOW-5, until_ts=NOW+80)
+                with self.assertRaisesRegex(limits.CeasePower, "^ev$"):
+                    limits.permit(f.ctrl, watts)
+                self.assertIsNone(limits.permit(f.ctrl, 0))
+
+    def test_ev_cannot_charge_during_quarter_handover_from_a_previous_charge_row(self):
+        f = Fixture(mode="Automatisch")
+        guard, _ = f.ev_priority(None, None)
+        edge = NOW // 900 * 900
+        now = edge + 2
+        # Exercise the EV condition independently of the planner's transition check.
+        row = dict(lookahead=True, band="low", power_w=800, end=iso(edge))
+        with patch.object(limits, "time", return_value=now):
+            guard.return_value = 800
+            with self.assertRaisesRegex(limits.CeasePower, "^ev$"):
+                limits._ev_permission(f.wizard, f.states["sensor.vp_bediening"].attributes,
+                                      row, "Automatisch", 800, grid_w=0, ac_w=0, volts=230,
+                                      amps=0, main_a=25, fuse_a=25, p1_at=now)
+
+    def test_ev_invalid_or_missing_guard_or_heartbeat_never_allows_nonzero(self):
+        for case in ("absent", "broken", "missing_panel", "missing_limit", "bad_marker",
+                     "bad_config", "stale_panel", "restored", "missing_session"):
+            with self.subTest(case=case):
+                f = Fixture(mode="Automatisch")
+                guard, op = f.ev_priority(None, None)
+                if case == "absent": del f.config["ev_guard"]
+                if case == "broken": guard.side_effect = LookupError("private details")
+                if case == "missing_panel": del f.states["sensor.vp_bediening"]
+                if case == "missing_limit": del op["ev_limit_w"]
+                if case == "bad_marker": op["ev_enabled"] = 1
+                if case == "bad_config": f.wizard.data["ev_priority"]["enabled"] = 1
+                if case == "stale_panel": f.states["sensor.vp_bediening"].last_reported = when(NOW-6)
+                if case == "restored": op["restored"] = True
+                if case == "missing_session": del f.wizard.data["ev_priority"]
+                self.deny(f, 70)
+                self.deny(f, -70)
+                self.assertIsNone(limits.permit(f.ctrl, 0))
+        for value in (True, False, -1, 3681, "100", 100.0, float("nan")):
+            for panel, live in ((value, None), (None, value)):
+                with self.subTest(panel=panel, live=live):
+                    f = Fixture(mode="Automatisch")
+                    f.ev_priority(panel, live)
+                    self.deny(f, 70)
+                    self.deny(f, -70)
 
     def test_power_limit_belongs_to_the_user_not_the_driver(self):
         self.assertEqual(limits.MAX_CHARGE_W, 3680)

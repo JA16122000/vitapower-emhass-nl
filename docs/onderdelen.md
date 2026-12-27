@@ -44,6 +44,30 @@ Bij **VitaPower NL** controleert de installatiehulp vanaf 0.6.6 dezelfde maximal
 
 Tijdens een onderbreking let de regeling extra op de drie gekoppelde bronnen. Zodra alle drie een nieuwe numerieke waarde binnen één meetvenster melden, kan Home Assistant de set meteen verwerken. De gewone controle per seconde blijft actief, ook voor gelijkblijvende waarden. De regeling vraagt de meter hierbij niet vaker uit. Bij herstel voert ze alle gebruikelijke controles opnieuw uit. Tijdens een regelpauze blijft ook de wachttijd gelden.
 
+## Laadpaalvoorrang
+
+Deze optie staat standaard uit. Je gebruikt haar met de lokale sturing van VitaPower NL. De laadpaal houdt zijn eigen beveiliging en dynamische stroombegrenzing. VitaPower leest alleen mee en begrenst de opdracht aan de thuisaccu. Tijdens een uitval van Home Assistant, een veiligheidsstop of verlies van externe sturing kan de omvormer zelfstandig werken.
+
+### Controleer eerst de twee bronnen
+
+- Gebruik een binaire sensor voor de **hele laadsessie**. De sensor moet aan blijven als de auto tijdelijk minder of helemaal geen stroom krijgt. Een signaal dat alleen aangeeft of de kabel is aangesloten of het vermogen boven nul ligt, is ongeschikt.
+- Kies een sensor die het werkelijke AC-laadvermogen van de auto **op de accufase** positief in W of kW meldt. Bij een accu op L3 kies je dus het autovermogen op L3. Gebruik geen totaal van drie fasen, geschat derde deel, stroomlimiet of P1-netvermogen. Kun je deze twee signalen niet betrouwbaar meten, laat de optie dan uit.
+- Beide sensoren moeten ook bij stilstand minstens elke minuut rapporteren. Voor gelijktijdig laden moet het vermogensrapport maximaal vijf seconden oud zijn en hoogstens twee seconden van het P1-meetmoment af liggen. Home Assistant gebruikt het laatste rapport van de sensor. Kies actuele lokale metingen en controleer dat een storing aan de bron ook echt als storing wordt doorgegeven.
+
+### Instellen
+
+1. Zet de fysieke sturing uit en wacht tot de accu is vrijgegeven. Kies **Instellingen → Apparaten en diensten → VitaPower installatiehulp → Opnieuw configureren → Laadpaalvoorrang instellen**. Bij de eerste installatie staat **Laadpaal voorrang geven** bij de lokale accubediening.
+2. Selecteer de twee bronnen. Controleer de fase, de maximale stroom die de laadpaal op die fase mag vragen en de gewenste marge onder de hoofdzekering. Neem de waarden van je eigen installatie over. Houd de bestaande strengere grenzen aan.
+3. Sla op, controleer de gegevens en kies **Automatisch** als je de normale planning wilt volgen. Controleer na het inschakelen van de fysieke sturing de melding bij **Accubediening** en het werkelijke vermogen. Sluit een eerdere automatisering die tegelijk de accustand wijzigt uit.
+
+### Tijdens de laadsessie
+
+De regeling blokkeert ontladen, verkoop en piekopvang. Een lopende tijdelijke opdracht stopt definitief. De thuisaccu mag alleen laden bij een actueel positief automatisch laadplan, binnen alle bestaande grenzen. De regeling reserveert ruimte voor het deel van de maximale laadstroom dat de auto nog niet gebruikt. Extra laadruimte door een hoger gemeten autovermogen of een lager huisverbruik telt pas mee na minstens drie seconden met nieuwe meetwaarden. Minder ruimte geldt direct bij de volgende controle.
+
+Rekenvoorbeeld bij 230 V op L3, een hoofdzekering van 25 A, een marge van 3 A en een laadpaal van 16 A. Zonder andere belasting of opwek blijft hoogstens 6 A over, ongeveer 1.380 W. Als de auto tijdelijk 10 A gebruikt, blijft de overige 6 A voor de auto gereserveerd. De accu kan dus niet de vrijgekomen ruimte innemen. Zonneproductie op die fase kan extra ruimte geven. Het werkelijke laadvermogen kan lager zijn door de planning, meetmarges en overige grenzen.
+
+Bij tegenstrijdige, ontbrekende of verouderde laadpaalgegevens vraagt de regeling 0 W, zolang sturing veilig mogelijk is. Bestaande veiligheidsstops houden voorrang. Voor hervatting moet de sessie ten minste 30 seconden uit zijn met maximaal 10 W gemeten autovermogen. Bij het starten van de regeling geldt dezelfde wachttijd. Een automatische planning kan daarna verder. Kijk bij twijfel naar de attributen `ev_reason` en `ev_limit_w` van `sensor.vp_bediening`. De waarde is een extra bovengrens en geen vermogensopdracht.
+
 ## Tarief en zonnepanelen
 
 Kies de prijsbron van je eigen contract. Voor Tibber opent de installatiecheck de Tibber-koppeling. Voor het Nederlandse tariefblad kun je Nord Pool toevoegen en de kosten uit je eigen contract invullen. Zonneplan One kun je via de Marktplaats toevoegen. Een bestaande sensor met je volledige tariefreeks kun je direct selecteren. Gebruik je Solcast, volg dan de stappen voor je [account, dak en API-sleutel](start.md). Heb je Forecast.Solar gekozen, stel dan je eigen panelen in. Bij een eigen prognose of **Geen zonnepanelen** kun je die stap overslaan.

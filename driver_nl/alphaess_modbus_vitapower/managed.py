@@ -338,7 +338,7 @@ class ManagedBus(ReadOnlyBus):
                 outcome = "accepted"
             except BaseException as error:
                 if isinstance(error, CeasePower):
-                    outcome = "soc_stop" if str(error) == "soc" else "plan_stop"
+                    outcome = {"soc": "soc_stop", "ev": "ev_stop"}.get(str(error), "plan_stop")
                 else:
                     self.rejected+=1
                 raise

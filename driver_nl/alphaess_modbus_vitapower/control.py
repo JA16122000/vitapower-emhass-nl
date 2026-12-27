@@ -41,7 +41,7 @@ def _failure_kind(error: BaseException) -> str:
             "stale P1 sample", "inconsistent P1 sample", "invalid P1 timestamp",
             "profile changed", "price source changed", "plan superseded", "no release",
             "no grid headroom", "invalid AC limits", "AC supply", "identity mismatch",
-            "unconfirmed profile", "invalid battery data", "invalid command",
+            "unconfirmed profile", "invalid battery data", "invalid command", "ev",
         }:
             return reason
         return "HomeAssistantError"
@@ -83,7 +83,7 @@ class VitaPowerController:
         self.last_failure_substage = None
         self.last_failure_kind = None
         self.recent_dispatch_events = deque(maxlen=32)
-        self.zero_transitions = {"soc": 0, "plan": 0}
+        self.zero_transitions = {"soc": 0, "plan": 0, "ev": 0}
         self._holding_owned = None
         self._started = False
         self._stopping = False
@@ -346,13 +346,15 @@ class VitaPowerController:
                     stage = "submission"
                     await self._submit(command)
                 except CeasePower as end:
-                    # Only cancel OUR already running nonzero transfer. Never
-                    # claim an inactive/foreign bus, extend a lease, swallow a
-                    # bad ACK or retry power. Both checks still apply to zero.
+                    # Only neutralise OUR active transfer. EV priority may
+                    # also keep an owned zero neutral instead of releasing
+                    # it to self-consumption. Both permits and the exact
+                    # ownership pre-read still apply. Never retry power.
                     reason=str(end)
                     if (reason not in self.zero_transitions or self.mode!='on' or
                             not power or bus.owned is None or bus.pending is not None or
-                            not bus.last_ack_power or self.device.dispatch_command is None):
+                            bus.last_ack_power is None or (bus.last_ack_power == 0 and reason != "ev") or
+                            self.device.dispatch_command is None):
                         raise
                     trigger_stage = stage
                     trigger_step = bus.submit_step if stage == "submission" else substage

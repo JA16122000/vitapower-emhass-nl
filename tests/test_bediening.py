@@ -429,6 +429,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             "homeassistant.auth.permissions.const","homeassistant.core","homeassistant.exceptions",
             "homeassistant.helpers","homeassistant.helpers.event","homeassistant.util")}
         modules["panel_fixture.const"]=load("const")
+        modules["panel_fixture.ev_priority"]=load("ev_priority")
         modules["panel_fixture.reserve"]=r
         modules["homeassistant.core"].callback=lambda fn:fn
         modules["homeassistant.auth.permissions.const"].POLICY_CONTROL="control"
@@ -565,6 +566,28 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             await self.call(action="settings", peak_floor_pct=96)
         self.assertEqual(self.p.cfg["peak_floor_pct"], 24)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_charger_priority_stops_existing_job_and_rejects_restart(self):
+        await self.call(kind="charge",source="mixed",minutes=5,target_pct=40)
+        self.p.ev = Mock()
+        self.p.ev_status = lambda now, v: (1380, "Laadsessie actief")
+        await self.p.tick(None)
+        self.assertIsNone(self.p.job)
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertIn("laadpaalvoorrang", self.p.final["reason"])
+        status = self.hass.states.async_set.call_args.args[-1]
+        self.assertEqual(status["ev_limit_w"], 1380)
+        self.assertEqual(status["return_to_auto_ts"], self.t)
+        self.assertFalse(status["peak_allowed"])
+        self.assertFalse(status["sale_ok"])
+        self.assertEqual(status["recovery_w"], 0)
+        for kind in ("charge","sell"):
+            with self.assertRaisesRegex(RuntimeError, "Laadpaalvoorrang"):
+                await self.call(kind=kind,source="mixed",minutes=5,target_pct=40)
+        self.p.ev_status = lambda now, v: (None, "Vrij")
+        await self.p.tick(None)
+        self.assertIsNone(self.p.job)
+        self.assertEqual(self.mode, "Automatisch")
 
     async def test_stops_first_limit_and_does_not_rearm(self):
         await self.call(kind="charge",source="mixed",minutes=5,target_pct=40)

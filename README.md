@@ -1,14 +1,30 @@
 # AlphaESS VitaPower met Home Assistant en EMHASS
 
-De huidige pakketversie is **0.6.13**.
+Met deze integratie volg je je **AlphaESS VitaPower 3600 AC** in Home Assistant. Wil je ook slim laden? EMHASS plant de goedkope kwartieren. De lokale regeling stemt het accuvermogen af op je huisverbruik, zonnestroom en de ruimte op je aansluiting.
 
+<!-- ha-marketplace:exclude-start -->
+[![Open de VitaPower-repository in de Marktplaats](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)
+
+**[Installatie stap voor stap](docs/installatie.md)** · [Wat is er nieuw?](https://github.com/JA16122000/vitapower-emhass-nl/releases) · [Bijwerken](docs/bijwerken.md) · [Vraag of probleem melden](https://github.com/JA16122000/vitapower-emhass-nl/issues)
+<!-- ha-marketplace:exclude-end -->
+
+Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen, meetvoorbeelden en suggesties zijn welkom.
+
+De huidige pakketversie is **0.6.14**.
+
+<!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
 [![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
 [![Totaal aantal ZIP-downloads sinds 0.6.13](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/totaal.svg)](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken)
 [![Downloads van de nieuwste stabiele versie](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/laatste.svg)](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken)
 [![Steun de ontwikkeling via Tikkie](https://img.shields.io/badge/Steun%20via%20Tikkie-007f76?logo=githubsponsors&logoColor=white)](https://tikkie.me/pay/u23194hdu4596oe647vk)
+<!-- ha-marketplace:exclude-end -->
 
-Plan het laden van je VitaPower in goedkope kwartieren. Tijdens dure kwartieren kan de accu het gemeten huisverbruik volgen. Het dashboard laat zien wat EMHASS plant, wat de accu werkelijk doet en hoeveel vermogen er nog door je P1-meter gaat.
+## Nieuw in 0.6.14 · Voorrang voor je laadpaal
+
+De optie staat **standaard uit**. Met een geschikte sessiesensor en een vermogensmeting op de accufase kun je de auto voorrang geven. Tijdens de laadsessie ontlaadt de regeling de thuisaccu niet. Bijladen mag alleen volgens plan en binnen de resterende ruimte.
+
+[Laadpaalvoorrang instellen](docs/onderdelen.md#laadpaalvoorrang) · [Wijzigingen en updateadvies](docs/releases/0.6.14.md)
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
 
@@ -35,7 +51,7 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Nieuw in 0.6.13 · Downloadtellers op GitHub
 
-**Gebruik je 0.6.12? Dan kun je deze update overslaan.** De accuregeling blijft gelijk.
+De stap van 0.6.12 naar 0.6.13 was optioneel. De accuregeling bleef gelijk.
 
 De Marktplaats haalt de installatiebestanden voortaan op als één ZIP. GitHub telt de downloads, ook bij updates en herhaalde downloads. De tellers worden elk uur bijgewerkt.
 
@@ -97,7 +113,7 @@ Op het dashboard kun je laden of verkopen tot een gekozen tijd, hoeveelheid ener
 
 ## Sinds 0.6.3
 
-Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.12 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
+Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.14 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
 
 [Aan de slag met alleen uitlezen](docs/installatie.md#alleen-uitlezen-zonder-emhass) · [Wijzigingen in 0.6.3](docs/releases/0.6.3.md)
 

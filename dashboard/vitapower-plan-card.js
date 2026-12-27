@@ -1277,9 +1277,14 @@ class VitaPowerBediening extends HTMLElement {
     this.put("floorLabel", hasPeak ? "Piekgrens " + vpFmt(a.peak_floor_pct,"%") : "");
     this.put("resumeLabel", hasPeak && a.peak_resume_pct === a.peak_floor_pct + 1
       ? "Hervatten " + vpFmt(a.peak_resume_pct,"%") : "");
-    const hold = a?.wait_until_ts && Number.isFinite(a.predicted_pct)
+    const evHold = a?.ev_enabled === true && a.ev_limit_w !== null;
+    const evInfo = !a?.ev_enabled ? "" : !evHold ? "Laadpaalvoorrang aan · geen laadsessie" :
+      [a.ev_reason || "Wacht op de laadpaal", a.ev_limit_w > 0
+        ? "Accu alleen volgens plan, maximaal " + vpFmt(a.ev_limit_w, " W", 0)
+        : "Thuisaccu 0 W gevraagd"].join(" · ");
+    const hold = !evHold && a?.wait_until_ts && Number.isFinite(a.predicted_pct)
       ? "tot " + createClock(zone).time.format(a.wait_until_ts * 1000) + " (verwacht " + vpFmt(a.predicted_pct,"%") + ")" : "";
-    this.put("state", a ? [a.status_text, hold, a.recovery_w > 0 && "tot " + vpFmt(a.recovery_w," W",0)].filter(Boolean).join(" · ")
+    this.put("state", a ? [a.status_text, evInfo, hold, a.recovery_w > 0 && "tot " + vpFmt(a.recovery_w," W",0)].filter(Boolean).join(" · ")
       : "Tijdelijke opdrachten zijn niet beschikbaar. Controleer de installatie en sensor.vp_bediening.");
     // SoC permission is not evidence that the inverter is discharging.
     const showPeak = hasPeak && !a.active && master === "on" &&
@@ -1324,9 +1329,11 @@ class VitaPowerBediening extends HTMLElement {
     for (const [key, button] of this.modes) {
       button.setAttribute("aria-pressed", String(activeMode === key));
       button.disabled = (key === "Ontladen" && !!discharge) || (!a && ["charge","sell","settings"].includes(key));
-      this.captions.get(key).textContent = hints[key];
+      const reserved = evHold && ["charge","Ontladen","sell"].includes(key);
+      if (reserved) button.disabled = true;
+      this.captions.get(key).textContent = reserved ? "Laadpaalvoorrang" : hints[key];
     }
-    this.find("#shortcuts").hidden = !a;
+    this.find("#shortcuts").hidden = !a || evHold;
     this.find("#live").hidden = !a?.active;
     this.find("#pauseHint").hidden = !idle;
     this.put("pauseHint", idle ? "Laadopdracht nog bevestigd. De omvormer laadt nu vrijwel niet." : "");
@@ -1478,6 +1485,7 @@ class VitaPowerBediening extends HTMLElement {
     const a = this.data, f = this.fields;
     if (!a) return "Bediening tijdelijk niet beschikbaar.";
     if (this.kind === "settings") return a.active ? "Stop eerst de actieve opdracht om je reserve te wijzigen." : "";
+    if (a.ev_enabled === true && a.ev_limit_w !== null) return "Laadpaalvoorrang actief. Wacht op het einde van de laadsessie en geldige metingen.";
     if ((a.active ? a.id : null) !== this.editId) return "De actieve opdracht is gewijzigd. Open de bediening opnieuw.";
     if (this.master !== "on") return "De fysieke sturing staat uit.";
     if (!Number.isFinite(a.soc_pct)) return "Wacht op een actuele acculading.";

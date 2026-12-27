@@ -143,7 +143,20 @@
           "branch_limit_a": "Dedicated battery circuit limit (A)",
           "charge_limit_w": "Local charging cap (W)",
           "discharge_limit_w": "Local discharging cap (W)",
-          "inverter_voltage": "AC grid voltage measured at the inverter (V)"
+          "inverter_voltage": "AC grid voltage measured at the inverter (V)",
+          "ev_enabled": "Give the EV charger priority"
+        }
+      },
+      "ev_priority": {
+        "title": "EV charger priority",
+        "description": "During the charging session the home battery may only charge as scheduled within the remaining capacity on the battery phase **{phase}**. Discharging is blocked. VitaPower does not operate the EV charger.\n\nSelect a session signal that stays on even when charging pauses. Use EV power measured on the battery phase only. A three-phase total is unsuitable. Both sensors must report at least every 60 seconds even when idle. Charging the battery during the session requires a power reading no more than 5 seconds old and within 2 seconds of the P1 reading.\n\nEnter the maximum EV charging current on this phase and the total headroom below the main fuse rating. Lower existing limits still apply.",
+        "data": {
+          "enabled": "Give the EV charger priority",
+          "session": "EV session active, including pauses",
+          "power": "Current EV charging power on the battery phase (W or kW)",
+          "max_a": "Maximum EV current on the battery phase",
+          "margin_a": "Headroom below the main fuse rating",
+          "confirm": "When enabling, I confirm the meter covers only the EV on the correct phase and the session stays active during pauses"
         }
       },
       "review": {
@@ -323,7 +336,13 @@
       "observation_percentages": "The two price bands cannot exceed 100% in total.",
       "solcast_details": "Select daily sensors containing half-hour details.",
       "read_only_address": "Enter the private IPv4 address of the battery without a port or URL.",
-      "read_only_confirm": "Check that the Modbus connection is free and confirm installation."
+      "read_only_confirm": "Check that the Modbus connection is free and confirm installation.",
+      "ev_session": "Choose a separate on/off sensor for the charging session that reported in the last 60 seconds.",
+      "ev_power": "Choose a separate EV power reading in W or kW on the battery phase, no older than 60 seconds and within the maximum charging current.",
+      "ev_max_a": "Choose a whole number of amps from 1 to 63.",
+      "ev_margin_a": "Choose 0 to 20 whole amps, below the main fuse rating per phase.",
+      "ev_confirm": "Check and confirm the battery phase and session signal.",
+      "ev_mismatch": "The EV session is off while charging power exceeds 10 W. Check both sources."
     },
     "abort": {
       "already_configured": "Already installed. Use Reconfigure to continue.",
@@ -331,7 +350,8 @@
       "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes.",
       "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step.",
       "read_only_existing": "An existing connection or controller was left unchanged. Choose the status dashboard to view existing readings.",
-      "read_only_conflict": "The driver or dashboard could not be installed safely. Check your existing installation and dashboard configuration."
+      "read_only_conflict": "The driver or dashboard could not be installed safely. Check your existing installation and dashboard configuration.",
+      "ev_profile": "Check the installation profile and P1 sources in the guided wizard first. The EV settings were left unchanged."
     },
     "create_entry": {
       "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use **Check configuration** before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure.",
@@ -364,7 +384,8 @@
         "shadow": "Compare plans alongside my existing controller",
         "manage": "Install or update the package and dashboard",
         "status": "Keep the installation check only",
-        "observations": "Measurements and virtual advice"
+        "observations": "Measurements and virtual advice",
+        "ev_priority": "Configure EV charger priority"
       }
     },
     "after_install": {
