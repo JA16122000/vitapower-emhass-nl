@@ -110,6 +110,16 @@ def badge(label, value):
 """
 
 
+TIKKIE_BADGE = """<svg xmlns="http://www.w3.org/2000/svg" width="128" height="22" role="img" aria-label="Steun via Tikkie">
+  <title>Steun via Tikkie</title>
+  <rect width="128" height="22" rx="4" fill="#007f76"/>
+  <path d="M14 17 8.6 11.6C5 8 10 3 14 7.5C18 3 23 8 19.4 11.6Z"
+        fill="none" stroke="white" stroke-width="1.5" stroke-linejoin="round"/>
+  <text x="74" y="15" fill="white" font-family="Verdana, sans-serif" font-size="11" text-anchor="middle">Steun via Tikkie</text>
+</svg>
+"""
+
+
 def generate(output, require_version=None):
     # Valideer de volledige reeks voor we de vorige statistieken vervangen.
     rows = sorted(releases(), key=lambda row: (version_key(row.tag), row.published, row.tag), reverse=True)
@@ -152,6 +162,10 @@ def generate(output, require_version=None):
             body.append(f"| {link} | {channel} | {row.published:%Y-%m-%d %H:%M} | {number(row.downloads)} |")
     (output / "README.md").write_text("\n".join(body) + "\n", encoding="utf-8")
     (output / "totaal.svg").write_text(badge("downloads", total), encoding="utf-8")
+    (output / "stabiel.svg").write_text(
+        badge("stabiel", f"v{latest.tag}" if latest else UNKNOWN), encoding="utf-8"
+    )
+    (output / "tikkie.svg").write_text(TIKKIE_BADGE, encoding="utf-8")
     (output / "laatste.svg").write_text(
         badge(label, number(latest.downloads if latest else None)), encoding="utf-8"
     )

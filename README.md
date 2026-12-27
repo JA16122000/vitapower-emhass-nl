@@ -16,10 +16,10 @@ De huidige pakketversie is **0.6.16**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
-[![Stabiele versie](https://img.shields.io/github/v/release/JA16122000/vitapower-emhass-nl?label=stabiel&color=087f73)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
+[![Stabiele versie](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/stabiel.svg)](https://github.com/JA16122000/vitapower-emhass-nl/releases/latest)
 [![Totaal aantal ZIP-downloads sinds 0.6.13](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/totaal.svg)](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken)
 [![Downloads van de nieuwste stabiele versie](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/laatste.svg)](https://github.com/JA16122000/vitapower-emhass-nl/tree/downloadstatistieken)
-[![Steun de ontwikkeling via Tikkie](https://img.shields.io/badge/Steun%20via%20Tikkie-007f76?logo=githubsponsors&logoColor=white)](https://tikkie.me/pay/u23194hdu4596oe647vk)
+[![Steun de ontwikkeling via Tikkie](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/tikkie.svg)](https://tikkie.me/pay/u23194hdu4596oe647vk)
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->

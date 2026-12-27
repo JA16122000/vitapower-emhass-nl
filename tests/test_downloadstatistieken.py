@@ -62,7 +62,8 @@ class DownloadStatistics(unittest.TestCase):
             req = call.args[0]
             self.assertTrue(req.full_url.endswith(f"releases?per_page=2&page={i}"))
             self.assertEqual(req.get_header("Authorization"), "Bearer test")
-        self.assertEqual({p.name for p in self.out.iterdir()}, {"README.md", "downloads.csv", "totaal.svg", "laatste.svg"})
+        self.assertEqual({p.name for p in self.out.iterdir()},
+                         {"README.md", "downloads.csv", "totaal.svg", "laatste.svg", "stabiel.svg", "tikkie.svg"})
         rows = self.csv_rows()
         self.assertEqual([r["versie"] for r in rows], ["0.6.4b1", "0.6.3", "0.6.2", "0.6.1"])
         self.assertEqual([r["downloads"] for r in rows], ["345", "1000", "0", "onbekend"])
@@ -70,11 +71,32 @@ class DownloadStatistics(unittest.TestCase):
         self.assertEqual(rows[1]["publicatie_utc"], "2026-12-03T16:45:00Z")
         self.assertEqual(self.badge("totaal.svg"), "downloads 1.345")
         self.assertEqual(self.badge("laatste.svg"), "downloads 0.6.3 1.000")
+        self.assertEqual(self.badge("stabiel.svg"), "stabiel v0.6.3")
+        self.assertEqual(self.badge("tikkie.svg"), "Steun via Tikkie")
         doc = (self.out / "README.md").read_text(encoding="utf-8")
         self.assertIn("](downloads.csv)", doc)
         self.assertIn("releases/tag/0.6.1)", doc)
         self.assertIn("| onbekend |", doc)
         self.assertIn("| 0 |", doc)
+
+    def test_readme_buttons_use_published_github_images(self):
+        root = SCRIPT.parents[1]
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        workflow = (root / ".github/workflows/downloads.yml").read_text(encoding="utf-8")
+        staged = next(line.split(" add -- ")[1].split() for line in workflow.splitlines() if " add -- " in line)
+        images = f"https://raw.githubusercontent.com/{stats.REPOSITORY}/downloadstatistieken"
+        self.assertIn(f"[![Stabiele versie]({images}/stabiel.svg)](https://github.com/{stats.REPOSITORY}/releases/latest)", readme)
+        self.assertIn(f"[![Steun de ontwikkeling via Tikkie]({images}/tikkie.svg)](https://tikkie.me/pay/", readme)
+        self.respond([release(1, 3, tag_name="0.6.16"), release(2, 4, tag_name="2027.1.0b1")])
+        stats.generate(self.out)
+        self.assertEqual(self.badge("stabiel.svg"), "stabiel v0.6.16")
+        for file in self.out.glob("*.svg"):
+            self.assertIn(file.name, staged)
+            self.assertIn(f"]({images}/{file.name})", readme)
+            svg = ElementTree.parse(file).getroot()
+            self.assertEqual(svg.findtext("{http://www.w3.org/2000/svg}title"), svg.attrib["aria-label"])
+            self.assertEqual(svg.attrib["height"], "22")
+            self.assertNotRegex(file.read_text(encoding="utf-8"), r"<script|href=|https://")
 
     def test_exact_page_boundary_and_no_historical_asset(self):
         self.respond([release(1), release(2, assets=[])], [])
@@ -106,6 +128,7 @@ class DownloadStatistics(unittest.TestCase):
                           "2027.10.0b2", "2027.9.11", "2027.1.0", "2027.1.0b1", "0.6.15"])
         self.assertEqual([r["kanaal"] for r in rows[:3]], ["bèta", "bèta", "stabiel"])
         self.assertEqual(self.badge("laatste.svg"), "downloads 2027.12.1 8")
+        self.assertEqual(self.badge("stabiel.svg"), "stabiel v2027.12.1")
         self.assertEqual(self.badge("totaal.svg"), "downloads 55")
 
     def test_only_betas_and_unknown_tags_do_not_claim_stable_badge(self):
@@ -113,6 +136,7 @@ class DownloadStatistics(unittest.TestCase):
                       release(3, 3, tag_name="0.3.0-beta"), release(4, 4, tag_name="2027.2.0rc1")])
         stats.generate(self.out)
         self.assertEqual(self.badge("laatste.svg"), "downloads stabiel onbekend")
+        self.assertEqual(self.badge("stabiel.svg"), "stabiel onbekend")
         self.assertEqual(self.badge("totaal.svg"), "downloads 10")
 
     def test_zero_and_untracked_newer_release(self):
