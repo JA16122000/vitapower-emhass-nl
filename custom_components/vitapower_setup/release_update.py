@@ -1,4 +1,4 @@
-"""Opt-in full-release updates, with a physical release and restart boundaries."""
+"""Stable releases and individually confirmed betas, with a physical release and restart boundaries."""
 import asyncio
 from datetime import timedelta
 from hashlib import sha256
@@ -33,18 +33,33 @@ _LOGGER = logging.getLogger(__name__)
 def version_key(value):
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(b|rc)(\d+))?", value or "")
+    match = re.fullmatch(r"([0-9]{1,4})\.([0-9]{1,6})\.([0-9]{1,6})(?:(b|rc)([1-9][0-9]{0,5}))?", value)
     if not match:
         return None
     major, minor, patch, kind, number = match.groups()
+    if int(major) >= 1000 and (int(major) < 2027 or not 1 <= int(minor) <= 12
+                               or minor.startswith("0") or str(int(patch)) != patch):
+        return None
     return int(major), int(minor), int(patch), {"b": 0, "rc": 1, None: 2}[kind], int(number or 0)
 
 
-def newest_release(rows, include_prereleases):
-    choices = [row for row in rows if isinstance(row, dict) and not row.get("draft")
-               and row.get("published_at") and version_key(row.get("tag_name"))
-               and (include_prereleases or (not row.get("prerelease")
-                    and version_key(row["tag_name"])[3] == 2))]
+def _published(row):
+    return (isinstance(row, dict) and row.get("draft") is False and row.get("published_at")
+            and version_key(row.get("tag_name")))
+
+
+def _stable(row):
+    key = _published(row)
+    return bool(key and key[3] == 2 and row.get("prerelease") is False)
+
+
+def _beta(row):
+    key = _published(row)
+    return bool(key and key[3] == 0 and row.get("prerelease") is True)
+
+
+def newest_release(rows, include_prereleases=False):
+    choices = [row for row in rows if _stable(row) or (include_prereleases and _beta(row))]
     return max(choices, key=lambda row: version_key(row["tag_name"]), default=None)
 
 
@@ -80,6 +95,7 @@ class ReleaseUpdater:
         self.hass, self.entry, self.running_version = hass, entry, running_version
         self.boot = hass.data.setdefault(DOMAIN + "_update_boot", uuid4().hex)
         self.latest = None
+        self.beta = None
         self.published_versions = set()
         self.error = None
         self.check_failures = 0
@@ -90,7 +106,29 @@ class ReleaseUpdater:
 
     @property
     def enabled(self):
-        return self.entry.data.get("auto_update_enabled", False)
+        # The wizard supplies True only for new installations.
+        return self.entry.data.get("auto_update_enabled") is True
+
+    @property
+    def show_betas(self):
+        return self.entry.data.get("show_beta_releases", self.entry.data.get("auto_update_prereleases")) is True
+
+    @property
+    def beta_offer(self):
+        if not self.show_betas or not _beta(self.beta) or self.pending or self.restart_requested:
+            return None
+        key = version_key(self.beta["tag_name"])
+        for tag in (self.running_version, self.entry.data.get("release_update_applied"),
+                    self.latest and self.latest.get("tag_name")):
+            if tag and (version_key(tag) is None or key <= version_key(tag)):
+                return None
+        return self.beta
+
+    async def install_beta(self, version):
+        """Only the reconfiguration form supplies a per-version confirmation."""
+        if not self.beta_offer or self.beta_offer["tag_name"] != version:
+            return False
+        return await self.check(beta_version=version) is True
 
     @property
     def pending(self):
@@ -111,6 +149,8 @@ class ReleaseUpdater:
 
     @callback
     def start(self):
+        if self.entry.data.get("auto_update_prereleases"):
+            self.save(show_beta_releases=self.show_betas, auto_update_prereleases=False)
         self.entry.async_on_unload(async_track_time_interval(self.hass, self.schedule, INTERVAL))
         self.entry.async_on_unload(async_track_time_interval(self.hass, self.schedule_resume, timedelta(seconds=15)))
         if self.hass.is_running:
@@ -129,8 +169,7 @@ class ReleaseUpdater:
             self.entry.async_create_background_task(self.hass, self.maybe_resume(), "VitaPower-regeling hervatten")
 
     async def set_enabled(self, enabled):
-        changes = {"auto_update_enabled": enabled,
-                   "auto_update_prereleases": self.entry.data.get("auto_update_prereleases", "b" in self.running_version)}
+        changes = {"auto_update_enabled": enabled}
         if not enabled:
             changes["release_update_resume"] = False
             if self.pending:
@@ -138,6 +177,11 @@ class ReleaseUpdater:
         self.save(**changes)
         if enabled:
             self.schedule()
+
+    @callback
+    def set_show_betas(self, visible):
+        # Visibility alone must never initiate a download.
+        self.save(show_beta_releases=visible, auto_update_prereleases=False)
 
     async def fetch_latest(self):
         session = async_get_clientsession(self.hass)
@@ -148,10 +192,9 @@ class ReleaseUpdater:
             rows = await response.json()
         if not isinstance(rows, list):
             raise ValueError("GitHub gaf geen lijst met gepubliceerde uitgaven terug.")
-        self.published_versions = {row["tag_name"] for row in rows if isinstance(row, dict)
-                                   and not row.get("draft") and row.get("published_at")
-                                   and version_key(row.get("tag_name"))}
-        self.latest = newest_release(rows, self.entry.data.get("auto_update_prereleases", "b" in self.running_version))
+        self.published_versions = {row["tag_name"] for row in rows if _stable(row)}
+        self.latest = newest_release(rows)
+        self.beta = newest_release([row for row in rows if _beta(row)], True)
         if self.latest is None:
             raise ValueError("Er is geen passende gepubliceerde uitgave gevonden.")
 
@@ -185,7 +228,7 @@ class ReleaseUpdater:
         persistent_notification.async_dismiss(self.hass, DOMAIN + "_check")
         return True
 
-    async def check(self, *, install=False):
+    async def check(self, *, install=False, beta_version=None):
         if self.lock.locked() or self.restart_requested:
             return
         async with self.lock:
@@ -196,6 +239,8 @@ class ReleaseUpdater:
                 if not self.pending:
                     await self.maybe_resume()
                 if self.pending:
+                    if beta_version is not None:
+                        return False
                     requested = version_key(self.pending.get("version"))
                     if requested is None:
                         raise ValueError("De wachtende update bevat geen geldige versie.")
@@ -206,7 +251,7 @@ class ReleaseUpdater:
                         # need a working Internet connection after every boot.
                         if version_key(self.running_version) > requested:
                             raise
-                    candidate = self.latest and self.latest["tag_name"]
+                    candidate = self.latest["tag_name"] if _stable(self.latest) else None
                     if candidate and version_key(candidate) > requested and version_key(candidate) >= version_key(self.running_version):
                         # A published repair must be able to supersede a held
                         # release without first arming the old installation.
@@ -214,7 +259,7 @@ class ReleaseUpdater:
                     elif version_key(self.running_version) > requested:
                         # A manual recovery may have loaded a newer published
                         # component while the earlier asset transaction was held.
-                        if self.running_version not in self.published_versions:
+                        if self.running_version not in self.published_versions or version_key(self.running_version)[3] != 2:
                             raise ValueError("De nieuw geladen versie is nog niet gepubliceerd.")
                         self.save(release_update_pending={**self.pending, "version": self.running_version,
                                                           "stage": "activate"})
@@ -226,11 +271,27 @@ class ReleaseUpdater:
                     # the legacy notification from older versions.
                     from homeassistant.components import persistent_notification
                     persistent_notification.async_dismiss(self.hass, DOMAIN + "_update")
-                    target = self.latest["tag_name"]
+                    if beta_version is not None:
+                        # Always re-check the exact release after the user's confirmation.
+                        if not self.beta_offer or self.beta_offer["tag_name"] != beta_version:
+                            return False
+                        target = beta_version
+                        install = True
+                    elif _stable(self.latest):
+                        target = self.latest["tag_name"]
+                    else:
+                        return False
                     applied = self.entry.data.get("release_update_applied")
-                    # Never downgrade an installed version or follow untagged main.
-                    if (install or self.enabled) and version_key(target) >= version_key(self.running_version) and target != applied:
+                    if not install and (self.entry.data.get("installation_mode") not in ("monitor", "guided")
+                                        or self.entry.data.get("read_only_pending")
+                                        or self.entry.data.get("pending_helpers")
+                                        or (target == self.running_version and not applied)):
+                        return  # Never re-install a fresh copy just to write its version marker.
+                    if ((install or self.enabled) and version_key(target) >= version_key(self.running_version)
+                            and (not applied or version_key(target) > version_key(applied))):
                         await self.check_setup()
+                        if beta_version is not None and not self.show_betas:
+                            return False
                         if not install and not self.enabled:
                             return
                         # Only Marketplace's setup component changes on disk.
@@ -240,10 +301,9 @@ class ReleaseUpdater:
                         mode = self.entry.data.get("installation_mode")
                         revision = self.entry.data.get("profile_revision")
                         await self.download(target)
-                        reviewed = None
-                        if version_key(target)[:2] == version_key(self.running_version)[:2]:
-                            reviewed = await self.hass.async_add_executor_job(
-                                prepare_release, Path(self.hass.config.path()), mode)
+                        # Installer compatibility is checked byte for byte, even across months.
+                        reviewed = await self.hass.async_add_executor_job(
+                            prepare_release, Path(self.hass.config.path()), mode)
                         on_disk = await self.hass.async_add_executor_job(disk_version)
                         if not install and not self.enabled:
                             return
@@ -255,8 +315,13 @@ class ReleaseUpdater:
                         resume = (not self.entry.data.get("read_only")
                                   and self.hass.states.is_state("input_boolean.vp_control_enabled", "on")
                                   and self.hass.states.is_state("input_select.vp_mode", "Automatisch"))
-                        self.save(release_update_pending={"version": target, "stage": "activate", "resume": resume})
+                        txn = {"version": target, "stage": "activate", "resume": resume}
+                        if beta_version is not None:
+                            txn["confirmed_beta"] = beta_version
+                        self.save(release_update_pending=txn)
                         await self.advance(reviewed)
+                        if beta_version is not None:
+                            return True
                 if not self.pending and not self.restart_requested:
                     await self.maybe_resume()
             except (OSError, ValueError, HomeAssistantError, ClientError, TimeoutError) as exc:
@@ -355,6 +420,10 @@ class ReleaseUpdater:
         target = txn["version"]
         if not version_key(target) or txn["stage"] not in ("download", "activate", "verify"):
             raise ValueError("Ongeldige updatebewerking.")
+        if version_key(target)[3] != 2 and (version_key(target)[3] != 0
+                                          or txn.get("confirmed_beta") != target
+                                          or txn["stage"] == "download"):
+            raise ValueError("Bevestig deze bètaversie eerst in de installatiehulp.")
         await self.release_control()
         if txn["stage"] == "download":
             # Existing interrupted transactions and published repairs already

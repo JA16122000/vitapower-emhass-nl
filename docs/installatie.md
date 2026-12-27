@@ -4,6 +4,12 @@ Heb je alleen de accu en nog geen Home Assistant? [Start hier vanaf nul](start.m
 
 Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core **2026.11.3 of hoger** nodig. Je vindt je versie onder **Instellingen → Systeem → Over**. Je installeert de VitaPower-installatiehulp via de ingebouwde **Marktplaats**. Gebruik je al een oudere VitaPower-installatie, lees dan eerst [Bijwerken](bijwerken.md).
 
+## Kies hoe je updates ontvangt
+
+De installatiehulp zet **automatisch bijwerken** voor nieuwe installaties standaard aan. Alleen stabiele updates worden automatisch geïnstalleerd. Een update kan Home Assistant herstarten. Je kunt de schakelaar meteen uitzetten en later zelf een update starten.
+
+Kies bij **Wil je bètaversies ontvangen?** voor **Ja** of **Nee**. Bij **Ja** zie je ook beschikbare testversies. Voor de installatie van elke bèta moet je de versie apart bevestigen. De versiecontrole loopt elke vijf minuten. [Instellingen en versienummers](bijwerken.md#versienummers-vanaf-2027)
+
 ## Laat de energiezuinige modus uit
 
 > **Laat je Home Assistant de VitaPower aansturen? Houd dan in Energy Life de optie Energiezuinige modus op Uit.** Controleer dit ook bij een nieuwe accu. Volgens AlphaESS staat deze optie af fabriek aan.

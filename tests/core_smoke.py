@@ -91,11 +91,13 @@ async def exercise(restart):
             assert not hass.config_entries.async_entries(WIZARD)
             flow = await hass.config_entries.flow.async_init(WIZARD, context={'source': SOURCE_USER})
             assert flow['type'] == FlowResultType.FORM and flow['step_id'] == 'user'
-            created = await hass.config_entries.flow.async_configure(flow['flow_id'], {'route': 'status'})
+            created = await hass.config_entries.flow.async_configure(
+                flow['flow_id'], {'route': 'status', 'show_beta_releases': 'no'})
             assert created['type'] == FlowResultType.CREATE_ENTRY
             await hass.async_block_till_done()
 
         entry, = hass.config_entries.async_entries(WIZARD)
+        assert entry.data["auto_update_enabled"] is True and entry.data["show_beta_releases"] is False
         assert entry.state == ConfigEntryState.LOADED, entry.state
         # On a restart the diagnostic sensor may load before the YAML helpers.
         # Wait for its normal 15-second poll to observe the completed start.

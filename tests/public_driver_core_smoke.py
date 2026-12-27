@@ -80,7 +80,8 @@ async def exercise_wizard(restart):
             await hass.async_block_till_done()
             if not restart:
                 flow = await hass.config_entries.flow.async_init(INSTALLER, context={"source": SOURCE_USER})
-                for step, answer in (("user", {"route": "read_only"}),
+                for step, answer in (("user", {"route": "read_only", "show_beta_releases": "yes",
+                                               "auto_update_enabled": False}),
                                      ("read_only", {"host": host, "confirm": True})):
                     assert flow["type"] == FlowResultType.FORM and flow["step_id"] == step, flow
                     assert not flow.get("errors"), flow
@@ -90,6 +91,7 @@ async def exercise_wizard(restart):
             setup, = hass.config_entries.async_entries(INSTALLER)
             assert setup.state == ConfigEntryState.LOADED, setup.state
             assert setup.data["read_only"] is True and setup.data["installation_mode"] == "monitor"
+            assert setup.data["auto_update_enabled"] is False and setup.data["show_beta_releases"] is True
             assert (WIZARD_CONFIG / "vitapower-monitor.yaml").is_file()
             assert (WIZARD_CONFIG / "custom_components" / DOMAIN / "manifest.json").is_file()
             assert not any((WIZARD_CONFIG / name).exists() for name in ("planner", "packages", "vitapower"))

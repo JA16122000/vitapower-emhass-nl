@@ -32,7 +32,7 @@ async def install(hass, route):
     assert not hass.config_entries.async_entries(DOMAIN)
     flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     for step, answer in (
-        ("user", {"route": route}),
+        ("user", {"route": route, "show_beta_releases": "yes" if route == "monitor" else "no"}),
         ("install", {"confirm": True}),
         ("installed", {"next": "finish"}),
     ):
@@ -77,9 +77,13 @@ def check_monitor_templates(hass, views):
 def check_observation_entities(hass, entry):
     registry = er.async_get(hass)
     rows = er.async_entries_for_config_entry(registry, entry.entry_id)
-    assert len(rows) == 12, [(row.entity_id, row.unique_id) for row in rows]
+    assert len(rows) == 14, [(row.entity_id, row.unique_id) for row in rows]
     switch = registry.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_automatic_updates")
-    assert switch and hass.states.is_state(switch, "off")  # No silent opt-in on a new installation.
+    assert switch and hass.states.is_state(switch, "on")
+    visibility = registry.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_show_beta_releases")
+    assert visibility and hass.states.is_state(
+        visibility, "on" if entry.data["installation_mode"] == "monitor" else "off")
+    assert registry.async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_beta_release")
     assert registry.async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_complete_release")
     keys = {"ac_power_w", "soc_pct", "soh_pct", "charge_room_w", "discharge_room_w",
             "app_charge_w", "reason", "planned_w", "estimated_price_band"}
@@ -229,8 +233,13 @@ async def check_complete_release_entity(hass, entry):
     manager = entry.runtime_data["release_updater"]
     async with manager.lock:
         pass
+    if "b" in manager.running_version:
+        # Never present a running beta as a stable release, even in offline CI.
+        await check_beta_confirmation(hass, entry)
+        return
     async def local_release():
-        manager.latest = {"tag_name": manager.running_version}
+        manager.latest = {"tag_name": manager.running_version, "prerelease": False, "draft": False,
+                          "published_at": "2027-01-01T00:00:00Z"}
     manager.fetch_latest = local_release
     await local_release()
     from custom_components.vitapower_setup.update import CompleteRelease, UpdateEntityFeature
@@ -246,6 +255,34 @@ async def check_complete_release_entity(hass, entry):
     assert not manager.error and not manager.pending, manager.error
     assert entry.data["release_update_applied"] == manager.running_version
     assert hass.states.is_state(entity, "off"), hass.states.get(entity)
+    await check_beta_confirmation(hass, entry)
+
+
+async def check_beta_confirmation(hass, entry):
+    """A visible beta needs a version-specific confirmation, even with automatic updates on."""
+    from custom_components.vitapower_setup.update import UpdateEntityFeature
+    manager = entry.runtime_data["release_updater"]
+    before = entry.data.get("release_update_applied")
+    year = max(2027, int(manager.running_version.split(".")[0]) + 1)
+    version = f"{year}.1.0b1"
+    beta_id = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_beta_release")
+    manager.beta = {"tag_name": version, "prerelease": True, "body": "Simulated beta",
+                    "draft": False, "published_at": f"{year}-01-01T00:00:00Z"}
+    manager.save()
+    beta = hass.states.get(beta_id)
+    assert beta and beta.attributes["latest_version"] == version, beta
+    assert not beta.attributes["supported_features"] & UpdateEntityFeature.INSTALL
+    assert beta.attributes["supported_features"] & UpdateEntityFeature.RELEASE_NOTES
+    entity = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.entry_id}_complete_release")
+    assert hass.states.get(entity).attributes.get("latest_version") != version
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"route": "install_beta"})
+    assert flow["step_id"] == "install_beta", flow
+    assert flow["description_placeholders"]["version"] == version
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"confirm": False})
+    assert flow["type"] == FlowResultType.ABORT and flow["reason"] == "beta_cancelled", flow
+    assert not manager.pending and entry.data.get("release_update_applied") == before
 
 
 async def exercise(route, restart):

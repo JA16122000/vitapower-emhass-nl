@@ -1,10 +1,11 @@
-"""Explicit opt-in to updates of the complete VitaPower installation."""
+"""Separate controls for stable updates and beta announcements."""
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([AutomaticUpdates(entry.runtime_data["release_updater"])])
+    manager = entry.runtime_data["release_updater"]
+    async_add_entities([AutomaticUpdates(manager), BetaVisibility(manager)])
 
 
 class AutomaticUpdates(SwitchEntity):
@@ -30,3 +31,23 @@ class AutomaticUpdates(SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await self.manager.set_enabled(False)
+
+
+class BetaVisibility(AutomaticUpdates):
+    """A display preference, never permission to install."""
+    _attr_name = "VitaPower bètaversies weergeven"
+    _attr_icon = "mdi:flask-outline"
+
+    def __init__(self, manager):
+        super().__init__(manager)
+        self._attr_unique_id = f"{manager.entry.entry_id}_show_beta_releases"
+
+    @property
+    def is_on(self):
+        return self.manager.show_betas
+
+    async def async_turn_on(self, **kwargs):
+        self.manager.set_show_betas(True)
+
+    async def async_turn_off(self, **kwargs):
+        self.manager.set_show_betas(False)

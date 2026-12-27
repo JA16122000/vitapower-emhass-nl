@@ -1,6 +1,34 @@
 # VitaPower bijwerken
 
-## Bijwerken naar 0.6.14
+## Bijwerken naar 0.6.15
+
+De update wijzigt de installatiehulp en het updatebeleid. De accuregeling en de eigen driver blijven gelijk aan die van 0.6.14. Een bestaande voorkeur voor automatisch bijwerken blijft behouden. Wie eerder automatisch bèta’s ontving, ziet die vanaf 0.6.15 alleen als aanbod. Dit gaat in zodra de nieuwe installatiehulp draait.
+
+## Versienummers vanaf 2027
+
+Vanaf 1 januari 2027 gebruiken we **jaar.maand.volgnummer**. De publicatiedatum in Nederland bepaalt de maand. Het eerste stabiele nummer van elke maand eindigt op nul. Er hoeft geen uitgave te verschijnen als er niets te wijzigen is.
+
+| Voorbeeld | Betekenis |
+| --- | --- |
+| 2027.1.0b1 | Eerste testversie vóór de eerste stabiele uitgave van januari |
+| 2027.1.0b2 | Volgende testversie, opnieuw bevestigen |
+| 2027.1.0 | Eerste stabiele uitgave in januari |
+| 2027.1.1 | Eerste vervolgupdate in januari |
+| 2027.2.0 | Eerste stabiele uitgave in februari |
+| 2028.1.0 | Eerste stabiele uitgave in het nieuwe jaar |
+
+Je kunt vanaf 0.6.15 rechtstreeks naar een nieuwe stabiele kalenderuitgave. Het volgnummer is geen dag van de maand. Een bèta is optioneel. Eerdere wijzigingen blijven beschikbaar bij [alle uitgaven](https://github.com/JA16122000/vitapower-emhass-nl/releases).
+
+## Een bètaversie proberen
+
+1. Open **Instellingen → Apparaten en diensten → VitaPower installatiehulp**. Zet bij de entiteiten **VitaPower bètaversies weergeven** aan. Bij de eerste installatie krijg je de vraag **Wil je bètaversies ontvangen?** Kies **Ja** of **Nee**. Je kunt dit later wijzigen.
+2. Bij een nieuwere testversie toont **VitaPower bètaversie** de wijzigingen. De gewone update **VitaPower volledige installatie** blijft voor stabiele versies. Maak voor een proef een back-up. Een testversie kan fouten bevatten en de installatie kan Home Assistant herstarten.
+3. Kies bij de installatiehulp **Opnieuw configureren** en kies de bètaversie. Controleer het getoonde nummer en lees de wijzigingen. Vink de bevestiging alleen aan als je juist die versie nu wilt installeren. Bij annuleren gebeurt er niets. De keuze verschijnt alleen als er een geschikte bèta is.
+4. De installatiehulp controleert het aanbod opnieuw. Bij een ingetrokken of gewijzigde bèta vervalt de bevestiging. Een begonnen installatie mag na een herstart dezelfde bevestigde versie afronden. Voor een volgende bèta moet je opnieuw kiezen.
+
+Zet de weergave uit om nieuwe aanbiedingen te verbergen. Hiermee ga je niet terug naar een oudere versie. Als een nieuwere stabiele versie verschijnt, volgt die je normale instelling voor automatisch bijwerken. De stabiele versie 2027.1.0 volgt bijvoorbeeld op 2027.1.0b2.
+
+## In 0.6.14
 
 De optionele [laadpaalvoorrang](onderdelen.md#laadpaalvoorrang) staat na de update uit. Wil je deze functie gebruiken, werk dan de volledige installatie inclusief VitaPower NL bij. Zonder laadpaal is de overstap vanaf 0.6.12 of 0.6.13 voor deze functie niet nodig.
 
@@ -30,14 +58,14 @@ Een herstart onderbreekt een lopende cyclusmeting. De update kan eerdere, afgebr
 
 **Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38** omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.
 
-Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.14 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.15 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
 
 - **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
 - **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.
 - **Je kijkt alleen mee of gebruikt een andere driver.** De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je [VitaPower NL installeren of bijwerken](driver.md).
 - **Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.** Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.
 
-Controleer na afloop of **VitaPower volledige installatie** versie **0.6.14** toont. Onder **Vermogen setpoint** hoort het attribuut `driver` **VitaPower NL 0.6.14** te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.15** toont. Onder **Vermogen setpoint** hoort het attribuut `driver` **VitaPower NL 0.6.14** te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
 
 **Gebruik je eigen tussensensoren?** Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. [De juiste bronnen kiezen](compatibiliteit.md)
 
@@ -45,13 +73,13 @@ Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de 
 
 ## De volledige installatie automatisch bijwerken
 
-Vanaf **0.5.0b25** kun je bij de entiteiten van **VitaPower installatiehulp** de schakelaar **VitaPower automatisch bijwerken** aanzetten. Deze staat bij een nieuwe installatie uit. De installatie controleert GitHub iedere vijf minuten op gepubliceerde VitaPower-uitgaven die de projectcontroles hebben doorstaan. Bij het inschakelen vanaf een bèta worden ook volgende bèta-uitgaven gevolgd. Losse commits op `main` worden niet geïnstalleerd.
+Bij **nieuwe installaties vanaf 0.6.15** staat **VitaPower automatisch bijwerken** standaard aan. Kies je liever zelf het moment, zet deze schakelaar dan uit in de installatiehulp. Bestaande installaties behouden hun keuze. Ook een installatie zonder eerdere toestemming voor automatische updates blijft uit. De versiecontrole loopt iedere vijf minuten. Alleen gepubliceerde stabiele uitgaven komen in aanmerking voor automatische installatie. Bèta’s, concepten en losse wijzigingen op GitHub worden hierbij overgeslagen.
 
 De updater werkt de installatiehulp via de Marktplaats bij en plaatst daarna ook de bijbehorende pakketten, sjablonen, grafiek en al beheerde bewaakte driver. Je eigen meters, contracten, vermogenslimieten, plannerinstellingen, tokens en aangepaste dashboardindeling blijven behouden. Een onbekende wijziging in een beheerd bestand stopt de update en geeft een melding; die wordt niet overschreven. De oorspronkelijke onsmam-integratie wordt niet vanzelf vervangen door onze driver.
 
 Bij de stap van **0.6.8 naar 0.6.9** kan Core nog tweemaal herstarten. De oude installatiehulp begint de update. Vanaf een draaiende **0.6.9** haalt de Marktplaats eerst de installatiehulp op terwijl de bestaande regeling nog actief is. De updater wacht hiervoor niet op een bepaalde acculading, prijs of huisvraag.
 
-In dezelfde versiereeks met ongewijzigde installatiemodules en installatiescripts controleert de updater het pakket vooraf. Pas na bevestigde vrijgave worden driver en configuratie geplaatst. Na configuratiecontrole kan één herstart van Core volstaan. Bij gewijzigde installatiecode of een andere versiereeks kan een extra herstart nodig zijn om de nieuwe installatiehulp te laden. De Raspberry Pi blijft aan. Tijdens de onderbreking kan de omvormer zelfstandig laden of ontladen.
+Bij ongewijzigde installatiemodules en installatiescripts controleert de updater het pakket vooraf. Pas na bevestigde vrijgave worden driver en configuratie geplaatst. Na configuratiecontrole kan één herstart van Core volstaan. Bij gewijzigde installatiecode kan een extra herstart nodig zijn om de nieuwe installatiehulp te laden. De Raspberry Pi blijft aan. Tijdens de onderbreking kan de omvormer zelfstandig laden of ontladen.
 
 De updater bevestigt de volledige versie pas na verificatie. Hervatting van een eerder actieve automatische regeling vereist het bevestigde profiel, een nieuwe planning en verse metingen. Een eerdere handmatige opdracht wordt niet herhaald. Bij [automatisch aanvullen](dashboard.md#automatisch-aanvullen) kan de regeling na een herstart al met een korte reeks stabiele metingen beoordelen of wachten op een goedkopere geplande laadbeurt verantwoord is.
 
@@ -63,7 +91,7 @@ Vanaf **0.5.0b29** behoudt de watchdog bij een tijdelijke communicatieonderbreki
 
 Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder **Instellingen → Updates**. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.
 
-Wil je ook de bètaversies zien? Open **Instellingen → Marktplaats → VitaPower met EMHASS NL** en schakel **Pre-release** in. Is die schakelaar verborgen, activeer eerst de bijbehorende entiteit. Een versienummer met een `b`, zoals `0.5.0b1`, is een bèta. Een stabiele uitgave, bijvoorbeeld `0.5.0`, verschijnt ook bij gebruikers die alleen stabiele updates volgen. De Marktplaats toont het versienummer en de tekst van de gepubliceerde GitHub-release. [Hoe Home Assistant nieuwe versies toont](https://contributors.home-assistant.io/marketplace/guides/releases/)
+Gebruik voor een bètaproef de [afzonderlijke bevestiging in VitaPower](#een-bètaversie-proberen). De Marktplaats heeft een eigen instelling **Pre-release** voor de losse installatiehulp. Laat die en automatisch installeren van die losse component uit als je VitaPower de volledige installatie laat beheren. De instellingen van VitaPower gelden alleen voor de eigen updater. [Hoe Home Assistant nieuwe versies toont](https://contributors.home-assistant.io/marketplace/guides/releases/)
 
 Voor een melding op je telefoon kun je in de automatiseringseditor de update-entiteit van dit project kiezen. Gebruik de overgang **Uit → Aan** als trigger en selecteer als actie **Stuur een melding** naar jouw telefoon. [Voorbeeld van een updatemelding](https://www.home-assistant.io/integrations/marketplace/#automation-show-a-notification-when-an-update-is-available)
 
@@ -78,7 +106,7 @@ De VitaPower-release verschijnt op GitHub. Je kunt deze handmatig installeren of
 ## Als de Marktplaats VitaPower al beheert
 
 1. Draait de fysieke regeling, zet dan **VP fysieke regeling inschakelen** uit. Wacht tot de accu de vrijgave heeft bevestigd. Bij de ondersteunde driver zie je de onderliggende Modbus-stand **auto** en **Dispatch op afstand** op **uit**. Maak een back-up van Home Assistant.
-2. Open de VitaPower-update bij **Instellingen → Updates** of via de repository in de **Marktplaats**. Lees de opmerkingen bij de versie en installeer de update. Staat de gewenste bèta er nog niet bij? Open in de repository **Pre-release**. [Updates via de Marktplaats](https://contributors.home-assistant.io/marketplace/guides/releases/)
+2. Open de VitaPower-update bij **Instellingen → Updates** of via de repository in de **Marktplaats**. Lees de opmerkingen bij de versie en installeer de update. Gebruik voor een testversie de [stappen voor een bèta](#een-bètaversie-proberen). [Updates via de Marktplaats](https://contributors.home-assistant.io/marketplace/guides/releases/)
 3. Volg de herstartmelding van Home Assistant voor de bijgewerkte integratie. Ga daarna naar **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Kies **Pakketbestanden en dashboard bijwerken** als deze optie wordt aangeboden. De Marktplaats werkt de installatiehulp bij. De wizard toont welke bestanden daarbuiten ook een update nodig hebben. Controleer het overzicht en bevestig.
 4. Doorloop de configuratiecontrole in **Hulpmiddelen → YAML** en herstart Home Assistant Core wanneer de wizard daarom vraagt. Open **VitaPower** in de zijbalk en controleer de installatiestatus, de actuele P1- en SOC-metingen en het nieuwe kwartierplan. Gebruik voor de driver de afzonderlijke procedure. [Driver bijwerken](driver.md)
 

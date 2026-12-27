@@ -1,5 +1,6 @@
 """Bouw een volgende VitaPower-bèta uit de geteste upstreamkandidaten in deze checkout."""
 import argparse
+from datetime import date, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from zipfile import ZipFile
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = Path("custom_components/vitapower_setup/manifest.json")
@@ -29,12 +31,40 @@ def save_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
-def next_beta(version):
-    match = re.fullmatch(r"(\d+\.\d+\.)(\d+)(?:b([1-9]\d*))?", version)
+CALENDAR_START = date(2027, 1, 1)
+
+
+def release_date():
+    # GitHub Actions runs in UTC. Switch months at Dutch midnight.
+    return datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+
+
+def parts(version):
+    match = re.fullmatch(r"(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:b([1-9][0-9]*))?", version)
     if not match:
         raise ValueError(f"Onbekend VitaPower-versienummer: {version}")
-    prefix, patch, beta = match.groups()
-    return f"{prefix}{patch}b{int(beta) + 1}" if beta else f"{prefix}{int(patch) + 1}b1"
+    first, second, patch, beta = (int(value or 0) for value in match.groups())
+    if first >= 1000 and (first < CALENDAR_START.year or not 1 <= second <= 12):
+        raise ValueError(f"Ongeldige kalendermaand voor VitaPower {version}.")
+    return first, second, patch, beta
+
+
+def validate_publication(version, today):
+    """Reject a premature, expired or malformed version before gh release create."""
+    first, second, _, _ = parts(version)
+    if today < CALENDAR_START:
+        if first >= 1000:
+            raise ValueError("VitaPower gebruikt pas vanaf 1 januari 2027 kalendernummers.")
+    elif (first, second) != (today.year, today.month):
+        raise ValueError(f"Gebruik deze maand een VitaPower-versie met {today.year}.{today.month}.")
+
+
+def next_beta(version, today):
+    first, second, patch, beta = parts(version)
+    if today >= CALENDAR_START and (first, second) < (today.year, today.month):
+        return f"{today.year}.{today.month}.0b1"
+    validate_publication(version, today)
+    return f"{first}.{second}.{patch}b{beta + 1}" if beta else f"{first}.{second}.{patch + 1}b1"
 
 
 def installed_hashes(archive, version):
@@ -94,7 +124,14 @@ def update_text(path, replacements):
 
 
 def update_docs(root, previous, version, changes):
-    update_text(root / "README.md", [(f"**{previous}**", f"**{version}**")])
+    def package_line(tag):
+        line = f"De huidige pakketversie is **{tag}**."
+        if parts(tag)[3]:
+            line += f" [Bèta voor handmatige installatie](docs/releases/{tag}.md)"
+        return line
+
+    # Keep the stable announcement, the permanent introduction and badges.
+    update_text(root / "README.md", [(package_line(previous), package_line(version))])
     for row in changes:
         key = row["component"]
         old, new = (row[k].removeprefix("v") for k in ("old_tag", "new_tag"))
@@ -104,7 +141,13 @@ def update_docs(root, previous, version, changes):
 
 
 def release_notes(version, changes):
-    paragraphs = [f"## VitaPower {version}", "", "### Wat verandert er voor gebruikers?", ""]
+    paragraphs = [f"## VitaPower {version}", ""]
+    if parts(version)[3]:
+        paragraphs += [
+            "**Bètaversie.** Gebruik eerst de stabiele 0.6.15 of hoger. "
+            "Kies of je bèta’s wilt zien en bevestig elke testversie afzonderlijk. "
+            "Oudere installaties met automatische bèta-updates kunnen deze uitgave zelfstandig ophalen.", ""]
+    paragraphs += ["### Wat verandert er voor gebruikers?", ""]
     if not changes:
         paragraphs += [
             "GitHub controleert de releases van de onsmam-driver, EMHASS en de EMHASS-app. "
@@ -166,7 +209,7 @@ def prepare(root, changes, candidate=None, upstream_driver=None):
         raise ValueError("De vastgezette kandidaatrevisies ontbreken.")
     manifest = read_json(root / MANIFEST)
     previous = manifest["version"]
-    version = next_beta(previous)
+    version = next_beta(previous, release_date())
     notes = root / "docs/releases" / (version + ".md")
     if notes.exists():
         raise ValueError(f"Versienotities voor {version} bestaan al.")
@@ -202,6 +245,7 @@ def main():
     if options.github_notes:
         if options.changes or options.upstream_driver or not options.output:
             args.error("Gebruik --github-notes met uitsluitend --output.")
+        validate_publication(options.github_notes.stem, release_date())
         options.output.write_text(github_notes(options.github_notes), encoding="utf-8", newline="\n")
         return
     if options.output:

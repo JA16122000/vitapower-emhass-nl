@@ -13,7 +13,20 @@
         "title": "VitaPower instellen",
         "description": "Wil je alleen de accu volgen? Kies **Alleen uitlezen zonder EMHASS** voor een nieuwe koppeling. Heb je al een koppeling, kies dan het statusdashboard. De begeleide installatie is voor planning en sturing. [Installatiehandleiding]({guide_url})\n\n{checks}",
         "data": {
-          "route": "Wat wil je nu doen?"
+          "route": "Wat wil je nu doen?",
+          "auto_update_enabled": "Stabiele updates automatisch installeren",
+          "show_beta_releases": "Wil je bètaversies ontvangen?"
+        },
+        "data_description": {
+          "auto_update_enabled": "VitaPower controleert elke vijf minuten op updates. Bij installatie kan Home Assistant opnieuw starten.",
+          "show_beta_releases": "Bij Ja zie je beschikbare bèta’s. Je moet elke bètaversie afzonderlijk bevestigen om die te installeren."
+        }
+      },
+      "install_beta": {
+        "title": "Bètaversie installeren",
+        "description": "Je staat op het punt om **{version}** te installeren. Een testversie kan fouten bevatten. Home Assistant kan opnieuw starten en de accusturing tijdelijk onderbreken. Lees eerst [de wijzigingen van deze versie]({release_url}). Je keuze geldt alleen voor deze versie.",
+        "data": {
+          "confirm": "Ik wil deze bètaversie nu installeren"
         }
       },
       "meters": {
@@ -299,6 +312,7 @@
       }
     },
     "error": {
+      "choose_beta_visibility": "Kies Ja of Nee om aan te geven of je beschikbare bèta’s wilt zien.",
       "busy": "Geef de fysieke bediening vrij en wacht totdat de hoofdschakelaar én de interne opdracht in beheer uit staan.",
       "meter_invalid": "Kies een actuele fysieke bron met de juiste eenheid. Een pakketsensor kan niet zijn eigen bron zijn.",
       "different_measurements": "Gebruik een afzonderlijke fysieke AC-meting en een teruggelezen dispatchopdracht.",
@@ -345,6 +359,11 @@
       "ev_mismatch": "De sessie staat uit terwijl de auto meer dan 10 W afneemt. Controleer beide bronnen."
     },
     "abort": {
+      "beta_cancelled": "Geannuleerd. Er wordt geen bètaversie geïnstalleerd.",
+      "beta_unavailable": "Deze bètaversie is niet beschikbaar. Controleer of je bètaversies laat weergeven en wacht op de volgende versiecontrole.",
+      "beta_changed": "De aangeboden versie of de installatie is veranderd. Open de installatiehulp opnieuw en controleer de versie.",
+      "beta_started": "De installatie van de bevestigde bètaversie is gestart. Volg de voortgang bij VitaPower volledige installatie.",
+      "beta_failed": "VitaPower kon de bevestigde bèta niet installeren. Controleer de status van VitaPower volledige installatie voordat je opnieuw probeert.",
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
       "status_saved": "De bestaande installatiecheck is beschikbaar bij de integratie.",
       "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap.",
@@ -362,6 +381,12 @@
     }
   },
   "selector": {
+    "beta_visibility": {
+      "options": {
+        "yes": "Ja",
+        "no": "Nee"
+      }
+    },
     "phase_mismatch": {
       "options": {
         "monitor": "Alleen meekijken opslaan",
@@ -371,6 +396,7 @@
     },
     "new_route": {
       "options": {
+        "install_beta": "Beschikbare bètaversie bekijken en installeren",
         "read_only": "Alleen uitlezen zonder EMHASS",
         "monitor": "Meekijken met een statusdashboard",
         "guided": "Planning en lokale sturing voorbereiden",
@@ -380,6 +406,7 @@
     },
     "existing_route": {
       "options": {
+        "install_beta": "Beschikbare bètaversie bekijken en installeren",
         "guided": "Mijn opstelling, meters en planner instellen",
         "shadow": "Proefplanning naast mijn bestaande regeling instellen",
         "manage": "Pakketbestanden en dashboard bijwerken",
