@@ -168,6 +168,14 @@ states["binary_sensor.vp_netverkoop_vrijgegeven"] = {state:"off"};
 card.hass = {config:{time_zone:"Europe/Amsterdam"},states};
 assert.ok(card.bandNodes.some(b=>b.seg.dataset.mode === "offer"));
 assert.ok(!card.bandNodes.some(b=>b.seg.dataset.mode === "sale"));
+states["sensor.vp_bediening"]={state:"Gereed",attributes:{sale_block:"Kooksensor nog niet ingesteld."}};
+card.hass={config:{time_zone:"Europe/Amsterdam"},states};
+assert.match(card.$(".export").textContent,/1 mogelijk verkoopkwartier.*geblokkeerd.*Kooksensor/);
+assert.ok(card.bandNodes.some(b=>b.seg.dataset.mode === "offer"));
+states["sensor.vp_bediening"]={state:"Gereed",attributes:{sale_block:""}};
+card.hass={config:{time_zone:"Europe/Amsterdam"},states};
+assert.doesNotMatch(card.$(".export").textContent,/geblokkeerd/);
+delete states["sensor.vp_bediening"];
 assert.equal(states["sensor.vp_prices"].attributes.vp_chart,undefined);
 assert.equal(states["sensor.vp_plan"].attributes.vp_chart,undefined);
 states["input_text.vp_plan_session"] = {state:"pending"};
@@ -348,10 +356,11 @@ world.window.localStorage = {getItem:key=>choices.get(key),setItem:(key,data)=>c
 Controls.prototype.attachShadow = function() {this.shadowRoot={querySelector:get};};
 const actions = [];
 const attrs = {soc_pct:48,minimum_pct:15,configured_pct:14,delay_s:30,wait_min:60,margin_pct:1,
-  enabled:true,recovery_limit_w:800,active:false,sale_ok:false,sale_available_kwh:0,sale_price:.13,buy_price:.24};
+  enabled:true,recovery_limit_w:800,active:false,sale_ok:false,sale_available_kwh:0,sale_price:.13,buy_price:.24,
+  sale_block:"",sale_solar_block:""};
 const controlHass = extra => ({user:{id:"a"},config:{time_zone:"Europe/Amsterdam"},
   callService:async(...args)=>{actions.push(json(args));},
-  states:{...states,"sensor.vp_bediening":{state:"gereed",attributes:{...attrs,...extra}}}});
+  states:{...states,"input_text.vp_kookstatus":{state:""},"sensor.vp_bediening":{state:"gereed",attributes:{...attrs,...extra}}}});
 const controls = new Controls();
 controls.hass = controlHass();
 // Package, beta announcement and hardware driver have independent versions.
@@ -657,6 +666,104 @@ await controls.submit();
 assert.match(get("#notice").textContent,/risico/);
 get("#cancel").onclick();
 assert.equal(actions.length,0);
+
+// A sale opportunity and permission are independent, including the first
+// configuration after installation, interrupted status updates and failures.
+{
+  const id="input_text.vp_kookstatus";
+  const reason="Kies een kooksensor of bevestig ‘Geen kooksensor gebruiken’.";
+  const firstSale=(extra={})=>{
+    const h=peakHass({soc_pct:100,sale_ok:true,sale_available_kwh:2.04,
+      sale_floor_pct:72.34,sale_block:reason,sale_solar_block:reason,...extra});
+    h.states[id]={state:"unknown"};
+    h.states["input_select.vp_mode"].attributes={options:["Automatisch","Laden","Ontladen","Stand-by"]};
+    return h;
+  };
+  const h=firstSale();
+  controls.hass=h;
+  controls.choose("Verkopen");
+  assert.equal(get("dialog").open,true);
+  assert.equal(actions.length,0);
+  assert.equal(get("#cookerChoice").hidden,false);
+  assert.equal(get("#submit").disabled,true);
+  assert.equal(get("#blocked").textContent,reason);
+  assert.match(get("#preview").textContent,/2,04 kWh/);
+  await controls.submit();
+  assert.equal(actions.length,0);
+  const choose=get("#noCooker").onclick;
+  controls.hass={...h,callService:async()=>{throw Error("Geen toestemming");}};
+  await choose();
+  assert.match(get("#notice").textContent,/Geen toestemming/);
+  assert.equal(get("#submit").disabled,true);
+  let resolve;
+  controls.hass={...h,callService:(...args)=>new Promise(done=>{actions.push(json(args)); resolve=done;})};
+  const sending=choose();
+  assert.equal(get("#noCooker").disabled,true);
+  await choose();
+  await controls.submit();
+  assert.deepEqual(actions.pop(),["input_text","set_value",{entity_id:id,value:""}]);
+  assert.equal(actions.length,0);
+  resolve();
+  await sending;
+  assert.equal(get("#submit").disabled,true);
+  // The helper was saved. Permission still needs to arrive from the controller.
+  h.states[id]={state:""};
+  controls.hass=h;
+  assert.equal(get("#cookerChoice").hidden,true);
+  assert.equal(get("#submit").disabled,true);
+  controls.hass=peakHass({soc_pct:100,sale_ok:true,sale_available_kwh:2.04,sale_floor_pct:72.34});
+  assert.equal(get("#submit").disabled,false);
+  assert.equal(actions.length,0);
+  await controls.submit();
+  assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",
+    {action:"start",kind:"sell",source:"surplus",power_w:0,quarter_end:true}]);
+  for(const change of [
+    x=>delete x.states[id],
+    x=>x.states[id]={state:"unavailable"},
+    x=>x.states[id]={state:"unknown",attributes:{restored:true}},
+    x=>x.states[id]={state:"binary_sensor.koken"},
+    x=>x.states["input_select.vp_netverkoop"]={state:"Uit"},
+    x=>x.states["input_select.vp_netverkoop"]={state:"Automatisch na koken"},
+    x=>x.states["input_select.vp_mode"]={state:"Verkopen"},
+    x=>x.states["binary_sensor.vp_netverkoop_vrijgegeven"]={state:"on"},
+    x=>delete x.states["sensor.vp_bediening"].attributes.sale_block,
+    x=>x.states["sensor.vp_bediening"].attributes.active=true,
+    x=>delete x.states["sensor.vp_bediening"],
+  ]) {
+    controls.hass=firstSale();
+    controls.choose("sell");
+    const changed=firstSale();
+    change(changed);
+    controls.hass=changed;
+    assert.equal(get("#cookerChoice").hidden,true);
+    assert.equal(get("#submit").disabled,true);
+    await choose();
+    await controls.submit();
+    get("#cancel").onclick();
+    await choose();
+    assert.equal(actions.length,0);
+  }
+  const blocked=peakHass({sale_ok:true,sale_block:"Geen actueel plan."});
+  controls.hass=blocked;
+  controls.choose("sell");
+  assert.equal(get("#blocked").textContent,"Geen actueel plan.");
+  fields.source.value="solar";
+  controls.form.oninput({target:fields.source});
+  assert.equal(get("#submit").disabled,false);
+  blocked.states[id]={state:"binary_sensor.koken"};
+  for(const [state,pattern] of [["unavailable",/niet bereikbaar/],["on",/vijf minuten/]]) {
+    blocked.states["binary_sensor.koken"]={state};
+    controls.hass=blocked;
+    assert.equal(get("#submit").disabled,true);
+    assert.match(get("#blocked").textContent,pattern);
+    await choose();
+    await controls.submit();
+    assert.equal(actions.length,0);
+  }
+  controls.hass=peakHass({sale_solar_block:"Wacht vijf minuten."});
+  assert.equal(get("#blocked").textContent,"Wacht vijf minuten.");
+  get("#cancel").onclick();
+}
 
 // A stale target or loss of control while the dialog is open must block submission.
 controls.open("charge",standard[0][1]);

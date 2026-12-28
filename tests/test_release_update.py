@@ -363,6 +363,48 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args[:2] for call in self.hass.services.async_call.await_args_list],
                          [("update", "install"), ("homeassistant", "restart")])
 
+    async def test_0619b2_to_b3_needs_consent_before_combined_control_and_card_update(self):
+        previous, candidate = "0.6.19b2", "0.6.19b3"
+        self.entry.data.update(release_update_applied=previous, driver_backup="b1-backup",
+                               show_beta_releases=True, auto_update_enabled=True)
+        self.disk.return_value = previous
+        self.manager = self.manager_for(previous)
+        rows = (release("0.6.18"), release(previous), release(candidate))
+        self.use_releases(*rows)
+        await self.manager.check()
+        self.assertEqual(self.manager.beta_offer["tag_name"], candidate)
+        self.assertFalse(await self.manager.install_beta(previous))
+        self.hass.services.async_call.assert_not_awaited()
+        self.manager.release_control.assert_not_awaited()
+
+        async def service(domain, action, data, **kwargs):
+            if action == "install":
+                self.assertEqual(data["version"], candidate)
+                self.disk.return_value = candidate
+
+        self.hass.services.async_call.side_effect = service
+        result = {"changed": ["packages/vitapower_control.yaml", files.CARD_PATH], "driver_backup": None}
+        with patch.object(updater, "apply_release", return_value=result) as apply, \
+             patch.object(updater, "verify_release") as verify:
+            self.assertTrue(await self.manager.install_beta(candidate))
+            self.assertEqual(self.manager.pending["confirmed_beta"], candidate)
+            self.assertEqual(self.manager.pending["stage"], "verify")
+            self.assertEqual(self.entry.data["release_update_applied"], previous)
+            apply.assert_called_once()
+            verify.assert_not_called()
+            self.hass.data = {}
+            self.manager = self.manager_for(candidate)
+            self.use_releases(*rows)
+            await self.manager.check()
+            verify.assert_called_once()
+            self.assertIsNone(self.manager.pending)
+            self.assertIsNone(self.manager.beta_offer)
+            self.assertEqual(self.entry.data["release_update_applied"], candidate)
+            self.assertEqual(self.entry.data["driver_backup"], "b1-backup")
+            self.assertTrue(self.entry.data["release_update_resume"])
+        self.assertEqual([call.args[:2] for call in self.hass.services.async_call.await_args_list],
+                         [("update", "install"), ("homeassistant", "restart")])
+
     async def test_0619_beta_with_changed_installer_and_two_restarts(self):
         stable, candidate = "0.6.18", "0.6.19b2"
         self.entry.data.update(release_update_applied=stable, auto_update_enabled=True)

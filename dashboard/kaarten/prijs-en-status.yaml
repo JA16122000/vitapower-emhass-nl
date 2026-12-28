@@ -18,7 +18,19 @@ entities:
     conditions:
       - condition: state
         entity: input_text.vp_kookstatus
-        state: [unknown, '']
+        state: unknown
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Kooksensor nog niet ingesteld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: ''
     row:
       type: button
       entity: input_text.vp_kookstatus

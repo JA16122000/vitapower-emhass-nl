@@ -21,6 +21,8 @@ ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
 WAIT_LIMIT = "reserve_wait_limit_ts"
+CONTROL_BLOCK = "Controleer de hoofdschakelaar, meetgegevens en regelstatus."
+EV_BLOCK = "Laadpaalvoorrang actief. Wacht tot de laadsessie is afgelopen en de metingen geldig zijn."
 NO_CHARGE_NEAR_TARGET = "Geen lading gemeten binnen één meetstap van het doel"
 NORMAL_STOPS = {"Gestopt door laadpaalvoorrang", "Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
                 NO_CHARGE_NEAR_TARGET, "Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
@@ -55,6 +57,7 @@ class Panel:
         self.last_minimum = None
         self.notice = ""
         self.final = {}
+        self.sale_attempts = dict(count=0, accepted=0, rejected=0, last=None, last_rejected=None)
         self.end_check = None
         self.last_meters = None
         self.return_to_auto_ts = None
@@ -100,19 +103,44 @@ class Panel:
             return []
         return rows
 
-    def sale_allowed(self, now, source, rows):
-        if self.value("input_select.vp_netverkoop") not in ("Alleen met knop","Automatisch na koken"):
+    def sale_allowed(self, now, source, rows, *, carry=False):
+        policy = self.value("input_select.vp_netverkoop")
+        if policy not in ("Alleen met knop","Automatisch na koken"):
             return "Zet Netverkoop eerst op Alleen met knop of Automatisch na koken."
-        if (rows is not None and (not rows or (source != "solar" and not rows[0].get("lookahead")))):
-            return "Voor verkoop is een actueel plan nodig. Kies Vooruit plannen voor accuverkoop."
+        # Only a running job may wait for the next quarter.
+        if not carry:
+            if not rows:
+                return "Wacht op een actueel verkoopplan."
+            if source != "solar" and rows[0].get("lookahead") is not True:
+                return "Kies Vooruit plannen voor accuverkoop."
         cooker = self.value("input_text.vp_kookstatus")
+        if cooker == "":
+            return ""
         if cooker == "unknown":
-            return "Sla de optionele kooksensor leeg op of kies een werkende sensor."
-        if cooker != "":
-            e = self.entity(cooker) if cooker and cooker.startswith("binary_sensor.") else None
-            if not e or e.state != "off" or now-e.last_changed.timestamp() < 300:
-                return "Wacht tot de kooksensor vijf minuten uit is."
+            if policy == "Alleen met knop":
+                return "Kies een kooksensor of bevestig ‘Geen kooksensor gebruiken’."
+            return "Kies een kooksensor of zet Netverkoop op Alleen met knop om ‘Geen kooksensor gebruiken’ te bevestigen."
+        if cooker in (None, "unavailable"):
+            return "De kooksensorinstelling is niet beschikbaar."
+        if not isinstance(cooker, str) or not re.fullmatch(r"binary_sensor\.[a-z0-9_]+", cooker):
+            return "Controleer de ingestelde kooksensor. Kies een geldige binary_sensor."
+        sensor = self.entity(cooker)
+        if not sensor or sensor.state not in ("on", "off"):
+            return "De gekoppelde kooksensor is niet beschikbaar."
+        if sensor.state != "off" or not 0 < sensor.last_changed.timestamp() <= now-300:
+            return "Wacht tot de kooksensor vijf minuten uit is."
         return ""
+
+    def record_sale(self, source, accepted, reason):
+        """Publish on the next regular heartbeat. A refusal must not refresh control."""
+        counts = self.sale_attempts
+        attempt = dict(at_ts=time(), accepted=accepted, reason=reason,
+                       source=source if source in ("surplus", "fixed", "max", "solar") else None)
+        # Never mutate attributes already published to HA. Acceptance means a
+        # confirmed mode change, not measured export or inverter acknowledgement.
+        self.sale_attempts = dict(count=counts["count"]+1, accepted=counts["accepted"]+int(accepted),
+                                  rejected=counts["rejected"]+int(not accepted), last=attempt,
+                                  last_rejected=counts["last_rejected"] if accepted else attempt)
 
     def snapshot(self, now):
         soc, ts = self.sample("soc", now, 20, "%")
@@ -329,7 +357,7 @@ class Panel:
                      and stamp(plan.attributes.get("valid_until")) == q
                      and plan.attributes.get("valid") is True)
             j["sale_hold"] = carry
-            reason = self.sale_allowed(now, j["source"], None if carry else v["rows"])
+            reason = self.sale_allowed(now, j["source"], v["rows"], carry=carry)
             if reason:
                 return reason
             if j["source"] != "solar" and not carry:
@@ -454,6 +482,7 @@ class Panel:
         capacity = number(self.model.get("capacity_wh"))
         high = v.get("high")
         maximum = high if numeric(high) and v["minimum"] < high <= 100 else None
+        block = CONTROL_BLOCK if not v["healthy"] else EV_BLOCK if ev_hold else ""
         a = dict(self.cfg, minimum_pct=v["minimum"], maximum_pct=maximum, minimum_changed_ts=self.min_at,
                  capacity_kwh=capacity/1000 if capacity and capacity > 0 else None,
                  return_to_auto_ts=self.return_to_auto_ts,
@@ -461,6 +490,9 @@ class Panel:
                  configured_pct=self.cfg["minimum_pct"], recovery_w=watts, active=bool(self.job),
                  status_text=status, reason=self.recovery.reason, wait_until_ts=self.recovery.deadline,
                  predicted_pct=self.recovery.predicted, soc_pct=v["soc"], sale_ok=v["available"] > 0,
+                 sale_block=block or self.sale_allowed(now, "surplus", v["rows"]),
+                 sale_solar_block=block or self.sale_allowed(now, "solar", v["rows"]),
+                 sale_attempts=self.sale_attempts,
                  sale_floor_pct=v["sale_floor"], sale_available_kwh=round(v["available"],3), sale_price=v["sell"], buy_price=v["buy"],
                  friendly_name="VP bediening", last_result=self.final)
         a.update(self.job or {})
@@ -505,6 +537,20 @@ class Panel:
         self.hass.states.async_set(ENTITY, status, a)
 
     async def mode(self, value, context=None):
+        # Open the transient option only after the request has passed validation.
+        # Selecting an unsupported mode directly in HA must not suspend the plan.
+        if value == "Verkopen":
+            selector = self.entity(MODE)
+            options = selector.attributes.get("options") if selector is not None else None
+            if options and value not in options:
+                before = selector.state
+                if before not in options or list(options) != ["Automatisch", "Laden", "Ontladen", "Stand-by"]:
+                    raise HomeAssistantError("Controleer de standen van de accubediening.")
+                await self.hass.services.async_call(
+                    "input_select", "set_options", {"entity_id": MODE, "options": [*options, value]},
+                    blocking=True, context=context)
+                if self.value(MODE) != before:
+                    raise HomeAssistantError("De accustand is intussen gewijzigd.")
         await self.hass.services.async_call("input_select", "select_option",
                                            {"entity_id": MODE, "option": value}, blocking=True, context=context)
         if self.value(MODE) != value:
@@ -635,6 +681,7 @@ class Panel:
                 raise HomeAssistantError("Bediening wordt opnieuw geladen.")
             data = dict(call.data)
             action = data.pop("action", None)
+            sale = action == "start" and data.get("kind") == "sell"
             # A delayed edit or cancellation cannot affect a replacement. The ID
             # is a precondition only. Every new job gets its own fresh ID.
             conditional = action in ("start", "stop") and "command_id" in data
@@ -643,7 +690,10 @@ class Panel:
                 if (not self.job or not isinstance(expected, str) or expected != self.job["id"]
                         or (action == "start" and (time() >= self.job["until_ts"]
                                                    or self.value(MODE) != self.wanted_mode))):
-                    raise HomeAssistantError("De actieve opdracht is gewijzigd.")
+                    reason = "De actieve opdracht is gewijzigd."
+                    if sale:
+                        self.record_sale(data.get("source"), False, reason)
+                    raise HomeAssistantError(reason)
             if action == "stop":
                 await self.finish("Gestopt", call.context)
                 return
@@ -664,9 +714,9 @@ class Panel:
                     self.publish(now, self.snapshot(now))
                     return
                 if action != "start" or not v["healthy"]:
-                    raise ValueError("Controleer de hoofdschakelaar, meetgegevens en regelstatus.")
+                    raise ValueError(CONTROL_BLOCK)
                 if self.ev and self.ev_status(now, v)[0] is not None:
-                    raise ValueError("Laadpaalvoorrang actief. Wacht tot de laadsessie is afgelopen en de metingen geldig zijn.")
+                    raise ValueError(EV_BLOCK)
                 if conditional and self.job["kind"] == "charge":
                     j = self.job
                     runtime = self.entry.runtime_data
@@ -680,6 +730,8 @@ class Panel:
                         raise ValueError(reason)
                 job = start(data, dt_util.now(), v["soc"], v["minimum"], v["high"], v["sale_floor"])
             except ValueError as exc:
+                if sale:
+                    self.record_sale(data.get("source"), False, str(exc))
                 raise HomeAssistantError(str(exc)) from None
             if self.end_check is not None:
                 self.end_reading(now, v, False)
@@ -704,9 +756,13 @@ class Panel:
             try:
                 await self.mode(self.wanted_mode, call.context)
             except BaseException:
+                if sale:
+                    self.record_sale(job["source"], False, "Stand Verkopen niet bevestigd.")
                 self.job["until_ts"] = 0
                 self.publish(time(), self.snapshot(time()))
                 raise
+            if sale:
+                self.record_sale(job["source"], True, "Stand Verkopen bevestigd.")
 
     @callback
     def close(self):

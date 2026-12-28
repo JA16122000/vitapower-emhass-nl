@@ -10,7 +10,13 @@ De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, me
 
 Vanaf **0.5.0b27** krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.
 
-Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je **Instellen** om een binary_sensor te koppelen, of gebruik je **Koken klaar voor vandaag**.
+Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar.
+
+### Eerste keer verkopen
+
+Controleer je teruglevertarief en kies bij **Prijsbron en regeling** voor **Alleen met knop**. Staat er **Kooksensor nog niet ingesteld**? Via **Instellen** kun je een `binary_sensor` koppelen. Heb je geen kooksensor, open dan bij **Accubediening** het venster **Verkopen** en kies eenmalig **Geen kooksensor gebruiken**. Dat kan in de stand **Automatisch** zonder lopende opdracht. Deze keuze slaat alleen je voorkeur op. Je controleert voortaan zelf of je klaar bent met koken en bevestigt de verkoop apart met **Start nu**.
+
+Een verkoopkans in de grafiek geeft aan dat de planner een overschot verwacht. Bij een blokkade staat de reden in het verkoopvenster. Een gekoppelde kooksensor moet bereikbaar zijn en minstens vijf minuten uit staan. **Koken klaar voor vandaag** meldt het einde van het koken voor automatische verkoop en vervangt de keuze voor een kooksensor niet.
 
 Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.
 
@@ -274,7 +280,19 @@ entities:
     conditions:
       - condition: state
         entity: input_text.vp_kookstatus
-        state: [unknown, '']
+        state: unknown
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Kooksensor nog niet ingesteld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: ''
     row:
       type: button
       entity: input_text.vp_kookstatus

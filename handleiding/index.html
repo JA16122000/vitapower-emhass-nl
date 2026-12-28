@@ -417,7 +417,10 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.</p>
 <p>De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, met <strong>Samen</strong>, <strong>Vandaag</strong>, <strong>Morgen</strong>, de gemeten en verwachte acculading en een tijdsbalk die meebeweegt bij aanwijzen. De benodigde Statistics Graph-kaart wordt via de Marktplaats opgehaald. De statusroute bevat alleen de checklist en metingen; voor de plangrafiek moet ook de planning zijn ingericht.</p>
 <p>Vanaf <strong>0.5.0b27</strong> krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.</p>
-<p>Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je <strong>Instellen</strong> om een binary_sensor te koppelen, of gebruik je <strong>Koken klaar voor vandaag</strong>.</p>
+<p>Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar.</p>
+<h3 id="eerste-keer-verkopen">Eerste keer verkopen</h3>
+<p>Controleer je teruglevertarief en kies bij <strong>Prijsbron en regeling</strong> voor <strong>Alleen met knop</strong>. Staat er <strong>Kooksensor nog niet ingesteld</strong>? Via <strong>Instellen</strong> kun je een <code>binary_sensor</code> koppelen. Heb je geen kooksensor, open dan bij <strong>Accubediening</strong> het venster <strong>Verkopen</strong> en kies eenmalig <strong>Geen kooksensor gebruiken</strong>. Dat kan in de stand <strong>Automatisch</strong> zonder lopende opdracht. Deze keuze slaat alleen je voorkeur op. Je controleert voortaan zelf of je klaar bent met koken en bevestigt de verkoop apart met <strong>Start nu</strong>.</p>
+<p>Een verkoopkans in de grafiek geeft aan dat de planner een overschot verwacht. Bij een blokkade staat de reden in het verkoopvenster. Een gekoppelde kooksensor moet bereikbaar zijn en minstens vijf minuten uit staan. <strong>Koken klaar voor vandaag</strong> meldt het einde van het koken voor automatische verkoop en vervangt de keuze voor een kooksensor niet.</p>
 <p>Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.</p>
 <table>
 <thead>
@@ -662,7 +665,19 @@ entities:
     conditions:
       - condition: state
         entity: input_text.vp_kookstatus
-        state: [unknown, '']
+        state: unknown
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Kooksensor nog niet ingesteld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: ''
     row:
       type: button
       entity: input_text.vp_kookstatus
@@ -1222,20 +1237,13 @@ tarief:
 <h2>Vooruit plannen en een avondoverschot verkopen</h2>
 <p>Kies op het volledige dashboard <strong>Automatisch</strong> en onder <strong>Planningsstrategie</strong> de optie <strong>Vooruit plannen</strong>. EMHASS vergelijkt de bekende kwartieren van vandaag en, zodra de volledige tarieven en prognoses beschikbaar zijn, morgen. Hierdoor kan de accu voor een dure ochtend laden, het huis tijdens die ochtend voeden en tussen twee dure perioden opnieuw uit het net laden. De kosten, het verwachte verbruik, de rendementen en de beschikbare capaciteit bepalen het laadniveau. Iedere berekening begint met de gemeten acculading. Een handmatige laadbeurt verandert die beginstand. De planner leert daar geen persoonlijke prijsgrens uit. <strong>Prijsbanden</strong> blijft de standaard bij een bestaande of nieuwe installatie.</p>
 <ol>
-<li>
-<p>Controleer in de installatiehulp het <strong>teruglevertarief</strong>. Gebruik voor deze optie uitsluitend de vergoeding die je daadwerkelijk krijgt voor levering <strong>uit de accu</strong>, ook 's avonds. Neem alleen toeslagen mee waarop die levering recht geeft. Staat er een schatting, een PV-bonus die alleen voor zonnestroom geldt of je volledige inkoopprijs terwijl je die niet vergoed krijgt, laat <strong>Netverkoop</strong> dan op <strong>Uit</strong>.</p>
-</li>
-<li>
-<p>Vul op het dashboard je <strong>extra reserve</strong> in kWh in. De standaard is 0,5 kWh boven het voorspelde bruto huisverbruik, inclusief geplande apparaten. Voor verkoop reserveert de regeling dit verbruik vanaf het huidige kwartier tot ten minste middernacht en vervolgens tot het eerstvolgende bruikbare goedkope laadvenster. Ze telt verwachte zon in deze reserve als nul en respecteert zowel de ingestelde als de gemeten SOC-ondergrens. Een prognose blijft een schatting.
-De oudere kwartierknop en automatische verkoop gebruiken onderstaande economische toets. De nieuwe bediening biedt daarnaast een tijdelijke opdracht met een eigen eindtijd. Bij vast of maximaal verkopen kan de gebruiker na een waarschuwing per opdracht de economische toets en de berekende avondreserve loslaten. Het ingestelde minimum, de apparaatgrenzen en de veiligheidscontroles blijven altijd gelden.</p>
-</li>
-<li>
-<p>Kies <strong>Alleen met knop</strong> voor een eenmalige verkoop. Druk na het koken op <strong>Verkopen</strong> en bevestig. Dit kan ook vanuit Laden, Ontladen of Rust. Bij de eerstvolgende kwartiergrens keert de regeling terug naar Automatisch. Een andere bedieningsknop beëindigt de eenmalige opdracht meteen. <strong>Netverkoop → Uit</strong> stopt de verkoop eerder. De knop <strong>Ontladen</strong> blijft bedoeld om het huis te voeden. Het volledige dashboard toont een foutmelding als de verkoopknop geen geldig actueel plan of geen verkoopruimte heeft.</p>
-</li>
-<li>
-<p>Kies <strong>Automatisch na koken</strong> om de gunstigste nog beschikbare verkoopkwartieren van de avond te gebruiken. Vul bij <strong>Kooksensor</strong> optioneel de entiteit van een binary_sensor in die gedurende de hele kooksessie aan blijft. Na een waargenomen kooksessie en vijf minuten onafgebroken uit registreert Home Assistant het einde. Een nieuwe kooksessie blokkeert verkoop onmiddellijk. Zonder sensor kun je <strong>Koken klaar voor vandaag</strong> indrukken of die knop aan een eigen einde-kokenautomatisering koppelen. De kookbevestiging vervalt bij middernacht en bij herstart.</p>
-</li>
+<li>Controleer in de installatiehulp het <strong>teruglevertarief</strong>. Gebruik voor deze optie uitsluitend de vergoeding die je daadwerkelijk krijgt voor levering <strong>uit de accu</strong>, ook 's avonds. Neem alleen toeslagen mee waarop die levering recht geeft. Staat er een schatting, een PV-bonus die alleen voor zonnestroom geldt of je volledige inkoopprijs terwijl je die niet vergoed krijgt, laat <strong>Netverkoop</strong> dan op <strong>Uit</strong>.</li>
+<li>Vul op het dashboard je <strong>extra reserve</strong> in kWh in. De standaard is 0,5 kWh boven het voorspelde bruto huisverbruik, inclusief geplande apparaten. Voor verkoop reserveert de regeling dit verbruik vanaf het huidige kwartier tot ten minste middernacht en vervolgens tot het eerstvolgende bruikbare goedkope laadvenster. Ze telt verwachte zon in deze reserve als nul en respecteert zowel de ingestelde als de gemeten SOC-ondergrens. Een prognose blijft een schatting.</li>
+<li>Voor een handmatige verkoop kies je <strong>Alleen met knop</strong>. Open <strong>Accubediening → Verkopen</strong>. Heb je geen kooksensor en is die instelling nog onbekend? Kies dan <strong>Geen kooksensor gebruiken</strong>. Hiermee bewaar je alleen die keuze. Een gekoppelde kooksensor moet bereikbaar zijn en al minstens vijf minuten uit staan. De kaart toont je vóór het starten welke voorwaarden nog ontbreken.</li>
+<li>Controleer het vermogen en wanneer de opdracht moet stoppen. Bij <strong>Alleen accuoverschot</strong> blijft de berekende avondreserve behouden. Druk op <strong>Start nu</strong> om daadwerkelijk een verkoopopdracht te geven. Met <strong>Einde van dit kwartier</strong> stopt de opdracht uiterlijk op de eerstvolgende kwartiergrens. <strong>Netverkoop → Uit</strong> stopt de verkoop eerder. Gebruik <strong>Ontladen</strong> om het huis te voeden.</li>
+<li>Wil je automatisch verkopen, kies dan <strong>Automatisch na koken</strong>. Vul bij <strong>Kooksensor</strong> eventueel een <code>binary_sensor</code> in die gedurende de hele kooksessie aan blijft. Na een waargenomen kooksessie en vijf minuten onafgebroken uit registreert Home Assistant het einde. Een nieuwe kooksessie blokkeert verkoop onmiddellijk. Heb je eerder bevestigd dat je geen kooksensor gebruikt? Meld dan het einde van het koken met <strong>Koken klaar voor vandaag</strong> of koppel die knop aan een eigen automatisering. Die melding vervalt om middernacht en bij een herstart.</li>
 </ol>
+<p>De oudere kwartierknop en automatische verkoop gebruiken onderstaande economische toets. De nieuwe bediening biedt daarnaast een tijdelijke opdracht met een eigen eindtijd. Bij vast of maximaal verkopen kan de gebruiker na een waarschuwing per opdracht de economische toets en de berekende avondreserve loslaten. Het ingestelde minimum, de apparaatgrenzen en de veiligheidscontroles blijven altijd gelden.</p>
 <p>De kwartiergrafiek toont bij een geschikt kwartier de berekende SOC-verkoopgrens. De actuele SOC en de fysieke vermogensgrenzen bepalen hoeveel extra naar de gemeten accufase mag. Bij drie fasen kan een deel hiervan elders in de woning worden verbruikt. Zonneproductie die al terugloopt naar het net, telt mee bij het bereiken van het doelvermogen.</p>
 <p>De vergelijking gebruikt de volgende bekende goedkope inkoopprijs en beide omzettingsrendementen. Zonder voldoende laadruimte en prijsgegevens voor morgen, bij een niet-positieve vergoeding of bij onvoldoende marge is er geen verkoop. De toets schat de vervangingskosten van de energie. Historische aanschafkosten van de verkochte kWh en slijtagekosten worden niet bijgehouden. De gewone EMHASS-reeks in de grafiek toont het huishoudplan. De extra verkoop wordt tijdens het kwartier begrensd met de actuele meting.</p>
 <h2>1. EMHASS verbinden</h2>

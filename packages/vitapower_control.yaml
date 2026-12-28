@@ -36,7 +36,10 @@ input_select:
     options: ['Uit', 'Alleen met knop', 'Automatisch na koken']
   vp_mode:
     name: Accubediening
-    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'Verkopen']
+    # Een losse keuze Verkopen zou de huisregeling al stoppen voordat
+    # een verkoop is goedgekeurd. Alleen de gecontroleerde routes voegen
+    # deze stand tijdelijk toe. De keuzelijst geeft zelf geen toestemming.
+    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by']
     initial: 'Automatisch'
     icon: mdi:battery-sync
 
@@ -297,6 +300,12 @@ script:
             error: true
       - condition: template
         value_template: '{{ as_timestamp(now())//900 == t//900 and t % 900 < 896 }}'
+      - action: input_select.set_options
+        target: {entity_id: input_select.vp_mode}
+        data:
+          options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'Verkopen']
+      - condition: template
+        value_template: '{{ as_timestamp(now())//900 == t//900 and t % 900 < 896 }}'
       - action: input_select.select_option
         target: {entity_id: input_select.vp_mode}
         data: {option: Verkopen}
@@ -471,6 +480,31 @@ automation:
       - action: input_select.select_option
         target: {entity_id: input_select.vp_mode}
         data: {option: Automatisch}
+
+  - id: vp_bundle_verkoop_keuzelijst
+    alias: VP sluit verkoopkeuze na opdracht
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.vp_mode
+        from: Verkopen
+      # Ook opruimen als een onderbroken script nooit aan select_option toekwam.
+      - trigger: time_pattern
+        seconds: '/10'
+    conditions:
+      - condition: state
+        entity_id: input_select.vp_mode
+        state: [Automatisch, Laden, Ontladen, Stand-by]
+      - condition: template
+        value_template: >-
+          {{ 'Verkopen' in (state_attr('input_select.vp_mode','options') or [])
+             and (trigger.platform == 'state' or
+                  as_timestamp(now()) - as_timestamp(states['input_select.vp_mode'].last_updated) > 5) }}
+    actions:
+      - action: input_select.set_options
+        target: {entity_id: input_select.vp_mode}
+        data:
+          options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by']
 
   - id: vp_bundle_einde_koken
     alias: VP registreer einde kookprogramma

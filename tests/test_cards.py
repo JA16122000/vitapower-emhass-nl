@@ -36,7 +36,16 @@ class DashboardCards(unittest.TestCase):
         Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
         config = yaml.load((ROOT / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
         modes = config["input_select"]["vp_mode"]["options"]
-        self.assertEqual(modes, ["Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen"])
+        self.assertEqual(modes, ["Automatisch", "Laden", "Ontladen", "Stand-by"])
+        sequence = config["script"]["vp_netexport_kwartier"]["sequence"]
+        open_at = next(i for i,s in enumerate(sequence) if s.get("action") == "input_select.set_options")
+        self.assertTrue(any("toegelaten" in s.get("if","") for s in sequence[:open_at]))
+        self.assertEqual(sequence[open_at]["data"]["options"], [*modes, "Verkopen"])
+        self.assertEqual(sequence[open_at+2]["data"], {"option":"Verkopen"})
+        reset = next(a for a in config["automation"] if a["id"] == "vp_bundle_verkoop_keuzelijst")
+        self.assertEqual(reset["triggers"][0]["from"], "Verkopen")
+        self.assertEqual(reset["conditions"][0]["state"], modes)
+        self.assertEqual(reset["actions"][0]["data"]["options"], modes)
         self.assertEqual(read_card("bediening"), {"type": "custom:vitapower-bediening"})
         code = (ROOT / "dashboard/vitapower-plan-card.js").read_text()
         self.assertIn('customElements.define("vitapower-bediening"', code)
@@ -88,7 +97,7 @@ class DashboardCards(unittest.TestCase):
     def test_kooksensor_empty_unavailable_and_configured(self):
         rows = [r for r in read_card("prijs-en-status")["entities"]
                 if r.get("conditions", [{}])[0].get("entity") == "input_text.vp_kookstatus"]
-        for state, label in [("", "Geen kooksensor gekoppeld"), ("unknown", "Geen kooksensor gekoppeld"),
+        for state, label in [("", "Geen kooksensor gekoppeld"), ("unknown", "Kooksensor nog niet ingesteld"),
                              ("unavailable", "Kooksensorinstelling tijdelijk niet beschikbaar"),
                              ("binary_sensor.fornuis", "Gekoppelde kooksensor (binary_sensor)")]:
             visible = []
