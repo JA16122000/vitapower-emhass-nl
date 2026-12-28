@@ -576,3 +576,71 @@ class HouseHandover(unittest.TestCase):
                 if case == "P1": f.states["sensor.vp_grid_power"].state = "unavailable"
                 with self.assertRaises(Denied):
                     limits.permit(f.ctrl, -320)
+
+
+class ChargeHandoverTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(limits, "time", return_value=NOW))
+        self.enterContext(patch.object(limits, "monotonic", return_value=1000))
+
+    def ongoing(self, new=2079):
+        f = HouseHandover().running(2708, new, -2700, -2700, 2902)
+        f.device.dispatch_command = NS(target_soc=100, power=-2700)
+        f.states["sensor.vp_grid_current"].state = "12.375"
+        f.states["sensor.vp_voltage"].state = "234.5"
+        f.add("sensor.vp_bediening", "Automatisch", active=False, minimum_pct=15, recovery_w=0)
+        return f
+
+    def test_only_narrows_with_no_change_of_grant_or_target(self):
+        for plan, requested, limit in [(3200, 2700, 2700), (2003, 1880, 1880),
+                                       (2079, 2700, 2070), (10, 2700, 10)]:
+            f = self.ongoing(plan)
+            original = f.ctrl._grant_context
+            self.assertEqual(limits.permit(f.ctrl, requested), limits.ChargeHandover(limit, 100))
+            self.assertIs(f.ctrl._grant_context, original)
+            self.assertEqual(f.ctrl._issued_wall, NOW - 1)
+
+    def test_cannot_start_reverse_extend_or_use_stale_measurements(self):
+        for plan in (0, 9, -100, 3681, True, float("nan")):
+            with self.subTest(plan=plan), self.assertRaises(Denied):
+                limits.permit(self.ongoing(plan).ctrl, 2700)
+        for case in ("idle", "pending", "no_ack", "last_zero", "reverse", "ramp", "stale",
+                     "old_p1", "target", "full", "sale", "floor", "recovery", "expiry",
+                     "alarm", "mode", "no_command", "more", "bms", "local", "branch", "grid",
+                     "profile", "disabled", "ev", "invalid", "bad_p1", "ev_guard", "app", "change"):
+            with self.subTest(case=case):
+                f = self.ongoing()
+                bus = f.device.modbus_unit
+                if case == "idle": bus.owned = None
+                if case == "pending": bus.pending = (1,)
+                if case == "no_ack": bus.last_ack_power = None
+                if case == "last_zero": bus.last_ack_power = 0
+                if case == "reverse": bus.last_ack_power = -2700
+                if case == "ramp": f.device.inverter.ac_power = -2550
+                if case == "stale": f.readings.data.captured_s["inverter"] = 997
+                if case == "old_p1":
+                    for eid, *_ in limits.P1.values():
+                        f.states[eid].attributes["source_reported_ts"] = NOW - 2.6
+                if case == "target": f.device.settings.charge_cutoff_soc = 95
+                if case == "full": f.battery.soc = 100
+                if case == "sale": f.states["input_select.vp_netverkoop"].state = "Automatisch na koken"
+                if case == "floor": f.plan.attributes["slots"][0]["peak_min_soc_pct"] = 20
+                if case == "recovery": f.states["sensor.vp_bediening"].attributes["recovery_w"] = 800
+                if case == "expiry": f.ctrl._duration = lambda: 0
+                if case == "alarm": f.battery.fault = 1
+                if case == "mode": f.ctrl.mode = "off"
+                if case == "no_command": f.device.dispatch_command = None
+                if case == "bms": f.battery.max_charge_power = 2069
+                if case == "local": f.states["input_number.vp_charge_limit_w"].state = "2060"
+                if case == "branch": f.states["input_number.vp_branch_limit_a"].state = "8"
+                if case == "grid": f.states["input_number.vp_main_limit_a"].state = "10"
+                if case == "profile": f.wizard.data["profile_revision"] = 999
+                if case == "disabled": f.states["input_boolean.vp_control_enabled"].state = "off"
+                if case == "ev": f.ev_priority(0, None)
+                if case == "ev_guard": f.ev_priority(None, 2000)
+                if case == "app": f.add("input_number.vp_app_charge_limit_w", 2000)
+                if case == "change": f.add("input_number.vp_app_charge_limit_w", 3000).last_changed = when(NOW)
+                if case == "invalid": f.plan.attributes["valid"] = False
+                if case == "bad_p1": f.states["sensor.vp_grid_power"].state = "unavailable"
+                with self.assertRaises(Denied):
+                    limits.permit(f.ctrl, 2710 if case == "more" else 2700)

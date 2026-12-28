@@ -113,6 +113,7 @@ def isolated(unit):
                 require(ctrl._grant_context == ctrl._request_context(), "power request superseded")
 
         stub(PACKAGE + ".limits", permit=permit, require=require, CeasePower=CeasePower,
+             ChargeHandover=real_limits.ChargeHandover,
              ChargeRestriction=real_limits.ChargeRestriction,
              profile_context=lambda hass: hass.profile)
         spec = importlib.util.spec_from_file_location(PACKAGE, DRIVER / "__init__.py")
@@ -423,6 +424,120 @@ class Transport(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(len(self.unit.writes), 1)
                     self.assertIsNone(ctrl._holding_owned)
 
+    async def replay_charge(self, before, after, requested, expected, sample, *,
+                            first=False, revoke=False, inactive=False):
+        """Use both real permits and an echoing in-memory inverter. No external I/O."""
+        self.unit = Unit()
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            f = Fixture("fixed_8@single-25", mode="Automatisch")
+            ctrl.hass = f.hass
+            grid, volts, amps, ac, soc = sample
+            f.states["sensor.vp_grid_power"].state = str(grid)
+            f.states["sensor.vp_voltage"].state = str(volts)
+            f.states["sensor.vp_grid_current"].state = str(amps)
+            f.states["input_select.vp_netverkoop"].state = "Uit"
+            f.add("sensor.vp_bediening", "Automatisch", active=False, minimum_pct=15, recovery_w=0)
+            f.readings.data.captured_s = {"inverter": 999}
+            f.device.inverter.ac_power = ac
+            f.battery.soc = soc
+            f.device.modbus_unit = bus
+            slot = f.plan.attributes["slots"][0]
+            slot.update(power_w=before, peak_min_soc_pct=15, solver_min_soc_pct=15)
+            checks = []
+
+            def replan():
+                slot.update(power_w=after)
+                self.unit.before_read = ctrl._clear if revoke else None
+
+            def check(controller, power):
+                f.ctrl._request_context = controller._request_context
+                f.ctrl._grant_context = controller._grant_context
+                f.ctrl._charge_owned = controller._charge_owned
+                f.ctrl._issued_wall = controller._issued_wall
+                f.ctrl.mode = controller.mode
+                f.ctrl._duration = controller._duration
+                f.device.dispatch_command = controller.device.dispatch_command
+                result = real_limits.permit(f.ctrl, power)
+                checks.append((power, slot["power_w"]))
+                return result
+
+            stub = sys.modules[PACKAGE + ".limits"]
+            with (patch.object(real_limits, "time", return_value=NOW),
+                  patch.object(real_limits, "monotonic", return_value=1000),
+                  patch.object(sys.modules[PACKAGE + ".control"], "time", return_value=NOW),
+                  patch.object(stub, "profile_context", real_limits.profile_context),
+                  patch.object(stub, "permit", check),
+                  patch.object(sys.modules[PACKAGE + ".managed"], "permit", check)):
+                await ctrl.async_set_setpoint(requested)
+                await ctrl.async_set_mode("on")
+                checks.clear()
+                if first:
+                    replan()
+                    if inactive:
+                        def end_during_read():
+                            self.unit.words[0] = 0
+                            slot.update(power_w=before)
+                            self.unit.before_read = None
+                        self.unit.before_read = end_during_read
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_mode("on")
+                        self.assertEqual(len(self.unit.writes), 1)
+                        self.assertIsNone(ctrl._charge_owned)
+                        self.assertIsNone(bus.owned)
+                        self.assertEqual(ctrl.setpoint, 0)
+                        return
+                    await ctrl.async_set_mode("on")
+                else:
+                    self.unit.before_read = replan
+                    await ctrl.async_set_setpoint(requested)
+                self.assertEqual(len(checks), 2)
+                self.assertEqual(checks[-1][1], after)
+                self.assertEqual([32000-w[2] for _, w in self.unit.writes], [requested, expected])
+                self.assertEqual(bus.last_ack_power, expected)
+                if revoke:
+                    self.assertEqual((ctrl.setpoint, ctrl.mode, ctrl._grant_context), (0, "auto", None))
+                    self.assertEqual(ctrl.recent_dispatch_events[-1]["confirmed_w"], expected)
+                    self.unit.before_read = None
+                    await ctrl.async_shutdown()
+                    self.assertIsNone(bus.owned)
+                    return
+                self.assertEqual(ctrl.setpoint, expected)
+                self.assertEqual(ctrl.device.dispatch_command.power, -expected)
+                self.assertEqual(ctrl._grant_context[8], before)
+                self.assertEqual(ctrl.recent_dispatch_events[-1]["confirmed_w"], expected)
+                self.assertEqual(ctrl.recent_dispatch_events[-1]["requested_w"], requested)
+                self.assertEqual(ctrl.recent_dispatch_events[-1]["substage"],
+                                 "first_permit" if first else "second_permit")
+                self.assertEqual(ctrl.zero_transitions["plan"], 0)
+                self.assertEqual(bus.released, 0)
+                self.assertIsNone(bus.pending)
+                self.assertEqual(bus.owned, tuple(self.unit.words))
+                # Only a subsequent fresh decision may raise the setpoint.
+                await ctrl.async_set_setpoint(after // 10 * 10)
+                self.assertEqual(bus.last_ack_power, after // 10 * 10)
+                self.assertEqual(len(self.unit.writes), 3)
+                self.assertEqual(bus.dispatch_reads, 6)
+
+    async def test_0412_larger_charge_plan_holds_2850_until_fresh_request(self):
+        for first in (False, True):
+            await self.replay_charge(2856, 2921, 2850, 2850,
+                                     (3091, 235.1, 13.148, -2848, 61.6), first=first)
+
+    async def test_0540_lower_charge_plan_writes_2070_without_zero(self):
+        for first in (False, True):
+            await self.replay_charge(2708, 2079, 2700, 2070,
+                                     (2902, 234.5, 12.375, -2700, 88.8), first=first)
+
+    async def test_handover_ack_cannot_restore_revoked_setpoint(self):
+        await self.replay_charge(2708, 2079, 2700, 2070,
+                                 (2902, 234.5, 12.375, -2700, 88.8), revoke=True)
+
+    async def test_restored_forecast_cannot_restart_an_expired_handover(self):
+        await self.replay_charge(2708, 2079, 2700, 2070,
+                                 (2902, 234.5, 12.375, -2700, 88.8), first=True, inactive=True)
+
     async def test_manual_charging_survives_a_new_plan_during_the_bus_wait(self):
         with isolated(self.unit) as driver:
             ctrl = await self.arm(driver)
@@ -531,6 +646,70 @@ class Transport(unittest.IsolatedAsyncioTestCase):
                 await ctrl.async_set_mode("on")
             self.assertEqual(ctrl.last_failure_kind, "TimeoutError")
             self.assertEqual(ctrl.last_failure_substage, "pre_read")
+            self.assertFalse(self.unit.writes)
+            row = ctrl.device.modbus_unit.dispatch_trace.anomalies[-1]
+            self.assertEqual(row["pre_read_ms"], row["elapsed_ms"])
+            self.assertIsNone(row["checks_ms"])
+            self.assertIsNone(row["write_ms"])
+            self.assertIsNone(row["readback_ms"])
+
+    async def test_trace_splits_slow_pre_read_from_timed_out_ack_and_release(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            managed = sys.modules[PACKAGE + ".managed"]
+            clock = Mock(return_value=1000.0)
+            write, permit = self.unit.write_registers, managed.permit
+
+            def read_delay():
+                if len(self.unit.reads) == 2:
+                    clock.return_value += 0.251
+                    raise TimeoutError("private transport detail")
+                clock.return_value += 2.537 if len(self.unit.reads) == 1 else 0.120
+
+            async def slow_write(*args):
+                clock.return_value += 0.200
+                await write(*args)
+
+            def second_permit(*args):
+                clock.return_value += 0.010
+                return permit(*args)
+
+            self.unit.before_read = read_delay
+            self.unit.write_registers = slow_write
+            await ctrl.async_set_setpoint(0)
+            with patch.object(managed, "monotonic", clock), patch.object(managed, "permit", second_permit):
+                with self.assertRaises(Refused):
+                    await ctrl.async_set_mode("on")
+            trace = bus.dispatch_trace.diagnostics()
+            failed = trace["anomalies"][-1]
+            self.assertEqual((failed["stage"], failed["elapsed_ms"]), ("readback", 2998))
+            self.assertEqual((failed["pre_read_ms"], failed["checks_ms"], failed["write_ms"],
+                              failed["readback_ms"]), (2537, 10, 200, 251))
+            self.assertNotIn("private transport detail", json.dumps(trace))
+            release = trace["recent"][-1]
+            self.assertEqual((release["outcome"], release["pre_read_ms"], release["write_ms"],
+                              release["readback_ms"]), ("released", 120, 200, 120))
+            self.assertEqual([words[0] for _, words in self.unit.writes], [1, 0])
+            self.assertEqual(len(self.unit.reads), 5)
+
+    async def test_trace_separates_bus_wait_and_skipped_operations(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            clock = Mock(return_value=1000.0)
+            with patch.object(sys.modules[PACKAGE + ".managed"], "monotonic", clock):
+                async with bus._io:
+                    waiting = asyncio.create_task(bus.submit(None))
+                    await asyncio.sleep(0)
+                    self.assertEqual(bus.submit_step, "bus_wait")
+                    clock.return_value += 0.125
+                await waiting
+            row = bus.dispatch_trace.recent[-1]
+            self.assertEqual((row["outcome"], row["bus_wait_ms"], row["elapsed_ms"]),
+                             ("already_inactive", 125, 0))
+            self.assertIsNone(row["write_ms"])
+            self.assertIsNone(row["readback_ms"])
             self.assertFalse(self.unit.writes)
 
     async def test_ev_change_under_bus_lock_can_only_neutralise_the_owned_command(self):
@@ -1176,7 +1355,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.14")
+        self.assertEqual(current["version"], "0.6.18")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

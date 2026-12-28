@@ -128,11 +128,11 @@ class Install(unittest.TestCase):
         target.write_bytes(manifest("0.6.14"))
         hashes = prior_hashes()
         self.assertIn(digest(target), hashes[rel.as_posix()])
-        for version in ("0.6.15", "0.6.16", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
+        for version in ("0.6.15", "0.6.16", "0.6.17", "0.6.18", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
             self.src.write_bytes(manifest(version))
             install(self.dst, [(self.src, rel)], update=True, old=hashes)
             self.assertEqual(target.read_bytes(), manifest(version))
-            if version == "0.6.15":
+            if version in ("0.6.15", "0.6.16", "0.6.17"):
                 # This real predecessor must already be in the shipped catalogue.
                 self.assertIn(digest(target), hashes[rel.as_posix()])
             else:

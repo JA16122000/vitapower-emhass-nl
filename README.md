@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.17**.
+De huidige pakketversie is **0.6.18**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,11 +23,11 @@ De huidige pakketversie is **0.6.17**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.17 · Als de omvormer ontladen bevestigt maar geen stroom levert
+## Nieuw in 0.6.18 · Minder laadpauzes bij een nieuw plan
 
-Blijft de levering na een bevestigde ontlaadopdracht uit? Dan waarschuwt **Accubediening** je. Alleen bij automatisch ontladen voor je eigen huis kan de regeling het één keer opnieuw proberen. Daalt je huisverbruik, dan verlaagt de regeling het gevraagde vermogen eerder.
+Verandert tijdens automatisch laden uit het net alleen het geplande vermogen? Dan kan VitaPower doorladen of direct terugregelen zonder eerst naar 0 W te gaan. Beide veiligheidscontroles blijven gelden. Bij **VP regelstatus** kun je terugzien waarom de planner een nieuwe berekening aanvroeg.
 
-[Wanneer probeert de regeling het opnieuw?](docs/releases/0.6.17.md) · [Bijwerken](docs/bijwerken.md)
+[Wanneer kan de accu doorladen?](docs/releases/0.6.18.md) · [Bijwerken](docs/bijwerken.md)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
@@ -52,6 +52,12 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.17 · Als de omvormer ontladen bevestigt maar geen stroom levert
+
+Blijft de levering na een bevestigde ontlaadopdracht uit? Dan waarschuwt **Accubediening** je. Alleen bij automatisch ontladen voor je eigen huis kan de regeling het één keer opnieuw proberen. Daalt je huisverbruik, dan verlaagt de regeling het gevraagde vermogen eerder.
+
+[Wanneer probeert de regeling het opnieuw?](docs/releases/0.6.17.md) · [Bijwerken](docs/bijwerken.md)
 
 ## Nieuw in 0.6.16 · Minder herstarts en de pakketversie op je dashboard
 
@@ -135,7 +141,7 @@ Op het dashboard kun je laden of verkopen tot een gekozen tijd, hoeveelheid ener
 
 ## Sinds 0.6.3
 
-Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.14 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
+Met **Alleen uitlezen zonder EMHASS** installeer je de lokale driver VitaPower NL 0.6.18 en het statusdashboard. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. Je ziet onder meer het laadpercentage en het vermogen. De driver stuurt geen opdrachten naar de accu. Je hebt geen P1-meter, tarieven of toegangstokens nodig.
 
 [Aan de slag met alleen uitlezen](docs/installatie.md#alleen-uitlezen-zonder-emhass) · [Wijzigingen in 0.6.3](docs/releases/0.6.3.md)
 
