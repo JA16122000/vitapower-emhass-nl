@@ -573,7 +573,7 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
 
     async def test_stable_supersedes_installed_beta_and_calendar_preview_runs(self):
         to_stable = [(old, "0.6.19") for old in ("0.6.18", "0.6.19b1", "0.6.19b2", "0.6.19b3", "0.6.19b4")]
-        for old, new in (*to_stable, ("0.6.15", "2027.1.0"), ("2027.1.0b10", "2027.1.0"),
+        for old, new in (*to_stable, ("0.6.19", "0.6.20"), ("0.6.15", "2027.1.0"), ("2027.1.0b10", "2027.1.0"),
                          ("2027.9.3", "2027.10.0"), ("2027.12.7", "2028.1.0")):
             self.entry.data.update(release_update_applied=old, release_update_pending=None)
             self.manager = self.manager_for(old)
