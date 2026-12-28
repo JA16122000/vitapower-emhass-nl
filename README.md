@@ -30,6 +30,19 @@ Verandert tijdens automatisch laden uit het net alleen het geplande vermogen? Da
 [Wanneer kan de accu doorladen?](docs/releases/0.6.18.md) · [Bijwerken](docs/bijwerken.md)
 <!-- vp-news:end -->
 
+<details>
+<summary><strong>Zie je ook een update voor AlphaESS VitaPower (Modbus)? Controleer eerst je driver.</strong></summary>
+
+Staat bij **Accubediening → Technische informatie → Accudriver** een versie die begint met **VitaPower NL**? Gebruik dan **VitaPower volledige installatie** voor updates. De losse driver van `onsmam/HA-Alphaess-vitapower` gebruikt dezelfde map. Apart bijwerken, opnieuw installeren of verwijderen via de Marktplaats kan je werkende driver overschrijven of wissen.
+
+1. Open de afzonderlijke update **AlphaESS VitaPower (Modbus)**. Controleer via de link naar de uitgave of die echt van `onsmam/HA-Alphaess-vitapower` komt. Twijfel je over de bron of de actieve driver? Laat dan alles staan.
+2. Zet automatisch bijwerken voor die losse driver uit als het aanstaat. Open **Instellingen → Apparaten en diensten → Marktplaats** (voorheen HACS). Kies het apparaat **AlphaESS VitaPower (Modbus)** en open de bijbehorende update-entiteit.
+3. Open het tandwiel van alleen die update-entiteit, zet **Ingeschakeld** uit en sla op. Laat de accuintegratie en **VitaPower volledige installatie** ingeschakeld.
+
+Ook bij een volgende versie blijft de losse melding uit. De oude vermelding kan in de Marktplaats zichtbaar blijven. Stap je later bewust terug naar de oorspronkelijke driver? Toon bij **Instellingen → Apparaten en diensten → Entiteiten** de uitgeschakelde entiteiten en schakel dezelfde update-entiteit weer in.
+
+</details>
+
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
 
 **Wil je alleen de accu volgen in Home Assistant 2026.11.3 of hoger?** Kies [Alleen uitlezen zonder EMHASS](docs/installatie.md#alleen-uitlezen-zonder-emhass). Met het lokale IP-adres van je VitaPower en een vrije Modbus-verbinding kun je direct beginnen. Is je accu al gekoppeld? Kies dan **Meekijken met een statusdashboard**.
