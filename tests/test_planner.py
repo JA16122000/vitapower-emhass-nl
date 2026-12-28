@@ -6,11 +6,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 from datetime import date, datetime, timedelta
+from email.utils import format_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, StrictUndefined
@@ -140,7 +143,7 @@ class ActivePlanTests(unittest.TestCase):
         for broken in ("not json", json.dumps({"context": self.context(), "plan": {"solve_started_at": "bad"}})):
             with self.subTest(broken=broken), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "active.sqlite3"
-                with sqlite3.connect(path) as db:
+                with closing(sqlite3.connect(path)) as db, db:
                     db.execute("CREATE TABLE active_plan (id INTEGER PRIMARY KEY, data TEXT)")
                     db.execute("INSERT INTO active_plan VALUES (1, ?)", (broken,))
                 with self.assertRaises(plan.PlanError):
@@ -159,7 +162,7 @@ class ActivePlanTests(unittest.TestCase):
                     after["config_revision"] = "b" * 64
                 if scenario == "superseded":
                     plan.activate_plan(config.with_name("plan_actief.sqlite3"), self.candidate(self.quarter + 200), context, self.quarter + 202)
-                def solve(_path, *, reserve_updates, bindings):
+                def solve(_path, *, reserve_updates, bindings, solve_deadline):
                     self.assertEqual(bindings, context["bindings"])
                     reserve_updates.append((Path(tmp) / "reserve.sqlite3", {"credit": 500, "started": self.quarter + 100}))
                     return self.candidate(self.quarter + 100)
@@ -187,6 +190,81 @@ class ActivePlanTests(unittest.TestCase):
                 result = plan.published_plan(config)
             self.assertFalse(result["valid"])
             self.assertEqual(result["activation_reason"], "no_valid_active_plan")
+
+    def test_only_emhass_dry_run_post_can_request_a_retry(self):
+        for label, path, body, code, transient in (
+            ("EMHASS", plan.DRY_RUN_PATH, {}, 429, True),
+            ("EMHASS", plan.DRY_RUN_PATH, {}, 503, False),
+            ("EMHASS", plan.DRY_RUN_PATH, None, 429, False),
+            ("EMHASS", "/api/v1/action/" + plan.ACTION, {}, 429, False),
+            ("Home Assistant", plan.DRY_RUN_PATH, {}, 429, False),
+            ("Home Assistant", "/api/services/example", {}, 429, False),
+        ):
+            error = HTTPError(path, code, "busy", {"Retry-After": "2"}, None)
+            with self.subTest(path=path, code=code, label=label), patch.object(plan, "urlopen", side_effect=error):
+                with self.assertRaises(plan.PlanError) as caught:
+                    plan.Client("http://test.invalid", "dummy", label).request(path, body)
+                self.assertEqual(isinstance(caught.exception, plan.DryRunBusy), transient)
+                if transient:
+                    self.assertEqual(caught.exception.delay, 2)
+
+    def test_busy_at_quarter_change_rebuilds_without_publishing_invalid_state(self):
+        # A manual start just after the previous calculation revoked its context.
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            db = config.with_name("plan_actief.sqlite3")
+            old = self.context()
+            plan.activate_plan(db, self.candidate(self.quarter + 870), old, self.quarter + 872)
+            context = copy.deepcopy(old)
+            context["bindings"]["input_select.vp_mode"] = {"state":"Laden", "changed":self.quarter + 873}
+            new = self.candidate(self.quarter + 905)
+            with self.clock(self.quarter + 907), patch.object(plan, "monotonic", return_value=200), \
+                    patch.object(plan, "plan_context", return_value=context), patch.object(plan, "sleep") as pause, \
+                    patch.object(plan, "run", side_effect=[plan.DryRunBusy(None), new]) as solve, \
+                    patch.object(plan, "activate_plan", wraps=plan.activate_plan) as publish:
+                result = plan.published_plan(config)
+            pause.assert_called_once_with(1)
+            self.assertEqual(solve.call_count, 2)
+            self.assertEqual([call.kwargs["solve_deadline"] for call in solve.call_args_list], [245,245])
+            self.assertEqual(publish.call_count, 1)
+            self.assertEqual(result["activation_reason"], "candidate_accepted_after_429")
+            self.assertEqual(result["candidate_status"], "accepted")
+            self.assertEqual(result["valid_until"], plan.iso(self.quarter + 1800))
+
+    def test_busy_retry_after_and_attempt_limits(self):
+        when = self.quarter + 100
+        until = format_datetime(datetime.fromtimestamp(when + 2, plan.UTC), usegmt=True)
+        for header, delays in ((None, [1,2]), ("0", [1,2]), ("2", [2,2]), (until, [2,2]),
+                               ("120", []), ("bogus", []), ("-1", [])):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp, self.clock(when):
+                clock = [0]
+                def advance(delay):
+                    clock[0] += delay
+                with patch.object(plan, "plan_context", return_value=self.context()), \
+                        patch.object(plan, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(plan, "run", side_effect=plan.DryRunBusy(header)) as solve, \
+                        patch.object(plan, "sleep", side_effect=advance) as pause:
+                    result = plan.published_plan(Path(tmp) / "config.json")
+                self.assertEqual([call.args[0] for call in pause.call_args_list], delays)
+                self.assertEqual(solve.call_count, 1 + len(delays))
+                self.assertFalse(result["valid"])
+                self.assertIn("HTTP 429", result["reason"])
+
+    def test_busy_retry_rechecks_inputs_and_deadline(self):
+        for key in ("prices_updated_at", "session_id", "mode", "deadline"):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp, self.clock(self.quarter + 100):
+                context = self.context()
+                after = copy.deepcopy(context)
+                if key == "mode":
+                    after["bindings"]["input_select.vp_mode"]["state"] = "Rust"
+                elif key != "deadline":
+                    after[key] = plan.iso(self.quarter + 99)
+                with patch.object(plan, "plan_context", side_effect=[context,after,after]), \
+                        patch.object(plan, "sleep"), patch.object(plan, "monotonic", side_effect=[0,0,7]), \
+                        patch.object(plan, "run", side_effect=plan.DryRunBusy(None)) as solve:
+                    result = plan.published_plan(Path(tmp) / "config.json")
+                self.assertFalse(result["valid"])
+                self.assertEqual(solve.call_count, 1)
 
     def test_process_lock_covers_stdout_publication(self):
         with tempfile.TemporaryDirectory() as tmp:

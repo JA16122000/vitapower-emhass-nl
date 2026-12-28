@@ -9,9 +9,11 @@ import sys
 from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from pathlib import Path
 from statistics import mean, median
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -25,6 +27,9 @@ else:
 UTC = timezone.utc
 STEP = 900
 ACTION = "naive-mpc-optim"
+DRY_RUN_PATH = "/api/v1/dry-run/" + ACTION
+BUSY_BACKOFF = (1, 2)
+BUSY_WINDOW = 6
 
 # These changes revoke an old plan even when a replacement calculation fails.
 PLAN_BINDINGS = (
@@ -66,6 +71,25 @@ class PlanError(ValueError):
 
 class MissingState(PlanError):
     """A state endpoint returned 404, e.g. before the new helpers are installed."""
+
+
+class DryRunBusy(PlanError):
+    """Only the side-effect-free EMHASS solve may be retried."""
+
+    def __init__(self, retry_after):
+        super().__init__(f"EMHASS: HTTP 429 bij {DRY_RUN_PATH}")
+        if retry_after is None:
+            self.delay = 0
+            return
+        value = retry_after.strip()
+        if value.isascii() and value.isdigit():
+            self.delay = float(value)
+            return
+        try:
+            until = parsedate_to_datetime(value)
+            self.delay = (until - datetime.now(UTC)).total_seconds()
+        except (ValueError, OverflowError, TypeError):
+            self.delay = math.inf  # Never guess an earlier time for a malformed header.
 
 
 def number(value, label, lo=-math.inf, hi=math.inf):
@@ -116,6 +140,9 @@ class Client:
             with urlopen(req, timeout=timeout) as response:
                 return json.load(response)
         except HTTPError as exc:
+            if (exc.code == 429 and self.label == "EMHASS"
+                    and path == DRY_RUN_PATH and data is not None):
+                raise DryRunBusy((exc.headers or {}).get("Retry-After")) from None
             if exc.code == 404 and path.startswith("/api/states/"):
                 raise MissingState(f"{self.label}: HTTP 404 bij {path}") from None
             raise PlanError(f"{self.label}: HTTP {exc.code} bij {path.split('?')[0]}") from None
@@ -831,7 +858,7 @@ def update_current_net_load(row, grid, battery, now):
     row["load_estimate"] = "actueel netto huisvermogen"
 
 
-def run(config_path, *, reserve_updates=None, bindings=None):
+def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None):
     cfg = json.loads(config_path.read_text())
     ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
     emhass = Client(cfg["emhass_url"], cfg["emhass_token"], "EMHASS")
@@ -891,7 +918,12 @@ def run(config_path, *, reserve_updates=None, bindings=None):
                                            model["soc_min"] + credit * 100 / model["capacity_wh"]))
     fraction = (start + STEP - started) / STEP
     body = solve_body(rows, solver_model, soc, lookahead, first_step_fraction=fraction)
-    response = emhass.request("/api/v1/dry-run/" + ACTION, body, timeout=45)
+    remaining = 45 if solve_deadline is None else min(45, solve_deadline - monotonic())
+    if remaining <= 0:
+        raise PlanError("Tijdbudget voor de EMHASS-berekening verstreken")
+    response = emhass.request(DRY_RUN_PATH, body, timeout=remaining)
+    if solve_deadline is not None and monotonic() >= solve_deadline:
+        raise PlanError("Tijdbudget voor de EMHASS-berekening verstreken")
     if ha.state("input_text.vp_plan_session")["state"] != session_id:
         raise PlanError("De startsessie van Home Assistant is tijdens de berekening veranderd")
     if (source != ha.state("input_select.vp_price_source")["state"]
@@ -1075,9 +1107,33 @@ def published_plan(config_path):
     """Calculate a candidate independently; failure does not erase a usable active plan."""
     path = config_path.with_name("plan_actief.sqlite3")
     try:
+        # A concurrent dry run can occupy EMHASS briefly. Keep the existing
+        # process lock, publish only once and never extend the previous lease.
+        started = monotonic()
+        solve_deadline = started + 45
+        retry_deadline = started + BUSY_WINDOW
         context = plan_context(config_path)
-        reserve_updates = []
-        candidate = run(config_path, reserve_updates=reserve_updates, bindings=context["bindings"])
+        retries = 0
+        while True:
+            reserve_updates = []
+            try:
+                candidate = run(config_path, reserve_updates=reserve_updates,
+                                bindings=context["bindings"], solve_deadline=solve_deadline)
+                break
+            except DryRunBusy as busy:
+                if retries >= len(BUSY_BACKOFF):
+                    raise
+                wait = max(BUSY_BACKOFF[retries], busy.delay)
+                if monotonic() + wait >= retry_deadline:
+                    raise
+                sleep(wait)
+                # Rebuild from current SOC, grid readings and quarter. A new
+                # session, price, setting or user mode revokes the old request.
+                if plan_context(config_path) != context:
+                    raise PlanError("Planinstellingen gewijzigd na HTTP 429") from None
+                if monotonic() >= retry_deadline:
+                    raise
+                retries += 1
         if plan_context(config_path) != context:
             raise PlanError("Sessie, tarieven of instellingen zijn tijdens de berekening veranderd")
         now = datetime.now(UTC).timestamp()
@@ -1090,9 +1146,10 @@ def published_plan(config_path):
                 except (OSError, sqlite3.Error):
                     # No unearned reserve is credited; the next solve uses its last checkpoint.
                     active["slots"][0]["reserve_status"] = "reservemeting niet opgeslagen"
+        reason = "candidate_accepted_after_429" if retries else "candidate_accepted"
         return dict(active, candidate_status="accepted" if adopted else "superseded", candidate_reason="",
                     candidate_generated_at=iso(now),
-                    activation_reason="candidate_accepted" if adopted else "newer_candidate_retained")
+                    activation_reason=reason if adopted else "newer_candidate_retained")
     except PLAN_ERRORS as exc:
         reason = failure_reason(exc)
         now = datetime.now(UTC).timestamp()

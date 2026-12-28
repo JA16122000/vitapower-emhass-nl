@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.19**.
+De huidige pakketversie is **0.6.20**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,11 +23,11 @@ De huidige pakketversie is **0.6.19**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.19 · Handmatige bediening bij een nieuw plan
+## Nieuw in 0.6.20 · Minder laadonderbrekingen als EMHASS bezet is
 
-VitaPower controleert bij een nieuw plan of je opdracht voor laden, ontladen, rust of verkopen kan doorlopen. Je doel en eindtijd blijven staan. Bij verkoop zie je vóór de start wat een opdracht tegenhoudt. Extra diagnose laat zien welke meting is weggevallen en wanneer die terugkwam.
+Rekenen twee planners tegelijk? Dan kan EMHASS een aanvraag tijdelijk weigeren. VitaPower probeert de berekening nu maximaal twee keer opnieuw met actuele meetwaarden. Zo kan een lopende laadopdracht bij een korte weigering doorgaan zolang alle controles slagen.
 
-[Wat verandert er voor jou?](docs/releases/0.6.19.md) · [Bijwerken](docs/bijwerken.md)
+[Wat gebeurt er als EMHASS bezet blijft?](docs/releases/0.6.20.md) · [Bijwerken](docs/bijwerken.md)
 <!-- vp-news:end -->
 
 <details>
@@ -65,6 +65,12 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.19 · Handmatige bediening bij een nieuw plan
+
+VitaPower controleert bij een nieuw plan of je opdracht voor laden, ontladen, rust of verkopen kan doorlopen. Je doel en eindtijd blijven staan. Bij verkoop zie je vóór de start wat een opdracht tegenhoudt. Extra diagnose laat zien welke meting is weggevallen en wanneer die terugkwam.
+
+[Wat verandert er voor jou?](docs/releases/0.6.19.md) · [Bijwerken](docs/bijwerken.md)
 
 ## Nieuw in 0.6.18 · Minder laadpauzes bij een nieuw plan
 

@@ -45,6 +45,10 @@ De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd st
 
 ## Wisseling van het plan en hervatten na 0 W
 
+**EMHASS is even bezet.** Weigert EMHASS de planberekening met HTTP 429? De planner laat de eerste weigering nog niet als mislukt plan zien. Hij wacht eerst één seconde en bij een tweede weigering twee seconden. Vraagt EMHASS via `Retry-After` om langer te wachten, dan respecteert de planner die termijn. Alleen in de eerste zes seconden kan hij een nieuwe poging beginnen. Hij bouwt de invoer opnieuw op met actuele meetwaarden en controleert onder meer sessie, tarieven, stand en grenzen. De pogingen delen hetzelfde tijdsbudget van 45 seconden voor de berekening.
+
+Bij herstel zie je op `sensor.vp_plan` de waarde `candidate_accepted_after_429` bij `activation_reason`. Alleen het rekenverzoek aan EMHASS wordt herhaald. De planner herhaalt geen opdrachten aan de accu. Bij aanhoudende weigeringen kan alleen een nog geldig en passend plan actief blijven. Zonder zo’n plan kan de regeling een opdracht stoppen.
+
 **Handmatige bediening.** De planner kan de verwachte huisvraag bijstellen terwijl je **Laden**, **Ontladen**, **Rust** of **Verkopen** gebruikt. Die herberekening verandert je keuze niet. Bij verkoop uit de accu controleert de driver of dezelfde opdracht nog geldig is en of het vermogen ook binnen de actuele grenzen past. Bij **Alleen accuoverschot** kan de nieuwe raming de ruimte voor verkoop verkleinen. Een opdracht die je intussen hebt vervangen of gestopt krijgt geen nieuwe toestemming.
 
 **Automatische bediening.**
@@ -207,7 +211,7 @@ De sensor **VP regelstatus** (`sensor.vp_regelstatus`) bewaart een compacte mome
 |---|---|
 | HTTP 401 of 403 | Juiste token bij juiste server en rechten van de HA-gebruiker |
 | HTTP 404 | Adres, poort, EMHASS-versie en ingeschakelde HA-integraties |
-| HTTP 429 van EMHASS | Een andere dry-run liep al. De volgende berekening probeert het opnieuw |
+| HTTP 429 van EMHASS | EMHASS is bezet. VitaPower probeert de berekening maximaal twee keer opnieuw. Controleer bij herhaling of meerdere automatiseringen tegelijk rekenen. |
 | Onvolledige dag / onvoldoende kwartieren | Bekijk `sensor.vp_prices.attributes.slots`, inclusief gepasseerde kwartieren van vandaag |
 | Ontbrekende historie | Controleer de statistiek en eenheid van de huismeter of kies expliciet een externe prognose |
 | Wachten op een verse SOC-meting | Controleer op `sensor.vp_soc` dat de bron na de start van Home Assistant gerapporteerd heeft en de meting hooguit vijf minuten oud is |
