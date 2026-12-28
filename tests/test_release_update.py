@@ -274,6 +274,105 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.pending["version"], "0.5.25")
         self.assertNotIn("confirmed_beta", self.manager.pending)
 
+    async def test_0619_beta_requires_consent_and_survives_old_stable_after_restart(self):
+        stable, candidate = "0.6.18", "0.6.19b1"
+        self.entry.data.update(release_update_applied=stable, auto_update_enabled=True)
+        self.disk.return_value = stable
+        self.manager = self.manager_for(stable)
+        self.use_releases(release(candidate), release(stable))
+        await self.manager.check()
+        self.assertIsNone(self.manager.beta_offer)
+        self.assertFalse(await self.manager.install_beta(candidate))
+        self.manager.set_show_betas(True)
+        await self.manager.check()
+        self.assertEqual(self.manager.beta_offer["tag_name"], candidate)
+        self.hass.services.async_call.assert_not_awaited()
+        self.manager.release_control.assert_not_awaited()
+
+        events = []
+        async def service(domain, action, data, **kwargs):
+            events.append((domain, action))
+            if action == "install":
+                self.assertEqual(data["version"], candidate)
+                self.disk.return_value = candidate
+        self.hass.services.async_call.side_effect = service
+        result = {"changed": ["driver/nl/vingerafdrukken.json"], "driver_backup": "beta-backup"}
+        with patch.object(updater, "apply_release", return_value=result), patch.object(updater, "verify_release") as verify:
+            self.assertTrue(await self.manager.install_beta(candidate))
+            self.assertEqual(self.manager.pending["confirmed_beta"], candidate)
+            self.assertEqual(self.manager.pending["stage"], "verify")
+            self.assertEqual(self.entry.data["release_update_applied"], stable)
+            self.assertEqual(self.entry.data["driver_backup"], "beta-backup")
+            verify.assert_not_called()
+            self.hass.data = {}
+            self.manager = self.manager_for(candidate)
+            self.use_releases(release(candidate), release(stable))
+            await self.manager.check()
+            verify.assert_called_once()
+            self.assertIsNone(self.manager.pending)
+            self.assertEqual(self.entry.data["release_update_applied"], candidate)
+            self.assertTrue(self.entry.data["release_update_resume"])
+            self.manager.set_show_betas(False)
+            await self.manager.check()
+            await self.manager.check(install=True)
+            self.assertIsNone(self.manager.pending)
+            self.assertEqual(self.entry.data["release_update_applied"], candidate)
+        self.assertEqual(events, [("update", "install"), ("homeassistant", "restart")])
+
+    async def test_0619_beta_with_changed_installer_and_two_restarts(self):
+        stable, candidate = "0.6.18", "0.6.19b1"
+        self.entry.data.update(release_update_applied=stable, auto_update_enabled=True)
+        self.disk.return_value = stable
+        self.manager = self.manager_for(stable)
+        self.use_releases(release(candidate), release(stable))
+        await self.manager.check()
+        self.assertIsNone(self.manager.beta_offer)
+        self.assertFalse(await self.manager.install_beta(candidate))
+        self.manager.set_show_betas(True)
+        await self.manager.check()
+        self.assertEqual(self.manager.beta_offer["tag_name"], candidate)
+        self.hass.services.async_call.assert_not_awaited()
+        self.manager.release_control.assert_not_awaited()
+
+        self.preview.return_value = None
+        events = []
+        async def service(domain, action, data, **kwargs):
+            events.append((domain, action))
+            if action == "install":
+                self.assertEqual(data["version"], candidate)
+                self.disk.return_value = candidate
+        self.hass.services.async_call.side_effect = service
+        result = {"changed": ["driver/nl/vingerafdrukken.json"], "driver_backup": "beta-backup"}
+        with patch.object(updater, "apply_release", return_value=result), patch.object(updater, "verify_release") as verify:
+            self.assertTrue(await self.manager.install_beta(candidate))
+            self.assertEqual(self.manager.pending["confirmed_beta"], candidate)
+            self.assertEqual(self.manager.pending["stage"], "activate")
+            self.assertEqual(self.entry.data["release_update_applied"], stable)
+            verify.assert_not_called()
+            self.hass.data = {}
+            self.manager = self.manager_for(candidate)
+            self.use_releases(release(candidate), release(stable))
+            await self.manager.check()
+            self.assertEqual(self.manager.pending["confirmed_beta"], candidate)
+            self.assertEqual(self.manager.pending["stage"], "verify")
+            self.assertEqual(self.entry.data["release_update_applied"], stable)
+            self.assertEqual(self.entry.data["driver_backup"], "beta-backup")
+            verify.assert_not_called()
+            self.hass.data = {}
+            self.manager = self.manager_for(candidate)
+            self.use_releases(release(candidate), release(stable))
+            await self.manager.check()
+            verify.assert_called_once()
+            self.assertIsNone(self.manager.pending)
+            self.assertEqual(self.entry.data["release_update_applied"], candidate)
+            self.assertTrue(self.entry.data["release_update_resume"])
+            self.manager.set_show_betas(False)
+            await self.manager.check()
+            await self.manager.check(install=True)
+            self.assertIsNone(self.manager.pending)
+            self.assertEqual(self.entry.data["release_update_applied"], candidate)
+        self.assertEqual(events, [("update", "install"), ("homeassistant", "restart"), ("homeassistant", "restart")])
+
     async def test_beta_is_pinned_and_continues_only_that_transaction_after_restart(self):
         self.entry.data.update(show_beta_releases=True, auto_update_enabled=False, release_update_applied="0.5.24")
         target = "2027.1.0b1"

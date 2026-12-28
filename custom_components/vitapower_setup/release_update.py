@@ -527,6 +527,9 @@ class ReleaseUpdater:
             return
         if not self.entry.data.get("release_update_resume") or self.entry.data.get("pending_helpers"):
             return
+        if self.hass.states.is_state("input_boolean.vp_calibration_hold", "on"):
+            self.save(release_update_resume=False)
+            return
         hw = self.entry.runtime_data.get("hardware", {})
         template = Template("{% from 'vitapower_control.jinja' import released, current, profile_confirmed %}"
             "{{ is_state('input_select.vp_mode','Automatisch') and "

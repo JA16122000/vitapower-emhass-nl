@@ -1,0 +1,202 @@
+"""Experimental NL telemetry. No control, identity or firmware decisions.
+
+Map compared with onsmam 0.6.0 (ed02cdc). Meanings may vary with firmware.
+Untrusted optional values never enter a ReadingReport or the vendor model.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from time import monotonic
+
+ENABLE_ENTITY = "input_boolean.vp_extra_diagnostiek"
+TIMEOUT_S = 0.30
+_MODULES = tuple(0x02E0 + 16 * i for i in range(12))
+# Only these exact FC03 requests are eligible. Never bridge 012E, 0448 or 0449.
+# (word count, minimum interval, field names)
+_BLOCKS = {
+    0x012F: (1, 15, ("soc_calibration",)),
+    0x044B: (4, 30, ("inverter_extended_fault_1", "inverter_extended_fault_2")),
+    0x0445: (3, 30, ("reactive_power", "apparent_power")),
+    0x0654: (5, 21600, ("arm_firmware",)),
+    0x074F: (4, 21600, ("ems_suffix",)),
+    0x064A: (10, 21600, ("inverter_serial",)),
+    0x0753: (6, 21600, ("wifi_serial",)),
+    **{addr: (16, 21600, (f"module_{i}_serial",)) for i, addr in enumerate(_MODULES, 1)},
+}
+_TTL = {key: 3 * interval for _, interval, keys in _BLOCKS.values() for key in keys}
+
+
+def _signed(n: int, bits: int) -> int:
+    return n - (1 << bits) if n & (1 << (bits - 1)) else n
+
+
+def _pair(words, i):
+    return words[i] << 16 | words[i + 1]
+
+
+def _identity(words, *, serial: bool) -> str | None:
+    """Reject binary data. Never retain a complete serial, even in this cache."""
+    raw = b"".join(w.to_bytes(2, "big") for w in words).rstrip(b"\x00\xff ")
+    if serial:
+        if not re.fullmatch(rb"[A-Za-z0-9._-]{2,}[A-Za-z0-9]{4}", raw):
+            return None
+        return "****" + raw[-4:].decode("ascii")
+    if (re.fullmatch(rb"[vV]?[0-9]{1,3}(?:\.[0-9]{1,4}){1,3}", raw)
+            and any(49 <= b <= 57 for b in raw)):
+        return raw.decode("ascii")
+    return None
+
+
+def _decode(address, words):
+    if address == 0x012F:
+        return (None if words[0] == 0xFFFF else words[0],)
+    if address == 0x044B:
+        return _pair(words, 0), _pair(words, 2)
+    if address == 0x0445:
+        return _signed(words[0], 16), _signed(_pair(words, 1), 32)
+    if address == 0x074F:
+        raw = b"".join(w.to_bytes(2, "big") for w in words).rstrip(b"\x00\xff ")
+        return (raw.decode("ascii") if re.fullmatch(rb"[A-Za-z0-9]{1,8}", raw) else None,)
+    return (_identity(words, serial=address != 0x0654),)
+
+
+class ExtraRegisters:
+    """A single optional read at most every four seconds, no background worker."""
+
+    def __init__(self):
+        self.enabled = False
+        self._revision = None
+        self._data = {}
+        self._due = {}
+        self._next = 0.0
+        self.reads = self.errors = 0
+        self.last_error = None
+        self._last_error_at = None
+
+    def configure(self, enabled, revision=None):
+        if not enabled or self.enabled != enabled or self._revision != revision:
+            self._data.clear()
+            self._due.clear()
+            self.enabled = enabled
+            self._revision = revision
+
+    def age(self, key):
+        sample = self._data.get(key)
+        return None if sample is None else monotonic() - sample[0]
+
+    def value(self, key):
+        age = self.age(key)
+        if not self.enabled or age is None or not 0 <= age < _TTL.get(key, 10):
+            return None
+        return self._data[key][1]
+
+    def summary(self):
+        """Fixed codes and ages only. No values, messages or serial fields."""
+        return {
+            "enabled": self.enabled,
+            "reads": self.reads,
+            "errors": self.errors,
+            "last_error": self.last_error,
+            "last_error_age_s": (None if self._last_error_at is None else
+                                 round(monotonic() - self._last_error_at, 1)),
+            "fields": {
+                key: {"available": self.value(key) is not None, "age_s": round(self.age(key), 1)}
+                for key in self._data if not key.endswith("_serial")
+            },
+        }
+
+    def _error(self, kind):
+        self.errors += 1
+        self.last_error = kind
+        self._last_error_at = monotonic()
+
+    def observe(self, address, words, stamp):
+        """Reuse validated words already present in the normal FC03 replies."""
+        if not self.enabled or type(stamp) not in (int, float) or not 0 <= monotonic() - stamp < 10:
+            return
+        try:
+            if address == 0x0100 and len(words) >= 0x18:
+                for i, key in ((0x16, "lmu_version"), (0x17, "iso_version")):
+                    self._data[key] = stamp, words[i] if words[i] not in (0, 0xFFFF) else None
+            elif address == 0x0400 and len(words) >= 0x3E:
+                v = words[0x0E]
+                self._data["backup_voltage"] = stamp, None if v == 0xFFFF else v / 10
+                self._data["backup_current"] = stamp, _signed(words[0x11], 16) / 10
+                p = _pair(words, 0x1A)
+                self._data["backup_power"] = stamp, None if p == 0xFFFFFFFF else p
+                self._data["inverter_warning_1"] = stamp, _pair(words, 0x36)
+                self._data["inverter_warning_2"] = stamp, _pair(words, 0x38)
+                self._data["inverter_fault_2"] = stamp, _pair(words, 0x3C)
+        except Exception:
+            # Optional decoding must never turn a primary read into a failure.
+            self._error("decode")
+
+    def candidate(self, module_count):
+        now = monotonic()
+        if not self.enabled:
+            return None
+        n = module_count if type(module_count) is int and 1 <= module_count <= 12 else 0
+        for address in _MODULES[n:]:
+            self._data.pop(_BLOCKS[address][2][0], None)
+            self._due.pop(address, None)
+        if now >= self._next:
+            for address in _BLOCKS:
+                if address in _MODULES[n:]:
+                    continue
+                if now >= self._due.get(address, 0.0):
+                    return address
+        return None
+
+    async def _read_one(self, unit, address):
+        """Caller owns the managed bus lock. No retries or shared failure stamps."""
+        count, interval, keys = _BLOCKS[address]
+        self._next = monotonic() + 4
+        self.reads += 1
+        try:
+            async with asyncio.timeout(TIMEOUT_S):
+                words = await unit.read_holding_registers(address, count)
+            if (not isinstance(words, (tuple, list)) or len(words) != count or
+                    any(type(w) is not int or not 0 <= w <= 0xFFFF for w in words)):
+                kind = "invalid_response"
+            else:
+                values = _decode(address, words)
+                if None not in values:
+                    stamp = monotonic()
+                    for key, value in zip(keys, values, strict=True):
+                        self._data[key] = stamp, value
+                    self._due[address] = stamp + interval
+                    return
+                kind = "unknown_value"
+        except TimeoutError:
+            kind = "timeout"
+        except Exception:
+            kind = "transport"
+        self._error(kind)
+        for key in keys:
+            self._data.pop(key, None)
+        # Unsupported addresses must never cause a burst of retries.
+        self._due[address] = monotonic() + max(300, interval)
+
+    async def after_poll(self, coordinator, healthy, deadline):
+        """Spend only spare time after a healthy, AC-only refresh."""
+        try:
+            state = coordinator.hass.states.get(ENABLE_ENTITY)
+            firmware = coordinator.firmware
+            enabled = bool(healthy and firmware.verified and state is not None
+                           and state.state == "on" and not state.attributes.get("restored"))
+            self.configure(enabled, firmware.revision)
+            if not enabled or not coordinator.ac_only or firmware.checking:
+                return
+            bus = coordinator.device.modbus_unit
+            receipt = coordinator.data.captured_s.get("inverter")
+            if (not bus.ac_receipts or receipt != bus.ac_receipts[-1]
+                    or not 0 <= monotonic() - receipt < coordinator._period):
+                return
+            address = self.candidate(coordinator.device.battery.module_count)
+            if address is not None and deadline - monotonic() >= TIMEOUT_S + 0.30:
+                await bus._poll_extra(address, deadline)
+        except Exception:
+            self._error("observer")
+            self.configure(False)

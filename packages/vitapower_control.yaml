@@ -11,6 +11,13 @@ input_boolean:
   # Bewaar eigenaarschap over een herstart zodat een eerdere opdracht vrij kan komen.
   vp_remote_owned:
     name: VP interne opdracht in beheer
+  # Herstel na een herstart, beide opties beginnen op een nieuwe installatie uit.
+  vp_extra_diagnostiek:
+    name: VP extra registerdiagnose
+    icon: mdi:stethoscope
+  vp_calibration_hold:
+    name: VP vrijhouden voor AlphaESS
+    icon: mdi:account-wrench
 
 input_button:
   vp_netexport_kwartier:
@@ -220,6 +227,23 @@ template:
           charge_window: >-
             {% from 'vitapower_control.jinja' import charge_window %}
             {{ (charge_window|as_function)(hw,as_timestamp(now()),this) }}
+      - name: VP kalibratieoverdracht
+        default_entity_id: sensor.vp_kalibratieoverdracht
+        unique_id: vp_bundle_kalibratieoverdracht
+        state: >-
+          {% from 'vitapower_control.jinja' import neutral %}
+          {% if is_state('input_boolean.vp_calibration_hold','off') %}
+            {{ 'Uit' if is_state('input_boolean.vp_control_enabled','on') else 'Sturing uit' }}
+          {% elif not is_state('input_boolean.vp_calibration_hold','on') %}
+            Onbekend
+          {% elif not is_state('input_boolean.vp_control_enabled','off') or
+                  not is_state('input_boolean.vp_remote_owned','off') %}
+            Wacht op vrijgave
+          {% elif (neutral|as_function)(hw,as_timestamp(now())) %}
+            Vrij voor AlphaESS
+          {% else %}
+            Externe opdracht of geen bevestiging
+          {% endif %}
   - triggers:
       - trigger: state
         entity_id: sensor.vp_battery_power
@@ -278,6 +302,26 @@ script:
         data: {option: Verkopen}
       - action: input_button.press
         target: {entity_id: input_button.vp_netexport_kwartier}
+  vp_finish_calibration:
+    alias: VP kalibratieoverdracht beëindigen
+    mode: single
+    sequence:
+      - variables:
+          hw: !include ../vitapower/hardware.yaml
+      - if:
+          - condition: template
+            value_template: >-
+              {% from 'vitapower_control.jinja' import neutral %}
+              {{ is_state('input_boolean.vp_calibration_hold','on')
+                 and is_state('input_boolean.vp_control_enabled','off')
+                 and is_state('input_boolean.vp_remote_owned','off')
+                 and (neutral|as_function)(hw,as_timestamp(now())) }}
+        then:
+          - action: input_boolean.turn_off
+            target: {entity_id: input_boolean.vp_calibration_hold}
+        else:
+          - stop: Wacht op bevestiging van een vrije omvormer.
+            error: true
   # Seriële uitvoering voorkomt dat een late regelstap een vrijgave kan passeren.
   vp_apply_control:
     alias: VP opdracht verwerken
@@ -291,7 +335,7 @@ script:
       - variables:
           hw: !include ../vitapower/hardware.yaml
           now_s: '{{ as_timestamp(now()) }}'
-          enabled: "{{ is_state('input_boolean.vp_control_enabled','on') }}"
+          enabled: "{{ is_state('input_boolean.vp_control_enabled','on') and is_state('input_boolean.vp_calibration_hold','off') }}"
           owned: "{{ is_state('input_boolean.vp_remote_owned','on') }}"
       - condition: template
         value_template: '{{ enabled or owned }}'
@@ -350,7 +394,8 @@ script:
       # Overname uitsluitend vanuit lokale auto, zonder bestaande externe opdracht.
       - condition: template
         value_template: >-
-          {{ desired is number and is_state('input_boolean.vp_control_enabled','on') and not force_release|default(false) and
+          {{ desired is number and is_state('input_boolean.vp_calibration_hold','off')
+             and is_state('input_boolean.vp_control_enabled','on') and not force_release|default(false) and
              is_state('input_boolean.vp_control_paused','off') and
              (owned or available_to_claim) }}
       - condition: template
@@ -662,3 +707,20 @@ automation:
               or not enabled or reason in ['start','shutdown','disarm']) }}
       - action: script.vp_apply_control
         data: {force_release: true}
+  - id: vp_bundle_calibration_hold
+    alias: VP voor AlphaESS vrijhouden
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: [input_boolean.vp_calibration_hold, input_boolean.vp_control_enabled]
+        to: 'on'
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vp_calibration_hold
+        state: 'on'
+    actions:
+      # De bestaande watchdog ruimt tijdelijke opdrachten en eigen sturing op.
+      - action: input_boolean.turn_off
+        target: {entity_id: input_boolean.vp_control_enabled}

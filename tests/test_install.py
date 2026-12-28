@@ -128,11 +128,11 @@ class Install(unittest.TestCase):
         target.write_bytes(manifest("0.6.14"))
         hashes = prior_hashes()
         self.assertIn(digest(target), hashes[rel.as_posix()])
-        for version in ("0.6.15", "0.6.16", "0.6.17", "0.6.18", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
+        for version in ("0.6.15", "0.6.16", "0.6.17", "0.6.18", "0.6.19b1", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
             self.src.write_bytes(manifest(version))
             install(self.dst, [(self.src, rel)], update=True, old=hashes)
             self.assertEqual(target.read_bytes(), manifest(version))
-            if version in ("0.6.15", "0.6.16", "0.6.17"):
+            if version in ("0.6.15", "0.6.16", "0.6.17", "0.6.18"):
                 # This real predecessor must already be in the shipped catalogue.
                 self.assertIn(digest(target), hashes[rel.as_posix()])
             else:
@@ -220,6 +220,8 @@ class Install(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read(PREFIX + INSTALL_NAME), (output / INSTALL_NAME).read_bytes())
             for name in (".gitattributes", ".github/workflows/controle.yml", "docs/driver.md", "tests/core_smoke.py",
+                         "tools/distributie-0.6.18.json", "tests/test_register_entities.py",
+                         "tests/test_register_reads.py", "tests/test_practice.py",
                          "tools/distributie-0.2.0-beta.json", "driver/alphaess_modbus_vitapower/LICENTIE-UPSTREAM.txt"):
                 self.assertIn(PREFIX + name, archive.namelist())
         with self.assertRaises(ValueError):

@@ -323,6 +323,39 @@ entities:
   - entity: sensor.vp_p1_status
     name: P1-meting
   - type: section
+    label: Diagnose en hulp van AlphaESS
+  - entity: input_boolean.vp_extra_diagnostiek
+    name: Extra registers uitlezen
+  - entity: sensor.vp_kalibratieoverdracht
+    name: Overdracht
+  - type: conditional
+    conditions:
+      - entity: input_boolean.vp_calibration_hold
+        state: 'off'
+    row:
+      type: button
+      name: Vrijhouden voor AlphaESS
+      action_name: Vrijgeven
+      tap_action:
+        action: perform-action
+        perform_action: input_boolean.turn_on
+        target: {entity_id: input_boolean.vp_calibration_hold}
+        confirmation:
+          text: HA stopt de eigen sturing. De accu kan zelfstandig laden of ontladen. Dit start geen kalibratie. Doorgaan?
+  - type: conditional
+    conditions:
+      - entity: input_boolean.vp_calibration_hold
+        state: 'on'
+    row:
+      type: button
+      name: AlphaESS is klaar
+      action_name: Afronden
+      tap_action:
+        action: perform-action
+        perform_action: script.vp_finish_calibration
+        confirmation:
+          text: Heeft AlphaESS de opdracht beëindigd? De fysieke sturing blijft uit tot je die zelf weer inschakelt.
+  - type: section
     label: Energy Life · alleen voor planning
   - entity: input_number.vp_app_charge_limit_w
     name: Laden
@@ -389,3 +422,9 @@ Bij de snelle driver geldt tijdens het meten en het bevestigen van 100% een maxi
 Ziet de controleklok de vertraging al vóór het nieuwe rapport, dan vermeldt `pending_idle_gap_since` het tijdstip van de laatste meting. Na een geaccepteerd interval van meer dan drie seconden toont `last_idle_gap` de duur, beide vermogens, het accupercentage en het tijdstip van herstel. De meter telt over dit interval geen energie mee. Bij een te late meting of een verandering buiten deze voorwaarden vervalt de uitzondering.
 
 Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont `interrupted_cycle` het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.
+
+## Extra diagnose en kalibratie in de bèta
+
+In **Prijsbron en regeling** kun je extra registers laten uitlezen. De afzonderlijke sensoren staan bij het apparaat. **Vrijhouden voor AlphaESS** schakelt de fysieke regeling uit en geeft een eigen opdracht terug. Gebruik dit alleen na overleg met AlphaESS. Wacht op **Vrij voor AlphaESS**. Na bevestiging van AlphaESS kun je afronden zodra de omvormer weer vrij is. De fysieke regeling blijft uit tot je die zelf inschakelt. Een nieuwe waarde van het kalibratieregister verandert hier niets aan.
+
+[Toelichting bij de proef en de metingen](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/0.6.19b1)

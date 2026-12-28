@@ -135,7 +135,14 @@ class UpstreamReleaseTest(unittest.TestCase):
 
     def test_workflow_publishes_betas_as_prereleases_after_calendar_check(self):
         workflow = (ROOT / ".github/workflows/controle.yml").read_text(encoding="utf-8")
-        self.assertIn('flags+=(--prerelease)', workflow)
+        self.assertIn("if: github.event_name == 'push' && github.repository == 'JA16122000/vitapower-emhass-nl' "
+                      "&& github.ref == 'refs/heads/beta/0.6.19b1'", workflow)
+        self.assertIn('needs: [controle, hacs, hassfest]', workflow)
+        self.assertIn('[[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]', workflow)
+        self.assertIn('flags=(--prerelease --latest=false)', workflow)
+        self.assertIn('.prerelease == true and .draft == false', workflow)
+        self.assertIn('git/ref/tags/$version', workflow)
+        self.assertIn('releases/latest', workflow)
         self.assertIn('"${flags[@]}" --title', workflow)
         self.assertLess(workflow.index('--github-notes "$notes"'), workflow.index('gh release create "$version"'))
         self.assertNotIn('flags+=(--latest)', workflow)

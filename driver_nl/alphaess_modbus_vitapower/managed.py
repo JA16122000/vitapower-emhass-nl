@@ -1,4 +1,5 @@
 """VitaPower NL transport. One HA unit, one command path, matched acknowledgements."""
+import asyncio
 from collections import Counter, deque
 from collections.abc import Mapping
 from dataclasses import replace
@@ -7,6 +8,7 @@ from math import isfinite
 from time import monotonic, time
 from homeassistant.exceptions import HomeAssistantError
 from modbus_connection import ModbusError
+from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .vendor.alphaess_modbus_vitapower.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
 from .limits import CeasePower,ChargeHandover,permit,require
@@ -217,6 +219,7 @@ class DispatchTrace:
 class ManagedBus(ReadOnlyBus):
     def __init__(self,unit):
         super().__init__(unit)
+        self.extra_registers = ExtraRegisters()
         self._writer=unit
         self.controller=None
         self.owned=None
@@ -234,6 +237,46 @@ class ManagedBus(ReadOnlyBus):
         self.shortened_dispatches=0
         self.submit_step=None
         self.dispatch_trace = DispatchTrace()
+
+    async def read_holding_registers(self, address, count):
+        words = await super().read_holding_registers(address, count)
+        if self.extra_registers.enabled and address in (0x0100, 0x0400):
+            self.extra_registers.observe(address, words, self._received[address][1])
+        return words
+
+    async def _poll_extra(self, address, deadline):
+        """Yield the existing unit's quiet time to higher-priority traffic."""
+        ctrl = self.controller
+        if self._closed or self._io.locked() or ctrl is None or ctrl.busy:
+            return
+        previous = self.sequence, self.dispatch_reads, self.failures
+        await asyncio.sleep(0.12)
+        extra = self.extra_registers
+        if (self._io.locked() or self._closed or ctrl is not self.controller
+                or ctrl.busy or ctrl.hass.is_stopping or not ctrl._started or ctrl._stopping
+                or ctrl._release_pending or self.pending is not None
+                or previous != (self.sequence, self.dispatch_reads, self.failures)
+                or (ctrl._expires and ctrl._expires <= deadline)
+                or deadline - monotonic() < TIMEOUT_S + 0.15):
+            return
+        state = ctrl.hass.states.get(ENABLE_ENTITY)
+        if state is None or state.state != "on" or state.attributes.get("restored"):
+            extra.configure(False)
+            return
+        if (address != extra.candidate(ctrl.device.battery.module_count)
+                or not ctrl.readings.firmware.verified or ctrl.readings.firmware.checking):
+            return
+        async with self._io:
+            if (self._closed or ctrl.busy or deadline - monotonic() < TIMEOUT_S + 0.15
+                    or previous != (self.sequence, self.dispatch_reads, self.failures)):
+                return
+            await extra._read_one(self._writer, address)
+        if self._closed or ctrl.hass.states.get(ENABLE_ENTITY) is not state:
+            extra.configure(False)
+
+    def close(self):
+        self.extra_registers.configure(False)
+        super().close()
 
     def fresh_ack(self,key):
         if self.last_seen is None or self._closed:

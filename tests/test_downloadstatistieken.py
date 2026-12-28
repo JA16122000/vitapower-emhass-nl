@@ -79,6 +79,17 @@ class DownloadStatistics(unittest.TestCase):
         self.assertIn("| onbekend |", doc)
         self.assertIn("| 0 |", doc)
 
+    def test_beta_counts_only_in_total_and_own_download_row(self):
+        self.respond([release(19, 2, tag_name="0.6.19b1", prerelease=True), release(18, 13)])
+        args = [str(SCRIPT), "--output", str(self.out), "--require-version", "0.6.18"]
+        with patch.dict(os.environ, {"GH_TOKEN": "test"}), patch("sys.argv", args):
+            stats.main()
+        self.assertEqual(self.badge("totaal.svg"), "downloads 15")
+        self.assertEqual(self.badge("laatste.svg"), "downloads 0.6.18 13")
+        self.assertEqual(self.badge("stabiel.svg"), "stabiel v0.6.18")
+        row = self.csv_rows()[0]
+        self.assertEqual((row["versie"], row["kanaal"], row["downloads"]), ("0.6.19b1", "bèta", "2"))
+
     def test_readme_buttons_use_published_github_images(self):
         root = SCRIPT.parents[1]
         readme = (root / "README.md").read_text(encoding="utf-8")

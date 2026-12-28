@@ -60,6 +60,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "inverter_warning": {
+        "name": "Inverter warning"
+      },
+      "inverter_extra_fault": {
+        "name": "Additional inverter fault"
+      },
       "battery_fault": {
         "name": "Battery fault"
       },
@@ -92,6 +98,132 @@
       }
     },
     "sensor": {
+      "charge_state": {
+        "name": "Charge permission (0x0103)",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled",
+          "forced": "Forced charge"
+        }
+      },
+      "discharge_state": {
+        "name": "Discharge permission (0x0103)",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "relay_charge": {
+        "name": "Charge relay (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Closed"
+        }
+      },
+      "relay_discharge": {
+        "name": "Discharge relay (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Closed"
+        }
+      },
+      "bms_firmware": {
+        "name": "BMS firmware"
+      },
+      "lmu_version": {
+        "name": "LMU version"
+      },
+      "iso_version": {
+        "name": "ISO version"
+      },
+      "soc_calibration": {
+        "name": "Possible SOC calibration status (0x012F, raw code)"
+      },
+      "soc_calibration_shadow": {
+        "name": "SOC calibration (0x012F, observation only)",
+        "state": {
+          "zero": "Zero",
+          "nonzero": "Nonzero"
+        }
+      },
+      "backup_voltage": {
+        "name": "Backup voltage"
+      },
+      "backup_current": {
+        "name": "Backup current"
+      },
+      "backup_power": {
+        "name": "Backup power"
+      },
+      "inverter_warning_1": {
+        "name": "Inverter warnings (mask 1)"
+      },
+      "inverter_warning_2": {
+        "name": "Inverter warnings (mask 2)"
+      },
+      "inverter_fault_2": {
+        "name": "Inverter faults (mask 2)"
+      },
+      "inverter_extended_fault_1": {
+        "name": "Extended inverter faults (mask 1)"
+      },
+      "inverter_extended_fault_2": {
+        "name": "Extended inverter faults (mask 2)"
+      },
+      "reactive_power": {
+        "name": "Reactive power"
+      },
+      "apparent_power": {
+        "name": "Apparent power"
+      },
+      "ems_firmware_full": {
+        "name": "EMS firmware with full suffix"
+      },
+      "arm_firmware": {
+        "name": "Possible ARM firmware (0x0654)"
+      },
+      "inverter_serial": {
+        "name": "Inverter serial number (masked)"
+      },
+      "wifi_serial": {
+        "name": "Wi-Fi serial number (masked)"
+      },
+      "module_1_serial": {
+        "name": "Battery module 1 serial number (masked)"
+      },
+      "module_2_serial": {
+        "name": "Battery module 2 serial number (masked)"
+      },
+      "module_3_serial": {
+        "name": "Battery module 3 serial number (masked)"
+      },
+      "module_4_serial": {
+        "name": "Battery module 4 serial number (masked)"
+      },
+      "module_5_serial": {
+        "name": "Battery module 5 serial number (masked)"
+      },
+      "module_6_serial": {
+        "name": "Battery module 6 serial number (masked)"
+      },
+      "module_7_serial": {
+        "name": "Battery module 7 serial number (masked)"
+      },
+      "module_8_serial": {
+        "name": "Battery module 8 serial number (masked)"
+      },
+      "module_9_serial": {
+        "name": "Battery module 9 serial number (masked)"
+      },
+      "module_10_serial": {
+        "name": "Battery module 10 serial number (masked)"
+      },
+      "module_11_serial": {
+        "name": "Battery module 11 serial number (masked)"
+      },
+      "module_12_serial": {
+        "name": "Battery module 12 serial number (masked)"
+      },
       "ac_current": {
         "name": "AC current"
       },

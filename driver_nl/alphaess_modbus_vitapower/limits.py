@@ -598,6 +598,8 @@ def _continued_charge(ctrl, grant, current, power, row, op):
 def permit(ctrl, power):
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     cfg = ctrl.entry.runtime_data.settings
+    # Also applies to 0 W, at both checks. Releasing our own lease remains possible.
+    require(state(h, "input_boolean.vp_calibration_hold").state == "off", "calibration hold")
     require(type(power) is int and not ctrl._stopping and ctrl._started and
             not ctrl._release_pending and ctrl._duration() >= 1, "inactive grant")
     require(all(source_available(rd, k) for k in ("battery", "inverter", "system", "dispatch"))
