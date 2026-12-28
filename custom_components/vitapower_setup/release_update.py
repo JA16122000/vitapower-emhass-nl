@@ -26,6 +26,8 @@ from .release_files import CARD_PATH, STATIC_DOCS, apply_release, prepare_releas
 
 REPOSITORY = "JA16122000/vitapower-emhass-nl"
 REPOSITORY_ID = "1479289632"
+LEGACY_REPOSITORY = "onsmam/HA-Alphaess-vitapower"
+LEGACY_REPOSITORY_ID = "1456417087"
 INTERVAL = timedelta(minutes=5)
 CHECK_WARNING_THRESHOLD = 3
 _LOGGER = logging.getLogger(__name__)
@@ -85,6 +87,103 @@ def active_graph_revision(revision, urls):
             if parse_qs(urlsplit(url).query).get("vp_rev") == [revision]:
                 return revision
     return None
+
+
+def _legacy_source(hass, row, attrs):
+    """Require the exact GitHub project or its registry device when no URL is published."""
+    url = attrs.get("release_url")
+    if url is not None:
+        repo = f"https://github.com/{LEGACY_REPOSITORY}"
+        latest = attrs.get("latest_version")
+        if url == repo:
+            return True
+        if not isinstance(latest, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]*", latest):
+            return False
+        return url == f"{repo}/releases/tag/{latest}" or (
+            row.platform == "hacs" and url == f"{repo}/releases/{latest}")
+
+    if not row.device_id:
+        return False
+    from homeassistant.helpers import device_registry as dr
+
+    device = dr.async_get(hass).async_get(row.device_id)
+    return (device is not None and (row.platform, LEGACY_REPOSITORY_ID) in device.identifiers
+            and device.configuration_url == f"homeassistant://{row.platform}/repository/{LEGACY_REPOSITORY_ID}")
+
+
+def _driver_loaded(entry):
+    """Core exposes ConfigEntryState, whose string value is used in diagnostics."""
+    return (getattr(entry.state, "value", entry.state) == "loaded"
+            and entry.disabled_by is None)
+
+
+def _legacy_candidate(hass, registry):
+    """Identify a single enabled update and the already loaded NL runtime, without importing a driver."""
+    import sys
+
+    entries = hass.config_entries.async_entries(DRIVER)
+    if not hass.is_running or len(entries) != 1 or not _driver_loaded(entries[0]):
+        return None
+    runtime = getattr(entries[0], "runtime_data", None)
+    package = f"custom_components.{DRIVER}"
+    coordinator = sys.modules.get(f"{package}.coordinator")
+    version = getattr(sys.modules.get(f"{package}.const"), "DRIVER_VERSION", None)
+    if (runtime is None or type(runtime) is not getattr(coordinator, "VitaPowerRuntimeData", None)
+            or not version_key(version)):
+        return None
+
+    candidates = []
+    for platform in ("marketplace", "hacs"):
+        entity_id = registry.async_get_entity_id("update", platform, LEGACY_REPOSITORY_ID)
+        if entity_id is None:
+            continue
+        row = registry.async_get(entity_id)
+        if (row is None or row.entity_id != entity_id or not entity_id.startswith("update.")
+                or row.platform != platform or row.unique_id != LEGACY_REPOSITORY_ID):
+            return None
+        if row.disabled_by is None:
+            candidates.append(row)
+    if len(candidates) != 1:
+        return None
+    row = candidates[0]
+    state = hass.states.get(row.entity_id)
+    if state is None or state.state not in ("on", "off"):
+        return None
+    attrs = state.attributes
+    if (attrs.get("restored") or not attrs.get("installed_version")
+            or attrs.get("auto_update") is not False or attrs.get("in_progress") is not False
+            or attrs.get("update_percentage") is not None or not _legacy_source(hass, row, attrs)):
+        return None
+    return row, runtime, version
+
+
+async def legacy_driver_update(hass, *, disable=None, ready=None, automatic=False) -> str | None:
+    """Preview one legacy update or disable the verified entity, preserving who made the choice."""
+    registry = er.async_get(hass)
+    before = _legacy_candidate(hass, registry)
+    if not before:
+        return None
+    row, runtime, version = before
+    if type(automatic) is not bool or (disable is not None and disable != row.entity_id):
+        return None
+    try:
+        # The known file hashes must match the running driver, even after an upgrade or restore.
+        driver = await hass.async_add_executor_job(release_driver, Path(hass.config.path()), "guided", True)
+        if not isinstance(driver, str) or not driver.startswith(f"VitaPower NL {version} "):
+            return None
+        # Do not yield between rechecking the target and updating the registry.
+        after = _legacy_candidate(hass, registry)
+        if (not after or after[0] is not row or after[1] is not runtime or after[2] != version
+                or (ready is not None and not ready())):
+            return None
+        if disable is not None:
+            owner = er.RegistryEntryDisabler.INTEGRATION if automatic else er.RegistryEntryDisabler.USER
+            changed = registry.async_update_entity(row.entity_id, disabled_by=owner)
+            if changed.disabled_by != owner or changed.entity_id != row.entity_id:
+                return None
+        return row.entity_id
+    except (HomeAssistantError, OSError, KeyError, ValueError):
+        return None
 
 
 class SetupIncomplete(ValueError):
@@ -162,7 +261,84 @@ class ReleaseUpdater:
     @callback
     def schedule(self, _event=None):
         if not self.lock.locked():
-            self.entry.async_create_background_task(self.hass, self.check(), "VitaPower-uitgave bijwerken")
+            self.entry.async_create_background_task(self.hass, self.scheduled_check(), "VitaPower-uitgave bijwerken")
+
+    async def scheduled_check(self):
+        """Run independently of network access and stable-update preferences."""
+        await self.check_legacy_update()
+        finishing = bool(self.pending)
+        await self.check()
+        if finishing and not self.pending:
+            await self.check_legacy_update()
+
+    def _guard_ready(self):
+        runtime = getattr(self.entry, "runtime_data", None)
+        return (self.hass.is_running and isinstance(runtime, dict)
+                and runtime.get("release_updater") is self and not self.pending
+                and not self.restart_requested and not self.busy and not self.lock.locked())
+
+    async def check_legacy_update(self):
+        """Only manage a verified legacy repository on an installation we maintain."""
+        if not self._guard_ready():
+            return
+        try:
+            await self._sync_legacy_update()
+        except (HomeAssistantError, OSError, KeyError, ValueError, RuntimeError):
+            # A registry problem must not prevent a pending release from resuming.
+            _LOGGER.warning("Controle van de oude VitaPower-update kon niet worden afgerond", exc_info=True)
+
+    async def _sync_legacy_update(self):
+        registry = er.async_get(self.hass)
+        data = self.entry.data
+        marker = data.get("legacy_update_guard")
+        if isinstance(marker, dict) and marker.get("platform") in ("marketplace", "hacs"):
+            key = registry.async_get_entity_id("update", marker["platform"], LEGACY_REPOSITORY_ID)
+            row = registry.async_get(key) if key else None
+            if row is not None and row.id == marker.get("id"):
+                if marker.get("manual"):
+                    return
+                if row.disabled_by is None:
+                    # A person explicitly re-enabled the same entity. Offer the
+                    # manual wizard action instead of undoing their choice.
+                    self.save(legacy_update_guard={**marker, "manual": True})
+                elif row.disabled_by == er.RegistryEntryDisabler.INTEGRATION:
+                    await self._restore_legacy_update(registry, row)
+                return
+        if data.get("installation_mode") != "guided" and not data.get("read_only"):
+            return
+        candidate = _legacy_candidate(self.hass, registry)
+        if not candidate:
+            return
+        row = candidate[0]
+        if await legacy_driver_update(self.hass, disable=row.entity_id, automatic=True,
+                                      ready=self._guard_ready):
+            self.save(legacy_update_guard={"platform": row.platform, "id": row.id})
+
+    async def _restore_legacy_update(self, registry, row):
+        """Only undo our own change after a return to a known stock driver."""
+        import sys
+        from functools import partial
+        from .marketplace_bundle import check_guarded_driver
+
+        def stock_runtime():
+            entries = self.hass.config_entries.async_entries(DRIVER)
+            if len(entries) != 1 or not _driver_loaded(entries[0]):
+                return None
+            module = sys.modules.get(f"custom_components.{DRIVER}.const")
+            if module is None or hasattr(module, "DRIVER_VERSION"):
+                return None
+            return entries[0]
+
+        original = stock_runtime()
+        if original is None:
+            return
+        name = await self.hass.async_add_executor_job(
+            partial(check_guarded_driver, Path(self.hass.config.path()), running=True))
+        if (name in ("0.3.0 standaard", "0.4.0 standaard")
+                and self._guard_ready() and stock_runtime() is original
+                and registry.async_get(row.entity_id) is row):
+            registry.async_update_entity(row.entity_id, disabled_by=None)
+            self.save(legacy_update_guard=None)
 
     @callback
     def schedule_resume(self, _event=None):

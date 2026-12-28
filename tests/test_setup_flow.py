@@ -249,6 +249,43 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.wiz.async_update_reload_and_abort.call_args.kwargs["data"],
                              {**prefs, "supplier": "test"})
 
+    @unittest.skipUnless(HAS_CORE, "Requires the Home Assistant config entry states")
+    async def test_legacy_guard_understands_real_core_entry_states(self):
+        from homeassistant.config_entries import ConfigEntryState
+        from custom_components.vitapower_setup.release_update import _driver_loaded
+        for state in ConfigEntryState:
+            entry = types.SimpleNamespace(state=state, disabled_by=None)
+            self.assertEqual(_driver_loaded(entry), state is ConfigEntryState.LOADED)
+            entry.disabled_by = "user"
+            self.assertFalse(_driver_loaded(entry))
+
+    async def test_legacy_action_requires_reconfiguration_review_and_fresh_confirmation(self):
+        self.wiz.context["source"] = "reconfigure"
+        manager = types.SimpleNamespace(busy=False, pending=None, restart_requested=False)
+        entry = types.SimpleNamespace(data={}, runtime_data={"release_updater": manager})
+        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
+        step = self.wiz.async_step_legacy_update
+        key = "update.original_driver"
+        with patch.object(self.wiz, "_legacy_candidate", AsyncMock(return_value=key)) as verify:
+            menu = await self.wiz.async_step_reconfigure()
+            self.assertIn("legacy_update", menu["data_schema"].schema["route"].config["options"])
+            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_changed")
+            form = await self.wiz.async_step_reconfigure({"route": "legacy_update"})
+            self.assertEqual(form["description_placeholders"]["entity_id"], key)
+            self.assertEqual((await step({"confirm": False}))["reason"], "legacy_cancelled")
+            await step()
+            manager.busy = True
+            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_changed")
+            manager.busy = False
+            await step()
+            verify.reset_mock()
+            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_disabled")
+            verify.assert_awaited_once_with(disable=key)
+            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_changed")
+            verify.assert_awaited_once_with(disable=key)
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertEqual(entry.data, {})
+
     async def test_beta_confirmation_is_bound_to_version_and_manager(self):
         self.wiz.context["source"] = "reconfigure"
         manager = types.SimpleNamespace(beta_offer={"tag_name": "2027.1.0b1"}, install_beta=AsyncMock(return_value=True))

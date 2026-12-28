@@ -97,7 +97,7 @@ class UpstreamReleaseTest(unittest.TestCase):
                     self.assertFalse(out.exists())
 
     def test_readme_keeps_each_stable_release_once_in_numeric_order(self):
-        # A beta proposal changes the package line, not the stable news.
+        # The beta branch can introduce a beta above the full stable archive.
         stable = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
         versions = [p.stem for p in (ROOT / "docs/releases").glob("*.md")
                     if stable.fullmatch(p.stem) and release.parts(p.stem) >= (0, 6, 14, 0)]
@@ -116,8 +116,16 @@ class UpstreamReleaseTest(unittest.TestCase):
         self.assertTrue(first < last < examples < archive)
         news = [(i, version) for i, version in headings if release.parts(version) >= (0, 6, 14, 0)]
         self.assertEqual([version for _, version in news], expected)
-        self.assertTrue(first < news[0][0] < last, expected[0])
-        for i, version in news[1:]:
+        if release.read_json(ROOT / release.MANIFEST)["version"] == "0.6.19b2":
+            title = "## Nieuw in 0.6.19b2 · Eén update voor je VitaPower"
+            self.assertEqual(lines.count(title), 1)
+            self.assertTrue(first < lines.index(title) < last)
+            self.assertEqual(expected[:2], ["0.6.18", "0.6.17"])
+            archived = news
+        else:
+            self.assertTrue(first < news[0][0] < last, expected[0])
+            archived = news[1:]
+        for i, version in archived:
             self.assertTrue(examples < i < archive, version)
 
     def test_beta_notes_preserve_stable_intro_badges_and_news(self):
@@ -136,9 +144,13 @@ class UpstreamReleaseTest(unittest.TestCase):
     def test_workflow_publishes_betas_as_prereleases_after_calendar_check(self):
         workflow = (ROOT / ".github/workflows/controle.yml").read_text(encoding="utf-8")
         self.assertIn("if: github.event_name == 'push' && github.repository == 'JA16122000/vitapower-emhass-nl' "
-                      "&& github.ref == 'refs/heads/beta/0.6.19b1'", workflow)
+                      "&& github.ref == 'refs/heads/beta/0.6.19b2'", workflow)
         self.assertIn('needs: [controle, hacs, hassfest]', workflow)
-        self.assertIn('[[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]', workflow)
+        self.assertEqual(workflow.count('[[ "$version" == "0.6.19b2" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]'), 2)
+        self.assertNotIn("refs/heads/beta/0.6.19b1", workflow)
+        self.assertIn('[[ "$(jq -r .version driver_nl/alphaess_modbus_vitapower/manifest.json)" == "0.6.19b1" ]]', workflow)
+        self.assertEqual(release.read_json(ROOT / release.MANIFEST)["version"], "0.6.19b2")
+        self.assertEqual(release.read_json(ROOT / "driver_nl" / release.DOMAIN / "manifest.json")["version"], "0.6.19b1")
         self.assertIn('flags=(--prerelease --latest=false)', workflow)
         self.assertIn('.prerelease == true and .draft == false', workflow)
         self.assertIn('git/ref/tags/$version', workflow)

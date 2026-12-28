@@ -1,5 +1,21 @@
 # VitaPower bijwerken
 
+## Dubbele drivermelding
+
+Zie je naast **VitaPower volledige installatie** een update van **AlphaESS VitaPower (Modbus)** van onsmam? Na een overstap kan de Marktplaats het oude versienummer onthouden. Beide drivers gebruiken dezelfde map. **Installeer of verwijder de losse driver niet in de Marktplaats** zolang VitaPower NL die map beheert.
+
+Vanaf **0.6.19b2** controleert de installatiehulp bij het opstarten en tijdens de vijfminutencontrole de herkomst van de oude update. Bij één herkenbare, actieve en ongewijzigde NL-driver schakelt ze de oude update-entiteit uit. Dit blijft gelden bij nieuwe versies en na een herstart. De bron kan nog wel zichtbaar zijn in de Marktplaats. De installatiehulp wijzigt geen bestanden van de driver en stopt de accusturing hiervoor niet.
+
+### De oude melding blijft zichtbaar
+
+1. Controleer bij **Accubediening → Technische informatie** dat de driver **VitaPower NL** is. Gebruik je de originele driver of twijfel je? Laat de update-entiteit dan ongemoeid.
+2. Controleer bij de losse update dat de bron **onsmam/HA-Alphaess-vitapower** is. Controleer ook of er geen installatie loopt. Ga bij een onbekende bron of een lopende installatie niet verder.
+3. Kies bij **VitaPower installatiehulp → Opnieuw configureren** de optie **Oude drivermelding uitschakelen** als die beschikbaar is. Controleer de getoonde entiteit en bevestig. De hulp toont deze keuze alleen als ze de driver en de oude update kan verifiëren.
+4. Werk je met een eerdere versie, of heb je de losse update op automatisch staan? Schakel eventuele automatiseringen voor die losse update uit. Ga naar **Instellingen → Apparaten en diensten → Entiteiten**. Open uitsluitend de gecontroleerde update-entiteit van onsmam, zet **Ingeschakeld** uit en sla op. De entiteit kan anders heten als je haar hebt hernoemd.
+5. Controleer bij **Instellingen → Updates** dat de dubbele melding weg is. **VitaPower volledige installatie** blijft ingeschakeld. Controleer ook of je accugegevens actueel zijn.
+
+**Terug naar de oorspronkelijke driver?** Alleen bij een herkende terugkeer naar een ongewijzigde originele 0.3.0 of 0.4.0 kan de installatiehulp de door haarzelf uitgeschakelde entiteit weer inschakelen. Controleer bij andere versies of na een handmatige keuze de uitgeschakelde entiteiten en schakel de oude update zelf weer in zodra de originele driver draait. Een handmatig uitgeschakelde entiteit blijft uit.
+
 ## Bijwerken naar 0.6.18
 
 Maak vooraf een back-up en gebruik **VitaPower volledige installatie**. Deze versie vernieuwt ook de beheerde driver. Tijdens de update kan Home Assistant Core herstarten. Ververs daarna je dashboard. Bij **Accubediening** hoort **Pakket 0.6.18** te staan en bij **Technische informatie** zie je voor de eigen driver **VitaPower NL 0.6.18**. Bij 0.6.17 was de driverversie nog 0.6.14.

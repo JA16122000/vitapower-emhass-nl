@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.19b1**. [Bèta voor handmatige installatie](docs/releases/0.6.19b1.md)
+De huidige pakketversie is **0.6.19b2**. [Bèta voor handmatige installatie](docs/releases/0.6.19b2.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,11 +23,11 @@ De huidige pakketversie is **0.6.19b1**. [Bèta voor handmatige installatie](doc
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.18 · Minder laadpauzes bij een nieuw plan
+## Nieuw in 0.6.19b2 · Eén update voor je VitaPower
 
-Verandert tijdens automatisch laden uit het net alleen het geplande vermogen? Dan kan VitaPower doorladen of direct terugregelen zonder eerst naar 0 W te gaan. Beide veiligheidscontroles blijven gelden. Bij **VP regelstatus** kun je terugzien waarom de planner een nieuwe berekening aanvroeg.
+Na een overstap kan Home Assistant nog een losse update van **onsmam** aanbieden. Die kan de bestanden van de eigen driver overschrijven. De installatiehulp schakelt de oude update-entiteit automatisch uit zodra de bron en de actieve NL-driver zijn gecontroleerd. Gebruik **VitaPower volledige installatie** voor updates.
 
-[Wanneer kan de accu doorladen?](docs/releases/0.6.18.md) · [Bijwerken](docs/bijwerken.md)
+[Bètaversie en controles](docs/releases/0.6.19b2.md) · [Wat als ik de losse update nog zie?](docs/bijwerken.md#dubbele-drivermelding)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
@@ -52,6 +52,12 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.18 · Minder laadpauzes bij een nieuw plan
+
+Verandert tijdens automatisch laden uit het net alleen het geplande vermogen? Dan kan VitaPower doorladen of direct terugregelen zonder eerst naar 0 W te gaan. Beide veiligheidscontroles blijven gelden. Bij **VP regelstatus** kun je terugzien waarom de planner een nieuwe berekening aanvroeg.
+
+[Wanneer kan de accu doorladen?](docs/releases/0.6.18.md) · [Bijwerken](docs/bijwerken.md)
 
 ## Nieuw in 0.6.17 · Als de omvormer ontladen bevestigt maar geen stroom levert
 
