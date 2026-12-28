@@ -73,7 +73,14 @@ class DriverMigration(unittest.TestCase):
                            if name.startswith(prefix)}
         self.assertGreater(len(previous_driver), 20)
         self.assertEqual(catalogue["VitaPower NL 0.6.18 met opstartbeveiliging 1"], previous_driver)
-        self.assertEqual(self.nl["GUARDED"], "VitaPower NL 0.6.19b1 met opstartbeveiliging 1")
+        self.assertEqual(self.nl["GUARDED"], "VitaPower NL 0.6.19b4 met opstartbeveiliging 1")
+        for package in ("0.6.19b1", "0.6.19b2", "0.6.19b3"):
+            with self.subTest(package=package):
+                sent = json.loads((ROOT / f"tools/distributie-{package}.json").read_bytes())
+                driver = {name.removeprefix(prefix): digest for name, digest in sent.items()
+                          if name.startswith(prefix)}
+                self.assertEqual(driver, catalogue["VitaPower NL 0.6.19b1 met opstartbeveiliging 1"])
+                self.assertNotEqual(driver, catalogue[self.nl["GUARDED"]])
         self.assertEqual(set(catalogue[self.nl["GUARDED"]]) - set(previous_driver),
                          {"extra_registers.py", "register_entities.py", "register_codes.py", "practice.py"})
         # Four packages used the same managed 0.6.14 driver.

@@ -351,6 +351,9 @@ script:
       - variables:
           mode: "{{ states('input_select.vp_mode') }}"
           plan_id: "{{ state_attr('sensor.vp_plan','solve_started_at') }}"
+          intent: >-
+            {% from 'vitapower_control.jinja' import manual_intent %}
+            {{ (manual_intent|as_function)(states('input_select.vp_mode')) }}
           desired: >-
             {% from 'vitapower_control.jinja' import current %}
             {{ (current|as_function)(hw,now_s,physical=true) if enabled
@@ -411,7 +414,7 @@ script:
         value_template: >-
           {% from 'vitapower_control.jinja' import permitted, neutral %}
           {% set t = as_timestamp(now()) %}
-          {{ (owned or (neutral|as_function)(hw,t)) and (permitted|as_function)(hw,now_s,mode,plan_id,desired,t) }}
+          {{ (owned or (neutral|as_function)(hw,t)) and (permitted|as_function)(hw,now_s,mode,plan_id,desired,t,intent=intent) }}
       - if:
           - condition: template
             value_template: '{{ not owned }}'
@@ -422,7 +425,7 @@ script:
         value_template: >-
           {% from 'vitapower_control.jinja' import permitted %}
           {{ (owned or is_state(hw.writer_select,hw.release_option))
-             and (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now())) }}
+             and (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now()),intent=intent) }}
       - if:
           - condition: template
             value_template: >-
@@ -441,7 +444,7 @@ script:
       - condition: template
         value_template: >-
           {% from 'vitapower_control.jinja' import permitted %}
-          {{ (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now())) }}
+                {{ (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now()),intent=intent) }}
       - action: select.select_option
         target: {entity_id: '{{ hw.writer_select }}'}
         data: {option: '{{ hw.remote_option }}'}

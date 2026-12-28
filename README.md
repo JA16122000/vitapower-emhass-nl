@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.19b3**. [Bèta voor handmatige installatie](docs/releases/0.6.19b3.md)
+De huidige pakketversie is **0.6.19b4**. [Bèta voor handmatige installatie](docs/releases/0.6.19b4.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,11 +23,11 @@ De huidige pakketversie is **0.6.19b3**. [Bèta voor handmatige installatie](doc
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.19b3 · Handmatig verkopen zonder kooksensor
+## Nieuw in 0.6.19b4 · Handmatige bediening bij een nieuw plan
 
-Zie je een verkoopkans? Bij **Verkopen** lees je vooraf welke voorwaarden nog ontbreken. Gebruik je geen kooksensor, dan kun je dat bij **Alleen met knop** eenmalig bevestigen. De verkoop vraagt daarna nog je eigen bevestiging. Een gekoppelde kooksensor blijft de verkoop blokkeren zolang de meting ontbreekt of de sensor nog geen vijf minuten uit is.
+Tijdens een handmatige opdracht kan de planner een nieuw plan maken. Zolang je opdracht nog geldig is en de actuele grenzen het toelaten, loopt die door. Bij verkoop uit de accu met **Alleen met knop** kan de schatting ook de laatste teruglevering tijdens het afbouwen van het vermogen meenemen.
 
-[Bètaversie en controles](docs/releases/0.6.19b3.md) · [Vorige bèta voor de dubbele drivermelding](docs/releases/0.6.19b2.md)
+[Bètaversie en controles](docs/releases/0.6.19b4.md) · [Vorige bèta voor verkopen zonder kooksensor](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/0.6.19b3)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)

@@ -557,6 +557,15 @@ await get("#stop").onclick();
 assert.deepEqual(actions.pop(),["vitapower_setup","opdracht",{action:"stop",command_id:"job2"}]);
 controls.hass = controlHass({last_result:{kind:"sell",finished_ts:clockNow/1000,reason:"Gestopt",progress_kwh:.24,amount_eur:.01}});
 assert.match(get("#result").textContent,/Gestopt.*0,24 kWh/);
+const tailSale={kind:"sell",finished_ts:clockNow/1000,reason:"Externe sturing onderbroken",progress_kwh:.163,amount_eur:.051,sale_tail_kwh:.006};
+for (const [status, text] of [["pending",/wordt nog gemeten/],["complete",/Inclusief circa 0,006 kWh tijdens afbouw/],
+                             ["incomplete",/Afbouw niet volledig gemeten/]]) {
+  controls.hass=controlHass({last_result:{...tailSale,sale_tail_status:status}});
+  assert.match(get("#result").textContent,text);
+  assert.match(get("#result").textContent,/Externe sturing onderbroken.*0,163 kWh/);
+}
+controls.hass=controlHass({last_result:{...tailSale,kind:"charge",sale_tail_status:"pending"}});
+assert.doesNotMatch(get("#result").textContent,/afbouw/i);
 controls.hass={...controlHass(), callService:async()=>{throw Error("Beveiliging actief");}};
 controls.choose("charge");
 await controls.submit();

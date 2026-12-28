@@ -1426,13 +1426,19 @@ class VitaPowerBediening extends HTMLElement {
     this.find("#session").hidden = !session;
     this.put("session", session);
     this.find("#result").hidden = !finished;
+    const tail = last?.kind === "sell" ? last.sale_tail_status : null;
+    const tailInfo = tail === "pending" ? "Teruglevering tijdens afbouw wordt nog gemeten" :
+      tail === "incomplete" ? "Afbouw niet volledig gemeten" :
+      tail === "complete" && Number.isFinite(last.sale_tail_kwh) && last.sale_tail_kwh >= .0005 ?
+        "Inclusief circa " + vpFmt(last.sale_tail_kwh," kWh",3) + " tijdens afbouw" : "";
     if (finished) this.put("result", [
       session ? "Laatste " + (last.kind === "charge" ? "laadopdracht" : "verkoopopdracht") :
         "Vorige " + (last.kind === "charge" ? "laadbeurt" : "verkoop"),
       createClock(zone).time.format(last.finished_ts * 1000),
       last.verdict || last.reason, vpFmt(last.progress_kwh," kWh",3),
       Number.isFinite(last.amount_eur) ? vpCash(last.amount_eur) + " (schatting)" : "bedrag onbekend",
-    ].join(" · "));
+      tailInfo,
+    ].filter(Boolean).join(" · "));
     const activeMode = {Laden:"charge", Verkopen:"sell"}[mode] || mode;
     const discharge = this.dischargeBlock();
     const hints = {

@@ -52,6 +52,14 @@ class ChargeHandover:
     target: float
 
 
+@dataclass(frozen=True)
+class SaleHandover:
+    """A continuing sale in HA sign convention, never an increased grant."""
+
+    watts: int
+    target: float
+
+
 class ChargeRestriction(HomeAssistantError):
     """Report only fixed limit names and whole watts from the rejecting check."""
 
@@ -397,9 +405,9 @@ def _sale_limits(hass, op, row, low, soc):
     cooker = hass.states.get("input_text.vp_kookstatus")
     require(cooker and not cooker.attributes.get("restored") and isinstance(cooker.state, str),
             "cooker unknown")
-    name = cooker.state.strip()
+    name = cooker.state
     if name:
-        require(name.startswith("binary_sensor."), "cooker unknown")
+        require(re.fullmatch(r"binary_sensor\.[a-z0-9_]+", name), "cooker unknown")
         off = state(hass, name)
         require(off.state == "off" and timestamp(off.last_changed) <= min(op["started_ts"], now-300),
                 "cooker active")
@@ -412,6 +420,18 @@ def _sale_limits(hass, op, row, low, soc):
             and finite(sale.get("ac_wh_per_pct")) and sale["ac_wh_per_pct"] > 0, "sale unavailable")
     reserve = max(sale["floor_pct"], low + sale["house_reserve_pct"])
     return min(op["power_w"], (soc-reserve) * sale["ac_wh_per_pct"] * 4), max(end, reserve)
+
+
+def _legacy_sale(hass, op, session):
+    """Apply the same live surplus, policy and cooker checks to the old button."""
+    pressed = timestamp(state(hass, "input_button.vp_netexport_kwartier").state)
+    now = time()
+    require(max(timestamp(session), timestamp(state(hass, "input_select.vp_mode").last_changed),
+                timestamp(state(hass, "input_boolean.vp_control_enabled").last_changed)) <= pressed <= now
+            and pressed // 900 == now // 900, "sale not requested")
+    return {**op, "active": True, "kind": "sell", "source": "surplus", "override": False,
+            "started_ts": pressed, "minimum_pct": op.get("minimum_pct", 10),
+            "target_pct": 10, "power_w": MAX_DISCHARGE_W}
 
 
 def _automatic_sale(hass, row, low, soc):
@@ -595,6 +615,52 @@ def _continued_charge(ctrl, grant, current, power, row, op):
     return watts
 
 
+def _continued_sale(ctrl, grant, current, power, row, op, low, soc, base):
+    """Re-evaluate a running manual sale. No stale authority or fresh start.
+
+    The plan is advisory only for requested watts. The new row is binding
+    for eligibility, available surplus and the protected household reserve.
+    Both permits retain the live ownership and original lease checks.
+    """
+    bus = ctrl.device.modbus_unit
+    previous = bus.last_ack_command
+    pin = ctrl._sale_owned
+    if not (power < 0 and ctrl.mode == "on" and op.get("kind") == "sell"
+            and op.get("active") and grant[7] is True and current[8] == row["power_w"]
+            and all(finite(ctx[8]) and abs(ctx[8]) <= MAX_DISCHARGE_W for ctx in (grant, current))
+            and ctrl._sale_ack == grant[:8] and (pin is None or pin[0] == bus.owned)
+            and bus.owned is not None and bus.pending is None
+            and previous is not None and ctrl.device.dispatch_command == previous
+            and type(bus.last_ack_power) is int and -MAX_DISCHARGE_W <= bus.last_ack_power < 0
+            and previous.power == -bus.last_ack_power):
+        raise CeasePower("plan")
+    h = ctrl.hass
+    received = ctrl.readings.data.captured_s.get("inverter")
+    measured = [float(state(h, eid).attributes["source_reported_ts"]) for eid, *_ in P1.values()]
+    if not (all(0 <= time() - at <= 2.5 for at in measured)
+            and finite(received) and 0 <= monotonic() - received <= 2.5):
+        raise CeasePower("plan")
+    for name in ("vp_discharge_limit_w", "vp_branch_limit_a", "vp_main_limit_a",
+                 "vp_app_discharge_limit_w", "vp_avondbuffer_kwh"):
+        setting = h.states.get("input_number." + name)
+        if setting and timestamp(setting.last_changed) > ctrl._issued_wall:
+            raise CeasePower("plan")
+    override = op["override"] and op["source"] in ("fixed", "max")
+    if not override and (row["power_w"] > 0 or row.get("sale") is None):
+        raise CeasePower("plan")
+    export, floor_pct = _sale_limits(h, op, row, max(low, op["minimum_pct"]), soc)
+    target = max(previous.target_soc, ceil(floor_pct*2.5)/2.5, pin[1] if pin else 0)
+    cap = min(-power, previous.power, base + export)
+    if h.states.get("input_number.vp_app_discharge_limit_w") is not None:
+        app = value(h, "input_number.vp_app_discharge_limit_w", MAX_DISCHARGE_W)
+        if app:
+            cap = min(cap, app)
+    watts = floor(cap/10)*10
+    if watts < 10 or export < 10:
+        raise CeasePower("plan")
+    return -watts, target
+
+
 def permit(ctrl, power):
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     cfg = ctrl.entry.runtime_data.settings
@@ -628,13 +694,10 @@ def permit(ctrl, power):
            if mode in ("Automatisch", "Verkopen") else None)
     op = _operation(h, wizard, timestamp(session), mode) if power else {}
     if mode == "Verkopen" and power and not op.get("active"):
-        pressed = timestamp(state(h, "input_button.vp_netexport_kwartier").state)
-        require(state(h, "input_select.vp_netverkoop").state in ("Alleen met knop", "Automatisch na koken")
-                and timestamp(session) <= pressed <= time() and pressed // 900 == time() // 900,
-                "sale not requested")
+        op = _legacy_sale(h, op, session)
     # Revalidate after the firmware wait and again after the bus readback.
     # Zero-power and release paths remain independent of a prior power grant.
-    recheck_house = recheck_charge = False
+    recheck_house = recheck_charge = recheck_sale = False
     if power:
         grant, current = ctrl._grant_context, ctrl._request_context()
         require(current[3][1] == (wizard.entry_id, wizard.data.get("profile_revision"), profile.name),
@@ -650,6 +713,9 @@ def permit(ctrl, power):
                 recheck_house = True
             else:
                 raise CeasePower("plan")
+        elif (mode == "Verkopen" and grant and len(grant) == len(current) == 14
+              and grant[:8] == current[:8] and (grant != current or ctrl._sale_owned is not None)):
+            recheck_sale = True
         else:
             require(grant is not None and grant == current, "power request superseded")
     b, inv = dev.battery, dev.inverter
@@ -701,7 +767,10 @@ def permit(ctrl, power):
             raise CeasePower("soc")
         if wizard.runtime_data.get("vp_charge_completed_id") == op["id"]:
             raise CeasePower("soc")
-    low, high = _operation_limits(h, op, row, mode, low, high, b.soc, power, base)
+    if recheck_sale:
+        power, low = _continued_sale(ctrl, grant, current, power, row, op, low, b.soc, base)
+    else:
+        low, high = _operation_limits(h, op, row, mode, low, high, b.soc, power, base)
     if (power > 0 and b.soc >= high and mode in ("Automatisch", "Laden")) or (
             power < 0 and b.soc <= low and mode in ("Automatisch", "Ontladen", "Verkopen")):
         raise CeasePower("soc")
@@ -742,4 +811,6 @@ def permit(ctrl, power):
         require(b.soc > low and mode in ("Automatisch", "Ontladen", "Verkopen")
                 and -power <= min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base),
                 "discharge restricted")
+        if recheck_sale:
+            return SaleHandover(power, low)
     return floor(high*2.5)/2.5 if power > 0 else ceil(low*2.5)/2.5

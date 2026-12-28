@@ -763,3 +763,68 @@ class Meter:
                 old_rate = rate
             self._bill((at-t)*(grid+billed)/7200000, quarter, old_rate, source, now)
         self.previous = at, watts, billed, source, rate
+
+
+class SaleTail:
+    """Observe an existing export ramp only. This never extends a sale or its limits."""
+    def __init__(self, end, previous, limit, ac, old_request):
+        self.meter = Meter()
+        self.end = end
+        self.old_request = old_request
+        self.status = "incomplete"
+        self.falling = False
+        if previous is None or not numeric(ac):
+            return
+        at, watts, _, source, price = previous
+        initial = min(watts, ac, limit)
+        if initial <= 45 or not 0 <= end-at <= 3 or not source:
+            return
+        self.initial_ac = self.minimum_ac = ac
+        # Reuse the last sample, never the already integrated energy.
+        self.meter.previous = at, initial, initial, source, price
+        self.status = "pending"
+
+    def observe(self, now, v, source, eligible):
+        if self.status != "pending":
+            return
+        t, last, _, provider, _ = self.meter.previous
+        ta, tg, ac, grid = (v.get(k) for k in ("ta", "tg", "ac", "grid"))
+        if (not eligible or source != provider or not 0 <= now-self.end <= 15
+                or not all(numeric(x) for x in (ta, tg, ac, grid))
+                or not 0 <= now-ta <= 4 or not 0 <= now-tg <= 3
+                or not 0 <= tg-t <= 3 or abs(tg-ta) > 3
+                or (not self.falling and now-self.end > 6)):
+            self.status = "incomplete"
+            return
+        if tg == t:
+            return
+        # No solar-only residual or rising export. Credit at most the lower
+        # of AC discharge, net P1 export and the preceding ramp sample.
+        watts = min(-grid, ac)
+        if watts > last+60 or ac < -45 or ac > self.minimum_ac+60:
+            self.status = "incomplete"
+            return
+        # More demand at home alone can make P1 fall. Require a real drop
+        # in the inverter's AC output before counting any ramp energy.
+        self.minimum_ac = min(self.minimum_ac, ac)
+        if ac < self.initial_ac-45 or ac <= 45:
+            self.falling = True
+        if watts <= 45:
+            self.status = "complete" if self.falling else "incomplete"
+            watts = 0
+        self.meter.add(tg, min(watts, last), v.get("sell"), 3, now=now, source=source)
+
+    def totals(self, command, session):
+        # Never bill an unconfirmed plateau, or use a new quarter's price
+        # to fill a missing old one. A late valid quote can still settle.
+        energy = self.meter.energy if self.falling else 0
+        amount = self.meter.money if self.falling else 0
+        status = self.status
+        if status == "complete" and amount is None:
+            status = "pending" if self.meter.pending else "incomplete"
+        def total(m):
+            return round(m.money+amount, 5) if m.money is not None and amount is not None else None
+        return dict(sale_tail_status=status, sale_tail_kwh=round(energy, 5),
+                    sale_tail_eur=round(amount, 5) if amount is not None else None,
+                    progress_kwh=round(command.energy+energy, 5), amount_eur=total(command),
+                    session_kwh=round(session.energy+energy, 5), session_eur=total(session))

@@ -11,7 +11,7 @@ from modbus_connection import ModbusError
 from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .vendor.alphaess_modbus_vitapower.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,ChargeHandover,permit,require
+from .limits import CeasePower,ChargeHandover,SaleHandover,permit,require
 
 
 def _number(value):
@@ -369,8 +369,16 @@ class ManagedBus(ReadOnlyBus):
                 # The hardware stop encoded before waiting for the bus must
                 # still match the current policy and the live BMS cutoffs.
                 target = permit(ctrl,-command.power)
-                handover = isinstance(target, ChargeHandover)
-                if handover:
+                handover = isinstance(target, (ChargeHandover, SaleHandover))
+                if isinstance(target, SaleHandover):
+                    # A new row can only tighten an existing manual sale.
+                    # Do not relax the stop from the first permit or restore
+                    # higher wattage during a second replan under the lock.
+                    if not (-command.power <= target.watts < 0 and target.target >= command.target_soc):
+                        raise CeasePower("plan")
+                    command = replace(command, power=-target.watts, target_soc=target.target)
+                    target = target.target
+                elif handover:
                     # Both permits passed. The second checked all live limits
                     # on this smaller (or equal) value while holding the lock.
                     # Neither the hardware target nor the lease may increase.

@@ -45,6 +45,10 @@ De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd st
 
 ## Wisseling van het plan en hervatten na 0 W
 
+**Handmatige bediening.** De planner kan de verwachte huisvraag bijstellen terwijl je **Laden**, **Ontladen**, **Rust** of **Verkopen** gebruikt. Die herberekening verandert je keuze niet. Bij verkoop uit de accu controleert de driver of dezelfde opdracht nog geldig is en of het vermogen ook binnen de actuele grenzen past. Bij **Alleen accuoverschot** kan de nieuwe raming de ruimte voor verkoop verkleinen. Een opdracht die je intussen hebt vervangen of gestopt krijgt geen nieuwe toestemming.
+
+**Automatische bediening.**
+
 EMHASS kan de verwachte afname bijstellen terwijl de driver een opdracht verwerkt. Als beide plannen ontladen voor het huis vragen, volgt de regeling het gemeten verbruik. Vanaf 0.6.5 hoeft een gewijzigde prognose dan niet altijd een tussenstap via 0 W te geven.
 
 Deze uitzondering geldt alleen voor een eigen, bevestigde ontlading in **Automatisch** met **Vooruit plannen** en netverkoop **Uit**. De regelaar toetst opnieuw of de gemeten huisvraag de opdracht dekt, het omvormervermogen overeenkomt en de ondergrenzen gelijk blijven. Het plan, de sessie, het profiel, het apparaat en alle stroom- en vermogensgrenzen moeten geldig blijven. Bij twijfel vervalt de uitzondering. Een overgang naar rust of laden blijft een reden om de eerdere ontlading te stoppen.
