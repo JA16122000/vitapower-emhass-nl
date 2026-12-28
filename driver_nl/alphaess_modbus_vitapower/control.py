@@ -85,6 +85,7 @@ class VitaPowerController:
         self.recent_dispatch_events = deque(maxlen=32)
         self.zero_transitions = {"soc": 0, "plan": 0, "ev": 0}
         self._holding_owned = None
+        self._charge_owned = None
         self._started = False
         self._stopping = False
         self._release_pending = True
@@ -330,10 +331,16 @@ class VitaPowerController:
                 power=0 if self.mode==MODE_OFF else self.setpoint
                 if duration<1:
                     raise HomeAssistantError('VitaPower: grant expired')
-                from .limits import permit, CeasePower
+                from .limits import permit, CeasePower, ChargeHandover
                 try:
                     substage = "first_permit"
                     target = permit(self,power)
+                    handover = isinstance(target, ChargeHandover)
+                    if handover:
+                        if not 0 < target.watts <= power:
+                            raise CeasePower("plan")
+                        self.setpoint = power = target.watts
+                        target = target.target
                     substage = "build_command"
                     if target is None:
                         if power > 0:
@@ -344,7 +351,22 @@ class VitaPowerController:
                             target = self.device.battery.soc
                     command=DispatchCommand(power=-power,target_soc=target,duration=duration)
                     stage = "submission"
-                    await self._submit(command)
+                    # A second replan during the pre-read can restore the old
+                    # watts. Still require the same live transfer at the lock.
+                    self._charge_owned = bus.owned if handover else None
+                    try:
+                        await self._submit(command)
+                    finally:
+                        self._charge_owned = None
+                    if handover or bus.last_ack_handover:
+                        # Shutdown or a concurrent release can revoke this
+                        # request while the hardware write is in flight.
+                        if epoch == self._epoch:
+                            self.setpoint = bus.last_ack_power
+                        event = self._record_event("charge_handover", stage,
+                                                   "first_permit" if handover else "second_permit",
+                                                   "plan", requested, started)
+                        event["confirmed_w"] = bus.last_ack_power
                 except CeasePower as end:
                     # Only neutralise OUR active transfer. EV priority may
                     # also keep an owned zero neutral instead of releasing

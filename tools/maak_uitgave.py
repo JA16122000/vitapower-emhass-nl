@@ -27,7 +27,7 @@ TESTS = (
     "test_driver_nl_install.py", "test_driver_read_only.py", "test_public_limits.py", "test_public_transport.py", "public_driver_core_smoke.py",
     "test_peak_evidence.py", "test_coffee_loop.py", "test_idle_import.py",
     "test_feedback_continuity.py", "test_continuity_diagnostics.py",
-    "test_appliance_cycles.py", "test_release_update.py",
+    "test_appliance_cycles.py", "test_release_update.py", "test_plan_reason.py",
     "core_smoke.py", "dashboard.mjs", "test_cards.py", "test_control.py", "test_driver_control.py", "test_driver_install.py", "test_driver_timing.py",
     "test_handleiding.py", "test_install.py", "test_market.py", "test_meters.py", "test_planner.py", "test_history_transition.py",
     "test_prices.py", "test_setup_checks.py", "test_setup_files.py", "test_setup_flow.py", "test_observations.py", "test_cycle.py",

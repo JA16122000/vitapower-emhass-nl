@@ -1,6 +1,14 @@
 # VitaPower bijwerken
 
-## Bijwerken naar 0.6.17
+## Bijwerken naar 0.6.18
+
+Maak vooraf een back-up en gebruik **VitaPower volledige installatie**. Deze versie vernieuwt ook de beheerde driver. Tijdens de update kan Home Assistant Core herstarten. Ververs daarna je dashboard. Bij **Accubediening** hoort **Pakket 0.6.18** te staan en bij **Technische informatie** zie je voor de eigen driver **VitaPower NL 0.6.18**. Bij 0.6.17 was de driverversie nog 0.6.14.
+
+Bij een wijziging van het geplande laadvermogen kan de regeling tijdens automatisch laden uit het net doorladen of het vermogen verlagen. De bestaande grenzen blijven gelden. Je hoeft hiervoor niets in te stellen. Controleer na de update of de metingen actueel zijn en het kwartierplan geldig is.
+
+In **Hulpmiddelen → Statussen** toont `sensor.vp_regelstatus` onder `last_plan_request` wanneer en waarom de automatisering de laatste planberekening aanvroeg. Een aanvraag kan ook worden afgewezen. Controleer daarom bij een onderbreking ook de actuele planstatus en het [teruggelezen vermogen](driver.md#diagnose-van-een-korte-onderbreking).
+
+## In 0.6.17
 
 Gebruik **VitaPower volledige installatie** om de regeling en de kaart samen bij te werken. Ververs daarna je dashboard en controleer of [Accubediening](dashboard.md#accubediening-met-zes-knoppen) **Pakket 0.6.17** toont. De eigen driver blijft **VitaPower NL 0.6.14**. Je hoeft geen grenzen te verlagen.
 
@@ -68,14 +76,14 @@ Een herstart onderbreekt een lopende cyclusmeting. De update kan eerdere, afgebr
 
 **Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38** omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.
 
-Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.17 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.18 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
 
 - **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
 - **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.
 - **Je kijkt alleen mee of gebruikt een andere driver.** De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je [VitaPower NL installeren of bijwerken](driver.md).
 - **Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.** Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.
 
-Controleer na afloop of **VitaPower volledige installatie** versie **0.6.17** toont. Onder **Vermogen setpoint** hoort het attribuut `driver` **VitaPower NL 0.6.14** te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.18** toont. Onder **Vermogen setpoint** hoort het attribuut `driver` **VitaPower NL 0.6.18** te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
 
 **Gebruik je eigen tussensensoren?** Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. [De juiste bronnen kiezen](compatibiliteit.md)
 

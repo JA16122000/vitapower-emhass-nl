@@ -55,6 +55,9 @@ command_line:
 # larger than Recorder's attribute limit. This observer never writes a command.
 template:
   - triggers:
+      - trigger: event
+        event_type: vitapower_plan_refresh_requested
+        id: plan_request
       - trigger: state
         entity_id: sensor.vp_plan
       - trigger: state
@@ -93,6 +96,53 @@ template:
           candidate_reason: '{{ snapshot.candidate_reason }}'
           candidate_generated_at: '{{ snapshot.candidate_generated_at }}'
           activation_reason: '{{ snapshot.activation_reason }}'
+          # Keep the request separate from the result. A queued call may start
+          # later than its trigger, and a failed solve can retain the old plan.
+          last_plan_request: >-
+            {% if trigger is defined and trigger.id|default('') == 'plan_request' %}
+              {% set d = trigger.event.data %}
+              {% set info = dict(reason=d.get('reason'), requested_at=d.get('requested_at'),
+                                 source=d.get('source')) %}
+              {% if info.reason == 'gewijzigde_vraag' %}
+                {# Evidence at dispatch, not a claim about the entire 20 s window.
+                   Use the corrected load of the active slot, not forecast_net_w. #}
+                {% set p = 'sensor.vp_plan' %}
+                {% set slots = state_attr(p,'slots') %}
+                {% set r = slots[0] if slots is sequence and slots and slots[0] is mapping else {} %}
+                {% set t = as_timestamp(info.requested_at,0) %}
+                {% set began = as_timestamp(state_attr(p,'solve_started_at'),0) %}
+                {% set end = as_timestamp(state_attr(p,'valid_until'),0) %}
+                {% set g = states('sensor.vp_grid_power')|float(none) %}
+                {% set b = states('sensor.vp_battery_power')|float(none) %}
+                {% set gt = state_attr('sensor.vp_grid_power','source_reported_ts')|float(0) %}
+                {% set bt = state_attr('sensor.vp_battery_power','source_reported_ts')|float(0) %}
+                {% set soc = states('sensor.vp_soc')|float(none) %}
+                {% set st = state_attr('sensor.vp_soc','source_reported_ts')|float(0) %}
+                {% set house = none %}
+                {% set delta = none %}
+                {% if is_state(p,'ready') and state_attr(p,'valid') == true and r.get('lookahead')
+                      and 0 < began and began + 45 <= t < end %}
+                  {% if g is number and b is number and r.get('load_w') is number and r.get('pv_w') is number
+                        and 0 <= t-gt <= 16 and 0 <= t-bt <= 16 and (gt-bt)|abs <= 5 %}
+                    {% set house = g+b-r.load_w+r.pv_w %}
+                  {% endif %}
+                  {% if soc is number and r.get('soc_start_pct') is number and r.get('soc_end_pct') is number
+                        and 0 <= t-st <= 300 %}
+                    {% set delta = soc-r.soc_start_pct-(r.soc_end_pct-r.soc_start_pct)*(t-began)/(end-began) %}
+                  {% endif %}
+                {% endif %}
+                {% set h = house is number and house|abs >= 500 %}
+                {% set s = delta is number and delta|abs >= 2 %}
+                {% set info = dict(info, deviation_at_request='beide' if h and s else
+                     'huisvraag' if h else 'soc' if s else 'onbekend',
+                     house_delta_w=house|round(1) if house is number else none,
+                     soc_delta_pct=delta|round(3) if delta is number else none) %}
+              {% endif %}
+              {{ info }}
+            {% elif this is defined and this is not none and not this.attributes.get('restored')
+                    and trigger is defined and trigger.platform|default('') != 'homeassistant' %}
+              {{ this.attributes.get('last_plan_request') }}
+            {% else %}{{ none }}{% endif %}
           solve_started_at: '{{ snapshot.solve_started_at }}'
           valid_until: '{{ snapshot.valid_until }}'
           handover: '{{ snapshot.handover }}'
@@ -146,20 +196,25 @@ automation:
       - trigger: time_pattern
         minutes: "/5"
         seconds: 2
+        id: periodiek
       # Prepare the following row before the old quarter expires. One writer
       # keeps applying live limits while the calculation runs in the background.
       - trigger: time_pattern
         minutes: 14
         seconds: 30
+        id: volgend_kwartier
       - trigger: time_pattern
         minutes: 29
         seconds: 30
+        id: volgend_kwartier
       - trigger: time_pattern
         minutes: 44
         seconds: 30
+        id: volgend_kwartier
       - trigger: time_pattern
         minutes: 59
         seconds: 30
+        id: volgend_kwartier
       - trigger: time_pattern
         seconds: 22
         id: inhalen
@@ -199,12 +254,15 @@ automation:
       - trigger: state
         entity_id: sensor.vp_bediening
         attribute: minimum_pct
+        id: reserve
       - trigger: state
         entity_id: sensor.vp_prices
         attribute: slots
+        id: prijzen
       - trigger: state
         entity_id: sensor.vp_prices
         attribute: source
+        id: prijsbron
       - trigger: state
         entity_id:
           - input_text.vp_plan_session
@@ -218,12 +276,15 @@ automation:
           - input_select.vp_strategy
           - input_number.vp_avondbuffer_kwh
         to:
+        id: sessie_of_instelling
       - trigger: state
         entity_id: input_boolean.vp_control_enabled
         to: 'on'
+        id: sturing_ingeschakeld
       - trigger: state
         entity_id: input_select.vp_mode
         to: Automatisch
+        id: automatisch
     conditions:
       - condition: template
         value_template: >-
@@ -256,6 +317,14 @@ automation:
                 not needed.after <= began <= now_s or now_s >= as_timestamp(state_attr(p,'valid_until'),0)) }}
           {% else %}{{ true }}{% endif %}
     actions:
+      # Only successful admission to the queue reaches this point. Emit a
+      # diagnostic, never use its contents to grant or renew a power request.
+      - event: vitapower_plan_refresh_requested
+        continue_on_error: true
+        event_data:
+          reason: "{{ trigger.id | default('handmatig') if trigger is defined else 'handmatig' }}"
+          source: "{{ trigger.entity_id | default(none) if trigger is defined else none }}"
+          requested_at: "{{ now().isoformat() }}"
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.vp_plan

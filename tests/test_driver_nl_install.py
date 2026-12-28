@@ -66,6 +66,16 @@ class DriverMigration(unittest.TestCase):
                       (NL / DOMAIN / "WIJZIGINGEN.txt").read_text(encoding="utf-8"))
 
     def test_previous_release_and_complete_history_stay_recognizable(self):
+        # The previous four packages all used the same managed 0.6.14 driver.
+        prefix = "driver/nl/" + DOMAIN + "/"
+        catalogue = self.nl["fingerprints"]()
+        for version in ("0.6.14", "0.6.15", "0.6.16", "0.6.17"):
+            with self.subTest(package=version):
+                original = json.loads((ROOT / f"tools/distributie-{version}.json").read_bytes())
+                driver = {name.removeprefix(prefix): digest for name, digest in original.items()
+                          if name.startswith(prefix)}
+                self.assertGreater(len(driver), 20)
+                self.assertEqual(catalogue["VitaPower NL 0.6.14 met opstartbeveiliging 1"], driver)
         # Both 0.6.12 and 0.6.13 shipped exactly this managed NL driver.
         previous_nl = json.loads((ROOT / "tools/distributie-0.6.12.json").read_bytes())
         nl_prefix = "driver/nl/" + DOMAIN + "/"

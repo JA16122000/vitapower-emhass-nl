@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from modbus_connection import ModbusError
 from .passive import ReadOnlyBus
 from .vendor.alphaess_modbus_vitapower.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,permit,require
+from .limits import CeasePower,ChargeHandover,permit,require
 
 
 def _number(value):
@@ -124,7 +124,8 @@ class DispatchTrace:
                     break
 
     def capture(self, ctrl, previous, command, start, before, pre_at, pre_clock,
-                after, wrote, outcome, stage):
+                after, wrote, outcome, stage, *, wait_started=None, write_started=None,
+                readback_started=None, readback_done=None):
         """A lost grant is observed only at pre-read. Its end time and cause are unknown."""
         now = monotonic()
         elapsed = pre_clock - self._ack_at if pre_clock is not None and self._ack_at is not None else None
@@ -139,6 +140,12 @@ class DispatchTrace:
             stamp = _number(captured.get(group))
             return round(1000 * (now - stamp), 1) if stamp is not None and stamp <= now else None
 
+        def phase_ms(begin, end):
+            # Interrupted phases run until capture. Skipped phases have no duration.
+            if begin is None:
+                return None
+            return round(1000 * ((now if end is None else end) - begin), 1)
+
         valid = type(command) is DispatchCommand
         same = (valid and previous is not None and previous.power == command.power
                 and previous.soc_raw == command.soc_raw)
@@ -149,6 +156,12 @@ class DispatchTrace:
             "pre_at": _stamp(pre_at) if pre_at is not None else None,
             "at": _stamp(wall), "stage": stage, "outcome": outcome,
             "elapsed_ms": round(1000 * (now-start), 1), "write_attempted": wrote,
+            # elapsed_ms still starts after acquiring the bus.
+            "bus_wait_ms": phase_ms(wait_started, start),
+            "pre_read_ms": phase_ms(start, pre_clock),
+            "checks_ms": phase_ms(pre_clock, write_started),
+            "write_ms": phase_ms(write_started, readback_started),
+            "readback_ms": phase_ms(readback_started, readback_done),
             "previous_w": -previous.power if previous is not None else None,
             "target_pct": previous.target_soc if previous is not None else None,
             "previous_duration_s": previous.duration if previous is not None else None,
@@ -215,6 +228,7 @@ class ManagedBus(ReadOnlyBus):
         self.released=0
         self.rejected=0
         self.last_ack_ms=None
+        self.last_ack_handover=False
         self.last_ack_power=None
         self.last_ack_command=None
         self.shortened_dispatches=0
@@ -251,12 +265,14 @@ class ManagedBus(ReadOnlyBus):
     async def submit(self,command):
         """Only dispatch and releasing our own grant may reach FC16."""
         self.submit_step = "bus_wait"
+        wait_started = monotonic()
         async with self._io:
             require(not self._closed and self.controller is not None, 'link closed')
             ctrl=self.controller
             start=monotonic()
             previous = self.last_ack_command
             current = reply = pre_at = pre_clock = None
+            write_started = readback_started = readback_done = None
             writes = self.dispatch_writes
             outcome = "failed"
             try:
@@ -273,9 +289,12 @@ class ManagedBus(ReadOnlyBus):
                     if current[0]!=0:
                         self.dispatch_writes += 1
                         self.submit_step = "release_write"
+                        write_started = monotonic()
                         await self._writer.write_registers(DISPATCH_ADDRESS,list(STOP_REGISTERS))
                         self.submit_step = "release_readback"
+                        readback_started = monotonic()
                         reply=await self._readback()
+                        readback_done = monotonic()
                         if reply[0]!=0:
                             raise ModbusError('Release unconfirmed')
                     self.owned=self.pending=None
@@ -307,6 +326,14 @@ class ManagedBus(ReadOnlyBus):
                 # The hardware stop encoded before waiting for the bus must
                 # still match the current policy and the live BMS cutoffs.
                 target = permit(ctrl,-command.power)
+                handover = isinstance(target, ChargeHandover)
+                if handover:
+                    # Both permits passed. The second checked all live limits
+                    # on this smaller (or equal) value while holding the lock.
+                    # Neither the hardware target nor the lease may increase.
+                    require(0 < target.watts <= -command.power, 'request superseded')
+                    command = replace(command, power=-target.watts)
+                    target = target.target
                 require(target is None or target == command.target_soc, 'request superseded')
                 self.submit_step = "remaining_time"
                 # A slow pre-read can consume whole seconds. Narrow only the
@@ -321,9 +348,12 @@ class ManagedBus(ReadOnlyBus):
                 self.pending=tuple(words[:9])
                 self.dispatch_writes += 1
                 self.submit_step = "write"
+                write_started = monotonic()
                 await self._writer.write_registers(DISPATCH_ADDRESS,list(words))
                 self.submit_step = "readback"
+                readback_started = monotonic()
                 reply=await self._readback()
+                readback_done = monotonic()
                 self.submit_step = "match_ack"
                 if reply!=self.pending:
                     raise ModbusError('Dispatch readback mismatch')
@@ -335,6 +365,7 @@ class ManagedBus(ReadOnlyBus):
                 self.last_ack_command = command
                 self.last_ack_ms=round((monotonic()-start)*1000,1)
                 self.last_ack_power=-command.power
+                self.last_ack_handover = handover
                 outcome = "accepted"
             except BaseException as error:
                 if isinstance(error, CeasePower):
@@ -347,7 +378,9 @@ class ManagedBus(ReadOnlyBus):
                     self.dispatch_trace.capture(ctrl, previous, command, start, current,
                                                 pre_at, pre_clock, reply,
                                                 self.dispatch_writes != writes,
-                                                outcome, self.submit_step)
+                                                outcome, self.submit_step,
+                                                wait_started=wait_started, write_started=write_started,
+                                                readback_started=readback_started, readback_done=readback_done)
                 except Exception:
                     # Never replace a transport result or cancel a valid release.
                     self.dispatch_trace.counters["observer_errors"] += 1

@@ -44,6 +44,14 @@ class CeasePower(HomeAssistantError):
     """Normal end of an existing own transfer. Never authorizes another load."""
 
 
+@dataclass(frozen=True)
+class ChargeHandover:
+    """A validated, possibly narrower command within the original lease."""
+
+    watts: int
+    target: float
+
+
 class ChargeRestriction(HomeAssistantError):
     """Report only fixed limit names and whole watts from the rejecting check."""
 
@@ -552,6 +560,41 @@ def _continues_house_load(ctrl, grant, current, power):
     return finite(received) and 0 <= monotonic() - received <= 2.5
 
 
+def _continued_charge(ctrl, grant, current, power, row, op):
+    """Reconcile only an established scheduled charge. Never start or raise it."""
+    bus = ctrl.device.modbus_unit
+    if not (grant[7] is True and grant[9:] == current[9:]
+            and all(10 <= ctx[8] <= MAX_CHARGE_W for ctx in (grant, current))
+            and getattr(ctrl, "_charge_owned", None) in (None, bus.owned)
+            and all(finite(v) and 0 <= v < 100 for v in current[11:13])
+            and row["power_w"] == current[8] and time() < timestamp(row["end"])
+            and not op.get("active") and not op.get("recovery_w")
+            and ctrl.mode == "on" and bus.owned is not None and bus.pending is None
+            and type(bus.last_ack_power) is int and 0 < power <= bus.last_ack_power <= MAX_CHARGE_W
+            and power <= grant[8] and ctrl.device.dispatch_command is not None):
+        raise CeasePower("plan")
+    policy = ctrl.hass.states.get("input_select.vp_netverkoop")
+    received = ctrl.readings.data.captured_s.get("inverter")
+    if not (policy and policy.state == "Uit" and not policy.attributes.get("restored")
+            and timestamp(policy.last_changed) <= ctrl._issued_wall <= time()
+            and finite(received) and 0 <= monotonic() - received <= 2.5):
+        raise CeasePower("plan")
+    watts = floor(min(power, current[8]) / 10) * 10
+    if watts < 10:
+        raise CeasePower("plan")
+    for name in ("vp_charge_limit_w", "vp_branch_limit_a", "vp_main_limit_a",
+                 "vp_app_charge_limit_w", "vp_avondbuffer_kwh"):
+        setting = ctrl.hass.states.get("input_number." + name)
+        if setting and timestamp(setting.last_changed) > ctrl._issued_wall:
+            raise CeasePower("plan")
+    app = "input_number.vp_app_charge_limit_w"
+    if ctrl.hass.states.get(app) is not None:
+        limit = value(ctrl.hass, app, MAX_CHARGE_W)
+        if limit != 0 and watts > limit:
+            raise CeasePower("plan")
+    return watts
+
+
 def permit(ctrl, power):
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     cfg = ctrl.entry.runtime_data.settings
@@ -589,17 +632,22 @@ def permit(ctrl, power):
                 "sale not requested")
     # Revalidate after the firmware wait and again after the bus readback.
     # Zero-power and release paths remain independent of a prior power grant.
-    recheck_house = False
+    recheck_house = recheck_charge = False
     if power:
         grant, current = ctrl._grant_context, ctrl._request_context()
         require(current[3][1] == (wizard.entry_id, wizard.data.get("profile_revision"), profile.name),
                 "profile changed")
         if (mode == "Automatisch" and grant and len(grant) == len(current) == 13
-                and grant[:8] == current[:8] and grant != current
+                and grant[:8] == current[:8]
+                and (grant != current or getattr(ctrl, "_charge_owned", None) is not None)
                 and all(finite(ctx[8]) for ctx in (grant, current))):
-            if not _continues_house_load(ctrl, grant, current, power):
+            if power > 0:
+                power = _continued_charge(ctrl, grant, current, power, row, op)
+                recheck_charge = True
+            elif _continues_house_load(ctrl, grant, current, power):
+                recheck_house = True
+            else:
                 raise CeasePower("plan")
-            recheck_house = True
         else:
             require(grant is not None and grant == current, "power request superseded")
     b, inv = dev.battery, dev.inverter
@@ -660,6 +708,14 @@ def permit(ctrl, power):
         return value(h, hw[key], 50000, 16, "W") if hw.get(key) else profile.ceiling_w
     extra_in, extra_out = optional("charge_ac_limit"), optional("discharge_ac_limit")
     require(min(extra_in, extra_out) >= 0, "invalid AC limits")
+    if recheck_charge:
+        # P1 identity and consistency were checked above. A stale or still
+        # ramping AC sample must not inflate the calculated grid headroom.
+        measured = [float(state(h, eid).attributes["source_reported_ts"]) for eid, *_ in P1.values()]
+        if not (all(0 <= time() - at <= 2.5 for at in measured)
+                and inv.ac_power < 0 and abs(inv.ac_power + dev.modbus_unit.last_ack_power) <= 45
+                and dev.dispatch_command.target_soc == floor(high*2.5)/2.5):
+            raise CeasePower("plan")
     if recheck_house:
         # p1() has already verified the identity, units and timestamps.
         # No implied export: never ask for more than fresh measured demand.
@@ -678,6 +734,8 @@ def permit(ctrl, power):
                         branch=line, grid=budget - base)
         if not power <= min(ceilings.values()):
             raise ChargeRestriction(**ceilings)
+        if recheck_charge:
+            return ChargeHandover(power, floor(high*2.5)/2.5)
     else:
         require(b.soc > low and mode in ("Automatisch", "Ontladen", "Verkopen")
                 and -power <= min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base),
