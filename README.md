@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.18**.
+De huidige pakketversie is **0.6.19**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,11 +23,11 @@ De huidige pakketversie is **0.6.18**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.18 · Minder laadpauzes bij een nieuw plan
+## Nieuw in 0.6.19 · Handmatige bediening bij een nieuw plan
 
-Verandert tijdens automatisch laden uit het net alleen het geplande vermogen? Dan kan VitaPower doorladen of direct terugregelen zonder eerst naar 0 W te gaan. Beide veiligheidscontroles blijven gelden. Bij **VP regelstatus** kun je terugzien waarom de planner een nieuwe berekening aanvroeg.
+VitaPower controleert bij een nieuw plan of je opdracht voor laden, ontladen, rust of verkopen kan doorlopen. Je doel en eindtijd blijven staan. Bij verkoop zie je vóór de start wat een opdracht tegenhoudt. Extra diagnose laat zien welke meting is weggevallen en wanneer die terugkwam.
 
-[Wanneer kan de accu doorladen?](docs/releases/0.6.18.md) · [Bijwerken](docs/bijwerken.md)
+[Wat verandert er voor jou?](docs/releases/0.6.19.md) · [Bijwerken](docs/bijwerken.md)
 <!-- vp-news:end -->
 
 <details>
@@ -65,6 +65,12 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 </details>
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
+
+## Nieuw in 0.6.18 · Minder laadpauzes bij een nieuw plan
+
+Verandert tijdens automatisch laden uit het net alleen het geplande vermogen? Dan kan VitaPower doorladen of direct terugregelen zonder eerst naar 0 W te gaan. Beide veiligheidscontroles blijven gelden. Bij **VP regelstatus** kun je terugzien waarom de planner een nieuwe berekening aanvroeg.
+
+[Wanneer kan de accu doorladen?](docs/releases/0.6.18.md) · [Bijwerken](docs/bijwerken.md)
 
 ## Nieuw in 0.6.17 · Als de omvormer ontladen bevestigt maar geen stroom levert
 

@@ -97,7 +97,7 @@ class UpstreamReleaseTest(unittest.TestCase):
                     self.assertFalse(out.exists())
 
     def test_readme_keeps_each_stable_release_once_in_numeric_order(self):
-        # A beta proposal changes the package line, not the stable news.
+        # The latest stable release must be above the dashboard, earlier releases below.
         stable = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
         versions = [p.stem for p in (ROOT / "docs/releases").glob("*.md")
                     if stable.fullmatch(p.stem) and release.parts(p.stem) >= (0, 6, 14, 0)]
@@ -135,7 +135,19 @@ class UpstreamReleaseTest(unittest.TestCase):
 
     def test_workflow_publishes_betas_as_prereleases_after_calendar_check(self):
         workflow = (ROOT / ".github/workflows/controle.yml").read_text(encoding="utf-8")
-        self.assertIn('flags+=(--prerelease)', workflow)
+        self.assertIn("if: github.event_name == 'push' && github.repository == 'JA16122000/vitapower-emhass-nl' "
+                      "&& github.ref == 'refs/heads/beta/0.6.19b1'", workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn('needs: [controle, hacs, hassfest]', workflow)
+        self.assertIn('[[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]', workflow)
+        for branch in ("0.6.19b2", "0.6.19b3", "0.6.19b4"):
+            self.assertNotIn(f"refs/heads/beta/{branch}", workflow)
+        self.assertEqual(release.read_json(ROOT / release.MANIFEST)["version"], "0.6.19")
+        self.assertEqual(release.read_json(ROOT / "driver_nl" / release.DOMAIN / "manifest.json")["version"], "0.6.19")
+        self.assertIn('flags=(--prerelease --latest=false)', workflow)
+        self.assertIn('.prerelease == true and .draft == false', workflow)
+        self.assertIn('git/ref/tags/$version', workflow)
+        self.assertIn('releases/latest', workflow)
         self.assertIn('"${flags[@]}" --title', workflow)
         self.assertLess(workflow.index('--github-notes "$notes"'), workflow.index('gh release create "$version"'))
         self.assertNotIn('flags+=(--latest)', workflow)

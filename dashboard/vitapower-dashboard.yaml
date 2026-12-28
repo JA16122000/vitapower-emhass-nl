@@ -130,7 +130,19 @@ views:
                 conditions:
                   - condition: state
                     entity: input_text.vp_kookstatus
-                    state: [unknown, '']
+                    state: unknown
+                row:
+                  type: button
+                  entity: input_text.vp_kookstatus
+                  name: Kooksensor nog niet ingesteld
+                  icon: mdi:stove
+                  action_name: Instellen
+                  tap_action: {action: more-info}
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state: ''
                 row:
                   type: button
                   entity: input_text.vp_kookstatus
@@ -178,6 +190,39 @@ views:
                 name: Teruggelezen waarde (ruw)
               - entity: sensor.vp_p1_status
                 name: P1-meting
+              - type: section
+                label: Diagnose en hulp van AlphaESS
+              - entity: input_boolean.vp_extra_diagnostiek
+                name: Extra registers uitlezen
+              - entity: sensor.vp_kalibratieoverdracht
+                name: Overdracht
+              - type: conditional
+                conditions:
+                  - entity: input_boolean.vp_calibration_hold
+                    state: 'off'
+                row:
+                  type: button
+                  name: Vrijhouden voor AlphaESS
+                  action_name: Vrijgeven
+                  tap_action:
+                    action: perform-action
+                    perform_action: input_boolean.turn_on
+                    target: {entity_id: input_boolean.vp_calibration_hold}
+                    confirmation:
+                      text: HA stopt de eigen sturing. De accu kan zelfstandig laden of ontladen. Dit start geen kalibratie. Doorgaan?
+              - type: conditional
+                conditions:
+                  - entity: input_boolean.vp_calibration_hold
+                    state: 'on'
+                row:
+                  type: button
+                  name: AlphaESS is klaar
+                  action_name: Afronden
+                  tap_action:
+                    action: perform-action
+                    perform_action: script.vp_finish_calibration
+                    confirmation:
+                      text: Heeft AlphaESS de opdracht beëindigd? De fysieke sturing blijft uit tot je die zelf weer inschakelt.
               - type: section
                 label: Energy Life · alleen voor planning
               - entity: input_number.vp_app_charge_limit_w

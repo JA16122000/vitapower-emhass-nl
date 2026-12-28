@@ -10,7 +10,13 @@ De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, me
 
 Vanaf **0.5.0b27** krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.
 
-Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je **Instellen** om een binary_sensor te koppelen, of gebruik je **Koken klaar voor vandaag**.
+Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar.
+
+### Eerste keer verkopen
+
+Controleer je teruglevertarief en kies bij **Prijsbron en regeling** voor **Alleen met knop**. Staat er **Kooksensor nog niet ingesteld**? Via **Instellen** kun je een `binary_sensor` koppelen. Heb je geen kooksensor, open dan bij **Accubediening** het venster **Verkopen** en kies eenmalig **Geen kooksensor gebruiken**. Dat kan in de stand **Automatisch** zonder lopende opdracht. Deze keuze slaat alleen je voorkeur op. Je controleert voortaan zelf of je klaar bent met koken en bevestigt de verkoop apart met **Start nu**.
+
+Een verkoopkans in de grafiek geeft aan dat de planner een overschot verwacht. Bij een blokkade staat de reden in het verkoopvenster. Een gekoppelde kooksensor moet bereikbaar zijn en minstens vijf minuten uit staan. **Koken klaar voor vandaag** meldt het einde van het koken voor automatische verkoop en vervangt de keuze voor een kooksensor niet.
 
 Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.
 
@@ -52,6 +58,8 @@ type: custom:vitapower-bediening
 3. Kies een vermogen in watt (W) en één of meer eindvoorwaarden. Een hoeveelheid in kilowattuur (kWh) is de geladen energie aan de AC-zijde of de gemeten teruglevering op de P1-meter, inclusief aanwezige zonneproductie. Eindtijd volgt de tijdzone van Home Assistant. **Einde van dit kwartier** betekent de eerstvolgende kwartiergrens. De eerste bereikte grens stopt de opdracht, uiterlijk na 24 uur. Het apparaat rapporteert de acculading in stappen van 0,4 procentpunt. Controleer het getoonde doel voordat je start.
 4. Controleer de instellingen. Druk op **Start nu** om te beginnen. **Sluiten** verstuurt niets. Bij een actieve opdracht staat er **Opdracht vervangen**. Als een blokkade geldt, lees je de reden in het venster. De voortgang toont onder meer het gemeten vermogen, de energie en een kosten- of opbrengstindicatie. De kostenschatting telt bij laden alleen het gemeten netaandeel mee. De verkoopindicatie gebruikt de netto teruglevering en het teruglevertarief. Ook de resterende tijd is een schatting. **Aanpassen** opent een vervangende opdracht waarvan tijd en hoeveelheid opnieuw beginnen. **Stoppen** hervat de automatische planning. Na een herstart wordt een tijdelijke opdracht niet opnieuw gestart.
 
+Een nieuw automatisch plan verandert je handmatige keuze niet. De regeling controleert opnieuw of je opdracht nog geldig is. Als de beschikbare ruimte kleiner wordt, kan het vermogen afnemen. Het oorspronkelijke doel en de eindtijd blijven gelden. Bij een stop toont de kaart waar mogelijk welke voorwaarde wegviel.
+
 Wil je kort bijladen? Kies **Laden**, **Zon en net**, 800 W en een haalbaar doel boven de huidige lading, bijvoorbeeld 60%. Wis het aantal minuten of vul een extra tijdslimiet in. Controleer de actuele acculading voor je begint.
 
 ### Het laaddoel kiezen
@@ -70,7 +78,9 @@ Gebruik je de actie `vitapower_setup.opdracht`? Het dashboard stuurt voor de ext
 
 **100 Wh is 0,1 kWh.** Bij 800 W gedurende 15 minuten kun je bij constant vermogen 0,2 kWh laden. Bij een mogelijk te grote hoeveelheid vraagt de kaart om bevestiging. De kaart gebruikt ook de geschatte ruimte in de accu als de capaciteit bekend is. Energie op de AC-zijde en energie die de accu opslaat kunnen door verliezen verschillen. Bij verkoop telt ook de zonnestroom die het net op gaat mee. Een bevestiging wordt niet in de snelkeuze bewaard. Controleer het doel na een wijziging opnieuw.
 
-**Aanpassen → Opdracht vervangen** houdt bij dezelfde richting het totaal van de sessie bij. De kaart laat dan de huidige opdracht én de hele sessie zien. Als je na 0,12 kWh de opdracht vervangt en nog 0,08 kWh laadt, is het totaal 0,20 kWh. De nieuwe energiegrens en tijdslimiet gelden voor de vervangende opdracht. Na afloop zie je het laatste resultaat met het sessietotaal. Een nieuwe losse opdracht, een andere richting of herstart begint een nieuwe telling. Vermogen na afloop telt niet mee.
+**Aanpassen → Opdracht vervangen** houdt bij dezelfde richting het totaal van de sessie bij. De kaart laat dan de huidige opdracht én de hele sessie zien. Als je na 0,12 kWh de opdracht vervangt en nog 0,08 kWh laadt, is het totaal 0,20 kWh. De nieuwe energiegrens en tijdslimiet gelden voor de vervangende opdracht. Na afloop zie je het laatste resultaat met het sessietotaal. Een nieuwe losse opdracht, een andere richting of herstart begint een nieuwe telling.
+
+Bij **Alleen met knop** kan het totaal na verkoop uit de accu nog maximaal 15 seconden oplopen terwijl de omvormer zijn vermogen afbouwt. De regeling gebruikt daarvoor de gemeten netto teruglevering en het AC-vermogen van de omvormer. Er wordt geen extra verkoop gestart. Zodra een nieuwe opdracht begint, stopt deze meting. Bij ontbrekende metingen kan het totaal onvolledig zijn.
 
 Voor een interval dat over de kwartiergrens loopt, verdeelt VitaPower het netaandeel naar de meettijden. Een tarief uit een nieuw geldig plan van dezelfde bron kan binnen de eerste 60 seconden van dat kwartier de ontbrekende kosten of opbrengst aanvullen. Een onbetrouwbare prijs blijft onbekend. De kWh-meting gaat door.
 
@@ -274,7 +284,19 @@ entities:
     conditions:
       - condition: state
         entity: input_text.vp_kookstatus
-        state: [unknown, '']
+        state: unknown
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Kooksensor nog niet ingesteld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: ''
     row:
       type: button
       entity: input_text.vp_kookstatus
@@ -322,6 +344,39 @@ entities:
     name: Teruggelezen waarde (ruw)
   - entity: sensor.vp_p1_status
     name: P1-meting
+  - type: section
+    label: Diagnose en hulp van AlphaESS
+  - entity: input_boolean.vp_extra_diagnostiek
+    name: Extra registers uitlezen
+  - entity: sensor.vp_kalibratieoverdracht
+    name: Overdracht
+  - type: conditional
+    conditions:
+      - entity: input_boolean.vp_calibration_hold
+        state: 'off'
+    row:
+      type: button
+      name: Vrijhouden voor AlphaESS
+      action_name: Vrijgeven
+      tap_action:
+        action: perform-action
+        perform_action: input_boolean.turn_on
+        target: {entity_id: input_boolean.vp_calibration_hold}
+        confirmation:
+          text: HA stopt de eigen sturing. De accu kan zelfstandig laden of ontladen. Dit start geen kalibratie. Doorgaan?
+  - type: conditional
+    conditions:
+      - entity: input_boolean.vp_calibration_hold
+        state: 'on'
+    row:
+      type: button
+      name: AlphaESS is klaar
+      action_name: Afronden
+      tap_action:
+        action: perform-action
+        perform_action: script.vp_finish_calibration
+        confirmation:
+          text: Heeft AlphaESS de opdracht beëindigd? De fysieke sturing blijft uit tot je die zelf weer inschakelt.
   - type: section
     label: Energy Life · alleen voor planning
   - entity: input_number.vp_app_charge_limit_w
@@ -389,3 +444,11 @@ Bij de snelle driver geldt tijdens het meten en het bevestigen van 100% een maxi
 Ziet de controleklok de vertraging al vóór het nieuwe rapport, dan vermeldt `pending_idle_gap_since` het tijdstip van de laatste meting. Na een geaccepteerd interval van meer dan drie seconden toont `last_idle_gap` de duur, beide vermogens, het accupercentage en het tijdstip van herstel. De meter telt over dit interval geen energie mee. Bij een te late meting of een verandering buiten deze voorwaarden vervalt de uitzondering.
 
 Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont `interrupted_cycle` het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.
+
+## Extra diagnose en kalibratie
+
+In **Prijsbron en regeling** kun je extra registers laten uitlezen. De afzonderlijke sensoren staan bij het apparaat. **Vrijhouden voor AlphaESS** schakelt de fysieke regeling uit en geeft een eigen opdracht terug. Gebruik dit alleen na overleg met AlphaESS. Wacht op **Vrij voor AlphaESS**. Na bevestiging van AlphaESS kun je afronden zodra de omvormer weer vrij is. De fysieke regeling blijft uit tot je die zelf inschakelt. Een nieuwe waarde van het kalibratieregister verandert hier niets aan.
+
+[Toelichting bij de metingen](driver.md#extra-registers)
+
+Bij een nieuw plan blijft je handmatige keuze leidend zolang de actuele grenzen dat toelaten. De kaart toont waar mogelijk de reden van een stop. Met **Alleen met knop** kan de geschatte opbrengst ook de gemeten afbouw van een accuverkoop bevatten, tot maximaal 15 seconden na afloop. De opdracht eindigt op tijd.

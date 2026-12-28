@@ -309,6 +309,13 @@
           "host": "Lokaal IP-adres van de VitaPower",
           "confirm": "De Modbus-verbinding is vrij. Installeer de driver en het dashboard voor alleen uitlezen."
         }
+      },
+      "legacy_update": {
+        "title": "Oude drivermelding uitschakelen",
+        "description": "VitaPower NL beheert je accudriver. De afzonderlijke update van **onsmam/HA-Alphaess-vitapower** kan dezelfde bestanden overschrijven.\n\nHome Assistant schakelt alleen `{entity_id}` uit, ook voor toekomstige versies. De accusturing en **VitaPower volledige installatie** blijven werken. De vermelding kan in de Marktplaats blijven staan. Installeer of verwijder die daar niet.\n\nGa je later terug naar de oorspronkelijke driver? Schakel de entiteit dan weer in via **Instellingen → Apparaten en diensten → Entiteiten**.",
+        "data": {
+          "confirm": "Alleen deze oude update-entiteit uitschakelen"
+        }
       }
     },
     "error": {
@@ -370,7 +377,10 @@
       "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap.",
       "read_only_existing": "Er is al een koppeling of een regeling aanwezig. Deze blijft ongewijzigd. Kies het statusdashboard om bestaande metingen te bekijken.",
       "read_only_conflict": "De wizard kon de bestanden of driver niet veilig plaatsen. Controleer je bestaande installatie en dashboardconfiguratie.",
-      "ev_profile": "Controleer eerst het aansluitprofiel en de P1-metingen via Mijn opstelling, meters en planner instellen. De laadpaalinstellingen zijn niet gewijzigd."
+      "ev_profile": "Controleer eerst het aansluitprofiel en de P1-metingen via Mijn opstelling, meters en planner instellen. De laadpaalinstellingen zijn niet gewijzigd.",
+      "legacy_changed": "De installatie of de update is gewijzigd of kon niet worden gecontroleerd. Open de installatiehulp opnieuw.",
+      "legacy_cancelled": "Je hebt niets gewijzigd.",
+      "legacy_disabled": "De oude update-entiteit is uitgeschakeld. Gebruik VitaPower volledige installatie voor volgende updates."
     },
     "create_entry": {
       "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan **Configuratie controleren** en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren.",
@@ -401,7 +411,8 @@
         "monitor": "Meekijken met een statusdashboard",
         "guided": "Planning en lokale sturing voorbereiden",
         "status": "Alleen de installatiecheck toevoegen",
-        "observations": "Metingen en virtueel advies"
+        "observations": "Metingen en virtueel advies",
+        "legacy_update": "Oude drivermelding uitschakelen"
       }
     },
     "existing_route": {
@@ -412,7 +423,8 @@
         "manage": "Pakketbestanden en dashboard bijwerken",
         "status": "Alleen de installatiecheck bekijken",
         "observations": "Metingen en virtueel advies",
-        "ev_priority": "Laadpaalvoorrang instellen"
+        "ev_priority": "Laadpaalvoorrang instellen",
+        "legacy_update": "Oude drivermelding uitschakelen"
       }
     },
     "after_install": {

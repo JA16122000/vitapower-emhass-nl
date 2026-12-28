@@ -42,6 +42,8 @@ def _failure_kind(error: BaseException) -> str:
             "profile changed", "price source changed", "plan superseded", "no release",
             "no grid headroom", "invalid AC limits", "AC supply", "identity mismatch",
             "unconfirmed profile", "invalid battery data", "invalid command", "ev",
+            "sale not requested", "sale unavailable", "export restricted",
+            "cooker active", "cooker unknown", "invalid operation",
         }:
             return reason
         return "HomeAssistantError"
@@ -86,6 +88,8 @@ class VitaPowerController:
         self.zero_transitions = {"soc": 0, "plan": 0, "ev": 0}
         self._holding_owned = None
         self._charge_owned = None
+        self._sale_owned = None
+        self._sale_ack = None
         self._started = False
         self._stopping = False
         self._release_pending = True
@@ -117,6 +121,7 @@ class VitaPowerController:
         """Invalidate queued service calls as well as the last power request."""
         self._epoch += 1
         self._grant_context = None
+        self._sale_ack = None
         self.identity_finished()
         self._expires = 0.0
         self._operation_end = None
@@ -161,6 +166,13 @@ class VitaPowerController:
                 (marker("input_select.vp_strategy"), profile_context(self.hass), intent))
         if mode[0] not in ("Automatisch", "Verkopen"):
             return base
+        if mode[0] == "Verkopen":
+            # A changed forecast is not a changed user request. Pin the
+            # authorisation, including the separate legacy quarter button.
+            button = None if intent and intent[0] is True else marker("input_button.vp_netexport_kwartier")
+            sale = (marker("input_select.vp_netverkoop"), marker("input_text.vp_kookstatus"), button,
+                    operation.attributes.get("energy_kwh") if operation else None)
+            base = base[:3] + (base[3] + (sale,),)
         plan = self.hass.states.get("sensor.vp_plan")
         attrs = getattr(plan, "attributes", {})
         # No copying of price series or full plans. An unusual plan shape can
@@ -186,11 +198,18 @@ class VitaPowerController:
         row = rows[0]
         economic = row.get("lookahead") is True
         watts = row.get("power_w")
-        return base + (attrs.get("session_id"), attrs.get("installation_profile"),
+        context = base + (attrs.get("session_id"), attrs.get("installation_profile"),
                        attrs.get("price_source"), economic, watts,
                        None if economic else row.get("band"),
                        row.get("solar_charge_soc_limit") if watts == 0 else None,
                        row.get("solver_min_soc_pct"), row.get("peak_min_soc_pct"))
+        if mode[0] == "Verkopen":
+            # A changed reserve is significant even at identical plan watts.
+            offer = row.get("sale")
+            keys = ("floor_pct", "house_reserve_pct", "ac_wh_per_pct")
+            terms = tuple(offer.get(k) for k in keys) if isinstance(offer, Mapping) else None
+            return context + ((end, terms),)
+        return context
 
     def _duration(self) -> int:
         wall = time()
@@ -250,6 +269,8 @@ class VitaPowerController:
         if deadline is not None and intent[4] == "sell":
             # The next quarter must independently reauthorize net export.
             deadline = min(deadline, (issued // 900 + 1) * 900)
+        elif context and context[0][0] == "Verkopen":
+            deadline = (issued // 900 + 1) * 900
         expires = monotonic() + (min(LEASE_SECONDS, deadline - issued) if deadline else LEASE_SECONDS)
         async with self._lock:
             self._check_ready(epoch)
@@ -331,13 +352,14 @@ class VitaPowerController:
                 power=0 if self.mode==MODE_OFF else self.setpoint
                 if duration<1:
                     raise HomeAssistantError('VitaPower: grant expired')
-                from .limits import permit, CeasePower, ChargeHandover
+                from .limits import permit, CeasePower, ChargeHandover, SaleHandover
                 try:
                     substage = "first_permit"
                     target = permit(self,power)
-                    handover = isinstance(target, ChargeHandover)
+                    handover = isinstance(target, (ChargeHandover, SaleHandover))
                     if handover:
-                        if not 0 < target.watts <= power:
+                        if not (0 < target.watts <= power if isinstance(target, ChargeHandover)
+                                else power <= target.watts < 0):
                             raise CeasePower("plan")
                         self.setpoint = power = target.watts
                         target = target.target
@@ -353,17 +375,22 @@ class VitaPowerController:
                     stage = "submission"
                     # A second replan during the pre-read can restore the old
                     # watts. Still require the same live transfer at the lock.
-                    self._charge_owned = bus.owned if handover else None
+                    self._charge_owned = bus.owned if handover and power > 0 else None
+                    self._sale_owned = (bus.owned, target) if handover and power < 0 else None
                     try:
                         await self._submit(command)
                     finally:
                         self._charge_owned = None
+                        self._sale_owned = None
+                    grant = self._grant_context
+                    self._sale_ack = (grant[:8] if epoch == self._epoch and power < 0 and grant
+                                      and len(grant) == 14 and grant[0][0] == "Verkopen" else None)
                     if handover or bus.last_ack_handover:
                         # Shutdown or a concurrent release can revoke this
                         # request while the hardware write is in flight.
                         if epoch == self._epoch:
                             self.setpoint = bus.last_ack_power
-                        event = self._record_event("charge_handover", stage,
+                        event = self._record_event("charge_handover" if power > 0 else "sale_handover", stage,
                                                    "first_permit" if handover else "second_permit",
                                                    "plan", requested, started)
                         event["confirmed_w"] = bus.last_ack_power
@@ -394,6 +421,7 @@ class VitaPowerController:
                                              duration=min(duration,self._duration()))
                         stage="zero_submit"
                         await self._submit(zero)
+                        self._sale_ack = None
                         self.zero_transitions[reason]+=1
                         self._record_event("zero_confirmed", trigger_stage, trigger_step,
                                            reason, requested, started)

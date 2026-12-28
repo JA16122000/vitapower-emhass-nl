@@ -123,6 +123,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.update_preferences = {}
         self.beta_version = None
         self.beta_manager = None
+        self.legacy_review = None
         self.read_only_preview = None
         self.install_preview = None
         self.install_result = {}
@@ -229,6 +230,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return self._finish()
         if route == "install_beta" and editing:
             return await self.async_step_install_beta()
+        if route == "legacy_update" and editing:
+            return await self.async_step_legacy_update()
         if route and self._installation_busy():
             err = {"base": "busy"}
         elif route == "read_only":
@@ -267,6 +270,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         routes.append("observations")
         if editing and self._beta_offer()[1]:
             routes.append("install_beta")
+        if editing and await self._legacy_candidate():
+            routes.append("legacy_update")
         fields = {vol.Required("route", default=routes[0]): translated_choice(
             "existing_route" if configured else "new_route", routes)}
         if not editing:
@@ -276,6 +281,42 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, user_input=None):
         return await self.async_step_user(user_input)
+
+    def _legacy_manager(self):
+        entry = self._editing()
+        runtime = getattr(entry, "runtime_data", None)
+        manager = runtime.get("release_updater") if isinstance(runtime, dict) else None
+        if (getattr(manager, "busy", None) is not False or manager.pending
+                or manager.restart_requested or entry.data.get("release_update_pending")):
+            return None
+        return manager
+
+    async def _legacy_candidate(self, *, disable=None):
+        manager = self._legacy_manager()
+        if manager is None:
+            return None
+        from .release_update import legacy_driver_update
+        return await legacy_driver_update(
+            self.hass, disable=disable, ready=lambda: self._legacy_manager() is manager)
+
+    async def async_step_legacy_update(self, user_input=None):
+        """Disable one reviewed update entity. Do not reload the installation."""
+        review, self.legacy_review = self.legacy_review, None
+        manager = self._legacy_manager()
+        if user_input is None:
+            entity_id = await self._legacy_candidate()
+            if not entity_id or manager is None or manager is not self._legacy_manager():
+                return self.async_abort(reason="legacy_changed")
+            self.legacy_review = (manager, entity_id)
+            return self._form("legacy_update", {
+                vol.Required("confirm", default=False): sel.BooleanSelector(),
+            }, entity_id=entity_id)
+        if user_input.get("confirm") is not True:
+            return self.async_abort(reason="legacy_cancelled")
+        if not review or manager is None or manager is not review[0]:
+            return self.async_abort(reason="legacy_changed")
+        result = await self._legacy_candidate(disable=review[1])
+        return self.async_abort(reason="legacy_disabled" if result == review[1] else "legacy_changed")
 
     def _beta_offer(self):
         entry = self._editing()

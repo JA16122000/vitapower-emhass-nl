@@ -787,6 +787,33 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         await self.p.tick(None)
         self.assertEqual(self.mode,"Automatisch")
 
+    async def test_sale_option_is_added_only_for_an_accepted_request(self):
+        options = ["Automatisch", "Laden", "Ontladen", "Stand-by"]
+        selector = types.SimpleNamespace(state=self.mode, attributes={"options":options})
+        self.p.entity = lambda name: selector if name == self.b.MODE else None
+        data = dict(kind="sell", source="fixed", power_w=500, minutes=2, override=True)
+        self.states["input_text.vp_kookstatus"] = "unknown"
+        with self.assertRaises(RuntimeError):
+            await self.call(**data)
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertEqual(self.mode, "Automatisch")
+        self.assertNotIn("Verkopen", options)
+        def handle(domain, service, payload, **kwargs):
+            self.assertEqual(payload["entity_id"], self.b.MODE)
+            if service == "set_options":
+                self.assertTrue(kwargs["blocking"])
+                self.assertEqual(payload["options"], [*options, "Verkopen"])
+                selector.attributes.update(options=payload["options"])
+                return
+            self.assertIn(payload["option"], selector.attributes["options"])
+            self.change(domain, service, payload)
+        self.hass.services.async_call.side_effect = handle
+        self.states["input_text.vp_kookstatus"] = ""
+        await self.call(**data)
+        self.assertEqual(self.mode, "Verkopen")
+        self.assertEqual(self.hass.services.async_call.await_count, 2)
+        self.assertEqual(self.p.sale_attempts["accepted"], 1)
+
     async def test_sale_waits_only_through_bounded_handover(self):
         await self.call(kind="sell",source="fixed",power_w=1000,minutes=25,override=True)
         self.p.last_progress=Q+899

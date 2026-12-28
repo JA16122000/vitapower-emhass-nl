@@ -670,6 +670,7 @@ class CommissioningTest(unittest.TestCase):
         self.current = as_function(module.current)
         self.neutral = as_function(module.neutral)
         self.permitted = as_function(module.permitted)
+        self.manual_intent = as_function(module.manual_intent)
         self.recovery_healthy = as_function(module.recovery_healthy)
         self.recovery_allowed = as_function(module.recovery_allowed)
 
@@ -900,6 +901,65 @@ class CommissioningTest(unittest.TestCase):
         self.add("sensor.vp_bediening", "Automatisch", minimum_pct=15, recovery_w=0, active=False,
                  ev_enabled=True, ev_limit_w=1387, peak_floor_pct=20, peak_resume_pct=21, peak_allowed=True)
         return row, self.states["sensor.vp_bediening"].attributes
+
+    def test_manual_requests_survive_only_a_safe_replan(self):
+        row, op = self.prepare_ev()
+        now = self.now_s
+        dt = lambda t: datetime.fromtimestamp(t, timezone.utc)
+        plan = self.states["sensor.vp_plan"].attributes
+        first = plan["solve_started_at"]
+        self.add("input_text.vp_kookstatus", "")
+        self.add("input_select.vp_netverkoop", "Alleen met knop")
+        self.states["input_select.vp_netverkoop"].last_changed = dt(now - 35)
+        self.add("input_button.vp_netexport_kwartier", dt(now - 3).isoformat())
+        row.update(sale=dict(floor_pct=25, house_reserve_pct=10, ac_wh_per_pct=72))
+        op.update(ev_limit_w=None)
+        for mode, sources in (("Laden", ["mixed", "grid", "solar"]), ("Ontladen", [None]),
+                              ("Stand-by", [None]), ("Verkopen", ["surplus", "fixed", "max", "solar", None])):
+            for source in sources:
+                with self.subTest(mode=mode, source=source):
+                    self.states["input_select.vp_mode"].state = mode
+                    self.states["input_select.vp_mode"].last_changed = dt(now-10)
+                    row.update(power_w=-508)
+                    plan.update(solve_started_at=first)
+                    op.update(active=source is not None, id="one", kind="charge" if mode=="Laden" else "sell",
+                              source=source, started_ts=now-10, until_ts=now+40, power_w=500,
+                              target_pct=90 if mode=="Laden" else 25, override=False)
+                    key = self.manual_intent(mode)
+                    # A script variable must survive HA's native type conversion.
+                    self.assertIsInstance(key, str)
+                    self.assertTrue(key.startswith("manual:"))
+                    key = str(key)
+                    desired = self.current(self.hw, now, physical=True)
+                    self.assertIsNotNone(desired)
+                    if source != "solar" and mode != "Stand-by":
+                        self.assertNotEqual(desired, 0)
+                    row.update(power_w=-1085)
+                    plan.update(solve_started_at=dt(now-2).isoformat(), generated_at=dt(now-1).isoformat())
+                    def check():
+                        return self.permitted(self.hw,now,mode,first,desired,now,intent=key)
+                    self.assertTrue(check())
+                    self.states["sensor.vp_grid_power"].state = "unavailable"
+                    self.assertFalse(check())
+                    self.states["sensor.vp_grid_power"].state = "800"
+                    if mode == "Verkopen":
+                        plan["valid"] = False
+                        self.assertFalse(check())
+                        plan["valid"] = True
+                        if source != "solar":
+                            row["power_w"] = 450
+                            self.assertFalse(check())
+                            row["power_w"] = -1085
+                    if source:
+                        op.update(id="two")
+                    elif mode == "Verkopen":
+                        self.states["input_button.vp_netexport_kwartier"].state = dt(now-2).isoformat()
+                    else:
+                        self.states["input_select.vp_mode"].last_changed = dt(now-.5)
+                    self.assertFalse(check())
+        self.states["input_select.vp_mode"].state = "Automatisch"
+        self.assertEqual(self.manual_intent("Automatisch"), [])
+        self.assertFalse(self.permitted(self.hw,now,"Automatisch",first,0,now,intent=[]))
 
     def test_ev_priority_on_l3_under_load_then_resume_with_real_feedback(self):
         # Use the actual EV observer, bus guard and HA control template together.
@@ -1419,6 +1479,23 @@ class PackageTest(unittest.TestCase):
         Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
         path = RELEASE / "packages" / "vitapower_control.yaml"
         cls.package = yaml.load(path.read_text(encoding="utf-8"), Loader=Loader)
+
+    def test_writer_identifies_the_live_manual_request_without_sibling_variables(self):
+        seq = self.package["script"]["vp_apply_control"]["sequence"]
+        capture = next(step["variables"]["intent"] for step in seq if "intent" in step.get("variables", {}))
+        states = StateMap()
+        states["input_select.vp_mode"] = SimpleNamespace(state="Verkopen", last_changed=datetime.now(timezone.utc))
+        states["sensor.vp_bediening"] = SimpleNamespace(attributes=dict(active=True, id="current"))
+        env = control_environment(states=states, state_attr=states.attr)
+        # HA script values must also work when a YAML loader sorts the keys.
+        template = env.from_string(capture)
+        key = template.render().strip()
+        self.assertTrue(key.startswith("manual:"))
+        self.assertIn("current", key)
+        self.assertEqual(template.render(mode="Automatisch").strip(), key)
+        states["sensor.vp_bediening"].attributes.update(id="replacement")
+        self.assertNotEqual(template.render().strip(), key)
+        self.assertEqual(str(seq).count("intent=intent"), 3)
 
     def test_sale_fallback_allows_a_normal_end_but_never_extends_power(self):
         rule = next(a for a in self.package["automation"] if a["id"] == "vp_bundle_verkoop_einde")

@@ -114,6 +114,7 @@ def isolated(unit):
 
         stub(PACKAGE + ".limits", permit=permit, require=require, CeasePower=CeasePower,
              ChargeHandover=real_limits.ChargeHandover,
+             SaleHandover=real_limits.SaleHandover,
              ChargeRestriction=real_limits.ChargeRestriction,
              profile_context=lambda hass: hass.profile)
         spec = importlib.util.spec_from_file_location(PACKAGE, DRIVER / "__init__.py")
@@ -537,6 +538,165 @@ class Transport(unittest.IsolatedAsyncioTestCase):
     async def test_restored_forecast_cannot_restart_an_expired_handover(self):
         await self.replay_charge(2708, 2079, 2700, 2070,
                                  (2902, 234.5, 12.375, -2700, 88.8), first=True, inactive=True)
+
+    async def replay_manual(self, *, mode="Verkopen", source="surplus", first=False,
+                            change=None, second=None, expected=-3680, new_target=75.2, override=False):
+        """Run both NL guards and the real wire encoder against a simulated battery."""
+        self.unit = Unit()
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            f = Fixture("fixed_8@single-25", mode=mode)
+            ctrl.hass = f.hass
+            f.device.modbus_unit = bus
+            f.readings.data.captured_s = {"inverter": 999}
+            f.battery.soc = 96.4
+            f.device.inverter.ac_power = 3681
+            for key, val in (("grid_power", -3032), ("grid_current", 12.65), ("voltage", 239.7)):
+                f.states["sensor.vp_" + key].state = str(val)
+            f.add("input_text.vp_kookstatus", "")
+            timed = source != "legacy" and mode in ("Verkopen", "Laden")
+            op = f.add("sensor.vp_bediening", mode, active=timed, minimum_pct=15, recovery_w=0).attributes
+            if timed:
+                op.update(id="job", source=source, started_ts=NOW-60, until_ts=NOW+120,
+                          power_w=3680, override=override, kind="sell" if mode=="Verkopen" else "charge",
+                          target_pct=75.2 if mode=="Verkopen" else 100)
+            row = f.plan.attributes["slots"][0]
+            row.update(power_w=-508, solver_min_soc_pct=15, peak_min_soc_pct=20,
+                       sale=dict(floor_pct=75.2 if source=="legacy" else 54.9,
+                                 house_reserve_pct=20, ac_wh_per_pct=74))
+            watts = {"Verkopen": -3680, "Ontladen": -500, "Laden": 800, "Stand-by": 0}[mode]
+            if mode == "Laden":
+                f.device.inverter.ac_power = -850
+                f.states["sensor.vp_grid_power"].state = "0"
+                f.states["sensor.vp_grid_current"].state = "0"
+            checks = []
+
+            def replan():
+                self.unit.before_read = None
+                row.update(power_w=-1085, solver_min_soc_pct=18, peak_min_soc_pct=21)
+                if change:
+                    change(f, row, op)
+
+            def check(controller, power):
+                for attr in ("_request_context", "_grant_context", "_sale_owned", "_sale_ack",
+                             "_issued_wall", "mode", "_duration"):
+                    setattr(f.ctrl, attr, getattr(controller, attr))
+                f.device.dispatch_command = controller.device.dispatch_command
+                result = real_limits.permit(f.ctrl, power)
+                checks.append((power, row["power_w"]))
+                return result
+
+            stub = sys.modules[PACKAGE + ".limits"]
+            with (patch.object(real_limits, "time", return_value=NOW),
+                  patch.object(real_limits, "monotonic", return_value=1000),
+                  patch.object(sys.modules[PACKAGE + ".control"], "time", return_value=NOW),
+                  patch.object(stub, "profile_context", real_limits.profile_context),
+                  patch.object(stub, "permit", check),
+                  patch.object(stub, "CeasePower", real_limits.CeasePower),
+                  patch.object(sys.modules[PACKAGE + ".managed"], "CeasePower", real_limits.CeasePower),
+                  patch.object(sys.modules[PACKAGE + ".managed"], "permit", check)):
+                await ctrl.async_set_setpoint(watts)
+                await ctrl.async_set_mode("on")
+                self.assertEqual(bus.last_ack_power, watts)
+                checks.clear()
+                if first:
+                    replan()
+                    if second:
+                        def on_read():
+                            self.unit.before_read = None
+                            second(f, row, op)
+                        self.unit.before_read = on_read
+                else:
+                    self.unit.before_read = replan
+                deadline = ctrl._operation_end
+                if expected is None:
+                    with self.assertRaises(Refused):
+                        await ctrl.async_set_mode("on")
+                    self.assertFalse(any(words[0] and words[2] != 32000 for _,words in self.unit.writes[1:]))
+                    return
+                await ctrl.async_set_mode("on")
+                self.assertEqual(ctrl._operation_end, deadline)
+                self.assertEqual(len(self.unit.writes), 2)
+                self.assertEqual([32000-words[2] for _,words in self.unit.writes], [watts, expected])
+                self.assertTrue(all(words[0]==1 for _,words in self.unit.writes))
+                self.assertEqual(ctrl.setpoint, expected)
+                self.assertEqual(bus.last_ack_power, expected)
+                self.assertEqual(bus.released, 0)
+                self.assertEqual(ctrl.dispatch_failures, 0)
+                self.assertIsNone(ctrl._sale_owned)
+                self.assertEqual(checks[-1][1], row["power_w"])
+                if mode == "Verkopen" and expected:
+                    self.assertEqual(len(checks), 2)
+                    self.assertEqual(self.unit.writes[-1][1][6], round(new_target*2.5))
+                    self.assertEqual(ctrl.recent_dispatch_events[-1]["event"], "sale_handover")
+                    self.assertEqual(ctrl.recent_dispatch_events[-1]["substage"],
+                                     "first_permit" if first else "second_permit")
+                    self.assertEqual(ctrl.recent_dispatch_events[-1]["confirmed_w"], expected)
+                if mode == "Verkopen" and expected == 0:
+                    self.assertEqual(ctrl.zero_transitions["plan"], 1)
+
+    async def test_1950_manual_sale_keeps_3680_through_replan(self):
+        for first in (True, False):
+            for source in ("surplus", "fixed", "max", "legacy"):
+                with self.subTest(source=source, first=first):
+                    await self.replay_manual(first=first, source=source)
+
+    async def test_replan_uses_new_surplus_and_stricter_reserve_without_increasing_power(self):
+        for first in (True, False):
+            await self.replay_manual(first=first, expected=-2540, new_target=90,
+                                     change=lambda f,r,o:r["sale"].update(floor_pct=90))
+            await self.replay_manual(first=first, expected=0, change=lambda f,r,o:r.update(power_w=500))
+            await self.replay_manual(first=first, expected=0, change=lambda f,r,o:r.pop("sale"))
+            await self.replay_manual(first=first, expected=0, change=lambda f,r,o:r["sale"].update(floor_pct=99))
+            for source in ("fixed", "max"):
+                await self.replay_manual(first=first, source=source, override=True,
+                                         change=lambda f,r,o:r.update(power_w=500))
+
+    async def test_sale_replans_retain_first_restriction_and_cannot_restore_lost_ownership(self):
+        def tighten(f, row, op):
+            row.update(power_w=-508)  # reserve changes on its own
+            row["sale"].update(floor_pct=90)
+
+        def loosen(f, row, op):
+            row["sale"].update(floor_pct=54.9)
+
+        def expire(f, row, op):
+            self.unit.words[0] = 0
+
+        def foreign(f, row, op):
+            self.unit.words[2] -= 10
+
+        await self.replay_manual(first=True, change=tighten, second=loosen,
+                                 expected=-2540, new_target=90)
+        for change in (expire, foreign):
+            await self.replay_manual(first=True, change=tighten, second=change, expected=None)
+            self.assertEqual(len(self.unit.writes), 1)
+
+    async def test_sales_reject_a_changed_grant_stale_meter_or_safety_limit(self):
+        for change in (lambda f,r,o:o.update(id="new"), lambda f,r,o:o.update(until_ts=NOW+180),
+                       lambda f,r,o:o.update(target_pct=62), lambda f,r,o:o.update(sale_hold=True),
+                       lambda f,r,o:o.update(source="solar"), lambda f,r,o:o.update(override=True),
+                       lambda f,r,o:f.plan.attributes.update(valid=False),
+                       lambda f,r,o:f.add("input_select.vp_netverkoop", "Uit"),
+                       lambda f,r,o:f.add("input_text.vp_kookstatus", "unknown"),
+                       lambda f,r,o:setattr(f.battery, "max_discharge_power", 1000),
+                       lambda f,r,o:setattr(f.battery, "warning", 1),
+                       lambda f,r,o:f.add("input_boolean.vp_calibration_hold", "on"),
+                       lambda f,r,o:f.states["sensor.vp_grid_power"].attributes.update(source_reported_ts=NOW-10)):
+            with self.subTest(line=change.__code__.co_firstlineno):
+                await self.replay_manual(change=change, expected=None)
+        for change in (lambda f,r,o:f.add("input_button.vp_netexport_kwartier", "unknown"),
+                       lambda f,r,o:f.add("input_text.vp_kookstatus", "  "),
+                       lambda f,r,o:f.add("input_select.vp_netverkoop", "Uit")):
+            await self.replay_manual(source="legacy", change=change, expected=None)
+
+    async def test_other_manual_modes_ignore_forecast_only_changes_at_both_permits(self):
+        for first in (True, False):
+            for mode, source, watts in (("Laden","mixed",800), ("Laden","solar",800),
+                                        ("Laden","grid",800), ("Stand-by",None,0), ("Ontladen",None,-500)):
+                with self.subTest(mode=mode, source=source, first=first):
+                    await self.replay_manual(mode=mode, source=source, first=first, expected=watts)
 
     async def test_manual_charging_survives_a_new_plan_during_the_bus_wait(self):
         with isolated(self.unit) as driver:
@@ -1355,7 +1515,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.18")
+        self.assertEqual(current["version"], "0.6.19")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):
