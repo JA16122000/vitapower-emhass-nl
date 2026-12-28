@@ -25,7 +25,7 @@ Bij het starten controleert de driver de identiteit van de accu. Hij wacht op tw
 3. Controleer de configuratie onder **Hulpmiddelen → YAML**. Herstart **Home Assistant Core** als deze slaagt. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL**. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.
 4. Zoek **Vermogen setpoint** op bij dit apparaat in **Hulpmiddelen → Statussen**. Het attribuut **opstartbeveiliging** moet **1** zijn. Controleer de meetkoppelingen en volg daarna de instructies voor [de eerste fysieke proef](hardware.md).
 
-Controleer ook het attribuut `driver` op **VitaPower NL 0.6.18**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via [Energy Life op het dashboard](dashboard.md#energy-life).
+Controleer ook het attribuut `driver` op **VitaPower NL 0.6.19**. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de [praktijkproef](hardware.md#laadgrens-in-energy-life) de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via [Energy Life op het dashboard](dashboard.md#energy-life).
 
 ## Herstel en geavanceerd beheer vanuit de bronbestanden
 
@@ -98,3 +98,18 @@ Vergelijk het gevraagde vermogen met de grens in dezelfde melding. Een eerdere s
 In `ac_poll` staan het langste ontvangstinterval, het aantal intervallen boven drie seconden en het laatste tijdstip van zo’n onderbreking. `interleaved_polls` telt hoe vaak een al verschuldigde AC-meting tussen langzame uitlezingen is uitgevoerd. Dit zijn ontvangsttijden in Home Assistant. De fysieke meettijd in de accu blijft onbekend.
 
 Bij een trage controle kan de resterende looptijd van een opdracht korter worden. `shortened_dispatches` telt zulke bevestigde opdrachten. De driver verlengt de toestemming niet, schrijft een onbevestigde opdracht niet blind opnieuw en controleert de teruggelezen registers.
+
+
+## Extra registers
+
+Zet **Extra registers uitlezen** aan als je aanvullende meetgegevens nodig hebt. Deze optie staat standaard uit. De driver hergebruikt ontvangen gegevens en leest waar mogelijk één aanvullend blok per keer. Voor zo'n aanvraag is 300 ms beschikbaar. Na een fout wacht de driver minimaal vijf minuten voor hetzelfde blok. Voor langzaam opgevraagde identificatievelden geldt zes uur. De overige blokken kunnen wel gegevens blijven geven. Schakel extra uitlezing weer uit als je verbindingsproblemen merkt.
+
+In de diagnose bevat `extra_registers` het aantal pogingen (`reads`) en een gezamenlijke teller (`errors`). Vanaf 0.6.19 zie je drie afzonderlijke aantallen.
+
+- `read_errors` telt time-outs, transportproblemen en ongeldige antwoorden.
+- `unusable_values` telt ontvangen waarden die de driver niet kan gebruiken, bijvoorbeeld een leeg optioneel veld.
+- `internal_errors` telt problemen bij de verwerking.
+
+Bekijk `blocks` voor de telling per registerblok en `events` voor de laatste zestien fout- en herstelmeldingen met tijd in UTC. `events_dropped` vertelt hoeveel oudere meldingen uit het overzicht verdwenen zijn. Een blok kan meerdere sensoren leveren. Een fout op 0x044B kan daardoor twee foutmaskers tegelijk onbeschikbaar maken. Bewaar de diagnose vóór een herstart. Controleer afzonderlijk de sturing, de P1-meting en het gemeten AC-vermogen.
+
+Bij een planwissel is `planned_w` het geplande accuvermogen en `forecast_net_w` de voorspelde netto huisvraag. De eerste waarde kan veranderen terwijl de tweede gelijk blijft.

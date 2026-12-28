@@ -15,12 +15,14 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
 from .ev_priority import Priority, enabled as ev_enabled
-from .reserve import ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, StoppedNearTarget, numeric, sale_info, settings, stamp, start
+from .reserve import ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, SaleTail, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
 WAIT_LIMIT = "reserve_wait_limit_ts"
+CONTROL_BLOCK = "Controleer de hoofdschakelaar, meetgegevens en regelstatus."
+EV_BLOCK = "Laadpaalvoorrang actief. Wacht tot de laadsessie is afgelopen en de metingen geldig zijn."
 NO_CHARGE_NEAR_TARGET = "Geen lading gemeten binnen één meetstap van het doel"
 NORMAL_STOPS = {"Gestopt door laadpaalvoorrang", "Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
                 NO_CHARGE_NEAR_TARGET, "Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
@@ -55,8 +57,11 @@ class Panel:
         self.last_minimum = None
         self.notice = ""
         self.final = {}
+        self.sale_attempts = dict(count=0, accepted=0, rejected=0, last=None, last_rejected=None)
         self.end_check = None
         self.last_meters = None
+        self.sale_tail = None
+        self.sale_confirmed_at = None
         self.return_to_auto_ts = None
         self.closed = False
 
@@ -100,19 +105,44 @@ class Panel:
             return []
         return rows
 
-    def sale_allowed(self, now, source, rows):
-        if self.value("input_select.vp_netverkoop") not in ("Alleen met knop","Automatisch na koken"):
+    def sale_allowed(self, now, source, rows, *, carry=False):
+        policy = self.value("input_select.vp_netverkoop")
+        if policy not in ("Alleen met knop","Automatisch na koken"):
             return "Zet Netverkoop eerst op Alleen met knop of Automatisch na koken."
-        if (rows is not None and (not rows or (source != "solar" and not rows[0].get("lookahead")))):
-            return "Voor verkoop is een actueel plan nodig. Kies Vooruit plannen voor accuverkoop."
+        # Only a running job may wait for the next quarter.
+        if not carry:
+            if not rows:
+                return "Wacht op een actueel verkoopplan."
+            if source != "solar" and rows[0].get("lookahead") is not True:
+                return "Kies Vooruit plannen voor accuverkoop."
         cooker = self.value("input_text.vp_kookstatus")
+        if cooker == "":
+            return ""
         if cooker == "unknown":
-            return "Sla de optionele kooksensor leeg op of kies een werkende sensor."
-        if cooker != "":
-            e = self.entity(cooker) if cooker and cooker.startswith("binary_sensor.") else None
-            if not e or e.state != "off" or now-e.last_changed.timestamp() < 300:
-                return "Wacht tot de kooksensor vijf minuten uit is."
+            if policy == "Alleen met knop":
+                return "Kies een kooksensor of bevestig ‘Geen kooksensor gebruiken’."
+            return "Kies een kooksensor of zet Netverkoop op Alleen met knop om ‘Geen kooksensor gebruiken’ te bevestigen."
+        if cooker in (None, "unavailable"):
+            return "De kooksensorinstelling is niet beschikbaar."
+        if not isinstance(cooker, str) or not re.fullmatch(r"binary_sensor\.[a-z0-9_]+", cooker):
+            return "Controleer de ingestelde kooksensor. Kies een geldige binary_sensor."
+        sensor = self.entity(cooker)
+        if not sensor or sensor.state not in ("on", "off"):
+            return "De gekoppelde kooksensor is niet beschikbaar."
+        if sensor.state != "off" or not 0 < sensor.last_changed.timestamp() <= now-300:
+            return "Wacht tot de kooksensor vijf minuten uit is."
         return ""
+
+    def record_sale(self, source, accepted, reason):
+        """Publish on the next regular heartbeat. A refusal must not refresh control."""
+        counts = self.sale_attempts
+        attempt = dict(at_ts=time(), accepted=accepted, reason=reason,
+                       source=source if source in ("surplus", "fixed", "max", "solar") else None)
+        # Never mutate attributes already published to HA. Acceptance means a
+        # confirmed mode change, not measured export or inverter acknowledgement.
+        self.sale_attempts = dict(count=counts["count"]+1, accepted=counts["accepted"]+int(accepted),
+                                  rejected=counts["rejected"]+int(not accepted), last=attempt,
+                                  last_rejected=counts["last_rejected"] if accepted else attempt)
 
     def snapshot(self, now):
         soc, ts = self.sample("soc", now, 20, "%")
@@ -132,15 +162,24 @@ class Panel:
         minimum = max(guard, model_floor, self.cfg["minimum_pct"])
         status_id = er.async_get(self.hass).async_get_entity_id(
             "sensor", DOMAIN, f"{self.entry.entry_id}_installation_status") or "sensor.vp_installatiestatus"
-        healthy = (low is not None and high is not None and 0 <= low <= minimum < high <= 100
-                   and soc is not None and ac is not None and grid is not None
-                   and self.value("input_boolean.vp_control_enabled") == "on"
-                   and self.value("input_boolean.vp_control_paused") == "off"
-                   and self.value("input_boolean.vp_remote_owned") == "on"
-                   and self.value(status_id) == "gereed"
-                   and self.value(self.hw.get("remote_active")) == "on"
-                   and all(self.value(self.hw.get(k)) == "off" for k in
-                           ("battery_fault", "battery_warning", "inverter_fault", "system_fault")))
+        # Use the same checks for authorisation and the displayed stop reason.
+        checks = (
+            (grid is not None, "P1-vermogen ontbreekt of is te oud"),
+            (ac is not None, "AC-vermogen ontbreekt of is te oud"),
+            (soc is not None, "Acculading ontbreekt of is ongeldig"),
+            (low is not None and high is not None and 0 <= low <= minimum < high <= 100,
+             "Accugrenzen ontbreken of zijn ongeldig"),
+            (self.value("input_boolean.vp_control_enabled") == "on", "Hoofdschakelaar niet actief"),
+            (self.value("input_boolean.vp_control_paused") == "off", "Accusturing gepauzeerd of niet beschikbaar"),
+            (all(self.value(self.hw.get(k)) == "off" for k in
+                 ("battery_fault", "battery_warning", "inverter_fault", "system_fault")),
+             "Waarschuwing, storing of ontbrekende storingsmeting"),
+            (self.value("input_boolean.vp_remote_owned") == "on"
+             and self.value(self.hw.get("remote_active")) == "on", "Externe sturing niet actief"),
+            (self.value(status_id) == "gereed", "Installatie niet gereed"),
+        )
+        problem = next((reason for ok, reason in checks if not ok), "")
+        healthy = not problem
         if minimum != self.last_minimum:
             self.last_minimum, self.min_at = minimum, now
         rows = self.rows(now)
@@ -151,9 +190,51 @@ class Panel:
         boot = self.recovery.startup_at
         idle = (boot is not None and healthy and ack == 0 and abs(ac) <= 45
                 and min(ts, ta, tg, tc) >= boot and self.value("sensor.vp_p1_status") == "ok")
-        return dict(soc=soc, minimum=minimum, high=high, guard=guard, healthy=healthy, grid=grid,
+        return dict(soc=soc, minimum=minimum, high=high, guard=guard, healthy=healthy, problem=problem, grid=grid,
                     ac=ac, ta=ta, tg=tg, ts=ts, tc=tc, ack=ack, ack_target=ack_target, idle=idle, rows=rows, sale_floor=floor, available=available,
                     buy=number(row.get("price")), sell=number(row.get("export_price")))
+
+    def interruption(self, now, v):
+        """Use only a recent failure from this writer and this command's direction."""
+        problem = v.get("problem") or "Bediening of meting onderbroken"
+        if problem != "Externe sturing niet actief":
+            return problem
+        try:
+            writer = self.hw.get("writer_number")
+            link = er.async_get(self.hass).async_get(writer) if writer else None
+            if not link or link.platform != DRIVER or link.disabled_by or not link.config_entry_id:
+                return problem
+            entry = self.hass.config_entries.async_get_entry(link.config_entry_id)
+            if not entry or entry.domain != DRIVER:
+                return problem
+            events = entry.runtime_data.controller.recent_dispatch_events
+            event = events[-1] if events else {}
+            at, watts = stamp(event.get("at")), event.get("requested_w")
+            if (event.get("event") != "failure" or not self.job["started_ts"] <= at <= now
+                    or now-at > 5 or not numeric(watts) or not watts
+                    or (watts > 0) != (self.job["kind"] == "charge")):
+                return problem
+            label = {
+                "power request superseded": "Opdracht gewijzigd tijdens controle",
+                "plan superseded": "Plan vervangen tijdens controle",
+                "plan expired": "Plan verlopen",
+                "stale P1 sample": "P1-meting te oud",
+                "inconsistent P1 sample": "P1-metingen spreken elkaar tegen",
+                "charge restricted": "Laadvermogen begrensd",
+                "discharge restricted": "Ontlaadvermogen begrensd",
+                "export restricted": "Terugleververmogen begrensd",
+                "sale unavailable": "Onvoldoende verkoopruimte",
+                "sale not requested": "Verkoop niet meer vrijgegeven",
+                "cooker active": "Kooksensor actief",
+                "cooker unknown": "Kooksensor niet beschikbaar",
+                "invalid operation": "Handmatige opdracht niet meer geldig",
+                "TimeoutError": "Time-out bij de omvormer",
+                "ModbusError": "Modbus-fout bij de omvormer",
+            }.get(event.get("kind"), "Driver kon de opdracht niet bevestigen")
+            return label + (" · tweede controle" if event.get("substage") == "second_permit" else "")
+        except Exception:
+            # Diagnostics must never delay stopping an untrusted command.
+            return problem
 
     def ev_status(self, now, v):
         if not self.ev:
@@ -271,6 +352,10 @@ class Panel:
         else:
             billed = watts = max(0, -v["grid"])
             at, price, gap = v["tg"], v["sell"], 5
+            ack, tc = v.get("ack"), v.get("tc")
+            if (numeric(ack) and ack < -45 and numeric(tc)
+                    and j["started_ts"] <= tc <= min(now, j["until_ts"])):
+                self.sale_confirmed_at = tc
         source = self.price_source()
         for meter, start_at in ((self.session_meter, j["session_started_ts"]), (self.meter, j["started_ts"])):
             if start_at <= at <= j["until_ts"]:
@@ -287,7 +372,7 @@ class Panel:
         if now >= j["until_ts"]:
             return "Eindtijd bereikt"
         if not v["healthy"]:
-            return "Bediening of meting onderbroken"
+            return self.interruption(now, v)
         soc = v["soc"]
         if charge:
             # The driver may have witnessed the target between two panel
@@ -329,7 +414,7 @@ class Panel:
                      and stamp(plan.attributes.get("valid_until")) == q
                      and plan.attributes.get("valid") is True)
             j["sale_hold"] = carry
-            reason = self.sale_allowed(now, j["source"], None if carry else v["rows"])
+            reason = self.sale_allowed(now, j["source"], v["rows"], carry=carry)
             if reason:
                 return reason
             if j["source"] != "solar" and not carry:
@@ -394,6 +479,42 @@ class Panel:
                           max_seen_pct=check.peak)
         self.end_check = None
 
+    def settle_result(self, now, v, auto):
+        """Price late samples and observe a sale winding down without rearming it."""
+        if not self.last_meters:
+            return
+        source = self.price_source()
+        price = v["buy"] if self.final["kind"] == "charge" else v["sell"]
+        for meter in self.last_meters:
+            meter.settle(now, source, price)
+        tail = self.sale_tail
+        if tail:
+            try:
+                tail.meter.settle(now, source, price)
+                writer = number(self.value(self.hw.get("writer_number")))
+                # An old ACK can remain visible until the first neutral
+                # dispatch. A new request or sale takes precedence immediately.
+                ack = v.get("ack")
+                tc = v.get("tc")
+                neutral = writer == 0 and (ack in (None, 0) or (
+                    numeric(ack) and ack < 0 and numeric(tc) and tc <= tail.end))
+                residual = (writer is not None and writer < 0 and writer == tail.old_request
+                            and now-tail.end <= 2 and (ack is None or ack == writer))
+                eligible = (auto and self.value("sensor.vp_p1_status") == "ok"
+                            and self.value("input_select.vp_netverkoop") == "Alleen met knop"
+                            and self.value("binary_sensor.vp_netverkoop_vrijgegeven") == "off"
+                            and (neutral or residual))
+                tail.observe(now, v, source, eligible)
+            except Exception:
+                tail.status = "incomplete"
+            totals = tail.totals(*self.last_meters)
+        else:
+            totals = self.totals(*self.last_meters)
+        self.final = {**self.final, **totals}
+        if (not any(meter.pending for meter in self.last_meters)
+                and not (tail and (tail.status == "pending" or tail.meter.pending))):
+            self.last_meters = self.sale_tail = None
+
     def publish(self, now, v):
         if self.closed:
             return
@@ -406,13 +527,7 @@ class Panel:
                 or mode not in ("Automatisch", self.wanted_mode if self.job else "Automatisch")):
             self.return_to_auto_ts = None
         self.end_reading(now, v, auto)
-        if self.last_meters:
-            price = v["buy"] if self.final["kind"] == "charge" else v["sell"]
-            for meter in self.last_meters:
-                meter.settle(now, self.price_source(), price)
-            self.final = {**self.final, **self.totals(*self.last_meters)}
-            if not any(meter.pending for meter in self.last_meters):
-                self.last_meters = None
+        self.settle_result(now, v, auto)
         plan = v["rows"]
         last = self.entity("sensor.vp_plan")
         attrs = getattr(last, "attributes", {})
@@ -454,6 +569,7 @@ class Panel:
         capacity = number(self.model.get("capacity_wh"))
         high = v.get("high")
         maximum = high if numeric(high) and v["minimum"] < high <= 100 else None
+        block = CONTROL_BLOCK if not v["healthy"] else EV_BLOCK if ev_hold else ""
         a = dict(self.cfg, minimum_pct=v["minimum"], maximum_pct=maximum, minimum_changed_ts=self.min_at,
                  capacity_kwh=capacity/1000 if capacity and capacity > 0 else None,
                  return_to_auto_ts=self.return_to_auto_ts,
@@ -461,6 +577,9 @@ class Panel:
                  configured_pct=self.cfg["minimum_pct"], recovery_w=watts, active=bool(self.job),
                  status_text=status, reason=self.recovery.reason, wait_until_ts=self.recovery.deadline,
                  predicted_pct=self.recovery.predicted, soc_pct=v["soc"], sale_ok=v["available"] > 0,
+                 sale_block=block or self.sale_allowed(now, "surplus", v["rows"]),
+                 sale_solar_block=block or self.sale_allowed(now, "solar", v["rows"]),
+                 sale_attempts=self.sale_attempts,
                  sale_floor_pct=v["sale_floor"], sale_available_kwh=round(v["available"],3), sale_price=v["sell"], buy_price=v["buy"],
                  friendly_name="VP bediening", last_result=self.final)
         a.update(self.job or {})
@@ -505,6 +624,20 @@ class Panel:
         self.hass.states.async_set(ENTITY, status, a)
 
     async def mode(self, value, context=None):
+        # Open the transient option only after the request has passed validation.
+        # Selecting an unsupported mode directly in HA must not suspend the plan.
+        if value == "Verkopen":
+            selector = self.entity(MODE)
+            options = selector.attributes.get("options") if selector is not None else None
+            if options and value not in options:
+                before = selector.state
+                if before not in options or list(options) != ["Automatisch", "Laden", "Ontladen", "Stand-by"]:
+                    raise HomeAssistantError("Controleer de standen van de accubediening.")
+                await self.hass.services.async_call(
+                    "input_select", "set_options", {"entity_id": MODE, "options": [*options, value]},
+                    blocking=True, context=context)
+                if self.value(MODE) != before:
+                    raise HomeAssistantError("De accustand is intussen gewijzigd.")
         await self.hass.services.async_call("input_select", "select_option",
                                            {"entity_id": MODE, "option": value}, blocking=True, context=context)
         if self.value(MODE) != value:
@@ -523,6 +656,16 @@ class Panel:
                 reason = "Meetonderbreking tijdens opdracht."
             if reason in NORMAL_STOPS:
                 self.return_to_auto_ts = now
+        # Observe measured export only after stopping an existing battery sale.
+        # Do not carry over a PV-only sale, failed start or superseded command.
+        tail = None
+        last = self.meter.previous
+        if (j["kind"] == "sell" and j["source"] != "solar" and j["until_ts"]
+                and last and last[1] > 45 and self.value(MODE) == self.wanted_mode):
+            confirmed = self.sale_confirmed_at is not None and 0 <= now-self.sale_confirmed_at <= 16
+            tail = SaleTail(min(now, j["until_ts"]), last, j["power_w"],
+                            v.get("ac") if confirmed else None,
+                            number(self.value(self.hw.get("writer_number"))))
         j["until_ts"] = 0
         self.publish(now, v)
         # A simultaneous user mode change has precedence. Do not turn control on.
@@ -530,7 +673,8 @@ class Panel:
             await self.mode("Automatisch", context)
         self.final = {k:j.get(k) for k in ("kind", "session_count", "session_started_ts")}
         self.final.update(self.totals(self.meter, self.session_meter))
-        if self.meter.pending or self.session_meter.pending:
+        self.sale_tail = tail
+        if tail or self.meter.pending or self.session_meter.pending:
             self.last_meters = self.meter, self.session_meter
         else:
             self.last_meters = None
@@ -635,6 +779,7 @@ class Panel:
                 raise HomeAssistantError("Bediening wordt opnieuw geladen.")
             data = dict(call.data)
             action = data.pop("action", None)
+            sale = action == "start" and data.get("kind") == "sell"
             # A delayed edit or cancellation cannot affect a replacement. The ID
             # is a precondition only. Every new job gets its own fresh ID.
             conditional = action in ("start", "stop") and "command_id" in data
@@ -643,7 +788,10 @@ class Panel:
                 if (not self.job or not isinstance(expected, str) or expected != self.job["id"]
                         or (action == "start" and (time() >= self.job["until_ts"]
                                                    or self.value(MODE) != self.wanted_mode))):
-                    raise HomeAssistantError("De actieve opdracht is gewijzigd.")
+                    reason = "De actieve opdracht is gewijzigd."
+                    if sale:
+                        self.record_sale(data.get("source"), False, reason)
+                    raise HomeAssistantError(reason)
             if action == "stop":
                 await self.finish("Gestopt", call.context)
                 return
@@ -664,9 +812,9 @@ class Panel:
                     self.publish(now, self.snapshot(now))
                     return
                 if action != "start" or not v["healthy"]:
-                    raise ValueError("Controleer de hoofdschakelaar, meetgegevens en regelstatus.")
+                    raise ValueError(CONTROL_BLOCK)
                 if self.ev and self.ev_status(now, v)[0] is not None:
-                    raise ValueError("Laadpaalvoorrang actief. Wacht tot de laadsessie is afgelopen en de metingen geldig zijn.")
+                    raise ValueError(EV_BLOCK)
                 if conditional and self.job["kind"] == "charge":
                     j = self.job
                     runtime = self.entry.runtime_data
@@ -680,6 +828,8 @@ class Panel:
                         raise ValueError(reason)
                 job = start(data, dt_util.now(), v["soc"], v["minimum"], v["high"], v["sale_floor"])
             except ValueError as exc:
+                if sale:
+                    self.record_sale(data.get("source"), False, str(exc))
                 raise HomeAssistantError(str(exc)) from None
             if self.end_check is not None:
                 self.end_reading(now, v, False)
@@ -691,6 +841,7 @@ class Panel:
                 job.update(session_started_ts=job["started_ts"], session_count=1)
                 self.session_meter = Meter()
             self.return_to_auto_ts = None
+            self.sale_confirmed_at = None
             self.job = dict(job, id=uuid4().hex, actual_w=0, eta_min=None)
             self.last_progress = now
             self.meter = Meter()
@@ -704,9 +855,13 @@ class Panel:
             try:
                 await self.mode(self.wanted_mode, call.context)
             except BaseException:
+                if sale:
+                    self.record_sale(job["source"], False, "Stand Verkopen niet bevestigd.")
                 self.job["until_ts"] = 0
                 self.publish(time(), self.snapshot(time()))
                 raise
+            if sale:
+                self.record_sale(job["source"], True, "Stand Verkopen bevestigd.")
 
     @callback
     def close(self):

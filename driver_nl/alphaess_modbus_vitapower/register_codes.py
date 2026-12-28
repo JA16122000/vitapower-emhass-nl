@@ -1,0 +1,313 @@
+"""Read-only diagnostic bit labels. Preserve mask values, including unnamed bits.
+
+Bit positions and English identifiers adapted from onsmam/HA-Alphaess-vitapower
+0.6.0 (ed02cdc56fb5b38189520110f0518059fbd5dd7e), library/src/
+alphaess_modbus_vitapower/codes.py, Apache-2.0 (LICENTIE-UPSTREAM.txt).
+Modified for VitaPower NL on 2026-12-28. Added Dutch labels, grouped masks
+and explicit handling of missing samples. Names are proposed interpretations,
+not manufacturer-confirmed diagnoses or inputs for dispatch decisions.
+"""
+
+# Each tuple starts at bit 0. Unassigned upper bits are still reported.
+CODES = {
+    "warning_mask": (
+        ("temperature_imbalance", "Temperatuurverschil te groot"),
+        ("over_temperature", "Temperatuur te hoog"),
+        ("discharge_low_temperature", "Temperatuur te laag voor ontladen"),
+        ("charge_low_temperature", "Temperatuur te laag voor laden"),
+        ("discharge_over_current", "Ontlaadstroom te hoog"),
+        ("charge_over_current", "Laadstroom te hoog"),
+        ("cell_over_voltage", "Celspanning te hoog"),
+        ("cell_low_voltage", "Celspanning te laag"),
+        ("software_inconsistency", "Softwareversies komen niet overeen"),
+        ("mos_temperature_sensor_error", "Fout in MOS-temperatuursensor"),
+        ("soc_inconsistency", "Afwijkende laadpercentages"),
+        ("bms_communication_lost", "Verbinding met BMS verbroken"),
+        ("bms_fan_error", "Ventilatorstoring BMS"),
+    ),
+    "fault_mask": (
+        ("temperature_sensor_error", "Temperatuursensor defect"),
+        ("mos_error", "MOS-fout"),
+        ("circuit_breaker_open", "Automaat open"),
+        ("dial_switch_mode_inconsistency", "Afwijkende stand van keuzeschakelaar"),
+        ("slave_battery_communication_lost", "Geen verbinding met volgaccu"),
+        ("serial_number_missing", "Serienummer ontbreekt"),
+        ("master_battery_communication_lost", "Geen verbinding met hoofdaccu"),
+        ("firmware_version_inconsistency", "Firmwareversies komen niet overeen"),
+        ("multiple_masters", "Meerdere hoofdaccu’s"),
+        ("mos_high_temperature", "MOS-temperatuur te hoog"),
+        ("insulation_fault", "Isolatiefout"),
+        ("total_voltage_abnormal", "Afwijkende totale spanning"),
+        ("mos_feedback_failure", "Geen MOS-terugmelding"),
+        ("precharge_failure", "Voorladen mislukt"),
+        ("17823_communication_failure", "Communicatiefout 17823"),
+        ("17841_communication_failure", "Communicatiefout 17841"),
+        ("mos_temperature_sensor_error", "Fout in MOS-temperatuursensor"),
+    ),
+    "inverter_fault_mask": (
+        ("grid_ovp", "Netspanning te hoog"),
+        ("grid_uvp", "Netspanning te laag"),
+        ("grid_ofp", "Netfrequentie te hoog"),
+        ("grid_ufp", "Netfrequentie te laag"),
+        ("phase_locked_fault", "Fasesynchronisatie mislukt"),
+        ("bus_ovp1", "Busoverspanning 1"),
+        ("bus_ovp2", "Busoverspanning 2"),
+        ("insulation_fault", "Isolatiefout"),
+        ("gfci_fault", "Aardlekbeveiliging"),
+        ("gfci_test_fault", "Zelftest aardlekbeveiliging mislukt"),
+        ("grid_relay_fault", "Storing netrelais"),
+        ("over_temperature", "Temperatuur te hoog"),
+        ("pv_reverse", "PV-polariteit omgekeerd"),
+        ("bat_reverse", "Accupolariteit omgekeerd"),
+        ("m_s_com_fault", "Communicatiefout tussen hoofd- en volgmodule"),
+        ("display_com_fault", "Verbinding met scherm verbroken"),
+        ("chip1_upgrade_fault", "Bijwerken chip 1 mislukt"),
+        ("mppt1_ovp", "MPPT 1 overspanning"),
+        ("mppt1_sw_ocp", "MPPT 1 overstroom (software)"),
+        ("mppt1_hw_ocp", "MPPT 1 overstroom (hardware)"),
+        ("mppt1_otp", "MPPT 1 te warm"),
+        ("mppt2_ovp", "MPPT 2 overspanning"),
+        ("mppt2_sw_ocp", "MPPT 2 overstroom (software)"),
+        ("mppt2_hw_ocp", "MPPT 2 overstroom (hardware)"),
+        ("mppt2_otp", "MPPT 2 te warm"),
+        ("bat_ovp", "Accuspanning te hoog"),
+        ("bat_uvp", "Accuspanning te laag"),
+        ("battery_lose", "Accu niet gedetecteerd"),
+        ("bat_otp", "Accu te warm"),
+        ("bat1_charge_ocp", "Laadstroom accu 1 te hoog"),
+        ("bat1_discharge_ocp", "Ontlaadstroom accu 1 te hoog"),
+        ("bat2_charge_ocp", "Laadstroom accu 2 te hoog"),
+    ),
+    "inverter_fault_2": (
+        ("bat2_discharge_ocp", "Ontlaadstroom accu 2 te hoog"),
+        ("bat1_hw_ocp", "Overstroom accu 1 (hardware)"),
+        ("bat2_hw_ocp", "Overstroom accu 2 (hardware)"),
+        ("inv_otp", "Omvormer te warm"),
+        ("inv_ovp", "Omvormerspanning te hoog"),
+        ("inv_uvp", "Omvormerspanning te laag"),
+        ("output_dc_over_current", "Gelijkstroom aan uitgang te hoog"),
+        ("inv_ocp", "Overstroom omvormer"),
+        ("inv_hw_ocp", "Overstroom omvormer (hardware)"),
+        ("output_dc_over_voltage", "Gelijkspanning aan uitgang te hoog"),
+        ("output_short", "Kortsluiting aan uitgang"),
+        ("output_overload", "Uitgang overbelast"),
+        ("apu_uvp", "APU-spanning te laag"),
+        ("bat_relay_fault", "Accurelais defect"),
+        ("dc_input_disturbance", "Storing DC-ingang"),
+        ("grid_disturbance", "Netstoring"),
+        ("grid_unbalance", "Net uit balans"),
+        ("freq_jitter", "Frequentieschommelingen"),
+        ("grid_overcurrent", "Netstroom te hoog"),
+        ("grid_current_track_fault", "Volgen van de netstroom mislukt"),
+        ("backup_ovp", "Noodstroomspanning te hoog"),
+        ("dc_bus_unbalance_volt", "Spanningsonbalans DC-bus"),
+        ("dc_bus_undervolt", "Spanning DC-bus te laag"),
+        ("dc_bus_unbalance_volt2", "Spanningsonbalans DC-bus 2"),
+        ("igbt_over_current", "IGBT-overstroom"),
+        ("grid_disturbance2", "Netstoring 2"),
+        ("afci_check_protect", "Controle vlamboogbeveiliging"),
+        ("grid_current_sampling_abnormal", "Afwijking bij meten netstroom"),
+        ("dsp_selfcheck", "Zelftest DSP"),
+        ("grid_short_time_over_current", "Kortstondige overstroom op net"),
+        ("bat_overvolt_hardware_fault", "Accuoverspanning (hardware)"),
+        ("zero_ground_fault", "Fout tussen nul en aarde"),
+    ),
+    "inverter_extended_fault_1": (
+        ("ac_hct_check_failure", "Controle AC-stroomsensor mislukt"),
+        ("dci_consistency_failure", "Afwijkende DCI-metingen"),
+        ("gfci_consistency_failure", "Afwijkende GFCI-metingen"),
+        ("relay_device_failure", "Relais defect"),
+        ("ac_hct_failure", "Storing AC-stroomsensor"),
+        ("ground_i_failure", "Fout in aardstroom"),
+        ("utility_phase_failure", "Netfasefout"),
+        ("utility_loss", "Net weggevallen"),
+        ("internal_fan_failure", "Interne ventilator defect"),
+        ("fac_consistency_failure", "Afwijkende AC-frequentiemetingen"),
+        ("vac_consistency_failure", "Afwijkende AC-spanningsmetingen"),
+        ("phase_angle_failure", "Fasehoekfout"),
+        ("dsp_communication_failure", "DSP-communicatiefout"),
+        ("eeprom_rw_failure", "Lezen of schrijven EEPROM mislukt"),
+        ("vac_failure", "AC-spanningsfout"),
+        ("fac_failure", "AC-frequentiefout"),
+        ("external_fan_failure", "Externe ventilator defect"),
+        ("afci_device_failure", "Vlamboogbeveiliging defect"),
+        ("bus_soft_timeout", "Time-out bij opstarten bus"),
+        ("dc_bus_short", "Kortsluiting DC-bus"),
+        ("inv_soft_timeout", "Time-out bij opstarten omvormer"),
+        ("grid_load_reverse", "Net en belasting verwisseld"),
+        ("lpe_reverse", "Fase en aarde verwisseld"),
+        ("ems_sci", "EMS-communicatie via SCI"),
+        ("ems_can", "EMS-communicatie via CAN"),
+        ("sps_12v_ref", "SPS-referentie 12 V"),
+        ("1p5v_ref", "Referentie 1,5 V"),
+        ("0p5v_ref", "Referentie 0,5 V"),
+        ("ntc_loss", "NTC ontbreekt"),
+        ("inv_hct", "Stroomsensor omvormer"),
+        ("load_ct", "Stroomtransformator belasting"),
+        ("pv1_ct", "Stroomtransformator PV 1"),
+    ),
+    "inverter_extended_fault_2": (
+        ("pv2_ct", "Stroomtransformator PV 2"),
+        ("bat1_ct", "Stroomtransformator accu 1"),
+        ("bat2_ct", "Stroomtransformator accu 2"),
+        ("bypass_relay", "Bypassrelais"),
+        ("load_relay", "Belastingsrelais"),
+        ("npe_relay", "Nul-aarderelais"),
+        ("dci", "Gelijkstroominjectie"),
+        ("watchdog", "Watchdog"),
+        ("inv_open_loop", "Open regellus omvormer"),
+        ("sw_consistency", "Afwijkende software"),
+        ("n_n_reverse_lost", "Nulverbinding verwisseld of onderbroken"),
+        ("init_fault", "Initialisatie mislukt"),
+        ("dsp_b_fault", "Fout DSP B"),
+        ("inverter_circuit_abnormal", "Afwijking in omvormercircuit"),
+        ("boost_circuit_abnormal", "Afwijking in boostcircuit"),
+        ("data_storage_error", "Opslag van gegevens mislukt"),
+        ("parallel_can", "CAN-verbinding parallelbedrijf"),
+        ("parallel_sync_signal_wrong", "Onjuist synchronisatiesignaal parallelbedrijf"),
+        ("parallel_software_differs", "Afwijkende software parallelbedrijf"),
+        ("parallel_module_wrong", "Verkeerde module voor parallelbedrijf"),
+        ("parallel_negative_power", "Negatief vermogen in parallelbedrijf"),
+        ("parallel_multiple_masters", "Meerdere hoofdmodules in parallelbedrijf"),
+        ("parallel_turn_on_wrong", "Inschakelfout parallelbedrijf"),
+        ("hardware_version_differs", "Afwijkende hardwareversie"),
+        ("bus_unbalance", "Bus uit balans"),
+        ("inv_line_short", "Kortsluiting omvormerleiding"),
+    ),
+    "inverter_warning_1": (
+        ("bat_over_voltage", "Accuspanning te hoog"),
+        ("bat_under_voltage", "Accuspanning te laag"),
+        ("output_overload", "Uitgang overbelast"),
+        ("abnormal_temperature_sensor", "Afwijking temperatuursensor"),
+        ("dc_power", "DC-vermogen"),
+        ("battery_stops_running", "Accu gestopt"),
+        ("over_temperature", "Temperatuur te hoog"),
+        ("pv_volt_high", "PV-spanning te hoog"),
+        ("bat_open", "Accucircuit open"),
+        ("bat_reverse", "Accupolariteit omgekeerd"),
+        ("bus_over", "Busspanning te hoog"),
+        ("grid_loss", "Net weggevallen"),
+        ("grid_volt", "Netspanning"),
+        ("grid_freq", "Netfrequentie"),
+        ("10min_grid_volt", "Netspanning over 10 minuten"),
+        ("grid_volt_inst_over", "Kortstondige netoverspanning"),
+        ("pe_loss", "Aardverbinding ontbreekt"),
+        ("ln_reverse", "Fase en nul verwisseld"),
+        ("low_temperature", "Temperatuur te laag"),
+        ("gfci", "Aardlekbeveiliging"),
+        ("iso", "Isolatie"),
+        ("dci", "Gelijkstroominjectie"),
+        ("dcv", "Gelijkspanning"),
+        ("island", "Eilandbedrijf"),
+        ("fan_abnormal", "Afwijkende ventilatorwerking"),
+        ("n_loss", "Nul ontbreekt"),
+        ("ems_sci", "EMS-communicatie via SCI"),
+        ("ems_can", "EMS-communicatie via CAN"),
+        ("flash_id", "Flashgeheugen identificeren"),
+        ("read_flash", "Flashgeheugen lezen"),
+        ("write_flash", "Flashgeheugen schrijven"),
+        ("machine_type", "Apparaattype"),
+    ),
+    "inverter_warning_2": (
+        ("inv_volt_low", "Omvormerspanning te laag"),
+        ("inv_over_curr_sw", "Overstroom omvormer (software)"),
+        ("inv_over_curr_hw", "Overstroom omvormer (hardware)"),
+        ("bst_over_curr_sw", "Overstroom boostconverter (software)"),
+        ("bst_over_curr_hw", "Overstroom boostconverter (hardware)"),
+        ("buck_bst_over_curr_sw", "Overstroom buck-boostconverter (software)"),
+        ("buck_bst_over_curr_hw", "Overstroom buck-boostconverter (hardware)"),
+        ("bus_under", "Busspanning te laag"),
+        ("no_pv_input", "Geen PV-ingang"),
+        ("input_power_limit", "Begrenzing ingangsvermogen"),
+        ("output_power_limit", "Begrenzing uitgangsvermogen"),
+        ("reduce_power_over_freq", "Vermogen verlaagd bij te hoge frequentie"),
+        ("reduce_power_over_volt", "Vermogen verlaagd bij te hoge spanning"),
+        ("reduce_power_over_temp", "Vermogen verlaagd bij te hoge temperatuur"),
+        ("hvrt", "Overspanning overbruggen (HVRT)"),
+        ("lvrt", "Onderspanning overbruggen (LVRT)"),
+        ("ntc_fail", "NTC defect"),
+        ("grid_waveform_abnormal", "Afwijkende golfvorm net"),
+        ("eps_capacitance_decrease", "Capaciteit EPS afgenomen"),
+        ("parallel", "Parallelbedrijf"),
+        ("parallel_error_location", "Foutlocatie parallelbedrijf"),
+        ("parallel_avg_overload", "Gemiddelde overbelasting parallelbedrijf"),
+        ("parallel_module_address_same", "Dubbel moduleadres in parallelbedrijf"),
+        ("parallel_online_enter_fail", "Online komen in parallelbedrijf mislukt"),
+        ("parallel_unbalance_power", "Vermogensonbalans parallelbedrijf"),
+        ("parallel_turn_on_inconsistent", "Ongelijk inschakelen in parallelbedrijf"),
+        ("grid_backup_n_lost", "Nul ontbreekt bij net of noodstroom"),
+        ("bat_num_abnormal", "Afwijkend aantal accu’s"),
+        ("grid_phase_order_fault", "Verkeerde fasevolgorde net"),
+        ("dcv_sample_abnormal", "Afwijkende gelijkspanningsmeting"),
+        ("blackbox_flash_fault", "Fout flashgeheugen datalogger"),
+        ("rtc_fault", "Storing interne klok"),
+    ),
+    "system_fault_mask": (
+        ("network_card_fault", "Netwerkkaart defect"),
+        ("rtc_fault", "Storing interne klok"),
+        ("eeprom_fault", "EEPROM-fout"),
+        ("inverter_communication_error", "Communicatiefout omvormer"),
+        ("grid_meter_lost", "Netmeter niet bereikbaar"),
+        ("pv_meter_lost", "PV-meter niet bereikbaar"),
+        ("bms_lost", "BMS niet bereikbaar"),
+        ("ups_battery_voltage_low", "Accuspanning noodvoeding te laag"),
+        ("backup_overload", "Noodstroomuitgang overbelast"),
+        ("inverter_slave_lost", "Volgomvormer niet bereikbaar"),
+        ("inverter_master_lost", "Hoofdomvormer niet bereikbaar"),
+        ("parallel_communication_error", "Communicatiefout parallelbedrijf"),
+        ("parallel_mode_differs", "Afwijkende modus parallelbedrijf"),
+        ("flash_fault", "Flashgeheugen defect"),
+        ("sdram_error", "SDRAM-fout"),
+        ("extension_can_error", "CAN-fout uitbreidingsmodule"),
+        ("inverter_type_not_specified", "Omvormertype ontbreekt"),
+    ),
+}
+
+PRIMARY_MASKS = {
+    "battery_warning": "warning_mask",
+    "battery_fault": "fault_mask",
+    "inverter_fault": "inverter_fault_mask",
+    "system_fault": "system_fault_mask",
+}
+EXTRA_MASKS = {
+    "inverter_warning": ("inverter_warning_1", "inverter_warning_2"),
+    "inverter_extra_fault": (
+        "inverter_fault_2", "inverter_extended_fault_1", "inverter_extended_fault_2",
+    ),
+}
+
+
+def valid_mask(value: object) -> bool:
+    return type(value) is int and 0 <= value <= 0xFFFF_FFFF
+
+
+def mask_attributes(masks: dict[str, int | None]) -> dict | None:
+    """List active bits in ascending order per register pair, even for partial data."""
+    words = {}
+    codes = []
+    dutch = []
+    bits = {}
+    for key, value in masks.items():
+        if not valid_mask(value):
+            words[key] = None
+            continue
+        words[key] = f"0x{value:08X}"
+        names = CODES[key]
+        bits[key] = [bit for bit in range(32) if value & (1 << bit)]
+        for bit in bits[key]:
+            code, label = names[bit] if bit < len(names) else (
+                f"bit_{bit}", f"Onbekend bit {bit}",
+            )
+            codes.append(code)
+            dutch.append(label)
+    if not bits:
+        return None
+    return {"masks": words, "bits": bits, "codes": codes, "codes_nl": dutch,
+            "complete": len(bits) == len(words)}
+
+
+def any_active(masks: dict[str, int | None]) -> bool | None:
+    """A missing mask cannot prove a clean bill of health."""
+    if any(valid_mask(value) and value for value in masks.values()):
+        return True
+    return False if masks and all(valid_mask(v) for v in masks.values()) else None

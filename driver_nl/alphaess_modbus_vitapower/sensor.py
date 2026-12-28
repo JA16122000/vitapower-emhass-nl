@@ -1,3 +1,4 @@
+# Modified for VitaPower NL register diagnostics, 2026-12-28. See WIJZIGINGEN.txt.
 # Modified for VitaPower Dev54 offline, 2026-12-23. See WIJZIGINGEN.txt.
 # Modified for VitaPower Dev49 offline, 2026-12-22. See WIJZIGINGEN.txt.
 # Modified for VitaPower EMHASS offline integration, 2026-12-18. See WIJZIGINGEN.txt.
@@ -38,6 +39,10 @@ from .coordinator import VitaPowerConfigEntry, VitaPowerRuntimeData
 from time import monotonic
 from .daily import DailyCounter, restore_fields
 from .entity import VitaPowerEntity, VitaPowerEntityDescription, comparable_ac_dc
+from .register_codes import CODES
+from .register_entities import (
+    ADDRESSES, INVERTER, STATES, register_attributes, register_keys, register_value,
+)
 from .sensors_extra import (
     DIRECTIONS,
     EXTRA_COMPONENTS,
@@ -477,6 +482,35 @@ DAILY_ENERGY_DESCRIPTIONS: tuple[VitaPowerDailyEnergySensorDescription, ...] = (
 )
 
 
+def _register_description(readings, key: str) -> VitaPowerSensorDescription:
+    """A passive reading. The coordinator owns every hardware request."""
+    units = {
+        "backup_voltage": (SensorDeviceClass.VOLTAGE, UnitOfElectricPotential.VOLT, 1),
+        "backup_current": (SensorDeviceClass.CURRENT, UnitOfElectricCurrent.AMPERE, 1),
+        "backup_power": (SensorDeviceClass.POWER, UnitOfPower.WATT, 0),
+        "reactive_power": (SensorDeviceClass.REACTIVE_POWER, "var", 0),
+        "apparent_power": (SensorDeviceClass.APPARENT_POWER, "VA", 0),
+    }
+    options = {}
+    if key in STATES:
+        options["device_class"] = SensorDeviceClass.ENUM
+    elif key in units:
+        device_class, unit, precision = units[key]
+        options.update(
+            native_unit_of_measurement=unit, device_class=device_class,
+            state_class=SensorStateClass.MEASUREMENT, suggested_display_precision=precision,
+        )
+    component = "identity" if key == "ems_firmware_full" else (
+        "inverter" if key in INVERTER else "battery"
+    )
+    return VitaPowerSensorDescription(
+        key=key, translation_key=key, component=component,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda _: register_value(readings, key),
+        **options,
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: VitaPowerConfigEntry,
@@ -488,6 +522,11 @@ async def async_setup_entry(
     async_add_entities(
         VitaPowerSensor(entry.runtime_data, description)
         for description in SENSOR_DESCRIPTIONS
+    )
+    readings = entry.runtime_data.readings
+    async_add_entities(
+        VitaPowerSensor(entry.runtime_data, _register_description(readings, key))
+        for key in register_keys(readings)
     )
     async_add_entities(
         VitaPowerDailyEnergySensor(entry.runtime_data, description)
@@ -518,6 +557,8 @@ class VitaPowerSensor(VitaPowerEntity, SensorEntity):
             self._attr_options = list(DIRECTIONS)
         elif entity_description.key == "inverter_work_mode":
             self._attr_options = list(WORK_MODES)
+        elif entity_description.key in STATES:
+            self._attr_options = list(STATES[entity_description.key])
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
@@ -589,6 +630,8 @@ class VitaPowerSensor(VitaPowerEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         key = self.entity_description.key
+        if key in ADDRESSES or key in CODES:
+            return register_attributes(self.coordinator, key) if self.available else None
         if key == "dispatch_power":
             # Do not attach a new target to an earlier state, even at equal W.
             sample = self._dispatch_sample()

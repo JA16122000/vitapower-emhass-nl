@@ -144,7 +144,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <ol>
 <li>Kies <strong>Alleen uitlezen zonder EMHASS</strong> en vul het IP-adres van de accu in. De wizard gebruikt poort <strong>502</strong> en Modbus-unit <strong>85</strong>.</li>
 <li>Controleer of de Modbus-verbinding vrij is en bevestig dit. De accu ondersteunt één Modbus TCP-client tegelijk. Gebruik je bijvoorbeeld evcc alleen voor je auto, dan kan dat gewoon. Maakt evcc rechtstreeks verbinding met de accu via Modbus, dan is die verbinding al bezet.</li>
-<li>Rond de wizard af. De installatiehulp plaatst <strong>VitaPower NL 0.6.18</strong> en het statusdashboard. <a href="https://my.home-assistant.io/redirect/tools_yaml/">Controleer de configuratie</a> onder <strong>Hulpmiddelen → YAML</strong>. Kies na een geslaagde controle onder <strong>Instellingen → Systeem</strong> via het aan/uit-symbool <strong>Home Assistant opnieuw starten</strong>.</li>
+<li>Rond de wizard af. De installatiehulp plaatst <strong>VitaPower NL 0.6.19</strong> en het statusdashboard. <a href="https://my.home-assistant.io/redirect/tools_yaml/">Controleer de configuratie</a> onder <strong>Hulpmiddelen → YAML</strong>. Kies na een geslaagde controle onder <strong>Instellingen → Systeem</strong> via het aan/uit-symbool <strong>Home Assistant opnieuw starten</strong>.</li>
 <li>Na de herstart probeert Home Assistant de accu automatisch te koppelen. Open <strong>VitaPower</strong> in de zijbalk. Zie je het laadpercentage en het accuvermogen? Dan ben je klaar.</li>
 </ol>
 <p><strong>Lukt koppelen niet?</strong> Controleer het IP-adres, de netwerkkabel en de vrije Modbus-verbinding. Open <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren</strong> en probeer het opnieuw.</p>
@@ -417,7 +417,10 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.</p>
 <p>De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, met <strong>Samen</strong>, <strong>Vandaag</strong>, <strong>Morgen</strong>, de gemeten en verwachte acculading en een tijdsbalk die meebeweegt bij aanwijzen. De benodigde Statistics Graph-kaart wordt via de Marktplaats opgehaald. De statusroute bevat alleen de checklist en metingen; voor de plangrafiek moet ook de planning zijn ingericht.</p>
 <p>Vanaf <strong>0.5.0b27</strong> krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.</p>
-<p>Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar. Bij een lege kooksensor kies je <strong>Instellen</strong> om een binary_sensor te koppelen, of gebruik je <strong>Koken klaar voor vandaag</strong>.</p>
+<p>Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar.</p>
+<h3 id="eerste-keer-verkopen">Eerste keer verkopen</h3>
+<p>Controleer je teruglevertarief en kies bij <strong>Prijsbron en regeling</strong> voor <strong>Alleen met knop</strong>. Staat er <strong>Kooksensor nog niet ingesteld</strong>? Via <strong>Instellen</strong> kun je een <code>binary_sensor</code> koppelen. Heb je geen kooksensor, open dan bij <strong>Accubediening</strong> het venster <strong>Verkopen</strong> en kies eenmalig <strong>Geen kooksensor gebruiken</strong>. Dat kan in de stand <strong>Automatisch</strong> zonder lopende opdracht. Deze keuze slaat alleen je voorkeur op. Je controleert voortaan zelf of je klaar bent met koken en bevestigt de verkoop apart met <strong>Start nu</strong>.</p>
+<p>Een verkoopkans in de grafiek geeft aan dat de planner een overschot verwacht. Bij een blokkade staat de reden in het verkoopvenster. Een gekoppelde kooksensor moet bereikbaar zijn en minstens vijf minuten uit staan. <strong>Koken klaar voor vandaag</strong> meldt het einde van het koken voor automatische verkoop en vervangt de keuze voor een kooksensor niet.</p>
 <p>Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder je bestaande stroomprijsgrafiek? Kies hieronder een kaart en volg de stappen voor het plakken. Het statusdashboard gebruikt alleen ingebouwde kaarten. De kaarten voor planning en bediening gebruiken de entiteiten uit de plannen- en regelpakketten.</p>
 <table>
 <thead>
@@ -475,6 +478,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <li>Kies een vermogen in watt (W) en één of meer eindvoorwaarden. Een hoeveelheid in kilowattuur (kWh) is de geladen energie aan de AC-zijde of de gemeten teruglevering op de P1-meter, inclusief aanwezige zonneproductie. Eindtijd volgt de tijdzone van Home Assistant. <strong>Einde van dit kwartier</strong> betekent de eerstvolgende kwartiergrens. De eerste bereikte grens stopt de opdracht, uiterlijk na 24 uur. Het apparaat rapporteert de acculading in stappen van 0,4 procentpunt. Controleer het getoonde doel voordat je start.</li>
 <li>Controleer de instellingen. Druk op <strong>Start nu</strong> om te beginnen. <strong>Sluiten</strong> verstuurt niets. Bij een actieve opdracht staat er <strong>Opdracht vervangen</strong>. Als een blokkade geldt, lees je de reden in het venster. De voortgang toont onder meer het gemeten vermogen, de energie en een kosten- of opbrengstindicatie. De kostenschatting telt bij laden alleen het gemeten netaandeel mee. De verkoopindicatie gebruikt de netto teruglevering en het teruglevertarief. Ook de resterende tijd is een schatting. <strong>Aanpassen</strong> opent een vervangende opdracht waarvan tijd en hoeveelheid opnieuw beginnen. <strong>Stoppen</strong> hervat de automatische planning. Na een herstart wordt een tijdelijke opdracht niet opnieuw gestart.</li>
 </ol>
+<p>Een nieuw automatisch plan verandert je handmatige keuze niet. De regeling controleert opnieuw of je opdracht nog geldig is. Als de beschikbare ruimte kleiner wordt, kan het vermogen afnemen. Het oorspronkelijke doel en de eindtijd blijven gelden. Bij een stop toont de kaart waar mogelijk welke voorwaarde wegviel.</p>
 <p>Wil je kort bijladen? Kies <strong>Laden</strong>, <strong>Zon en net</strong>, 800 W en een haalbaar doel boven de huidige lading, bijvoorbeeld 60%. Wis het aantal minuten of vul een extra tijdslimiet in. Controleer de actuele acculading voor je begint.</p>
 <h3 id="het-laaddoel-kiezen">Het laaddoel kiezen</h3>
 <p>Kies bij <strong>Laden</strong> bijvoorbeeld <strong>15,6%</strong> en druk op <strong>Start nu</strong>. Home Assistant vraagt om te stoppen bij de eerste bruikbare meting op of boven 15,6%. De bediening regelt automatisch dat de omvormer waar mogelijk één meetstap extra ruimte krijgt, in dit voorbeeld tot 16%. Dat verkleint de kans dat de omvormer te vroeg stopt. Door meetvertraging of uitloop kan de eindstand hoger liggen dan je doel.</p>
@@ -484,7 +488,8 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>Gebruik je de actie <code>vitapower_setup.opdracht</code>? Het dashboard stuurt voor de extra meetstap automatisch <code>stop_pct</code> als stopdoel en <code>target_pct</code> als omvormergrens mee. Bestaande eigen automatiseringen die alleen <code>target_pct</code> meesturen houden precies die bovengrens. Bij vervangen of stoppen kun je met <code>command_id</code> de actuele <code>id</code> uit <code>sensor.vp_bediening</code> controleren.</p>
 <h3 id="hoeveelheid-en-sessietotaal">Hoeveelheid en sessietotaal</h3>
 <p><strong>100 Wh is 0,1 kWh.</strong> Bij 800 W gedurende 15 minuten kun je bij constant vermogen 0,2 kWh laden. Bij een mogelijk te grote hoeveelheid vraagt de kaart om bevestiging. De kaart gebruikt ook de geschatte ruimte in de accu als de capaciteit bekend is. Energie op de AC-zijde en energie die de accu opslaat kunnen door verliezen verschillen. Bij verkoop telt ook de zonnestroom die het net op gaat mee. Een bevestiging wordt niet in de snelkeuze bewaard. Controleer het doel na een wijziging opnieuw.</p>
-<p><strong>Aanpassen → Opdracht vervangen</strong> houdt bij dezelfde richting het totaal van de sessie bij. De kaart laat dan de huidige opdracht én de hele sessie zien. Als je na 0,12 kWh de opdracht vervangt en nog 0,08 kWh laadt, is het totaal 0,20 kWh. De nieuwe energiegrens en tijdslimiet gelden voor de vervangende opdracht. Na afloop zie je het laatste resultaat met het sessietotaal. Een nieuwe losse opdracht, een andere richting of herstart begint een nieuwe telling. Vermogen na afloop telt niet mee.</p>
+<p><strong>Aanpassen → Opdracht vervangen</strong> houdt bij dezelfde richting het totaal van de sessie bij. De kaart laat dan de huidige opdracht én de hele sessie zien. Als je na 0,12 kWh de opdracht vervangt en nog 0,08 kWh laadt, is het totaal 0,20 kWh. De nieuwe energiegrens en tijdslimiet gelden voor de vervangende opdracht. Na afloop zie je het laatste resultaat met het sessietotaal. Een nieuwe losse opdracht, een andere richting of herstart begint een nieuwe telling.</p>
+<p>Bij <strong>Alleen met knop</strong> kan het totaal na verkoop uit de accu nog maximaal 15 seconden oplopen terwijl de omvormer zijn vermogen afbouwt. De regeling gebruikt daarvoor de gemeten netto teruglevering en het AC-vermogen van de omvormer. Er wordt geen extra verkoop gestart. Zodra een nieuwe opdracht begint, stopt deze meting. Bij ontbrekende metingen kan het totaal onvolledig zijn.</p>
 <p>Voor een interval dat over de kwartiergrens loopt, verdeelt VitaPower het netaandeel naar de meettijden. Een tarief uit een nieuw geldig plan van dezelfde bron kan binnen de eerste 60 seconden van dat kwartier de ontbrekende kosten of opbrengst aanvullen. Een onbetrouwbare prijs blijft onbekend. De kWh-meting gaat door.</p>
 <h3 id="als-het-vermogen-tijdelijk-terugvalt">Als het vermogen tijdelijk terugvalt</h3>
 <p>De kaart toont apart wat er is bevestigd en wat de omvormer doet. Na werkelijk laden herkent de kaart een terugval tot tussen −45 en +45 W bij een nog bevestigde laadopdracht. De schaduwberekening toont bij het naderen van de omvormergrens een mogelijk lager vermogen. Ze verandert de laadopdracht niet. Een daling rond het doel kan van de omvormer zelf komen. De automatische planning bepaalt tijdens de tijdelijke laadopdracht niet het laadvermogen. De bestaande elektrische grenzen en beveiligingen blijven gelden.</p>
@@ -662,7 +667,19 @@ entities:
     conditions:
       - condition: state
         entity: input_text.vp_kookstatus
-        state: [unknown, '']
+        state: unknown
+    row:
+      type: button
+      entity: input_text.vp_kookstatus
+      name: Kooksensor nog niet ingesteld
+      icon: mdi:stove
+      action_name: Instellen
+      tap_action: {action: more-info}
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_text.vp_kookstatus
+        state: ''
     row:
       type: button
       entity: input_text.vp_kookstatus
@@ -711,6 +728,39 @@ entities:
   - entity: sensor.vp_p1_status
     name: P1-meting
   - type: section
+    label: Diagnose en hulp van AlphaESS
+  - entity: input_boolean.vp_extra_diagnostiek
+    name: Extra registers uitlezen
+  - entity: sensor.vp_kalibratieoverdracht
+    name: Overdracht
+  - type: conditional
+    conditions:
+      - entity: input_boolean.vp_calibration_hold
+        state: 'off'
+    row:
+      type: button
+      name: Vrijhouden voor AlphaESS
+      action_name: Vrijgeven
+      tap_action:
+        action: perform-action
+        perform_action: input_boolean.turn_on
+        target: {entity_id: input_boolean.vp_calibration_hold}
+        confirmation:
+          text: HA stopt de eigen sturing. De accu kan zelfstandig laden of ontladen. Dit start geen kalibratie. Doorgaan?
+  - type: conditional
+    conditions:
+      - entity: input_boolean.vp_calibration_hold
+        state: 'on'
+    row:
+      type: button
+      name: AlphaESS is klaar
+      action_name: Afronden
+      tap_action:
+        action: perform-action
+        perform_action: script.vp_finish_calibration
+        confirmation:
+          text: Heeft AlphaESS de opdracht beëindigd? De fysieke sturing blijft uit tot je die zelf weer inschakelt.
+  - type: section
     label: Energy Life · alleen voor planning
   - entity: input_number.vp_app_charge_limit_w
     name: Laden
@@ -755,10 +805,26 @@ plan: sensor.vp_plan
 <p><strong>Vóór de eerste ontlading</strong> kan de cyclusmeter sinds 0.6.12 in de stand <code>ready</code> maximaal vier seconden tussen twee snelle AC-rapporten accepteren. Daarvoor moet de accustand gelijk blijven op minstens 99%. Beide vermogens moeten tussen −45 en 0 W liggen en mogen hoogstens 10 W verschillen. Alle andere meetcontroles blijven gelden. Zo hoeft de meter na een kleine vertraging bij bijvoorbeeld 99,6% niet opnieuw op 100% te wachten.</p>
 <p>Ziet de controleklok de vertraging al vóór het nieuwe rapport, dan vermeldt <code>pending_idle_gap_since</code> het tijdstip van de laatste meting. Na een geaccepteerd interval van meer dan drie seconden toont <code>last_idle_gap</code> de duur, beide vermogens, het accupercentage en het tijdstip van herstel. De meter telt over dit interval geen energie mee. Bij een te late meting of een verandering buiten deze voorwaarden vervalt de uitzondering.</p>
 <p>Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont <code>interrupted_cycle</code> het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.</p>
+<h2 id="extra-diagnose-en-kalibratie">Extra diagnose en kalibratie</h2>
+<p>In <strong>Prijsbron en regeling</strong> kun je extra registers laten uitlezen. De afzonderlijke sensoren staan bij het apparaat. <strong>Vrijhouden voor AlphaESS</strong> schakelt de fysieke regeling uit en geeft een eigen opdracht terug. Gebruik dit alleen na overleg met AlphaESS. Wacht op <strong>Vrij voor AlphaESS</strong>. Na bevestiging van AlphaESS kun je afronden zodra de omvormer weer vrij is. De fysieke regeling blijft uit tot je die zelf inschakelt. Een nieuwe waarde van het kalibratieregister verandert hier niets aan.</p>
+<p><a href="#driver">Toelichting bij de metingen</a></p>
+<p>Bij een nieuw plan blijft je handmatige keuze leidend zolang de actuele grenzen dat toelaten. De kaart toont waar mogelijk de reden van een stop. Met <strong>Alleen met knop</strong> kan de geschatte opbrengst ook de gemeten afbouw van een accuverkoop bevatten, tot maximaal 15 seconden na afloop. De opdracht eindigt op tijd.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
-<h2 id="bijwerken-naar-0.6.18">Bijwerken naar 0.6.18</h2>
-<p>Maak vooraf een back-up en gebruik <strong>VitaPower volledige installatie</strong>. Deze versie vernieuwt ook de beheerde driver. Tijdens de update kan Home Assistant Core herstarten. Ververs daarna je dashboard. Bij <strong>Accubediening</strong> hoort <strong>Pakket 0.6.18</strong> te staan en bij <strong>Technische informatie</strong> zie je voor de eigen driver <strong>VitaPower NL 0.6.18</strong>. Bij 0.6.17 was de driverversie nog 0.6.14.</p>
-<p>Bij een wijziging van het geplande laadvermogen kan de regeling tijdens automatisch laden uit het net doorladen of het vermogen verlagen. De bestaande grenzen blijven gelden. Je hoeft hiervoor niets in te stellen. Controleer na de update of de metingen actueel zijn en het kwartierplan geldig is.</p>
+<h2 id="dubbele-drivermelding">Dubbele drivermelding</h2>
+<p>Zie je naast <strong>VitaPower volledige installatie</strong> een update van <strong>AlphaESS VitaPower (Modbus)</strong> van onsmam? Na een overstap kan de Marktplaats het oude versienummer onthouden. Beide drivers gebruiken dezelfde map. <strong>Installeer of verwijder de losse driver niet in de Marktplaats</strong> zolang VitaPower NL die map beheert.</p>
+<p>Vanaf <strong>0.6.19b2</strong> controleert de installatiehulp bij het opstarten en tijdens de vijfminutencontrole de herkomst van de oude update. Bij één herkenbare, actieve en ongewijzigde NL-driver schakelt ze de oude update-entiteit uit. Dit blijft gelden bij nieuwe versies en na een herstart. De bron kan nog wel zichtbaar zijn in de Marktplaats. De installatiehulp wijzigt geen bestanden van de driver en stopt de accusturing hiervoor niet.</p>
+<h3 id="de-oude-melding-blijft-zichtbaar">De oude melding blijft zichtbaar</h3>
+<ol>
+<li>Controleer bij <strong>Accubediening → Technische informatie</strong> dat de driver <strong>VitaPower NL</strong> is. Gebruik je de originele driver of twijfel je? Laat de update-entiteit dan ongemoeid.</li>
+<li>Controleer bij de losse update dat de bron <strong>onsmam/HA-Alphaess-vitapower</strong> is. Controleer ook of er geen installatie loopt. Ga bij een onbekende bron of een lopende installatie niet verder.</li>
+<li>Kies bij <strong>VitaPower installatiehulp → Opnieuw configureren</strong> de optie <strong>Oude drivermelding uitschakelen</strong> als die beschikbaar is. Controleer de getoonde entiteit en bevestig. De hulp toont deze keuze alleen als ze de driver en de oude update kan verifiëren.</li>
+<li>Werk je met een eerdere versie, of heb je de losse update op automatisch staan? Schakel eventuele automatiseringen voor die losse update uit. Ga naar <strong>Instellingen → Apparaten en diensten → Entiteiten</strong>. Open uitsluitend de gecontroleerde update-entiteit van onsmam, zet <strong>Ingeschakeld</strong> uit en sla op. De entiteit kan anders heten als je haar hebt hernoemd.</li>
+<li>Controleer bij <strong>Instellingen → Updates</strong> dat de dubbele melding weg is. <strong>VitaPower volledige installatie</strong> blijft ingeschakeld. Controleer ook of je accugegevens actueel zijn.</li>
+</ol>
+<p><strong>Terug naar de oorspronkelijke driver?</strong> Alleen bij een herkende terugkeer naar een ongewijzigde originele 0.3.0 of 0.4.0 kan de installatiehulp de door haarzelf uitgeschakelde entiteit weer inschakelen. Controleer bij andere versies of na een handmatige keuze de uitgeschakelde entiteiten en schakel de oude update zelf weer in zodra de originele driver draait. Een handmatig uitgeschakelde entiteit blijft uit.</p>
+<h2 id="bijwerken-naar-0.6.19">Bijwerken naar 0.6.19</h2>
+<p>Maak vooraf een back-up en gebruik <strong>VitaPower volledige installatie</strong>. Deze versie vernieuwt ook de beheerde driver. Tijdens de update kan Home Assistant Core herstarten. Ververs daarna je dashboard. Bij <strong>Accubediening</strong> hoort <strong>Pakket 0.6.19</strong> te staan en bij <strong>Technische informatie</strong> zie je voor de eigen driver <strong>VitaPower NL 0.6.19</strong>. Kom je van een bèta? Controleer ook de bewaarde keuze voor de kooksensor en de instelling voor extra diagnose.</p>
+<p>Een geldige handmatige opdracht kan doorlopen bij een herberekening. Doel en eindtijd blijven gelden. Bij een wijziging van het geplande laadvermogen kan de regeling tijdens automatisch laden uit het net doorladen of het vermogen verlagen. De bestaande grenzen blijven gelden. Je hoeft hiervoor niets in te stellen. Controleer na de update of de metingen actueel zijn en het kwartierplan geldig is.</p>
 <p>In <strong>Hulpmiddelen → Statussen</strong> toont <code>sensor.vp_regelstatus</code> onder <code>last_plan_request</code> wanneer en waarom de automatisering de laatste planberekening aanvroeg. Een aanvraag kan ook worden afgewezen. Controleer daarom bij een onderbreking ook de actuele planstatus en het <a href="#driver">teruggelezen vermogen</a>.</p>
 <h2 id="in-0.6.17">In 0.6.17</h2>
 <p>Gebruik <strong>VitaPower volledige installatie</strong> om de regeling en de kaart samen bij te werken. Ververs daarna je dashboard en controleer of <a href="#dashboard">Accubediening</a> <strong>Pakket 0.6.17</strong> toont. De eigen driver blijft <strong>VitaPower NL 0.6.14</strong>. Je hoeft geen grenzen te verlagen.</p>
@@ -827,14 +893,14 @@ plan: sensor.vp_plan
 <h3 id="overstappen-vanaf-oudere-versies">Overstappen vanaf oudere versies</h3>
 <p><strong>Vanaf 0.6.1</strong> krijg je twee <a href="#dashboard">optionele velden voor Energy Life</a> op het standaarddashboard met planner. Beide beginnen op 0. Je hoeft de installatiehulp niet opnieuw te doorlopen. Zie je de velden na de volledige update nog niet, vernieuw dan de dashboardpagina.</p>
 <p><strong>Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38</strong> omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.</p>
-<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.18 kan <strong>Pre-release</strong> uit blijven staan. De lokale limieten blijven staan.</p>
+<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.19 kan <strong>Pre-release</strong> uit blijven staan. De lokale limieten blijven staan.</p>
 <ul>
 <li><strong>VitaPower automatisch bijwerken staat aan.</strong> Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.</li>
 <li><strong>Je werkt zelf bij.</strong> Kies bij <strong>Instellingen → Updates</strong> de update <strong>VitaPower volledige installatie</strong>. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder <a href="#als-de-marktplaats-vitapower-al-beheert">Als de Marktplaats VitaPower al beheert</a>. Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.</li>
 <li><strong>Je kijkt alleen mee of gebruikt een andere driver.</strong> De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je <a href="#driver">VitaPower NL installeren of bijwerken</a>.</li>
 <li><strong>Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.</strong> Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.</li>
 </ul>
-<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.18</strong> toont. Onder <strong>Vermogen setpoint</strong> hoort het attribuut <code>driver</code> <strong>VitaPower NL 0.6.18</strong> te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
+<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.19</strong> toont. Onder <strong>Vermogen setpoint</strong> hoort het attribuut <code>driver</code> <strong>VitaPower NL 0.6.19</strong> te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
 <p><strong>Gebruik je eigen tussensensoren?</strong> Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. <a href="#compatibiliteit">De juiste bronnen kiezen</a></p>
 <p>Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de volledige update inschakelt voor een gestuurde installatie. Meekijken kan zonder deze koppeling.</p>
 <h2 id="de-volledige-installatie-automatisch-bijwerken">De volledige installatie automatisch bijwerken</h2>
@@ -1168,26 +1234,21 @@ tarief:
 <p>De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd stabiel levert, hoeft de regeling bij een nieuwe piek die tijd niet opnieuw af te wachten. Bij een meetgat, een ontbrekende bevestiging of een nog veranderend vermogen blijft de bestaande bewaking gelden. De oude tijdgrens van 15 seconden voor het beoordelen van een opdracht blijft beschikbaar. Die grens geeft op zichzelf geen toestemming om te ontladen.</p>
 <p><strong>Zelf controleren.</strong> Bekijk in Home Assistant de geschiedenis van <code>sensor.vp_grid_power</code> (netafname positief), <code>sensor.vp_confirmed_setpoint</code> (ontladen negatief) en <code>sensor.vp_battery_power</code> (werkelijke afgifte positief). <code>sensor.vp_peak_tracking</code> toont het gevolgde ontlaadvermogen in watt zodra de metingen overeenkomen. Een waarde van 0 W betekent dat de regeling op dat moment geen stabiele ontlading bevestigt. Dit is geen vermogensopdracht. Korte netafname of teruglevering blijft mogelijk tijdens het op- en afregelen.</p>
 <h2>Wisseling van het plan en hervatten na 0 W</h2>
+<p><strong>Handmatige bediening.</strong> De planner kan de verwachte huisvraag bijstellen terwijl je <strong>Laden</strong>, <strong>Ontladen</strong>, <strong>Rust</strong> of <strong>Verkopen</strong> gebruikt. Die herberekening verandert je keuze niet. Bij verkoop uit de accu controleert de driver of dezelfde opdracht nog geldig is en of het vermogen ook binnen de actuele grenzen past. Bij <strong>Alleen accuoverschot</strong> kan de nieuwe raming de ruimte voor verkoop verkleinen. Een opdracht die je intussen hebt vervangen of gestopt krijgt geen nieuwe toestemming.</p>
+<p><strong>Automatische bediening.</strong></p>
 <p>EMHASS kan de verwachte afname bijstellen terwijl de driver een opdracht verwerkt. Als beide plannen ontladen voor het huis vragen, volgt de regeling het gemeten verbruik. Vanaf 0.6.5 hoeft een gewijzigde prognose dan niet altijd een tussenstap via 0 W te geven.</p>
 <p>Deze uitzondering geldt alleen voor een eigen, bevestigde ontlading in <strong>Automatisch</strong> met <strong>Vooruit plannen</strong> en netverkoop <strong>Uit</strong>. De regelaar toetst opnieuw of de gemeten huisvraag de opdracht dekt, het omvormervermogen overeenkomt en de ondergrenzen gelijk blijven. Het plan, de sessie, het profiel, het apparaat en alle stroom- en vermogensgrenzen moeten geldig blijven. Bij twijfel vervalt de uitzondering. Een overgang naar rust of laden blijft een reden om de eerdere ontlading te stoppen.</p>
 <p>Na een bevestigde 0 W kan de regeling een nieuwe ontlading voor het huis eerder beoordelen. Daarvoor moeten de P1-meter en de omvormer na minstens 3,2 seconden stabiele metingen opnieuw een actuele waarde leveren. Het gemeten AC-vermogen moet binnen 45 W van nul liggen en de netafname moet minstens 100 W zijn. Een onderbreking van dit bewijs laat de wachttijd opnieuw beginnen. De sensor <code>binary_sensor.vp_idle_import</code> geeft alleen de meetvoorwaarde aan. De opdracht moet ook dan alle gebruikelijke controles doorlopen.</p>
 <h2>Vooruit plannen en een avondoverschot verkopen</h2>
 <p>Kies op het volledige dashboard <strong>Automatisch</strong> en onder <strong>Planningsstrategie</strong> de optie <strong>Vooruit plannen</strong>. EMHASS vergelijkt de bekende kwartieren van vandaag en, zodra de volledige tarieven en prognoses beschikbaar zijn, morgen. Hierdoor kan de accu voor een dure ochtend laden, het huis tijdens die ochtend voeden en tussen twee dure perioden opnieuw uit het net laden. De kosten, het verwachte verbruik, de rendementen en de beschikbare capaciteit bepalen het laadniveau. Iedere berekening begint met de gemeten acculading. Een handmatige laadbeurt verandert die beginstand. De planner leert daar geen persoonlijke prijsgrens uit. <strong>Prijsbanden</strong> blijft de standaard bij een bestaande of nieuwe installatie.</p>
 <ol>
-<li>
-<p>Controleer in de installatiehulp het <strong>teruglevertarief</strong>. Gebruik voor deze optie uitsluitend de vergoeding die je daadwerkelijk krijgt voor levering <strong>uit de accu</strong>, ook 's avonds. Neem alleen toeslagen mee waarop die levering recht geeft. Staat er een schatting, een PV-bonus die alleen voor zonnestroom geldt of je volledige inkoopprijs terwijl je die niet vergoed krijgt, laat <strong>Netverkoop</strong> dan op <strong>Uit</strong>.</p>
-</li>
-<li>
-<p>Vul op het dashboard je <strong>extra reserve</strong> in kWh in. De standaard is 0,5 kWh boven het voorspelde bruto huisverbruik, inclusief geplande apparaten. Voor verkoop reserveert de regeling dit verbruik vanaf het huidige kwartier tot ten minste middernacht en vervolgens tot het eerstvolgende bruikbare goedkope laadvenster. Ze telt verwachte zon in deze reserve als nul en respecteert zowel de ingestelde als de gemeten SOC-ondergrens. Een prognose blijft een schatting.
-De oudere kwartierknop en automatische verkoop gebruiken onderstaande economische toets. De nieuwe bediening biedt daarnaast een tijdelijke opdracht met een eigen eindtijd. Bij vast of maximaal verkopen kan de gebruiker na een waarschuwing per opdracht de economische toets en de berekende avondreserve loslaten. Het ingestelde minimum, de apparaatgrenzen en de veiligheidscontroles blijven altijd gelden.</p>
-</li>
-<li>
-<p>Kies <strong>Alleen met knop</strong> voor een eenmalige verkoop. Druk na het koken op <strong>Verkopen</strong> en bevestig. Dit kan ook vanuit Laden, Ontladen of Rust. Bij de eerstvolgende kwartiergrens keert de regeling terug naar Automatisch. Een andere bedieningsknop beëindigt de eenmalige opdracht meteen. <strong>Netverkoop → Uit</strong> stopt de verkoop eerder. De knop <strong>Ontladen</strong> blijft bedoeld om het huis te voeden. Het volledige dashboard toont een foutmelding als de verkoopknop geen geldig actueel plan of geen verkoopruimte heeft.</p>
-</li>
-<li>
-<p>Kies <strong>Automatisch na koken</strong> om de gunstigste nog beschikbare verkoopkwartieren van de avond te gebruiken. Vul bij <strong>Kooksensor</strong> optioneel de entiteit van een binary_sensor in die gedurende de hele kooksessie aan blijft. Na een waargenomen kooksessie en vijf minuten onafgebroken uit registreert Home Assistant het einde. Een nieuwe kooksessie blokkeert verkoop onmiddellijk. Zonder sensor kun je <strong>Koken klaar voor vandaag</strong> indrukken of die knop aan een eigen einde-kokenautomatisering koppelen. De kookbevestiging vervalt bij middernacht en bij herstart.</p>
-</li>
+<li>Controleer in de installatiehulp het <strong>teruglevertarief</strong>. Gebruik voor deze optie uitsluitend de vergoeding die je daadwerkelijk krijgt voor levering <strong>uit de accu</strong>, ook 's avonds. Neem alleen toeslagen mee waarop die levering recht geeft. Staat er een schatting, een PV-bonus die alleen voor zonnestroom geldt of je volledige inkoopprijs terwijl je die niet vergoed krijgt, laat <strong>Netverkoop</strong> dan op <strong>Uit</strong>.</li>
+<li>Vul op het dashboard je <strong>extra reserve</strong> in kWh in. De standaard is 0,5 kWh boven het voorspelde bruto huisverbruik, inclusief geplande apparaten. Voor verkoop reserveert de regeling dit verbruik vanaf het huidige kwartier tot ten minste middernacht en vervolgens tot het eerstvolgende bruikbare goedkope laadvenster. Ze telt verwachte zon in deze reserve als nul en respecteert zowel de ingestelde als de gemeten SOC-ondergrens. Een prognose blijft een schatting.</li>
+<li>Voor een handmatige verkoop kies je <strong>Alleen met knop</strong>. Open <strong>Accubediening → Verkopen</strong>. Heb je geen kooksensor en is die instelling nog onbekend? Kies dan <strong>Geen kooksensor gebruiken</strong>. Hiermee bewaar je alleen die keuze. Een gekoppelde kooksensor moet bereikbaar zijn en al minstens vijf minuten uit staan. De kaart toont je vóór het starten welke voorwaarden nog ontbreken.</li>
+<li>Controleer het vermogen en wanneer de opdracht moet stoppen. Bij <strong>Alleen accuoverschot</strong> blijft de berekende avondreserve behouden. Druk op <strong>Start nu</strong> om daadwerkelijk een verkoopopdracht te geven. Met <strong>Einde van dit kwartier</strong> stopt de opdracht uiterlijk op de eerstvolgende kwartiergrens. <strong>Netverkoop → Uit</strong> stopt de verkoop eerder. Gebruik <strong>Ontladen</strong> om het huis te voeden.</li>
+<li>Wil je automatisch verkopen, kies dan <strong>Automatisch na koken</strong>. Vul bij <strong>Kooksensor</strong> eventueel een <code>binary_sensor</code> in die gedurende de hele kooksessie aan blijft. Na een waargenomen kooksessie en vijf minuten onafgebroken uit registreert Home Assistant het einde. Een nieuwe kooksessie blokkeert verkoop onmiddellijk. Heb je eerder bevestigd dat je geen kooksensor gebruikt? Meld dan het einde van het koken met <strong>Koken klaar voor vandaag</strong> of koppel die knop aan een eigen automatisering. Die melding vervalt om middernacht en bij een herstart.</li>
 </ol>
+<p>De oudere kwartierknop en automatische verkoop gebruiken onderstaande economische toets. De nieuwe bediening biedt daarnaast een tijdelijke opdracht met een eigen eindtijd. Bij vast of maximaal verkopen kan de gebruiker na een waarschuwing per opdracht de economische toets en de berekende avondreserve loslaten. Het ingestelde minimum, de apparaatgrenzen en de veiligheidscontroles blijven altijd gelden.</p>
 <p>De kwartiergrafiek toont bij een geschikt kwartier de berekende SOC-verkoopgrens. De actuele SOC en de fysieke vermogensgrenzen bepalen hoeveel extra naar de gemeten accufase mag. Bij drie fasen kan een deel hiervan elders in de woning worden verbruikt. Zonneproductie die al terugloopt naar het net, telt mee bij het bereiken van het doelvermogen.</p>
 <p>De vergelijking gebruikt de volgende bekende goedkope inkoopprijs en beide omzettingsrendementen. Zonder voldoende laadruimte en prijsgegevens voor morgen, bij een niet-positieve vergoeding of bij onvoldoende marge is er geen verkoop. De toets schat de vervangingskosten van de energie. Historische aanschafkosten van de verkochte kWh en slijtagekosten worden niet bijgehouden. De gewone EMHASS-reeks in de grafiek toont het huishoudplan. De extra verkoop wordt tijdens het kwartier begrensd met de actuele meting.</p>
 <h2>1. EMHASS verbinden</h2>
@@ -1403,7 +1464,7 @@ De oudere kwartierknop en automatische verkoop gebruiken onderstaande economisch
 <li>Controleer de configuratie onder <strong>Hulpmiddelen → YAML</strong>. Herstart <strong>Home Assistant Core</strong> als deze slaagt. Ga naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL</strong>. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.</li>
 <li>Zoek <strong>Vermogen setpoint</strong> op bij dit apparaat in <strong>Hulpmiddelen → Statussen</strong>. Het attribuut <strong>opstartbeveiliging</strong> moet <strong>1</strong> zijn. Controleer de meetkoppelingen en volg daarna de instructies voor <a href="#hardware">de eerste fysieke proef</a>.</li>
 </ol>
-<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.18</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via <a href="#dashboard">Energy Life op het dashboard</a>.</p>
+<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.19</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via <a href="#dashboard">Energy Life op het dashboard</a>.</p>
 <h2>Herstel en geavanceerd beheer vanuit de bronbestanden</h2>
 <p>Het meegeleverde hulpprogramma draait op een computer met Python 3.10 of hoger die de HA-configuratiemap kan openen. Het werkt lokaal, ook via een gemounte netwerkshare. Het controleert de volledige inhoud van de drivermap en herkent de oorspronkelijke versies 0.3.0 en 0.4.0, de bekende referentievarianten met beveiliging 1 en de meegeleverde uitgave. Bij een onbekende versie of een eigen wijziging vermeldt het programma de map die je moet vergelijken. Houd Home Assistant op Eigen gebruik zoals hierboven beschreven en laat andere installaties of updates eerst afronden.</p>
 <p>Gebruik in de uitgepakte installatie-zip de onderstaande opdrachten. Werk je vanuit de GitHub-broncode, vervang dan de map <code>driver/nl</code> door <code>driver_nl</code>. In dit voorbeeld staat de configuratie in <code>/config</code>.</p>
@@ -1460,6 +1521,16 @@ py -3 .\driver\nl\beheer.py install H:\
 <p>Vergelijk het gevraagde vermogen met de grens in dezelfde melding. Een eerdere schatting op het dashboard kan nog op andere metingen berusten. Ontbreken de grensvelden, dan kun je de oorzaak niet uit het gevraagde vermogen alleen afleiden.</p>
 <p>In <code>ac_poll</code> staan het langste ontvangstinterval, het aantal intervallen boven drie seconden en het laatste tijdstip van zo’n onderbreking. <code>interleaved_polls</code> telt hoe vaak een al verschuldigde AC-meting tussen langzame uitlezingen is uitgevoerd. Dit zijn ontvangsttijden in Home Assistant. De fysieke meettijd in de accu blijft onbekend.</p>
 <p>Bij een trage controle kan de resterende looptijd van een opdracht korter worden. <code>shortened_dispatches</code> telt zulke bevestigde opdrachten. De driver verlengt de toestemming niet, schrijft een onbevestigde opdracht niet blind opnieuw en controleert de teruggelezen registers.</p>
+<h2>Extra registers</h2>
+<p>Zet <strong>Extra registers uitlezen</strong> aan als je aanvullende meetgegevens nodig hebt. Deze optie staat standaard uit. De driver hergebruikt ontvangen gegevens en leest waar mogelijk één aanvullend blok per keer. Voor zo'n aanvraag is 300 ms beschikbaar. Na een fout wacht de driver minimaal vijf minuten voor hetzelfde blok. Voor langzaam opgevraagde identificatievelden geldt zes uur. De overige blokken kunnen wel gegevens blijven geven. Schakel extra uitlezing weer uit als je verbindingsproblemen merkt.</p>
+<p>In de diagnose bevat <code>extra_registers</code> het aantal pogingen (<code>reads</code>) en een gezamenlijke teller (<code>errors</code>). Vanaf 0.6.19 zie je drie afzonderlijke aantallen.</p>
+<ul>
+<li><code>read_errors</code> telt time-outs, transportproblemen en ongeldige antwoorden.</li>
+<li><code>unusable_values</code> telt ontvangen waarden die de driver niet kan gebruiken, bijvoorbeeld een leeg optioneel veld.</li>
+<li><code>internal_errors</code> telt problemen bij de verwerking.</li>
+</ul>
+<p>Bekijk <code>blocks</code> voor de telling per registerblok en <code>events</code> voor de laatste zestien fout- en herstelmeldingen met tijd in UTC. <code>events_dropped</code> vertelt hoeveel oudere meldingen uit het overzicht verdwenen zijn. Een blok kan meerdere sensoren leveren. Een fout op 0x044B kan daardoor twee foutmaskers tegelijk onbeschikbaar maken. Bewaar de diagnose vóór een herstart. Controleer afzonderlijk de sturing, de P1-meting en het gemeten AC-vermogen.</p>
+<p>Bij een planwissel is <code>planned_w</code> het geplande accuvermogen en <code>forecast_net_w</code> de voorspelde netto huisvraag. De eerste waarde kan veranderen terwijl de tweede gelijk blijft.</p>
 </section><section id="hardware"><h1>Fysieke VitaPower-regeling instellen</h1>
 <p>Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC op één bemeten accufase, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. Voor de plaatsing en versie van de lokale Modbus-integratie, zie <a href="#compatibiliteit">Compatibiliteit en herkomst</a>.</p>
 <h2>Meetbronnen koppelen</h2>

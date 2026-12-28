@@ -1,5 +1,8 @@
 // Local Home Assistant Lovelace card. All measurements and schedules stay in the browser.
 const QUARTER = 15 * 60 * 1000;
+const vpCurrent = entity => !entity?.attributes?.restored && !["unknown","unavailable"].includes(entity?.state)
+  ? entity?.state : null;
+const vpNetEnabled = value => ["Alleen met knop","Automatisch na koken"].includes(value);
 const DAY = 24 * 60 * 60 * 1000;
 const EURO = new Intl.NumberFormat("nl-NL", {
   minimumFractionDigits: 3, maximumFractionDigits: 4,
@@ -373,11 +376,15 @@ class VitaPowerPlanCard extends HTMLElement {
     const session = hass.states["input_text.vp_plan_session"];
     const status = ["input_select.vp_netverkoop","input_select.vp_strategy","input_boolean.vp_control_enabled",
       "binary_sensor.vp_netverkoop_vrijgegeven","sensor.vp_soc"].map(id => hass.states[id]?.state || "");
-    const extra = status.join("|");
+    const panel = hass.states["sensor.vp_bediening"];
+    const block = vpCurrent(panel) && panel.attributes?.sale_block;
+    const saleBlock = typeof block === "string" ? block : "";
+    const extra = [...status,saleBlock].join("|");
     if (this.zone === zone && this.priceEntity === prices && this.planEntity === plan &&
         this.provider === provider && this.session === session && this.extra === extra) return;
     this.revision = (this.revision || 0) + 1;
     this.extra = extra;
+    this.saleBlock = saleBlock;
     this.policy = status[0];
     this.lookahead = status[1] === "Vooruit plannen";
     this.armed = status[2] === "on";
@@ -466,7 +473,9 @@ class VitaPowerPlanCard extends HTMLElement {
     const message = !currentPlan ? "Wachten op een actueel plan" : !this.lookahead ? "Verkoopkansen vereisen Vooruit plannen"
       : !planExists ? "Geen plan voor deze periode" : !offers.length ? "Geen verkoopruimte in deze periode"
       : offers.length + (offers.length === 1 ? " mogelijk verkoopkwartier" : " mogelijke verkoopkwartieren");
-    this.$(".export").textContent = [policyLabel, message, ...(!this.armed ? ["Proefbedrijf"] : [])].join(" · ");
+    const blocked = this.armed && vpNetEnabled(this.policy) && !this.granted && this.saleBlock;
+    this.$(".export").textContent = [policyLabel, message, !this.armed && "Proefbedrijf",
+      blocked && "Accuverkoop nu geblokkeerd. " + blocked].filter(Boolean).join(" · ");
     const price = this.prices.get(this.starts[index]);
     const slot = currentPlan && this.plan.get(this.starts[index]);
     const begin = this.clock.time.format(this.starts[index]);
@@ -782,9 +791,19 @@ const vpHasMaximum = a => Number.isFinite(a?.maximum_pct) && a.maximum_pct > 0 &
 const vpCommandId = id => typeof id === "string" && id.trim() ? {command_id:id} : {};
 const vpStopLevel = value => Math.ceil(value * 2.5 - 1e-8) / 2.5;
 const vpPercent = value => (Number.isFinite(value) ? Math.max(0, Math.min(100,value)) : 0) + "%";
-const vpCurrent = entity => !entity?.attributes?.restored && !["unknown","unavailable"].includes(entity?.state)
-  ? entity?.state : null;
-const vpNetEnabled = value => ["Alleen met knop","Automatisch na koken"].includes(value);
+const VP_COOKER = "input_text.vp_kookstatus";
+
+// Only a present, non-restored helper in the initial state can be configured
+// here. A missing helper or a sensor with no reading never implies consent.
+function vpCooker(states) {
+  const config = states[VP_COOKER];
+  if (!config || config.attributes?.restored || typeof config.state !== "string" ||
+      config.state === "unavailable") return "missing";
+  if (config.state === "unknown") return "unset";
+  if (config.state === "") return "none";
+  const state = config.state.startsWith("binary_sensor.") && vpCurrent(states[config.state]);
+  return state === "on" || state === "off" ? state : "offline";
+}
 
 function vpVersion(value) {
   if (typeof value !== "string") return false;
@@ -1009,6 +1028,7 @@ const VP_FORM = `
   #cancel { background:color-mix(in srgb,var(--primary-color) 10%,transparent); border-color:transparent }
   #cancel:hover { background:color-mix(in srgb,var(--primary-color) 19%,transparent) }
   #blocked { font-size:.9rem; line-height:1.4; font-weight:500 }
+  #noCooker { margin-top:8px; width:100% }
   dialog { scroll-padding-block:65px 190px }
   @media(max-height:540px) { header,footer { position:static } dialog { scroll-padding-block:10px } }
   label { display:block; font-size:.9rem; line-height:1.4; margin-top:11px }
@@ -1080,6 +1100,11 @@ const VP_FORM = `
   <p class="note" id="change" role="status" hidden></p>
   <section id="options">
     <p class="small" id="now"></p>
+    <section class="note" id="cookerChoice" hidden>
+      <strong>Gebruik je een kooksensor?</strong>
+      <p id="cookerHint">Koppel hem bij Prijsbron en regeling. Zonder sensor controleer je zelf of het koken klaar is. Deze keuze start geen verkoop.</p>
+      <button type="button" id="noCooker" aria-describedby="cookerHint">Geen kooksensor gebruiken</button>
+    </section>
     <label><span id="method"></span><select name="source"></select></label>
     <p class="small" id="sourceHint"></p>
     <label id="limit"><span id="powerLabel"></span><select name="watts"></select></label>
@@ -1233,6 +1258,7 @@ class VitaPowerBediening extends HTMLElement {
     this.form.oninput = event => this.fieldChanged(event.target);
     this.find("#cancel").onclick = () => this.dialog.close();
     this.find("#submit").onclick = () => this.submit();
+    this.find("#noCooker").onclick = () => this.confirmNoCooker();
     this.find("#save").onclick = () => this.savePreset();
     this.find("#stop").onclick = () => this.stop();
     this.find("#edit").onclick = () => this.open(this.data.kind, this.data);
@@ -1261,6 +1287,7 @@ class VitaPowerBediening extends HTMLElement {
     return a.soc_pct <= vpStopLevel(a.minimum_pct) ? "Minimum bereikt" : "";
   }
   choose(mode) {
+    if (mode === "Verkopen") mode = "sell";
     if (mode === "Ontladen" && this.dischargeBlock()) return;
     if (["charge","sell","settings"].includes(mode)) return this.open(mode);
     if (mode === "Automatisch" && this.data?.active) return this.stop();
@@ -1270,7 +1297,7 @@ class VitaPowerBediening extends HTMLElement {
     if (this.data?.active) return this.send({action:"stop", ...vpCommandId(this.data.id)});
   }
   async send(payload, mode) {
-    if (this.busy) return;
+    if (this.busy || mode === "Verkopen") return;
     this.busy = true;
     this.find("#submit").disabled = true;
     this.put("error", "");
@@ -1298,6 +1325,7 @@ class VitaPowerBediening extends HTMLElement {
     const mode = vpCurrent(hass.states["input_select.vp_mode"]);
     const master = vpCurrent(hass.states["input_boolean.vp_control_enabled"]);
     const net = vpCurrent(hass.states["input_select.vp_netverkoop"]);
+    const cooker = vpCooker(hass.states);
     const strategy = vpCurrent(hass.states["input_select.vp_strategy"]);
     const status = hass.states["sensor.vp_regelstatus"];
     const dispatch = hass.states["sensor.vp_opdrachtstatus"];
@@ -1328,10 +1356,10 @@ class VitaPowerBediening extends HTMLElement {
       .map(name => Number(vpCurrent(hass.states["input_number." + name]))).filter(w => Number.isFinite(w) && w > 0));
     const zone = hass.config?.time_zone || "Europe/Amsterdam";
     if (this.stateRef === state && this.mode === mode && this.master === master &&
-        this.zone === zone && this.net === net && this.strategy === strategy &&
+        this.zone === zone && this.net === net && this.cooker === cooker && this.strategy === strategy &&
         this.statusRef === status && this.dispatchRef === dispatch && this.chargeLimit === chargeLimit &&
         this.measured === measured && this.idle === idle) return;
-    Object.assign(this, {stateRef:state, mode, master, net, strategy, zone, statusRef:status,
+    Object.assign(this, {stateRef:state, mode, master, net, cooker, strategy, zone, statusRef:status,
       dispatchRef:dispatch, chargeLimit, measured, idle});
     this.data = a;
     this.put("soc", vpFmt(a?.soc_pct,"%"));
@@ -1398,13 +1426,19 @@ class VitaPowerBediening extends HTMLElement {
     this.find("#session").hidden = !session;
     this.put("session", session);
     this.find("#result").hidden = !finished;
+    const tail = last?.kind === "sell" ? last.sale_tail_status : null;
+    const tailInfo = tail === "pending" ? "Teruglevering tijdens afbouw wordt nog gemeten" :
+      tail === "incomplete" ? "Afbouw niet volledig gemeten" :
+      tail === "complete" && Number.isFinite(last.sale_tail_kwh) && last.sale_tail_kwh >= .0005 ?
+        "Inclusief circa " + vpFmt(last.sale_tail_kwh," kWh",3) + " tijdens afbouw" : "";
     if (finished) this.put("result", [
       session ? "Laatste " + (last.kind === "charge" ? "laadopdracht" : "verkoopopdracht") :
         "Vorige " + (last.kind === "charge" ? "laadbeurt" : "verkoop"),
       createClock(zone).time.format(last.finished_ts * 1000),
       last.verdict || last.reason, vpFmt(last.progress_kwh," kWh",3),
       Number.isFinite(last.amount_eur) ? vpCash(last.amount_eur) + " (schatting)" : "bedrag onbekend",
-    ].join(" · "));
+      tailInfo,
+    ].filter(Boolean).join(" · "));
     const activeMode = {Laden:"charge", Verkopen:"sell"}[mode] || mode;
     const discharge = this.dischargeBlock();
     const hints = {
@@ -1412,7 +1446,8 @@ class VitaPowerBediening extends HTMLElement {
       charge:master !== "on" ? "Sturing uit" : "Kies W en duur",
       Ontladen:discharge || "Volg huisvraag",
       "Stand-by":"Vraag 0 W",
-      sell:net === "Uit" ? "Netverkoop uit" : !vpNetEnabled(net) ? "Instelling onbekend" : "Kies verkoopwijze",
+      sell:net === "Uit" ? "Netverkoop uit" : !vpNetEnabled(net) ? "Instelling onbekend" :
+        cooker === "unset" ? "Kies kooksensor" : a?.sale_block ? "Bekijk blokkade" : "Kies verkoopwijze",
       settings:!a ? "Niet beschikbaar" : vpFmt(a.minimum_pct,"%") + (hasPeak ? " · piek " + vpFmt(a.peak_floor_pct,"%") : " minimum"),
     };
     for (const [key, button] of this.modes) {
@@ -1570,6 +1605,32 @@ class VitaPowerBediening extends HTMLElement {
   limitChoice() {
     return this.kind === "charge" ? vpLimitChoice(this.fields.target_pct.value,this.data) : null;
   }
+  canChooseNoCooker() {
+    const states = this.ha.states, panel = states["sensor.vp_bediening"];
+    const a = vpCurrent(panel) && panel.attributes;
+    return this.kind === "sell" && this.editId === null && a?.active === false &&
+      typeof a.sale_block === "string" && typeof a.sale_solar_block === "string" &&
+      vpCurrent(states["input_select.vp_netverkoop"]) === "Alleen met knop" &&
+      vpCurrent(states["input_select.vp_mode"]) === "Automatisch" &&
+      vpCurrent(states["binary_sensor.vp_netverkoop_vrijgegeven"]) === "off" &&
+      vpCooker(states) === "unset";
+  }
+  async confirmNoCooker() {
+    if (this.busy || !this.dialog.open || !this.canChooseNoCooker()) return;
+    this.busy = true;
+    this.put("notice", "");
+    this.put("saved", "");
+    this.updateDialogPreview();
+    try {
+      await this.ha.callService("input_text","set_value",{entity_id:VP_COOKER,value:""});
+      this.put("saved", "Keuze verstuurd. Controleer de verkoopinstellingen en druk zelf op Start nu.");
+    } catch (error) {
+      this.put("notice", error?.message || "Opslaan mislukt. Controleer je rechten en de verbinding.");
+    } finally {
+      this.busy = false;
+      if (this.dialog.open) this.updateDialogPreview();
+    }
+  }
   blockReason(choice) {
     const a = this.data, f = this.fields;
     if (!a) return "Bediening tijdelijk niet beschikbaar.";
@@ -1587,6 +1648,15 @@ class VitaPowerBediening extends HTMLElement {
       ? "Netverkoop staat uit. Controleer de instelling en je teruglevertarief bij Prijsbron en regeling."
       : "De instelling voor netverkoop is onbekend.";
     const source = f.source.value;
+    const block = source === "solar" ? a.sale_solar_block : a.sale_block;
+    if (typeof block !== "string") return "De verkoopcontrole ontbreekt. Controleer de pakketversie.";
+    if (this.cooker === "missing") return "Kooksensorinstelling tijdelijk niet beschikbaar.";
+    if (this.cooker === "offline") return "De gekoppelde kooksensor is niet bereikbaar. Controleer de sensor.";
+    if (this.cooker === "unset" && !this.canChooseNoCooker())
+      return "Koppel een kooksensor bij Prijsbron en regeling. Zonder sensor kies je eerst Automatisch en Alleen met knop, zonder actieve opdracht.";
+    if (block) return block;
+    if (this.cooker === "unset") return "Bevestig eerst je keuze voor de kooksensor.";
+    if (this.cooker === "on") return "Wacht tot de kooksensor vijf minuten uit is.";
     if (source === "solar") return "";
     if (this.strategy !== "Vooruit plannen") return "Kies eerst Vooruit plannen als planningsstrategie.";
     if (this.dischargeBlock()) return this.dischargeBlock() + ". De accu kan nu niet aan het net leveren.";
@@ -1600,6 +1670,8 @@ class VitaPowerBediening extends HTMLElement {
     const f = this.fields, a = this.data;
     const choice = this.limitChoice();
     const block = this.blockReason(choice);
+    this.find("#cookerChoice").hidden = !this.canChooseNoCooker();
+    this.find("#noCooker").disabled = this.busy;
     const choices = choice?.choices && block === choice.error ? choice.choices : [];
     const options = this.find("#targetOptions");
     options.hidden = !choices.length;

@@ -1,10 +1,26 @@
 # VitaPower bijwerken
 
-## Bijwerken naar 0.6.18
+## Dubbele drivermelding
 
-Maak vooraf een back-up en gebruik **VitaPower volledige installatie**. Deze versie vernieuwt ook de beheerde driver. Tijdens de update kan Home Assistant Core herstarten. Ververs daarna je dashboard. Bij **Accubediening** hoort **Pakket 0.6.18** te staan en bij **Technische informatie** zie je voor de eigen driver **VitaPower NL 0.6.18**. Bij 0.6.17 was de driverversie nog 0.6.14.
+Zie je naast **VitaPower volledige installatie** een update van **AlphaESS VitaPower (Modbus)** van onsmam? Na een overstap kan de Marktplaats het oude versienummer onthouden. Beide drivers gebruiken dezelfde map. **Installeer of verwijder de losse driver niet in de Marktplaats** zolang VitaPower NL die map beheert.
 
-Bij een wijziging van het geplande laadvermogen kan de regeling tijdens automatisch laden uit het net doorladen of het vermogen verlagen. De bestaande grenzen blijven gelden. Je hoeft hiervoor niets in te stellen. Controleer na de update of de metingen actueel zijn en het kwartierplan geldig is.
+Vanaf **0.6.19b2** controleert de installatiehulp bij het opstarten en tijdens de vijfminutencontrole de herkomst van de oude update. Bij één herkenbare, actieve en ongewijzigde NL-driver schakelt ze de oude update-entiteit uit. Dit blijft gelden bij nieuwe versies en na een herstart. De bron kan nog wel zichtbaar zijn in de Marktplaats. De installatiehulp wijzigt geen bestanden van de driver en stopt de accusturing hiervoor niet.
+
+### De oude melding blijft zichtbaar
+
+1. Controleer bij **Accubediening → Technische informatie** dat de driver **VitaPower NL** is. Gebruik je de originele driver of twijfel je? Laat de update-entiteit dan ongemoeid.
+2. Controleer bij de losse update dat de bron **onsmam/HA-Alphaess-vitapower** is. Controleer ook of er geen installatie loopt. Ga bij een onbekende bron of een lopende installatie niet verder.
+3. Kies bij **VitaPower installatiehulp → Opnieuw configureren** de optie **Oude drivermelding uitschakelen** als die beschikbaar is. Controleer de getoonde entiteit en bevestig. De hulp toont deze keuze alleen als ze de driver en de oude update kan verifiëren.
+4. Werk je met een eerdere versie, of heb je de losse update op automatisch staan? Schakel eventuele automatiseringen voor die losse update uit. Ga naar **Instellingen → Apparaten en diensten → Entiteiten**. Open uitsluitend de gecontroleerde update-entiteit van onsmam, zet **Ingeschakeld** uit en sla op. De entiteit kan anders heten als je haar hebt hernoemd.
+5. Controleer bij **Instellingen → Updates** dat de dubbele melding weg is. **VitaPower volledige installatie** blijft ingeschakeld. Controleer ook of je accugegevens actueel zijn.
+
+**Terug naar de oorspronkelijke driver?** Alleen bij een herkende terugkeer naar een ongewijzigde originele 0.3.0 of 0.4.0 kan de installatiehulp de door haarzelf uitgeschakelde entiteit weer inschakelen. Controleer bij andere versies of na een handmatige keuze de uitgeschakelde entiteiten en schakel de oude update zelf weer in zodra de originele driver draait. Een handmatig uitgeschakelde entiteit blijft uit.
+
+## Bijwerken naar 0.6.19
+
+Maak vooraf een back-up en gebruik **VitaPower volledige installatie**. Deze versie vernieuwt ook de beheerde driver. Tijdens de update kan Home Assistant Core herstarten. Ververs daarna je dashboard. Bij **Accubediening** hoort **Pakket 0.6.19** te staan en bij **Technische informatie** zie je voor de eigen driver **VitaPower NL 0.6.19**. Kom je van een bèta? Controleer ook de bewaarde keuze voor de kooksensor en de instelling voor extra diagnose.
+
+Een geldige handmatige opdracht kan doorlopen bij een herberekening. Doel en eindtijd blijven gelden. Bij een wijziging van het geplande laadvermogen kan de regeling tijdens automatisch laden uit het net doorladen of het vermogen verlagen. De bestaande grenzen blijven gelden. Je hoeft hiervoor niets in te stellen. Controleer na de update of de metingen actueel zijn en het kwartierplan geldig is.
 
 In **Hulpmiddelen → Statussen** toont `sensor.vp_regelstatus` onder `last_plan_request` wanneer en waarom de automatisering de laatste planberekening aanvroeg. Een aanvraag kan ook worden afgewezen. Controleer daarom bij een onderbreking ook de actuele planstatus en het [teruggelezen vermogen](driver.md#diagnose-van-een-korte-onderbreking).
 
@@ -76,14 +92,14 @@ Een herstart onderbreekt een lopende cyclusmeting. De update kan eerdere, afgebr
 
 **Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38** omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.
 
-Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.18 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
+Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.19 kan **Pre-release** uit blijven staan. De lokale limieten blijven staan.
 
 - **VitaPower automatisch bijwerken staat aan.** Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.
 - **Je werkt zelf bij.** Kies bij **Instellingen → Updates** de update **VitaPower volledige installatie**. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder [Als de Marktplaats VitaPower al beheert](#als-de-marktplaats-vitapower-al-beheert). Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.
 - **Je kijkt alleen mee of gebruikt een andere driver.** De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je [VitaPower NL installeren of bijwerken](driver.md).
 - **Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.** Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.
 
-Controleer na afloop of **VitaPower volledige installatie** versie **0.6.18** toont. Onder **Vermogen setpoint** hoort het attribuut `driver` **VitaPower NL 0.6.18** te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
+Controleer na afloop of **VitaPower volledige installatie** versie **0.6.19** toont. Onder **Vermogen setpoint** hoort het attribuut `driver` **VitaPower NL 0.6.19** te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.
 
 **Gebruik je eigen tussensensoren?** Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. [De juiste bronnen kiezen](compatibiliteit.md)
 

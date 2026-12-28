@@ -60,6 +60,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "inverter_warning": {
+        "name": "Omvormerwaarschuwing"
+      },
+      "inverter_extra_fault": {
+        "name": "Aanvullende omvormerfout"
+      },
       "battery_fault": {
         "name": "Batterijfout"
       },
@@ -92,6 +98,132 @@
       }
     },
     "sensor": {
+      "charge_state": {
+        "name": "Laadtoestemming (0x0103)",
+        "state": {
+          "disabled": "Geblokkeerd",
+          "enabled": "Toegestaan",
+          "forced": "Geforceerd laden"
+        }
+      },
+      "discharge_state": {
+        "name": "Ontlaadtoestemming (0x0103)",
+        "state": {
+          "disabled": "Geblokkeerd",
+          "enabled": "Toegestaan"
+        }
+      },
+      "relay_charge": {
+        "name": "Laadrelais (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Gesloten"
+        }
+      },
+      "relay_discharge": {
+        "name": "Ontlaadrelais (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Gesloten"
+        }
+      },
+      "bms_firmware": {
+        "name": "BMS-firmware"
+      },
+      "lmu_version": {
+        "name": "LMU-versie"
+      },
+      "iso_version": {
+        "name": "ISO-versie"
+      },
+      "soc_calibration": {
+        "name": "Mogelijke SOC-kalibratiestatus (0x012F, ruwe code)"
+      },
+      "soc_calibration_shadow": {
+        "name": "SOC-kalibratie (0x012F, alleen observatie)",
+        "state": {
+          "zero": "Nul",
+          "nonzero": "Afwijkend van nul"
+        }
+      },
+      "backup_voltage": {
+        "name": "Spanning noodstroomuitgang"
+      },
+      "backup_current": {
+        "name": "Stroom noodstroomuitgang"
+      },
+      "backup_power": {
+        "name": "Vermogen noodstroomuitgang"
+      },
+      "inverter_warning_1": {
+        "name": "Omvormerwaarschuwingen (bitmasker 1)"
+      },
+      "inverter_warning_2": {
+        "name": "Omvormerwaarschuwingen (bitmasker 2)"
+      },
+      "inverter_fault_2": {
+        "name": "Omvormerfouten (bitmasker 2)"
+      },
+      "inverter_extended_fault_1": {
+        "name": "Uitgebreide omvormerfouten (bitmasker 1)"
+      },
+      "inverter_extended_fault_2": {
+        "name": "Uitgebreide omvormerfouten (bitmasker 2)"
+      },
+      "reactive_power": {
+        "name": "Blindvermogen"
+      },
+      "apparent_power": {
+        "name": "Schijnbaar vermogen"
+      },
+      "ems_firmware_full": {
+        "name": "EMS-firmware met volledige toevoeging"
+      },
+      "arm_firmware": {
+        "name": "Mogelijke ARM-firmware (0x0654)"
+      },
+      "inverter_serial": {
+        "name": "Omvormerserienummer (gemaskeerd)"
+      },
+      "wifi_serial": {
+        "name": "Wifi-serienummer (gemaskeerd)"
+      },
+      "module_1_serial": {
+        "name": "Serienummer accumodule 1 (gemaskeerd)"
+      },
+      "module_2_serial": {
+        "name": "Serienummer accumodule 2 (gemaskeerd)"
+      },
+      "module_3_serial": {
+        "name": "Serienummer accumodule 3 (gemaskeerd)"
+      },
+      "module_4_serial": {
+        "name": "Serienummer accumodule 4 (gemaskeerd)"
+      },
+      "module_5_serial": {
+        "name": "Serienummer accumodule 5 (gemaskeerd)"
+      },
+      "module_6_serial": {
+        "name": "Serienummer accumodule 6 (gemaskeerd)"
+      },
+      "module_7_serial": {
+        "name": "Serienummer accumodule 7 (gemaskeerd)"
+      },
+      "module_8_serial": {
+        "name": "Serienummer accumodule 8 (gemaskeerd)"
+      },
+      "module_9_serial": {
+        "name": "Serienummer accumodule 9 (gemaskeerd)"
+      },
+      "module_10_serial": {
+        "name": "Serienummer accumodule 10 (gemaskeerd)"
+      },
+      "module_11_serial": {
+        "name": "Serienummer accumodule 11 (gemaskeerd)"
+      },
+      "module_12_serial": {
+        "name": "Serienummer accumodule 12 (gemaskeerd)"
+      },
       "ac_current": {
         "name": "AC-stroom"
       },

@@ -309,6 +309,13 @@
           "host": "VitaPower local IP address",
           "confirm": "The Modbus connection is free. Install the read-only driver and dashboard."
         }
+      },
+      "legacy_update": {
+        "title": "Disable the old driver update",
+        "description": "VitaPower NL manages your battery driver. The separate update from **onsmam/HA-Alphaess-vitapower** can overwrite the same files.\n\nHome Assistant will disable only `{entity_id}`, including future versions. Battery control and **VitaPower volledige installatie** will keep working. The repository may remain visible in Marketplace. Do not install or remove it there.\n\nIf you switch back to the original driver, enable this entity again in **Settings → Devices & services → Entities**.",
+        "data": {
+          "confirm": "Disable only this old update entity"
+        }
       }
     },
     "error": {
@@ -370,7 +377,10 @@
       "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step.",
       "read_only_existing": "An existing connection or controller was left unchanged. Choose the status dashboard to view existing readings.",
       "read_only_conflict": "The driver or dashboard could not be installed safely. Check your existing installation and dashboard configuration.",
-      "ev_profile": "Check the installation profile and P1 sources in the guided wizard first. The EV settings were left unchanged."
+      "ev_profile": "Check the installation profile and P1 sources in the guided wizard first. The EV settings were left unchanged.",
+      "legacy_changed": "The installation or update changed or could not be verified. Open setup again.",
+      "legacy_cancelled": "No changes were made.",
+      "legacy_disabled": "The old update entity is disabled. Use VitaPower volledige installatie for future updates."
     },
     "create_entry": {
       "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use **Check configuration** before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure.",
@@ -401,7 +411,8 @@
         "monitor": "Monitor with a status dashboard",
         "guided": "Set up planning and prepare local control",
         "status": "Add the installation check only",
-        "observations": "Measurements and virtual advice"
+        "observations": "Measurements and virtual advice",
+        "legacy_update": "Disable the old driver update"
       }
     },
     "existing_route": {
@@ -412,7 +423,8 @@
         "manage": "Install or update the package and dashboard",
         "status": "Keep the installation check only",
         "observations": "Measurements and virtual advice",
-        "ev_priority": "Configure EV charger priority"
+        "ev_priority": "Configure EV charger priority",
+        "legacy_update": "Disable the old driver update"
       }
     },
     "after_install": {

@@ -66,9 +66,25 @@ class DriverMigration(unittest.TestCase):
                       (NL / DOMAIN / "WIJZIGINGEN.txt").read_text(encoding="utf-8"))
 
     def test_previous_release_and_complete_history_stay_recognizable(self):
-        # The previous four packages all used the same managed 0.6.14 driver.
         prefix = "driver/nl/" + DOMAIN + "/"
         catalogue = self.nl["fingerprints"]()
+        previous = json.loads((ROOT / "tools/distributie-0.6.18.json").read_bytes())
+        previous_driver = {name.removeprefix(prefix): digest for name, digest in previous.items()
+                           if name.startswith(prefix)}
+        self.assertGreater(len(previous_driver), 20)
+        self.assertEqual(catalogue["VitaPower NL 0.6.18 met opstartbeveiliging 1"], previous_driver)
+        self.assertEqual(self.nl["GUARDED"], "VitaPower NL 0.6.19 met opstartbeveiliging 1")
+        for package in ("0.6.19b1", "0.6.19b2", "0.6.19b3", "0.6.19b4"):
+            with self.subTest(package=package):
+                sent = json.loads((ROOT / f"tools/distributie-{package}.json").read_bytes())
+                driver = {name.removeprefix(prefix): digest for name, digest in sent.items()
+                          if name.startswith(prefix)}
+                version = "0.6.19b4" if package == "0.6.19b4" else "0.6.19b1"
+                self.assertEqual(driver, catalogue[f"VitaPower NL {version} met opstartbeveiliging 1"])
+                self.assertNotEqual(driver, catalogue[self.nl["GUARDED"]])
+        self.assertEqual(set(catalogue[self.nl["GUARDED"]]) - set(previous_driver),
+                         {"extra_registers.py", "register_entities.py", "register_codes.py", "practice.py"})
+        # Four packages used the same managed 0.6.14 driver.
         for version in ("0.6.14", "0.6.15", "0.6.16", "0.6.17"):
             with self.subTest(package=version):
                 original = json.loads((ROOT / f"tools/distributie-{version}.json").read_bytes())

@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "inverter_warning": {
+        "default": "mdi:alert-outline"
+      },
+      "inverter_extra_fault": {
+        "default": "mdi:alert-circle-outline"
+      },
       "dispatch_active": {
         "default": "mdi:cloud-outline",
         "state": {
@@ -24,6 +30,111 @@
       }
     },
     "sensor": {
+      "charge_state": {
+        "default": "mdi:battery-charging-outline"
+      },
+      "discharge_state": {
+        "default": "mdi:battery-arrow-down-outline"
+      },
+      "relay_charge": {
+        "default": "mdi:electric-switch"
+      },
+      "relay_discharge": {
+        "default": "mdi:electric-switch"
+      },
+      "bms_firmware": {
+        "default": "mdi:chip"
+      },
+      "lmu_version": {
+        "default": "mdi:chip"
+      },
+      "iso_version": {
+        "default": "mdi:chip"
+      },
+      "soc_calibration": {
+        "default": "mdi:information-outline"
+      },
+      "soc_calibration_shadow": {
+        "default": "mdi:eye-outline"
+      },
+      "backup_voltage": {
+        "default": "mdi:sine-wave"
+      },
+      "backup_current": {
+        "default": "mdi:current-ac"
+      },
+      "backup_power": {
+        "default": "mdi:flash-outline"
+      },
+      "inverter_warning_1": {
+        "default": "mdi:alert-outline"
+      },
+      "inverter_warning_2": {
+        "default": "mdi:alert-outline"
+      },
+      "inverter_fault_2": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "inverter_extended_fault_1": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "inverter_extended_fault_2": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "reactive_power": {
+        "default": "mdi:sine-wave"
+      },
+      "apparent_power": {
+        "default": "mdi:flash-outline"
+      },
+      "ems_firmware_full": {
+        "default": "mdi:chip"
+      },
+      "arm_firmware": {
+        "default": "mdi:chip"
+      },
+      "inverter_serial": {
+        "default": "mdi:identifier"
+      },
+      "wifi_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_1_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_2_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_3_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_4_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_5_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_6_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_7_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_8_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_9_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_10_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_11_serial": {
+        "default": "mdi:identifier"
+      },
+      "module_12_serial": {
+        "default": "mdi:identifier"
+      },
       "charge_cutoff_soc": {
         "default": "mdi:battery-arrow-up-outline"
       },

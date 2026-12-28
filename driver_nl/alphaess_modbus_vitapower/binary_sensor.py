@@ -1,3 +1,4 @@
+# Modified for VitaPower NL register diagnostics, 2026-12-28. See WIJZIGINGEN.txt.
 # Modified for VitaPower EMHASS offline integration, 2026-12-18. See WIJZIGINGEN.txt.
 """Support for AlphaESS VitaPower binary sensors."""
 
@@ -16,6 +17,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import VitaPowerConfigEntry
 from .entity import VitaPowerEntity, VitaPowerEntityDescription
+from .register_codes import EXTRA_MASKS, PRIMARY_MASKS, any_active, mask_attributes
+from .register_entities import extra_masks
 from .vendor.alphaess_modbus_vitapower import VitaPower
 
 PARALLEL_UPDATES = 0
@@ -34,7 +37,7 @@ class VitaPowerBinarySensorDescription(
 def _fault(
     key: str, component: str, value_fn: Callable[[VitaPower], int | None]
 ) -> VitaPowerBinarySensorDescription:
-    """A fault bitmask whose bits are undocumented: on for any of them."""
+    """A diagnostic bitmask is active even if a bit has no known name."""
     return VitaPowerBinarySensorDescription(
         key=key,
         translation_key=key,
@@ -70,6 +73,12 @@ async def async_setup_entry(
         VitaPowerBinarySensor(entry.runtime_data, description)
         for description in BINARY_SENSOR_DESCRIPTIONS
     )
+    if getattr(entry.runtime_data.readings, "extra_registers", None) is not None:
+        # Preserve the meaning of the primary fault inputs used by the controller.
+        async_add_entities(
+            VitaPowerBinarySensor(entry.runtime_data, _fault(key, "inverter", lambda _: None))
+            for key in EXTRA_MASKS
+        )
 
 
 class VitaPowerBinarySensor(VitaPowerEntity, BinarySensorEntity):
@@ -78,10 +87,24 @@ class VitaPowerBinarySensor(VitaPowerEntity, BinarySensorEntity):
     entity_description: VitaPowerBinarySensorDescription
 
     @property
+    def extra_state_attributes(self):
+        key = self.entity_description.key
+        if not self.available:
+            return None
+        if key in PRIMARY_MASKS:
+            raw = self.entity_description.value_fn(self.coordinator.device)
+            return mask_attributes({PRIMARY_MASKS[key]: raw})
+        if key in EXTRA_MASKS:
+            return mask_attributes(extra_masks(self.coordinator, key))
+        return None
+
+    @property
     @override
     def is_on(self) -> bool | None:
         if not self.available:
             return None
+        if self.entity_description.key in EXTRA_MASKS:
+            return any_active(extra_masks(self.coordinator, self.entity_description.key))
         if self.entity_description.key == "dispatch_active":
             ack=self.coordinator.device.modbus_unit.fresh_ack("dispatch_active")
             if ack is not None:

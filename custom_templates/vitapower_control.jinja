@@ -944,14 +944,44 @@
 {%- endmacro %}
 
 
-{% macro permitted(hw, assessed, mode, plan_id, desired, now_s, returns) -%}
+{% macro manual_intent(mode, returns) -%}
+  {# Capture only user intent, never a computed limit or a prior permission.
+     The quarter button and a timed command are separate authorisations. #}
+  {% set selector = states['input_select.vp_mode'] %}
+  {% if mode not in ['Verkopen','Laden','Ontladen','Stand-by'] or selector is none or selector.state != mode %}
+    {% do returns([]) %}
+  {% else %}
+    {% set panel = states['sensor.vp_bediening'] %}
+    {% set op = panel.attributes if panel is not none else {} %}
+    {% set key = [mode, as_timestamp(selector.last_changed,0), states('input_text.vp_plan_session'),
+                  states('input_text.vp_release_session'), op.get('active'), op.get('id'),
+                  op.get('kind'), op.get('source'), op.get('started_ts'), op.get('until_ts'),
+                  op.get('power_w'), op.get('target_pct'), op.get('stop_pct'), op.get('override')] %}
+    {% if mode == 'Verkopen' %}
+      {% set policy = states['input_select.vp_netverkoop'] %}
+      {% set key = key + [states('input_select.vp_strategy'), states('input_select.vp_price_source'),
+                        states('input_select.vp_netverkoop'), as_timestamp(policy.last_changed,0) if policy is not none else 0,
+                        states('input_text.vp_kookstatus'),
+                        none if op.get('active') else states('input_button.vp_netexport_kwartier')] %}
+    {% endif %}
+    {# HA may convert a rendered list to native values or plain text.
+       A prefixed JSON string stays unambiguous across script steps. #}
+    {% do returns('manual:' ~ (key|tojson)) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro permitted(hw, assessed, mode, plan_id, desired, now_s, returns, intent=none) -%}
   {# Revalidate immediately before number/select actions that can energise the inverter. #}
+  {% set same = intent is string and intent.startswith('manual:')
+                and intent == (manual_intent|as_function)(mode) %}
   {% set active = states('input_boolean.vp_control_enabled') == 'on' and states('input_select.vp_mode') == mode
        and states('input_boolean.vp_control_paused') == 'off'
        and 0 <= now_s-assessed < 5 and now_s//900 == assessed//900
        and (states(hw.writer_select) != hw.release_option or (flag|as_function)(hw.remote_active,16,now_s)=='off')
        and (released|as_function)(hw,now_s)
-       and (mode not in ['Automatisch','Verkopen'] or state_attr('sensor.vp_plan','solve_started_at') == plan_id) %}
+       and (mode == 'Automatisch' or intent is none or same)
+       and (mode not in ['Automatisch','Verkopen'] or state_attr('sensor.vp_plan','solve_started_at') == plan_id
+            or (mode == 'Verkopen' and same)) %}
   {% do returns(active and desired is number and (current|as_function)(hw,now_s,physical=true) == desired) %}
 {%- endmacro %}
 

@@ -32,6 +32,10 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
             "source_timestamps": sorted(groups.intersection(report.sampled_s)) if ok else [],
         }
     bus = runtime.readings.device.modbus_unit
+    for key in ("extra_registers", "practice"):
+        observer = getattr(runtime.readings, key, None)
+        if observer is not None:
+            output[key] = observer.summary()
     output["failed_requests"] = bus.failures
     # Logical calls started, not TCP packets or lower-layer retries.
     output["driver_version"] = DRIVER_VERSION

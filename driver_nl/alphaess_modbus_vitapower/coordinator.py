@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 
 from .firmware import FirmwareMonitor
+from .practice import Practice
 
 from .passive import ReadingReport
 from .const import ATTR_MANUFACTURER, DEFAULT_NAME, DOMAIN, MODEL
@@ -59,6 +60,7 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
         self._poll = poll
         self._failing: set[str] = set()
         self._is_readings = readings
+        self.practice = Practice() if readings else None
         self._clock_task = None
         self._period = interval.total_seconds()
         self._next_full = 0.0
@@ -70,6 +72,7 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
         self.ac_interleaved_polls = 0
         self.ac_listeners = set()
         self.ac_only = False
+        self.extra_registers = getattr(device.modbus_unit, "extra_registers", None) if readings else None
         if readings:
             registered = self._registered_device()
             device.firmware = FirmwareMonitor(
@@ -116,6 +119,8 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
             else:
                 self._next_full = 0.0
                 deadline = now + 5.0
+            if self.extra_registers is not None:
+                await self.extra_registers.after_poll(self, healthy, deadline)
 
     def _record_ac_timing(self, bus):
         """Count consecutive real AC replies even when a later group fails."""
@@ -265,6 +270,8 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
             if self._is_readings:
                 report, partial = await self._paced_read(bus, previous)
                 if partial is not None:
+                    self.practice.observe(self.device, partial, self.extra_registers,
+                                          verified=self.firmware.verified)
                     return partial
             else:
                 report = await self._poll()
@@ -301,6 +308,9 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
         checked = self.firmware.checked_at
         if checked is not None:
             snapshot.captured_s["identity"] = checked
+        if self._is_readings:
+            self.practice.observe(self.device, snapshot, self.extra_registers,
+                                  verified=self.firmware.verified)
         return snapshot
 
     def _log_component_changes(self, report: UpdateReport) -> None:

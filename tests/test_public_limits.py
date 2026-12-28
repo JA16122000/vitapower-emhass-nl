@@ -102,6 +102,7 @@ class Fixture:
                 self.rows[src] = NS(platform="homewizard", config_entry_id="meter", device_id="p1",
                                     disabled_by=None, unique_id=f"meter_active_{channel}_{phase}_{unit.lower()}")
         for eid, value in [
+            ("input_boolean.vp_calibration_hold", "off"),
             ("input_boolean.vp_control_enabled", "on"), ("input_boolean.vp_control_paused", "off"),
             ("input_boolean.vp_remote_owned", "on"), ("automation.vp_control_watchdog", "on"),
             ("automation.vp_regulate", "on"), ("input_text.vp_plan_session", session),
@@ -164,6 +165,19 @@ class TestLimits(unittest.TestCase):
     def deny(self, f, watts=100):
         with self.assertRaises(Denied):
             limits.permit(f.ctrl, watts)
+
+    def test_manual_calibration_interlock(self):
+        for mode, watts in (("Laden", 100), ("Ontladen", -100), ("Stand-by", 0)):
+            f = Fixture(mode=mode)
+            key = "input_boolean.vp_calibration_hold"
+            limits.permit(f.ctrl, watts)
+            for value in ("on", "unknown", "unavailable", ""):
+                f.add(key, value)
+                self.deny(f, watts)
+            f.add(key, "off", restored=True)
+            self.deny(f, watts)
+            del f.states[key]
+            self.deny(f, watts)
 
     def test_every_wizard_profile_and_both_directions(self):
         self.assertEqual(len(profiles), 264)
