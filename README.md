@@ -5,7 +5,7 @@ Met deze integratie volg je je **AlphaESS VitaPower 3600 AC** in Home Assistant.
 <!-- ha-marketplace:exclude-start -->
 [![Open de VitaPower-repository in de Marktplaats](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&repository=vitapower-emhass-nl&category=integration)
 
-**[Installatie stap voor stap](docs/installatie.md)** · [Wat is er nieuw?](https://github.com/JA16122000/vitapower-emhass-nl/releases) · [Bijwerken](docs/bijwerken.md) · [Vraag of probleem melden](https://github.com/JA16122000/vitapower-emhass-nl/issues)
+**[Installatie stap voor stap](docs/installatie.md)** · [Dashboard in actie](#zo-ziet-het-dashboard-eruit) · [Wat is er nieuw?](https://github.com/JA16122000/vitapower-emhass-nl/releases) · [Bijwerken](docs/bijwerken.md) · [Vraag of probleem melden](https://github.com/JA16122000/vitapower-emhass-nl/issues)
 <!-- ha-marketplace:exclude-end -->
 
 Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen, meetvoorbeelden en suggesties zijn welkom.
@@ -49,11 +49,39 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 
 ## Zo ziet het dashboard eruit
 
-Kies in de installatiehulp **Planning en lokale sturing voorbereiden** voor het volledige dashboard. In **Thuisaccu** zie je naast de actuele vermogens hoe de stroomprijs en de verwachte acculading zich ontwikkelen. Met de schuifbalk bekijk je per kwartier wat de planner voorstelt.
+Kies in de installatiehulp **Planning en lokale sturing voorbereiden** voor het volledige dashboard. In **Thuisaccu** zie je per kwartier wat stroom kost, wanneer de accu laadt en hoeveel energie er naar verwachting overblijft.
+
+**Klik op een afbeelding voor de animatie.** De voorbeelden zijn opgenomen met pakket 0.6.19. De vermogens, tijden en grenzen zijn voorbeelden voor één installatie.
+
+<p align="center">
+  <a href="docs/afbeeldingen/accuplan.gif"><img src="docs/afbeeldingen/accuplan.png" width="32%" alt="Bekijk het kwartierplan met de stroomprijs en de verwachte acculading"></a>
+  <a href="docs/afbeeldingen/bediening.gif"><img src="docs/afbeeldingen/bediening.png" width="32%" alt="Stel zelf het laadvermogen, de duur en het laadpercentage in"></a>
+  <a href="docs/afbeeldingen/verkopen.gif"><img src="docs/afbeeldingen/verkopen.png" width="32%" alt="Kies hoeveel accuoverschot je wilt verkopen en wanneer de verkoop stopt"></a>
+</p>
+
+[Accuplan bekijken](docs/afbeeldingen/accuplan.gif) · [Handmatig laden](docs/afbeeldingen/bediening.gif) · [Accuoverschot verkopen](docs/afbeeldingen/verkopen.gif)
+
+### Wat zie je op de meters?
+
+Bij het verkopen levert de accu **880 W**. Daarvan gaat **499 W** naar het net en ongeveer **381 W** naar het huis. Even later laadt de accu met **800 W**. Kijk hoe de netmeter na afloop weer naar **0 W** gaat.
+
+<p align="center">
+  <a href="docs/afbeeldingen/vitapower-in-actie.gif"><img src="docs/afbeeldingen/vitapower-in-actie.gif" width="46%" alt="De accu levert stroom aan het huis, verkoopt, laadt en keert terug naar Automatisch"></a>
+  <a href="docs/sensoren-in-beeld.md"><img src="docs/afbeeldingen/sensoren.png" width="46%" alt="Open het overzicht van 135 sensoren, van acculading tot omvormerdiagnose"></a>
+</p>
+
+[Accu in actie · 55 seconden](docs/afbeeldingen/vitapower-in-actie.gif) · [Bekijk alle 13 sensorschermen](docs/sensoren-in-beeld.md)
+
+De twee opnamen zijn op verschillende momenten gemaakt. Het sensoroverzicht bevat ook extra metingen van deze installatie. Welke sensoren je zelf ziet, hangt af van je apparatuur en instellingen.
+
+<details>
+<summary><strong>Bekijk de indeling op een breed scherm met voorbeeldgegevens</strong></summary>
 
 ![Thuisaccu met vier vermogens- en laadmeters, accubediening, dagtotalen en het kwartierplan voor vandaag en morgen](docs/afbeeldingen/thuisaccu.png)
 
 *Voorbeeld van de dashboardkaarten uit 0.6.2. De kaarten zijn voor deze weergave bij elkaar gezet. Alle meetwaarden, tarieven en grafieken zijn fictief.*
+
+</details>
 
 <details>
 <summary><strong>Bekijk de instellingen voor prijsbron, regeling en Energy Life</strong></summary>
