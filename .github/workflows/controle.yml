@@ -122,7 +122,7 @@ jobs:
     needs: [controle, hacs, hassfest]
     outputs:
       version: ${{ steps.publicatie.outputs.version }}
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.repository == 'JA16122000/vitapower-emhass-nl' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta/0.6.19b1')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -131,6 +131,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Controleer de bron en de stabiele versie voor bètapublicatie
+        if: github.event_name == 'push' && github.repository == 'JA16122000/vitapower-emhass-nl' && github.ref == 'refs/heads/beta/0.6.19b1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version custom_components/vitapower_setup/manifest.json)"
+          # This branch can publish just this beta. The stable workflow stays on main.
+          [[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]
+          [[ "$(jq -r .version driver_nl/alphaess_modbus_vitapower/manifest.json)" == "$version" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/beta/$version" --jq '.object.sha')" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" == "0.6.18" ]]
       - name: Publiceer de geteste versie met de bijbehorende versienotities
         id: publicatie
         env:
@@ -141,8 +154,12 @@ jobs:
           set -euo pipefail
           version="$(jq -r .version custom_components/vitapower_setup/manifest.json)"
           flags=()
-          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]]; then
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            [[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]
+            flags=(--prerelease --latest=false)
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]]; then
             flags+=(--prerelease)
+            flags+=(--latest=false)
           elif ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Gebruik een stabiel versienummer (x.y.z) of een bètaversie (x.y.zbN)."
             exit 1
@@ -154,6 +171,12 @@ jobs:
           python3 tools/maak_release_zip.py "$RUNNER_TEMP"
           echo "$ASSET_SHA  $asset" | sha256sum --check -
           verify_asset() {
+            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+              [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" --jq '.object.sha')" == "$GITHUB_SHA" ]]
+              [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" == "0.6.18" ]]
+              gh api "repos/$GITHUB_REPOSITORY/releases/tags/$version" |
+                jq -e '.prerelease == true and .draft == false'
+            fi
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$version" |
               jq -e --arg hash "sha256:$ASSET_SHA" '
                 [.assets[] | select(.name == "vitapower_setup.zip" and .state == "uploaded" and .digest == $hash)] | length == 1'
@@ -172,6 +195,7 @@ jobs:
           verify_asset
   statistieken:
     needs: publish-release
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
     uses: ./.github/workflows/downloads.yml
