@@ -67,7 +67,7 @@ Bij het verkopen levert de accu **880 W**. Daarvan gaat **499 W** naar het net e
 
 <p align="center">
   <a href="docs/afbeeldingen/vitapower-in-actie.gif"><img src="docs/afbeeldingen/vitapower-in-actie.gif" width="46%" alt="De accu levert stroom aan het huis, verkoopt, laadt en keert terug naar Automatisch"></a>
-  <a href="docs/sensoren-in-beeld.md"><img src="docs/afbeeldingen/sensoren.png" width="46%" alt="Open het overzicht van 135 sensoren, van acculading tot omvormerdiagnose"></a>
+  <a href="docs/sensoren-in-beeld.md"><img src="docs/afbeeldingen/sensoren.gif" width="46%" alt="Open het overzicht van 135 sensoren, van acculading tot omvormerdiagnose"></a>
 </p>
 
 [Accu in actie · 55 seconden](docs/afbeeldingen/vitapower-in-actie.gif) · [Bekijk alle 13 sensorschermen](docs/sensoren-in-beeld.md)
