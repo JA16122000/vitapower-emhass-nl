@@ -1,5 +1,6 @@
 """Closed-loop regressions for independent P1 and inverter reporting clocks."""
 
+import copy
 import math
 import unittest
 from datetime import datetime, timezone
@@ -151,6 +152,178 @@ class FeedbackContinuityTest(unittest.TestCase):
                 state.state = "unavailable"
                 self.assertIsNone(fixture.current(fixture.hw, fixture.now_s, physical=True))
                 state.state = "0" if name == "grid_power" else ("-400" if name == "confirmed_setpoint" else "400")
+
+
+class RunningPowerTest(unittest.TestCase):
+    """Replay the observer and physical actor with separate P1, AC and ACK clocks."""
+    @classmethod
+    def setUpClass(cls):
+        cls.f = test_control.CommissioningTest()
+        cls.f.setUp()
+        cls.s, cls.hw, cls.start = cls.f.states, cls.f.hw, cls.f.now_s
+        cls.original = copy.deepcopy(cls.s)
+        m = control_template(states=cls.s, state_attr=cls.s.attr)
+        cls.observe = staticmethod(as_function(m.power_tracking))
+
+    def dt(self, t):
+        return datetime.fromtimestamp(self.start+t, timezone.utc)
+
+    def configure(self, mode="Ontladen", watts=-600, band="high", source="mixed"):
+        self.s.clear()
+        self.s.update(copy.deepcopy(self.original))
+        self.watts = watts
+        self.request = self.s[self.hw["writer_number"]]
+        self.request.state = str(watts)
+        self.request.attributes.update(driver="VitaPower NL 0.6.24", step=10)
+        self.s[self.hw["writer_select"]].state = self.s[self.hw["remote_active"]].state = "on"
+        self.s["input_select.vp_mode"].state = mode
+        self.s["input_number.vp_branch_limit_a"].state = "16"
+        self.s["input_number.vp_charge_limit_w"].state = "2400"
+        self.s["input_number.vp_discharge_limit_w"].state = "2400"
+        self.f.add("input_boolean.vp_remote_owned", "on")
+        self.f.add("input_boolean.vp_calibration_hold", "off")
+        self.f.add("input_select.vp_netverkoop", "Alleen met knop" if mode == "Verkopen" else "Uit")
+        self.f.add("input_text.vp_kookstatus", "")
+        self.f.add("input_select.vp_price_source", "Test")
+        self.f.add("sensor.vp_prices", 96, source="Test")
+        self.s["sensor.vp_prices"].last_updated = self.dt(-25)
+        economic = mode == "Verkopen" or band == "economic_charge"
+        self.f.add("input_select.vp_strategy", "Vooruit plannen" if economic else "Prijsbanden")
+        q = self.start // 900 * 900
+        self.f.add("sensor.vp_plan", "ready", valid=True, installation_profile="fixed_8",
+                   session_id=self.s("input_text.vp_plan_session"), price_source="Test",
+                   prices_updated_at=self.dt(-25).isoformat(), solve_started_at=self.dt(-20).isoformat(),
+                   generated_at=self.dt(-19).isoformat(), valid_until=self.dt(q+900-self.start).isoformat(),
+                   slots=[dict(start=q, end=q+900, band="low" if economic else band,
+                               power_w=1500 if watts > 0 else -600, lookahead=economic)])
+        self.f.add("sensor.vp_bediening", "Test", active=mode in ["Laden", "Verkopen"],
+                   minimum_pct=10, recovery_w=0)
+        self.op = self.s["sensor.vp_bediening"].attributes
+        if self.op["active"]:
+            sell = mode == "Verkopen"
+            self.op.update(id="original", started_ts=self.start-5, until_ts=self.start+60,
+                           power_w=500 if sell else 1500, target_pct=15 if sell else 90,
+                           override=sell, source="fixed" if sell else source,
+                           kind="sell" if sell else "charge")
+        self.f.add("sensor.vp_power_tracking", watts)
+        self.tracker = self.s["sensor.vp_power_tracking"]
+        for item in self.s.values():
+            item.last_changed = self.dt(-30)
+        self.request.last_changed = self.dt(-2)
+        self.ack = self.s["sensor.vp_confirmed_setpoint"]
+        self.ack.state, self.ack.last_changed = str(watts), self.dt(-1)
+
+    def frame(self, t, grid=900, ac=None, ack=None, observe=True, **stamps):
+        for item in self.s.values():
+            if item is not self.tracker:
+                item.last_reported = self.dt(t)
+        for name, value in (("grid_power",grid), ("voltage",230), ("grid_current",abs(grid)/230),
+                            ("battery_power",-self.watts if ac is None else ac),
+                            ("confirmed_setpoint",self.watts if ack is None else ack), ("soc",50)):
+            item = self.s["sensor.vp_"+name]
+            if item.state != str(value):
+                item.state, item.last_changed = str(value), self.dt(t)
+            item.attributes["source_reported_ts"] = self.start+stamps.get(name,t)
+        if observe:
+            event = dict(entity_id="sensor.vp_confirmed_setpoint", to_state=self.ack)
+            self.tracker.attributes["proof"] = self.observe(self.hw, self.start+t, self.tracker, event=event)
+            self.tracker.last_reported = self.dt(t)
+        return self.f.current(self.hw, self.start+t, physical=True)
+
+    def test_same_direction_step_after_physical_plateau(self):
+        for mode, watts, band, source, grid, expected in (
+            ("Ontladen", -600, "high", "", 900, -1500),
+            ("Ontladen", -1200, "high", "", -475, -720),
+            ("Automatisch", -600, "high", "", 900, -1500),
+            ("Verkopen", -600, "high", "fixed", 400, -1500),
+            ("Automatisch", 600, "low", "", 800, 1500),
+            ("Automatisch", 600, "middle", "", -925, 1500),
+            ("Automatisch", 600, "economic_charge", "", 800, 1500),
+            ("Laden", 600, "low", "mixed", 800, 1500),
+            ("Laden", 600, "low", "solar", -925, 1500),
+            ("Laden", 600, "low", "grid", 800, 1500),
+        ):
+            with self.subTest(mode=mode, band=band, source=source, watts=watts):
+                self.configure(mode, watts, band, source)
+                for t in (0, 1, 2, 3.19):
+                    self.assertEqual(self.frame(t, grid), watts)
+                self.assertEqual(self.frame(3.2, grid), expected)
+                self.assertEqual(self.frame(3.2, grid), expected)
+                self.assertEqual(self.frame(4, grid, observe=False), watts)
+                self.assertEqual(self.frame(4, grid), expected)
+
+    def test_each_clock_and_live_readback_must_confirm_the_command(self):
+        for bad in (dict(ac=554), dict(ack=-599), dict(grid_current=1.3),
+                    dict(grid_power=1.9), dict(voltage=1.9), dict(battery_power=1.9),
+                    dict(confirmed_setpoint=1.9), dict(confirmed_setpoint=4)):
+            with self.subTest(bad=bad):
+                self.configure()
+                for t in (0, 1, 2):
+                    self.assertEqual(self.frame(t), -600)
+                invalid = any(k in bad for k in ("grid_power", "voltage", "grid_current")) or bad.get("confirmed_setpoint") == 4
+                self.assertEqual(self.frame(3, **bad), None if invalid else -600)
+                self.assertEqual(self.frame(4), -600)
+                for t in (5, 6, 7):
+                    self.frame(t)
+                self.assertEqual(self.frame(8), -1500)
+
+    def test_delayed_clock_updates_do_not_count_as_new_samples(self):
+        self.configure()
+        for t in range(5):
+            self.assertEqual(self.frame(t, confirmed_setpoint=0), -600)
+        # A later ACK at the same HA instant completes the existing plateau.
+        self.assertEqual(self.frame(4), -1500)
+        delayed = copy.deepcopy(self.ack)
+        delayed.attributes["source_reported_ts"] -= 1
+        event = dict(entity_id="sensor.vp_confirmed_setpoint", to_state=delayed)
+        self.assertIsNone(self.observe(self.hw, self.start+4, self.tracker, event=event))
+
+    def test_no_early_proof_from_repeated_missing_or_restored_reports(self):
+        self.configure()
+        for t in (0, 1, 2):
+            self.frame(t)
+        self.assertEqual(self.frame(4, battery_power=2), -600)
+        self.assertEqual(self.frame(5), -600)  # 3 s AC gap, even with active P1
+        self.assertEqual(self.frame(6), -600)
+        self.tracker.attributes["restored"] = True
+        self.assertEqual(self.frame(7), -600)
+        del self.tracker.attributes["restored"]
+        self.assertEqual(self.frame(8), -600)
+        self.assertEqual(self.frame(9), -600)
+        self.assertEqual(self.frame(10), -600)
+        self.assertEqual(self.frame(11), -1500)
+        self.frame(14)
+        self.assertIsNone(self.tracker.attributes["proof"])
+
+    def test_new_intent_limits_and_faults_invalidate_even_a_recent_proof(self):
+        for eid in ("input_select.vp_mode", "input_boolean.vp_control_paused",
+                    "input_boolean.vp_remote_owned", "input_text.vp_release_session",
+                    "binary_sensor.test_battery_fault", "input_number.vp_main_limit_a",
+                    "sensor.test_discharge_limit", "select.test_mode", "number.test_watts"):
+            with self.subTest(eid=eid):
+                self.configure()
+                for t in range(5):
+                    self.frame(t)
+                self.s[eid].last_changed = self.dt(4)
+                self.assertEqual(self.frame(4, observe=False), -600)
+        self.configure("Laden", 600)
+        for t in range(5):
+            self.frame(t)
+        self.op["id"] = "replacement"
+        self.assertEqual(self.frame(4, observe=False), 600)
+        self.op["power_w"] = 300
+        self.assertEqual(self.frame(4), 300)
+        self.op["until_ts"] = self.start+8
+        self.assertEqual(self.frame(4), 0)
+
+    def test_no_fast_zero_reversal_or_nom(self):
+        for mode, watts in (("Ontladen", 0), ("Laden", 0), ("NOM", -600),
+                            ("Verkopen", 600), ("Laden", -600), ("Stand-by", -600)):
+            with self.subTest(mode=mode, watts=watts):
+                self.configure(mode, watts)
+                for t in range(5):
+                    self.frame(t)
+                    self.assertIsNone(self.tracker.attributes["proof"])
 
 
 class PeakFeedbackContinuityTest(unittest.TestCase):

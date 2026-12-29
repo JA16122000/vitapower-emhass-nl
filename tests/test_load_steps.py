@@ -1,5 +1,6 @@
 """Replay two independent household steps. Neither appliance had a submeter."""
 
+import ast
 import copy
 import unittest
 from types import SimpleNamespace
@@ -28,7 +29,9 @@ class LoadSteps(unittest.TestCase):
         cls.condition = cls.env.from_string(cls.regulate["conditions"][-1]["value_template"])
         triggers = test_p1_recovery.package("meters")["template"][0]["triggers"]
         cls.wake = {name: cls.env.from_string(next(t["value_template"] for t in triggers
-                    if name in t.get("value_template", ""))) for name in ("p1_source_loss", "p1_load_step")}
+                    if name in t.get("value_template", ""))) for name in ("p1_source_loss", "p1_load_step", "p1_change", "nom_feedback")}
+        cls.frame = cls.env.from_string(test_p1_recovery.package("meters")["template"][0]["sensor"][-1]
+                                        ["attributes"]["regulation_frame"])
 
     def setUp(self):
         self.s.clear()
@@ -124,6 +127,109 @@ class LoadSteps(unittest.TestCase):
         self.assertEqual(self.step(6, ack_at=3), 0)
         self.assertIsNone(self.status.attributes["charge_window"])
         self.assertIsNone(self.step(7, meter_at=1))
+
+    def test_two_way_sampling_and_end_of_frame_guard(self):
+        self.step(-1, 0, 230, 0, 0)
+        raw = {}
+        mirror = []
+        for key, source, value, unit in (
+            ("grid_power", "grid", -1200, "W"), ("voltage", "voltage", 235, "V"),
+            ("grid_current", "current", 5.2, "A"), ("battery_power", "battery", 0, "W"),
+            ("confirmed_setpoint", "confirmed", 0, "W"), ("soc", "soc", 50, "%")
+        ):
+            item = self.s["sensor.vp_" + key]
+            src = "sensor.raw_" + source
+            self.f.add(src, value, unit)
+            self.s[src].last_reported = self.dt(0)
+            item.attributes.update(source_entity=src, source_polarity=1)
+            mirror.append(item)
+            raw[source] = dict(entity=src, polarity=1)
+        wake = self.wake["p1_change"]
+        mode = self.s["input_select.vp_mode"]
+        grid = self.s[raw["grid"]["entity"]]
+        for choice in ("Automatisch", "NOM", "Verkopen", "Laden", "Ontladen", "Stand-by"):
+            mode.state = choice
+            for delta in (-1200, 1200, 90, -90):
+                grid.state = str(delta)
+                self.assertEqual(wake.render().strip(), str(choice != "Stand-by" and abs(delta) >= 500))
+        mode.state = "NOM"
+        grid.state = "-1200"
+        grid.last_reported = self.dt(-.06)
+        self.assertEqual(wake.render().strip(), "False")
+        grid.last_reported = self.dt(0)
+        self.assertEqual(wake.render().strip(), "True")
+        self.assertEqual(self.frame.render(trigger=dict(id="normal"), **raw).strip(), "None")
+        frame = ast.literal_eval(self.frame.render(trigger=dict(id="power_step"), **raw).strip())
+        self.assertEqual(frame, [self.f.now_s]*6)
+        event = dict(id="power_step", to_state=mirror[-1])
+        mirror[-1].attributes["regulation_frame"] = frame
+        allowed = lambda: self.condition.render(trigger=event).strip() == "True"
+        for item in mirror:
+            self.assertFalse(allowed())
+            item.state = self.s(item.attributes["source_entity"])
+            item.attributes["source_reported_ts"] = self.f.now_s
+        self.assertTrue(allowed())
+        self.assertEqual(wake.render().strip(), "False")
+        for item in mirror:
+            item.attributes["restored"] = True
+            self.assertFalse(allowed())
+            del item.attributes["restored"]
+            src = self.s[item.attributes["source_entity"]]
+            src.last_reported = self.dt(.1)
+            self.assertFalse(allowed())
+            src.last_reported = self.dt(0)
+        self.assertTrue(allowed())
+        for invalid in (None, {}, [], "123456", [None]*6, [self.f.now_s]*5):
+            mirror[-1].attributes["regulation_frame"] = invalid
+            self.assertFalse(allowed())
+
+    def test_nom_readback_and_ac_edges_only_refresh_the_sensors(self):
+        self.ack.state = "-600"
+        self.step(-1, 900, 230, 4, 240)
+        self.s["input_select.vp_mode"].state = "NOM"
+        wake = self.wake["nom_feedback"]
+        raw = {}
+        for key in ("grid_power", "voltage", "grid_current", "battery_power", "confirmed_setpoint"):
+            item = self.s["sensor.vp_" + key]
+            src = "sensor.raw_" + key
+            self.f.add(src, item.state, item.attributes["unit_of_measurement"])
+            raw[key] = self.s[src]
+            raw[key].last_reported = self.dt(-1)
+            item.attributes.update(source_entity=src, source_polarity=1)
+        ac = raw["battery_power"]
+        self.assertEqual(wake.render().strip(), "False")
+        ac.last_reported = self.dt(0)
+        ac.state = "554"
+        self.assertEqual(wake.render().strip(), "False")
+        ac.state = "555"
+        self.assertEqual(wake.render().strip(), "True")
+        # A feedback-only copy cannot issue a command, even at the exact boundary.
+        self.assertEqual(self.frame.render(trigger=dict(id="nom_feedback")).strip(), "None")
+        self.s["sensor.vp_battery_power"].state = "555"
+        self.assertEqual(wake.render().strip(), "False")
+        ac.state = "646"
+        self.assertEqual(wake.render().strip(), "True")
+        ac.state = "600"
+        raw["confirmed_setpoint"].state = "-900"
+        raw["confirmed_setpoint"].last_reported = self.dt(0)
+        self.assertEqual(wake.render().strip(), "True")
+        raw["grid_power"].last_reported = self.dt(0)
+        self.assertEqual(wake.render().strip(), "False")
+        raw["grid_power"].last_reported = self.dt(-1)
+        ac.attributes["restored"] = True
+        self.assertEqual(wake.render().strip(), "False")
+        ac.attributes.pop("restored")
+        self.s["input_select.vp_mode"].state = "Automatisch"
+        self.assertEqual(wake.render().strip(), "False")
+
+    def test_one_pending_review_never_queues_a_value(self):
+        self.assertEqual((self.regulate["mode"], self.regulate["max"]), ("queued", 2))
+        self.assertEqual(self.regulate["actions"], [dict(action="script.vp_apply_control")])
+        for mode in ("Automatisch", "Verkopen", "Laden", "NOM", "Ontladen", "Stand-by"):
+            self.s["input_select.vp_mode"].state = mode
+            for kind, active in (("new_plan", ("Automatisch", "Verkopen")),
+                                 ("new_command", ("Laden", "Verkopen"))):
+                self.assertEqual(self.condition.render(trigger=dict(id=kind)).strip(), str(mode in active))
 
     def test_pressure_and_source_loss_wake_only_the_existing_guarded_script(self):
         self.req.state = self.ack.state = "3160"

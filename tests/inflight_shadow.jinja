@@ -1,0 +1,50 @@
+{# Offline observer only. Neither current(), setpoint() nor the writer uses
+   this candidate. shadow_ok means that the caller has verified the session,
+   an uninterrupted stable from_w, ownership, SOC, plan and physical limits
+   at both samples. No chaining of simulated candidates into the next input.
+   The previous request and from_w are negative for discharge. #}
+{% macro inflight_shadow(band, normal_w, ceiling_w, grid_w, ac_w, fb, prior, returns) -%}
+  {% set valid = namespace(ok=fb is mapping and prior is mapping) %}
+  {% if valid.ok %}
+    {% for value in [normal_w,ceiling_w,grid_w,ac_w,fb.get('session_at'),fb.get('from_w'),
+        fb.get('previous'),fb.get('accepted'),fb.get('command_at'),fb.get('accepted_at'),
+        fb.get('ack_at'),fb.get('meter_at'),fb.get('ac_at'),fb.get('now_s'),
+        prior.get('previous'),prior.get('command_at'),prior.get('meter_at'),
+        prior.get('ac_at'),prior.get('grid_w'),prior.get('ac_w')] %}
+      {% if value is not number or value is boolean or not is_number(value) %}
+        {% set valid.ok = false %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  {% if not valid.ok or band not in ['nom','high','economic_house']
+        or fb.get('shadow_ok') is not sameas true or fb.get('remote') is not sameas true
+        or not (normal_w == fb.previous == fb.accepted == prior.previous)
+        or not (0 <= -fb.from_w <= -normal_w-100 and -normal_w < ceiling_w <= 3680)
+        or normal_w % 10 != 0 or fb.from_w % 10 != 0
+        or not (0 < fb.session_at < fb.command_at == prior.command_at)
+        or not (fb.command_at <= fb.accepted_at < [prior.meter_at,prior.ac_at]|min)
+        or not (fb.command_at <= fb.ack_at <= fb.now_s)
+        or not (0 < fb.now_s-fb.command_at <= 5)
+        or not (0 <= fb.now_s-[fb.meter_at,fb.ac_at]|max)
+        or fb.now_s-[fb.meter_at,fb.ac_at]|min > 1.5
+        or not (0.5 <= fb.meter_at-prior.meter_at <= 2)
+        or not (0.5 <= fb.ac_at-prior.ac_at <= 2)
+        or (fb.meter_at-fb.ac_at)|abs > 1 or (prior.meter_at-prior.ac_at)|abs > 1
+        or not (0 <= prior.ac_w < -normal_w-45 and 0 <= ac_w < -normal_w-45)
+        or prior.ac_w < -fb.from_w-45 or ac_w < -fb.from_w-45
+        or ac_w < prior.ac_w-45 or grid_w < prior.grid_w-100
+        or not (0 < grid_w <= 20000 and 0 < prior.grid_w <= 20000) %}
+    {% do returns(none) %}
+  {% else %}
+    {# Do not credit rising AC twice when P1 lags. Assume only the lesser
+       of the verified starting power and both recent AC observations.
+       Keep the whole pending change, a 100 W margin and half the rest
+       unallocated. The 500 W trial limit is not a hardware rating. #}
+    {% set floor = [-fb.from_w,prior.ac_w,ac_w]|min %}
+    {% set residual = [prior.grid_w,grid_w]|min - (-normal_w - floor) %}
+    {% set step = [500,ceiling_w+normal_w,(residual-100)/2]|min %}
+    {% set extra = (step/10)|round(0,'floor')|int * 10 %}
+    {% do returns(dict(candidate_w=normal_w-extra,reason='sustained_unserved_import')
+          if extra >= 100 else none) %}
+  {% endif %}
+{%- endmacro %}
