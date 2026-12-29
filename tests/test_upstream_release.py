@@ -100,7 +100,13 @@ class UpstreamReleaseTest(unittest.TestCase):
                  patch.object(sys, "argv", argv):
                 if accepted:
                     release.main()
-                    self.assertEqual(out.read_text(encoding="utf-8"), "Uitgave")
+                    body = out.read_text(encoding="utf-8")
+                    if today == dec:
+                        self.assertEqual(body, "Uitgave")
+                    else:
+                        self.assertEqual(body.count("> [!WARNING]"), 1)
+                        self.assertIn(f"/blob/v{version}/docs/bijwerken.md", body)
+                        self.assertEqual(body.rsplit("\n\n", 1)[-1], "Uitgave")
                 else:
                     with self.assertRaises(ValueError):
                         release.main()
@@ -129,6 +135,45 @@ class UpstreamReleaseTest(unittest.TestCase):
         self.assertTrue(first < news[0][0] < last, expected[0])
         for i, version in news[1:]:
             self.assertTrue(examples < i < archive, version)
+
+    def test_migration_notice_is_prominent_and_reused_for_later_versions(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        start, end = "<!-- vp-migration:start -->", "<!-- vp-migration:end -->"
+        self.assertLess(readme.index(end), readme.index("<!-- vp-news:start -->"))
+        block = readme.split(start, 1)[1].split(end, 1)[0].strip()
+        for term in ("> [!WARNING]", "🟠", "0.6.24", "configuration.yaml", "back-up",
+                     "VitaPower automatisch bijwerken", "AlphaESS VitaPower (Modbus)",
+                     "/local/vitapower-plan-card.js", "Statistics Graph Chart Card"):
+            self.assertIn(term, block)
+        published = ROOT / "docs/releases/0.6.26.md"
+        self.assertEqual(release.github_notes(published), published.read_text(encoding="utf-8"))
+        self.assertNotIn("[!WARNING]", release.release_notes("0.6.25", []))
+        for version in ("0.6.26", "0.6.27b1", "2027.1.0", "2027.1.1b1"):
+            with self.subTest(version=version):
+                path = self.root / f"{version}.md"
+                expected = block.replace("](docs/", f"]({release.REPO}/blob/v{version}/docs/")
+                generated = release.release_notes(version, [])
+                self.assertIn(expected, generated)
+                if "b" in version:
+                    self.assertLess(generated.index("**Bètaversie.**"), generated.index(expected))
+                for body in (generated, "## Uitgave\n\nHandmatige tekst\n", "x" * 101_000):
+                    path.write_text(body, encoding="utf-8")
+                    result = release.github_notes(path)
+                    self.assertEqual(result.count(expected), 1)
+                    self.assertLess(result.index(expected), 320)
+                    self.assertLessEqual(len(result.encode()), 100_000)
+                    if "Handmatige tekst" in body:
+                        self.assertIn("Handmatige tekst", result)
+        self.assertNotIn("[!WARNING]", release.with_migration_notice("Historisch", "0.6.25"))
+
+    def test_migration_notice_can_be_retired_but_not_partially_removed(self):
+        path = self.root / "README.md"
+        with patch.object(release, "ROOT", self.root):
+            path.write_text("Zonder tijdelijke melding", encoding="utf-8")
+            self.assertEqual(release.with_migration_notice("Intro", "2027.2.0"), "Intro")
+            path.write_text("<!-- vp-migration:start -->", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release.with_migration_notice("Intro", "2027.2.0")
 
     def test_beta_notes_preserve_stable_intro_badges_and_news(self):
         path = self.root / "README.md"

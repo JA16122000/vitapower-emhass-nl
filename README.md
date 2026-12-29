@@ -22,6 +22,25 @@ De huidige pakketversie is **0.6.26**.
 [![Steun de ontwikkeling via Tikkie](https://raw.githubusercontent.com/JA16122000/vitapower-emhass-nl/downloadstatistieken/tikkie.svg)](https://tikkie.me/pay/u23194hdu4596oe647vk)
 <!-- ha-marketplace:exclude-end -->
 
+<!-- vp-migration:start -->
+
+> [!WARNING]
+> 🟠 **Versie ouder dan 0.6.24? Lees dit vóór je bijwerkt.**
+>
+> Sinds 0.6.24 krijg je de installatiehulp, Modbus-driver en dashboardkaart samen via HACS. Je kiest zelf wanneer je bijwerkt en herstart. VitaPower schrijft niet meer in `configuration.yaml`.
+>
+> Volg het [stappenplan voor de overstap](docs/bijwerken.md).
+>
+> 1. Maak een volledige back-up en controleer die. Zet **VitaPower automatisch bijwerken** uit en wacht tot lopende acties klaar zijn.
+> 2. Zet de fysieke sturing uit. Controleer of de omvormer is vrijgegeven. Alleen 0 W is onvoldoende. Schakel de oude koppeling **AlphaESS VitaPower (Modbus)** uit. Bewaar de bestanden en registervermeldingen.
+> 3. Verwijder alleen de oude verwijzing naar `/local/vitapower-plan-card.js` uit `extra_module_url` of de dashboardbronnen, ook als er een versienummer achter staat.
+>
+> Werk losse regelbestanden zelf bij. Controleer entiteiten, metingen en grenzen vóór je de sturing inschakelt.
+>
+> **Alleen uitlezen?** Geen extra kaart of YAML nodig. Voor de uitgebreide grafiek installeer je zelf [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card) via HACS.
+
+<!-- vp-migration:end -->
+
 <!-- vp-news:start -->
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 
