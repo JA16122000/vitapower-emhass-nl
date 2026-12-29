@@ -60,6 +60,17 @@ class SaleHandover:
     target: float
 
 
+@dataclass(frozen=True)
+class NomLimit:
+    """Live load or surplus fell before dispatch. Only trim this direction."""
+
+    watts: int
+    target: float
+
+    def narrows(self, requested):
+        return 0 < self.watts <= requested or requested <= self.watts < 0
+
+
 class ChargeRestriction(HomeAssistantError):
     """Report only fixed limit names and whole watts from the rejecting check."""
 
@@ -283,27 +294,38 @@ class LocalLimits:
 
 
 def _returning_zero(ctrl, session, changed, now):
-    """A completed local job can only neutralise its own live dispatch."""
+    """A completed local job or NOM can only neutralise its own live dispatch."""
     bus = ctrl.device.modbus_unit
     panel = state(ctrl.hass, "sensor.vp_bediening")
     at = timestamp(panel.last_reported)
     op = panel.attributes
     stop = op.get("return_to_auto_ts")
     last = op.get("last_result")
+    nom_from = op.get("nom_return_from_ts")
     require(finite(stop) and timestamp(session) <= stop <= changed <= now
-            and stop <= at <= now and now - stop < 5
-            and ((op.get("active") is True and op.get("kind") in ("charge", "sell")
-                  and finite(op.get("started_ts")) and timestamp(session) <= op["started_ts"] <= stop
-                  and finite(op.get("until_ts")) and op["until_ts"] == 0)
-                 or (op.get("active") is False and isinstance(last, Mapping)
-                     and last.get("kind") in ("charge", "sell") and finite(last.get("finished_ts"))
-                     and changed <= last["finished_ts"] <= now)), "no recent operation end")
+            and stop <= at <= now and now - stop < 5, "no recent operation end")
+    origin = getattr(bus, "nom_mode_since", None)
+    if nom_from is not None or origin is not None:
+        # A timed job's last_result cannot substitute for an invalid NOM
+        # transition. Repeated zeros must retain the original return instant.
+        require(op.get("active") is False and finite(nom_from) and origin is not None
+                and timestamp(session) <= nom_from == timestamp(origin) < stop == changed
+                and getattr(bus, "nom_return_at", None) in (None, changed),
+                "no recent NOM end")
+    else:
+        require((op.get("active") is True and op.get("kind") in ("charge", "sell")
+                 and finite(op.get("started_ts")) and timestamp(session) <= op["started_ts"] <= stop
+                 and finite(op.get("until_ts")) and op["until_ts"] == 0)
+                or (op.get("active") is False and isinstance(last, Mapping)
+                    and last.get("kind") in ("charge", "sell") and finite(last.get("finished_ts"))
+                    and changed <= last["finished_ts"] <= now), "no recent operation end")
     require(ctrl.mode == "on" and bus.owned is not None and bus.pending is None
             and ctrl.device.dispatch_command is not None
             and ctrl.device.dispatch_command == bus.last_ack_command, "no owned dispatch")
     # Keep the exact pre-read mandatory even if a fresh plan arrives while
     # the command waits on the bus. _dispatch clears the pin on every exit.
     ctrl._holding_owned = bus.owned
+    ctrl._nom_return_at = changed if nom_from is not None else None
 
 
 def validate_plan(hass, session, mode, profile, *, zero_ctrl=None):
@@ -661,6 +683,83 @@ def _continued_sale(ctrl, grant, current, power, row, op, low, soc, base):
     return -watts, target
 
 
+def observe_nom_match(bus, captured, ac):
+    """Anchor a continuous run of physical AC matching this exact NOM grant."""
+    if (type(bus.last_ack_power) is not int or bus.nom_mode_since is None
+            or not finite(bus.power_since) or not finite(captured) or captured <= bus.power_since
+            or not finite(ac) or abs(ac + bus.last_ack_power) > 45):
+        bus.nom_match_at = bus.nom_last_ac = None
+        return
+    if bus.nom_last_ac is None or not 0 <= captured - bus.nom_last_ac <= 2.5:
+        bus.nom_match_at = captured
+    bus.nom_last_ac = captured
+
+
+def _nom_limit(ctrl, power, base, target, ceiling):
+    """Rebuild the net balance at both permits, independent of any plan or sale."""
+    dev = ctrl.device
+    bus = dev.modbus_unit
+    previous = bus.last_ack_power
+    now, wall = monotonic(), time()
+    captured = ctrl.readings.data.captured_s["inverter"]
+    p1_ages = [wall - float(state(ctrl.hass, eid).attributes["source_reported_ts"])
+               for eid, *_ in P1.values()]
+    ac = dev.inverter.ac_power
+    # A cached command is no longer proof after its lease or an inactive
+    # pre-read. The bus also matches the exact owned registers before writing.
+    require(ctrl.mode == "on" and bus.owned is not None and bus.pending is None
+            and type(previous) is int and bus.last_ack_command is not None
+            and bus.last_ack_command == dev.dispatch_command
+            and previous == -bus.last_ack_command.power
+            and bus.last_seen is not None
+            and 0 <= now - bus.last_seen[0] < bus.last_ack_command.duration,
+            "unconfirmed NOM command")
+    if not (bus.nom_mode_since is not None
+            and bus.nom_mode_since == state(ctrl.hass, "input_select.vp_mode").last_changed
+            and finite(bus.power_since) and 0 <= bus.power_since <= now
+            and finite(captured) and 0 <= now - captured <= 2.5
+            and all(0 <= age <= 2.5 and abs(now - captured - age) <= 2 for age in p1_ages)):
+        raise CeasePower("nom")
+    oldest_p1 = now - max(p1_ages)
+    pair_at = min(captured, oldest_p1)
+    # A full poll can publish new AC before the coordinator snapshot has
+    # its timestamp. Never move the physical anchor backwards in that gap.
+    aligned = bus.nom_last_ac is None or captured >= bus.nom_last_ac
+    if aligned:
+        observe_nom_match(bus, captured, ac)
+    settled = aligned and bus.nom_match_at is not None and oldest_p1 > bus.nom_match_at
+    grid = base - ac
+    grid_room = -grid - 25 if power > 0 else grid
+    if previous == 0:
+        # P1 from the end of the ramp can still include the full previous
+        # transfer. Demand and surplus are trustworthy only AFTER physical
+        # idle, even if an earlier P1 reading already followed the zero ACK.
+        if not settled or pair_at <= bus.power_since:
+            raise CeasePower("nom")
+        ceiling = min(ceiling, grid_room)
+    elif previous * power < 0 or (ac > 45 if power > 0 else ac < -45):
+        raise CeasePower("nom")
+    elif abs(power) > abs(previous):
+        # Never integrate a previous request into the net balance. Increase
+        # only to the extent that fresh, settled physical readings support it.
+        increase = grid_room if settled and pair_at >= bus.power_since + 3.2 and grid_room >= 10 else 0
+        ceiling = min(ceiling, abs(previous) + increase)
+    direction = "charge" if power > 0 else "discharge"
+    app = f"input_number.vp_app_{direction}_limit_w"
+    if ctrl.hass.states.get(app) is not None:
+        limit = value(ctrl.hass, app, 3680)
+        require(limit >= 0, "invalid AC limits")
+        if limit:
+            ceiling = min(ceiling, limit)
+    room = -base - 25 if power > 0 else base
+    watts = floor(min(abs(power), room, ceiling) / 10) * 10
+    if watts < (50 if previous == 0 else 10):
+        raise CeasePower("nom")
+    if watts < abs(power):
+        return NomLimit(watts if power > 0 else -watts, target)
+    return target
+
+
 def permit(ctrl, power):
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     cfg = ctrl.entry.runtime_data.settings
@@ -689,10 +788,13 @@ def permit(ctrl, power):
     require(release.state == session and timestamp(session) <= timestamp(release.last_changed) <= time(),
             "no release")
     mode = state(h, "input_select.vp_mode").state
-    require(mode in ("Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen"), "mode")
+    require(mode in ("Automatisch", "Laden", "Ontladen", "Stand-by", "Verkopen", "NOM"), "mode")
+    ctrl._nom_return_at = None
     row = (validate_plan(h, session, mode, profile, zero_ctrl=ctrl if power == 0 else None)
            if mode in ("Automatisch", "Verkopen") else None)
     op = _operation(h, wizard, timestamp(session), mode) if power else {}
+    if mode == "NOM" and power:
+        require(op and op["active"] is False, "invalid operation")
     if mode == "Verkopen" and power and not op.get("active"):
         op = _legacy_sale(h, op, session)
     # Revalidate after the firmware wait and again after the bus readback.
@@ -741,6 +843,8 @@ def permit(ctrl, power):
                    p1_at=float(state(h, "sensor.vp_grid_power").attributes["source_reported_ts"]))
     reactive = max(0, (amps * volts) ** 2 - grid ** 2)
     budget_sq = ((main - 0.5) * volts) ** 2 - reactive
+    if mode == "NOM" and budget_sq <= 0:
+        raise CeasePower("nom")
     if power > 0 and budget_sq <= 0:
         raise ChargeRestriction("no grid headroom", grid=0)
     require(budget_sq > 0, "no grid headroom")
@@ -771,14 +875,21 @@ def permit(ctrl, power):
         power, low = _continued_sale(ctrl, grant, current, power, row, op, low, b.soc, base)
     else:
         low, high = _operation_limits(h, op, row, mode, low, high, b.soc, power, base)
-    if (power > 0 and b.soc >= high and mode in ("Automatisch", "Laden")) or (
-            power < 0 and b.soc <= low and mode in ("Automatisch", "Ontladen", "Verkopen")):
+    if (power > 0 and b.soc >= high and mode in ("Automatisch", "Laden", "NOM")) or (
+            power < 0 and b.soc <= low and mode in ("Automatisch", "Ontladen", "Verkopen", "NOM")):
+        if mode == "NOM":
+            raise CeasePower("nom")
         raise CeasePower("soc")
     # Additional AC ceilings are optional, but a configured sensor is mandatory.
     def optional(key):
         return value(h, hw[key], 50000, 16, "W") if hw.get(key) else profile.ceiling_w
     extra_in, extra_out = optional("charge_ac_limit"), optional("discharge_ac_limit")
     require(min(extra_in, extra_out) >= 0, "invalid AC limits")
+    if mode == "NOM":
+        ceiling = (min(caps.charge_w, extra_in, b.max_charge_power, line, budget - base)
+                   if power > 0 else
+                   min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base))
+        return _nom_limit(ctrl, power, base, high if power > 0 else low, ceiling)
     if recheck_charge:
         # P1 identity and consistency were checked above. A stale or still
         # ramping AC sample must not inflate the calculated grid headroom.

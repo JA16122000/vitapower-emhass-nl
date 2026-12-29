@@ -18,8 +18,8 @@ De VitaPower 3600 AC werkt op één fase. In een driefasenwoning met één VitaP
 | Onderdeel | Wat past bij dit pakket? |
 |---|---|
 | Accu en aansluiting | Voor fysieke bediening bevestig je de accufase, één VitaPower en het passende profiel uit de tabel. De lokale fase, aansluitwijze en vrijgave moeten bij jouw installatie horen. |
-| Lokale bediening | **VitaPower NL** bouwt voort op **onsmam/HA-Alphaess-vitapower 0.4.0**. Het attribuut `driver` op **Vermogen setpoint** toont de actieve variant. |
-| Home Assistant | De validatieworkflow van dit pakket gebruikt **Home Assistant Core 2026.11.3**. De driver zelf noemt **2026.10.0** als minimum. Zie de teststatus voor de reikwijdte van die controle. |
+| Lokale bediening | **VitaPower NL** is onderdeel van `vitapower_setup`. Het attribuut `driver` op **Vermogen setpoint** toont de actieve versie. |
+| Home Assistant | De integratie en de ingebouwde driver vereisen **Home Assistant Core 2026.11.3 of hoger**. Bekijk de [teststatus](testen.md) voor de reikwijdte van de controles. |
 | P1 | Netvermogen, spanning en stroom komen van dezelfde netfase en meetcyclus. Snelle, recente P1-telegrammen zijn nodig voor bijregelen richting nul op de meter. |
 | Andere accu's | De vereiste terugmeldingen, schrijfcommando's en vermogensrichting zijn modelspecifiek. De referentie dekt geen andere AlphaESS-series of andere accumerken. |
 
@@ -28,11 +28,11 @@ De VitaPower 3600 AC werkt op één fase. In een driefasenwoning met één VitaP
 De software reserveert 0,5 A op de bemeten fase. Voor 25, 35 en 40 A is het maximale regelbudget respectievelijk 24,5, 34,5 en 39,5 A. Dit budget geldt voor de combinatie van huis en accu op die fase. Een oud profiel blijft op 24,5 A totdat je de aansluiting opnieuw bevestigt. Een lagere ingestelde aansluitgrens begrenst eerder. De installatiecontrole moet tijdens het regelen actuele profielgegevens leveren. Zodra de wizard een ander profiel opslaat, wacht de regeling op overeenkomende instellingen en actuele terugmeldingen.
 
 1. Verbind de **LAN-poort** van de VitaPower met het thuisnetwerk. Volgens de uitgever stelt dit model Modbus op de bedrade aansluiting beschikbaar en accepteert het één Modbus-TCP-client tegelijk. Controleer of er al een ander proces of een aparte YAML-Modbusverbinding met de accu verbonden is.
-2. Installeer de meegeleverde beveiligde driver volgens [Driver installeren en bijwerken](driver.md). Staat er een oudere driver, geef de accu eerst vrij en volg het pad voor een bestaande installatie.
-3. Open **Instellingen → Apparaten & diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL**. Gebruik het LAN-adres van je eigen accu. De standaardpoort is `502` en de standaard Unit ID is `85`.
+2. Gebruik één Modbus-verbinding voor de accu. Bij een bestaande installatie geef je de accu eerst vrij, schakel je de oude koppeling zelf uit en wacht je tot deze volledig is gestopt. Volg de [overstap voor bestaande installaties](bijwerken.md).
+3. Open **Instellingen → Apparaten & diensten → VitaPower installatiehulp**. Kies voor alleen lezen **Alleen uitlezen zonder EMHASS**. Voor bediening volg je [de stappen voor de ingebouwde driver](driver.md). Vul het LAN-adres van je accu in. De integratie gebruikt poort `502` en Unit ID `85`.
 4. Kies in de **Energy Life-app van AlphaESS** op de VitaPower **Eigen gebruik**. Deze keuze hoort bij de accu en geldt bij iedere energieleverancier. De leverancier kies je in Home Assistant voor de prijsgegevens. Zorg dat één regelaar de schrijfbediening beheert. Controleer voor het inrichten dat de onderliggende Modbus-stand op `auto` staat als de accu aan de app is vrijgegeven.
 
-VitaPower NL wordt binnen dit project onderhouden. De oorspronkelijke integratie van onsmam is de basis van de driver. [Installatie en entiteiten, versie 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/README.md) · [Versievereisten voor HACS](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/hacs.json) · [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
+VitaPower NL wordt binnen dit project onderhouden. De code is afgeleid van [onsmam/HA-Alphaess-vitapower 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/tree/0.4.0). Je hoeft die integratie niet te installeren. [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
 
 Zie ook de [officiële AlphaESS-uitleg van de modusschakelaar](https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/modes-switch.html).
 
@@ -48,7 +48,7 @@ Onderstaande voorbeelden gelden voor de Nederlandse entiteitsnamen van de refere
 | Bedrijfsstand instellen | `select.vitapower_sturing` | `on` volgt de aanvraag | `off` houdt 0 W aan. `auto` geeft de lokale bediening vrij. |
 | Dispatch op afstand actief | `binary_sensor.vitapower_dispatch_op_afstand` | `on` tijdens externe dispatch | Controle of er daadwerkelijk een externe opdracht actief is. |
 
-Voorbeeld bij stabiel laden met 300 W: de schrijfbare **Vermogen setpoint** toont `+300 W`, de ruwe sensor **Dispatch-vermogen** toont `−300 W` en **AC-vermogen** ligt rond `−300 W`. De genormaliseerde `sensor.vp_confirmed_setpoint` hoort dan `+300 W` aan te geven. Vergelijk de drie waarden terwijl de regeling al draait of tijdens de proef uit de handleiding. De combinatie van de teruggelezen opdracht en de AC-meting laat zien of de omvormer de opdracht ook uitvoert. [Definitie van de terugleessensor](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/custom_components/alphaess_modbus_vitapower/sensor.py)
+Voorbeeld bij stabiel laden met 300 W: de schrijfbare **Vermogen setpoint** toont `+300 W`, de ruwe sensor **Dispatch-vermogen** toont `−300 W` en **AC-vermogen** ligt rond `−300 W`. De genormaliseerde `sensor.vp_confirmed_setpoint` hoort dan `+300 W` aan te geven. Vergelijk de drie waarden terwijl de regeling al draait of tijdens de proef uit de handleiding. De combinatie van de teruggelezen opdracht en de AC-meting laat zien of de omvormer de opdracht ook uitvoert.
 
 ## Wat gebeurt er als Home Assistant stopt?
 

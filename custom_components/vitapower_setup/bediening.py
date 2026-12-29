@@ -17,7 +17,6 @@ from .const import DOMAIN, DRIVER
 from .ev_priority import Priority, enabled as ev_enabled
 from .reserve import ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, SaleTail, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
-ENTITY = "sensor.vp_bediening"
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
 WAIT_LIMIT = "reserve_wait_limit_ts"
@@ -38,7 +37,8 @@ def number(value):
 
 
 class Panel:
-    def __init__(self, hass, entry):
+    def __init__(self, hass, entry, report):
+        self._report = report
         self.hass, self.entry = hass, entry
         self.hw = entry.runtime_data.get("hardware", {})
         self.model = entry.runtime_data.get("planner", {}).get("model", {})
@@ -63,6 +63,8 @@ class Panel:
         self.sale_tail = None
         self.sale_confirmed_at = None
         self.return_to_auto_ts = None
+        self.nom_return_from_ts = None
+        self._probe_edge = self._probe_sample = None
         self.closed = False
 
     def entity(self, name):
@@ -207,7 +209,7 @@ class Panel:
             entry = self.hass.config_entries.async_get_entry(link.config_entry_id)
             if not entry or entry.domain != DRIVER:
                 return problem
-            events = entry.runtime_data.controller.recent_dispatch_events
+            events = entry.runtime_data["driver"].controller.recent_dispatch_events
             event = events[-1] if events else {}
             at, watts = stamp(event.get("at")), event.get("requested_w")
             if (event.get("event") != "failure" or not self.job["started_ts"] <= at <= now
@@ -515,6 +517,195 @@ class Panel:
                 and not (tail and (tail.status == "pending" or tail.meter.pending))):
             self.last_meters = self.sale_tail = None
 
+    def _observe_edge(self, event):
+        """Capture only the real selector edge, including one inside finish()."""
+        old, new = event.data.get("old_state"), event.data.get("new_state")
+        if old and new and old.state == new.state:
+            return
+        self._probe_edge = self._probe_sample = None
+        if (not old or not new or new.state != "Automatisch" or old.attributes.get("restored")
+                or old.state not in ("Laden", "Ontladen", "Stand-by", "NOM", "Verkopen")
+                or self.entity(MODE) is not new):
+            return
+        session = self.value("input_text.vp_plan_session")
+        began, changed = old.last_changed.timestamp(), new.last_changed.timestamp()
+        if 0 < stamp(session) <= began < changed and 0 <= time()-changed < 5:
+            self._probe_edge = (session, old.state, began, changed)
+
+    def _probe_limits(self, now, v, session, edge):
+        """Conservative, read-only limits for comparing a candidate, never a permit."""
+        def fresh(e, age):
+            return e and session <= e.last_reported.timestamp() <= now <= e.last_reported.timestamp()+age
+
+        def hardware(key, unit, age, lo, hi):
+            entity = self.entity(self.hw.get(key))
+            value = number(entity.state) if entity else None
+            if (not fresh(entity, age) or entity.attributes.get("unit_of_measurement") != unit
+                    or value is None or not lo <= value <= hi):
+                raise ValueError(key)
+            return value, entity.last_reported.timestamp()
+
+        def limit(key, low, high):
+            value = number(self.value("input_number.vp_"+key))
+            if value is None or not low <= value <= high:
+                raise ValueError(key)
+            return value
+
+        profile = self.hw.get("installation_profile")
+        match = re.fullmatch(r"(plug|fixed)_(4|8|12|16)(?:@(single|L[123])-(16|20|25|32|35|40|50|63))?", profile or "")
+        status_id = er.async_get(self.hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{self.entry.entry_id}_installation_status") or "sensor.vp_installatiestatus"
+        status = self.entity(status_id)
+        if (not match or not fresh(status, 35) or status.state != "gereed"
+                or status.attributes.get("confirmed_profile") != profile
+                or self.value("sensor.vp_p1_status") != "ok"
+                or self.value("input_boolean.vp_calibration_hold") != "off"
+                or self.value("automation.vp_regulate") != "on"):
+            raise ValueError("profile")
+        if match[3] and match[3].startswith("L"):
+            sources = status.attributes["phase_sources"]
+            for key, sensor in (("grid", "grid_power"), ("voltage", "voltage"), ("current", "grid_current")):
+                attrs = self.entity("sensor.vp_"+sensor).attributes
+                if (not sources.get(key) or attrs.get("source_entity") != sources[key]
+                        or number(attrs.get("source_polarity")) != 1):
+                    raise ValueError("phase")
+        volts, tv = self.sample("voltage", now, 2.5, "V")
+        amps, ti = self.sample("grid_current", now, 2.5, "A")
+        grid, ac = v["grid"], v["ac"]
+        stamps = (tv, ti, v["tg"])
+        if any(ts is None or ts < edge for ts in (*stamps, v["ta"])):
+            raise ValueError("waiting_for_meters")
+        if (volts is None or amps is None or not 207 <= volts <= 253 or not 0 <= amps <= 100
+                or max(stamps)-min(stamps) > .6 or abs(grid) > (amps+1)*volts
+                or now-min(*stamps, v["ta"]) > 2.5
+                or max(*stamps, v["ta"])-min(*stamps, v["ta"]) > 2
+                or not session <= v["ts"] <= now <= v["ts"]+20 or abs(ac) > 4500):
+            raise ValueError("meters")
+        writer = self.entity(self.hw.get("writer_number"))
+        selector = self.entity(self.hw.get("writer_select"))
+        remote = self.hw.get("remote_option")
+        release = self.hw.get("release_option")
+        if (not writer or not selector or not (remote and release and remote != release)
+                or selector.state != remote or not {remote, release}.issubset(selector.attributes.get("options", ()))
+                or not str(writer.attributes.get("driver", "")).startswith("VitaPower NL ")
+                or writer.attributes.get("unit_of_measurement") != "W"
+                or number(writer.attributes.get("step")) not in (1, 10)
+                or not numeric(writer.attributes.get("opstartbeveiliging")) or writer.attributes["opstartbeveiliging"] != 1
+                or not -3680 <= number(writer.state) <= 3680 or not numeric(v["ack"])
+                or not session <= v["tc"] <= now <= v["tc"]+16 or abs(v["ack"]) > 3680):
+            raise ValueError("writer")
+        low, _ = hardware("soc_min", "%", 360, 0, 100)
+        high, _ = hardware("soc_max", "%", 360, 0, 100)
+        if not low <= v["minimum"] < high == v["high"]:
+            raise ValueError("soc")
+        inverter, at = hardware("inverter_voltage", "V", 16, 207, 253)
+        branch = limit("branch_limit_a", .1, 16)
+        main = min(limit("main_limit_a", .6, 63), int(match[4] or 25))
+        maximum = 800 if match[1] == "plug" else (2000 if match[2] == "4" else 3680)
+        line = min(maximum, branch * min(volts, inverter))
+        available = ((main-.5)*volts)**2 - max(0, (amps*volts)**2-grid**2)
+        if available <= 0:
+            raise ValueError("headroom")
+        limits = {}
+        for name, sign, attr in (("charge", 1, "max"), ("discharge", -1, "min")):
+            watts = sign * number(writer.attributes.get(attr))
+            bms, tb = hardware(name+"_limit", "W", 16, 0, 50000)
+            # The AC limit is optional in hardware.yaml. A linked sensor
+            # must be fresh. The BMS and all other limits always apply.
+            ac_key = name+"_ac_limit"
+            if self.hw.get(ac_key) in (None, ""):
+                cap, tc = maximum, tb
+            else:
+                cap, tc = hardware(ac_key, "W", 16, 0, 50000)
+            if watts <= 0:
+                raise ValueError("limits")
+            app = limit("app_"+name+"_limit_w", 0, 3680)
+            room = available**.5 - sign*(grid+ac)
+            ceiling = min(room, watts, bms, cap, line, app or 3680, limit(name+"_limit_w", 1, 3680))
+            limits[name+"_limit_w"] = max(0, floor(ceiling/10)*10)
+            at = min(at, tb, tc)
+        if not any(limits.values()):
+            raise ValueError("limits")
+        return dict(limits, profile=profile, limits_at=at, minimum_pct=v["minimum"], maximum_pct=high,
+                    grid_w=grid, grid_at=min(stamps), ac_w=ac, ac_at=v["ta"], soc_pct=v["soc"], soc_at=v["ts"])
+
+    def _plan_probe(self, now, v, ev_hold):
+        """Annotate the existing heartbeat. Nothing here can wake or steer a writer."""
+        request = None
+        status = self.entity("sensor.vp_regelstatus")
+        info = status.attributes.get("last_plan_request") if status else None
+        if (isinstance(info, dict) and info.get("reason") in (
+                "periodiek", "inhalen", "automatisch", "volgend_kwartier", "einde_huispiek",
+                "gewijzigde_vraag", "reserve", "prijzen", "prijsbron", "sessie_of_instelling",
+                "sturing_ingeschakeld", "handmatig") and 0 < stamp(info.get("requested_at")) <= now):
+            request = dict(reason=info["reason"], requested_at=info["requested_at"])
+            if 0 < stamp(info.get("triggered_at")) <= stamp(request["requested_at"]):
+                request["triggered_at"] = info["triggered_at"]
+        if self._probe_edge:
+            session, previous, began, changed = self._probe_edge
+            mode = self.entity(MODE)
+            if (not mode or mode.state != "Automatisch" or mode.last_changed.timestamp() != changed
+                    or self.value("input_text.vp_plan_session") != session or changed > now):
+                self._probe_edge = self._probe_sample = None
+            elif now-changed < 5 and not (self._probe_sample and self._probe_sample["live"]["healthy"]):
+                start = stamp(session)
+                def flag(key, expected, age):
+                    s = self.entity(self.hw.get(key))
+                    return bool(s and s.state == expected and
+                                start <= s.last_reported.timestamp() <= now <= s.last_reported.timestamp()+age)
+                live = dict(previous_mode=previous, previous_changed=began, healthy=False,
+                            paused=self.value("input_boolean.vp_control_paused") != "off",
+                            warning=not all(flag(k, "off", 20) for k in
+                                            ("battery_fault", "battery_warning", "inverter_fault", "system_fault")),
+                            remote=flag("remote_active", "on", 16),
+                            owned=self.value("input_boolean.vp_remote_owned") == "on",
+                            job_active=self.job is not None, ev_hold=ev_hold,
+                            override=bool(self.job and self.job.get("override")),
+                            sale_active=self.value("binary_sensor.vp_netverkoop_vrijgegeven") != "off")
+                if (v["healthy"] and self.job is None and self.value("input_text.vp_release_session") == session
+                        and self.value("input_boolean.vp_control_enabled") == "on"
+                        and live["remote"] and live["owned"] and not any(live[key] for key in
+                            ("warning", "paused", "ev_hold", "sale_active"))):
+                    try:
+                        live.update(self._probe_limits(now, v, start, changed))
+                        live["healthy"] = True
+                    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+                        if str(exc) == "waiting_for_meters":
+                            live["waiting_for_meters"] = True
+                self._probe_sample = dict(changed=changed, sampled_at=now, live=live)
+        return dict(request=request, transition=self._probe_sample)
+
+    @callback
+    def on_mode_change(self, event):
+        """Report a direct NOM exit in the event loop, before the next clock tick."""
+        if not self.closed:
+            try:
+                self._observe_edge(event)
+            except Exception:
+                self._probe_edge = self._probe_sample = None
+        if self.closed or self.job or self.lock.locked():
+            return
+        old = event.data.get("old_state")
+        new = event.data.get("new_state")
+        if new is not None and old is not None and new.state == old.state:
+            return  # Attribute updates cannot renew the handover.
+        now = time()
+        if self.nom_return_from_ts is not None:
+            self.nom_return_from_ts = self.return_to_auto_ts = None
+            self.publish(now, self.snapshot(now))
+        if (old is None or old.state != "NOM" or old.attributes.get("restored")
+                or new is None or new.state != "Automatisch" or self.entity(MODE) is not new):
+            return
+        began = old.last_changed.timestamp()
+        changed = new.last_changed.timestamp()
+        if not (0 < began < changed and 0 <= now-changed < 5):
+            return
+        # Only identify the two selector states. The controller and NL driver
+        # independently verify that an owned zero is still admissible.
+        v = self.snapshot(now)
+        self.nom_return_from_ts, self.return_to_auto_ts = began, changed
+        self.publish(now, v)
+
     def publish(self, now, v):
         if self.closed:
             return
@@ -525,7 +716,7 @@ class Panel:
         if self.return_to_auto_ts is not None and (
                 not 0 <= now-self.return_to_auto_ts < 5 or not v["healthy"]
                 or mode not in ("Automatisch", self.wanted_mode if self.job else "Automatisch")):
-            self.return_to_auto_ts = None
+            self.nom_return_from_ts = self.return_to_auto_ts = None
         self.end_reading(now, v, auto)
         self.settle_result(now, v, auto)
         plan = v["rows"]
@@ -562,6 +753,8 @@ class Panel:
                 status = "Laden tot " + format(self.job["stop_pct"],"g").replace(".",",") + "%"
             if self.job.get("sale_hold"):
                 status = "Wacht op nieuw verkoopkwartier"
+        elif mode == "NOM":
+            status = "Nul op de meter"
         elif self.notice and not watts:
             status = self.notice
         peak_floor = self.cfg["peak_floor_pct"]
@@ -572,7 +765,6 @@ class Panel:
         block = CONTROL_BLOCK if not v["healthy"] else EV_BLOCK if ev_hold else ""
         a = dict(self.cfg, minimum_pct=v["minimum"], maximum_pct=maximum, minimum_changed_ts=self.min_at,
                  capacity_kwh=capacity/1000 if capacity and capacity > 0 else None,
-                 return_to_auto_ts=self.return_to_auto_ts,
                  peak_resume_pct=peak_floor+1, peak_allowed=allowed, peak_reason=reason,
                  configured_pct=self.cfg["minimum_pct"], recovery_w=watts, active=bool(self.job),
                  status_text=status, reason=self.recovery.reason, wait_until_ts=self.recovery.deadline,
@@ -581,21 +773,44 @@ class Panel:
                  sale_solar_block=block or self.sale_allowed(now, "solar", v["rows"]),
                  sale_attempts=self.sale_attempts,
                  sale_floor_pct=v["sale_floor"], sale_available_kwh=round(v["available"],3), sale_price=v["sell"], buy_price=v["buy"],
-                 friendly_name="VP bediening", last_result=self.final)
+                 last_result=self.final)
         a.update(self.job or {})
         # Report only the driver of the configured writer. Never infer its
         # version from the installation helper or from another battery.
         writer = self.hw.get("writer_number")
         device = self.entity(writer) if isinstance(writer, str) and writer.startswith("number.") else None
+        a["nom_supported"] = False
         if device and device.state not in ("unavailable", "unknown"):
             label = device.attributes.get("driver")
             if isinstance(label, str) and re.fullmatch(r"VitaPower NL [0-9]{1,4}\.[0-9]{1,6}\.[0-9]{1,6}(?:(?:b|rc)[0-9]{1,6})?", label):
                 a["driver"] = label
+                a["nom_supported"] = device.attributes.get("nom_supported") is True and number(device.state) is not None
+        # Explain why a new selection is unavailable. This is not dispatch
+        # permission. The writer checks live limits again, independent of EMHASS.
+        a["nom_block"] = block or ""
+        if not a["nom_supported"]:
+            a["nom_block"] = "De gekoppelde driver ondersteunt NOM niet of is niet beschikbaar."
+        elif self.job:
+            a["nom_block"] = "Stop eerst de actieve opdracht."
+        elif not v["healthy"]:
+            a["nom_block"] = v.get("problem") or CONTROL_BLOCK
+        elif self.value("sensor.vp_p1_status") != "ok":
+            a["nom_block"] = "Wacht op actuele P1-metingen."
+        if self.nom_return_from_ts is not None:
+            selector = self.entity(MODE)
+            if (not auto or a["nom_block"]
+                    or selector is None or selector.last_changed.timestamp() != self.return_to_auto_ts
+                    or self.value("input_boolean.vp_remote_owned") != "on"
+                    or self.value(self.hw.get("remote_active")) != "on"
+                    or not self.hw.get("remote_option")
+                    or self.value(self.hw.get("writer_select")) != self.hw["remote_option"]):
+                self.nom_return_from_ts = self.return_to_auto_ts = None
+        a.update(return_to_auto_ts=self.return_to_auto_ts, nom_return_from_ts=self.nom_return_from_ts)
         if self.ev:
             a.update(ev_enabled=True, ev_limit_w=ev_limit, ev_reason=ev_reason)
             if ev_hold:
                 status = "Laadpaal heeft voorrang"
-                if ev_limit == 0:
+                if ev_limit == 0 or mode == "NOM":
                     status = "Thuisaccu wacht"
                 a.update(status_text=status, peak_allowed=False, peak_reason="Piekopvang geblokkeerd door laadpaalvoorrang.",
                          sale_ok=False, sale_available_kwh=0, recovery_w=0)
@@ -621,7 +836,12 @@ class Panel:
             guard_floor=auto and self.value("input_select.vp_netverkoop") == "Uit",
             reset=mode in ("Stand-by", "Laden") or (auto and scheduled and v.get("ack", None) == 0
                                                    and self.discharge_watch.status not in ("blocked", "near_floor")))
-        self.hass.states.async_set(ENTITY, status, a)
+        try:
+            a["plan_probe"] = self._plan_probe(now, v, ev_hold)
+        except Exception:
+            # The shadow observation cannot prevent the existing heartbeat.
+            pass
+        self._report(status, a)
 
     async def mode(self, value, context=None):
         # Open the transient option only after the request has passed validation.
@@ -631,7 +851,9 @@ class Panel:
             options = selector.attributes.get("options") if selector is not None else None
             if options and value not in options:
                 before = selector.state
-                if before not in options or list(options) != ["Automatisch", "Laden", "Ontladen", "Stand-by"]:
+                # During an update HA can still have the previous YAML loaded.
+                base = ["Automatisch", "Laden", "Ontladen", "Stand-by"]
+                if before not in options or list(options) not in (base, [*base, "NOM"]):
                     raise HomeAssistantError("Controleer de standen van de accubediening.")
                 await self.hass.services.async_call(
                     "input_select", "set_options", {"entity_id": MODE, "options": [*options, value]},
@@ -840,7 +1062,7 @@ class Panel:
             else:
                 job.update(session_started_ts=job["started_ts"], session_count=1)
                 self.session_meter = Meter()
-            self.return_to_auto_ts = None
+            self.nom_return_from_ts = self.return_to_auto_ts = None
             self.sale_confirmed_at = None
             self.job = dict(job, id=uuid4().hex, actual_w=0, eta_min=None)
             self.last_progress = now
@@ -865,28 +1087,33 @@ class Panel:
 
     @callback
     def close(self):
+        if self.closed:
+            return
         self.closed = True
+        self.entry.runtime_data.pop("vp_bediening", None)
         self.entry.runtime_data.pop("ev_guard", None)
         self.hass.services.async_remove(DOMAIN, SERVICE)
-        self.hass.states.async_remove(ENTITY)
 
+    @callback
+    def attach(self, on_remove):
+        """Subscribe only while the registered sensor is loaded."""
+        from homeassistant.helpers.event import async_track_state_change_event
 
-def setup_panel(hass, entry):
-    panel = Panel(hass, entry)
-    if hass.services.has_service(DOMAIN, SERVICE) or hass.states.get(ENTITY):
-        raise HomeAssistantError("De naam voor VP bediening is al bezet.")
-    entry.runtime_data["vp_bediening"] = True
-    hass.services.async_register(DOMAIN, SERVICE, panel.handle)
-    entry.async_on_unload(panel.close)
-    from homeassistant.helpers.event import async_track_state_change_event
-    if panel.ev:
-        entry.runtime_data["ev_guard"] = panel.ev.guard
-        # React to an EV session even between heartbeat ticks. Never write
-        # to the charger or bypass the regular command/driver checks.
-        config = panel.ev.config
-        session = config.get("session") if hasattr(config, "get") else None
-        if isinstance(session, str) and session.startswith("binary_sensor."):
-            entry.async_on_unload(async_track_state_change_event(hass, [session], panel.tick))
-    entry.async_on_unload(async_track_state_change_event(hass, ["sensor.vp_soc"], panel.on_charge_sample))
-    entry.async_on_unload(async_track_time_interval(hass, panel.tick, timedelta(seconds=1)))
-    panel.publish(time(), panel.snapshot(time()))
+        hass = self.hass
+        if hass.services.has_service(DOMAIN, SERVICE):
+            raise HomeAssistantError("De bediening voor deze installatie is al actief.")
+        hass.services.async_register(DOMAIN, SERVICE, self.handle)
+        on_remove(self.close)
+        self.entry.runtime_data["vp_bediening"] = True
+        if self.ev:
+            self.entry.runtime_data["ev_guard"] = self.ev.guard
+            # Respond to an EV session between ticks. Do not operate the charger.
+            config = self.ev.config
+            session = config.get("session") if hasattr(config, "get") else None
+            if isinstance(session, str) and session.startswith("binary_sensor."):
+                on_remove(async_track_state_change_event(hass, [session], self.tick))
+        on_remove(async_track_state_change_event(hass, ["sensor.vp_soc"], self.on_charge_sample))
+        on_remove(async_track_state_change_event(hass, [MODE], self.on_mode_change))
+        on_remove(async_track_time_interval(hass, self.tick, timedelta(seconds=1)))
+        now = time()
+        self.publish(now, self.snapshot(now))

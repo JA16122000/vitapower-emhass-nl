@@ -21,23 +21,19 @@ class ReleaseZip(unittest.TestCase):
         with ZipFile(BytesIO(package)) as archive, ZipFile(ROOT / "Home-Assistant-installatie.zip") as manual:
             self.assertIsNone(archive.testzip())
             prefix = "custom_components/vitapower_setup/"
-            expected = {n.removeprefix(prefix) for n in manual.namelist() if n.startswith(prefix)}
+            expected = {t.relative_to(release.COMPONENT).as_posix() for _, t in release.component_files(ROOT)}
             self.assertCountEqual(archive.namelist(), expected)
-            self.assertTrue({"manifest.json", "__init__.py", "bundle.zip", "translations/nl.json"} <= expected)
-            with tempfile.TemporaryDirectory() as tmp:
-                destination = Path(tmp) / release.COMPONENT
-                archive.extractall(destination)
-                for name in expected:
-                    self.assertEqual((destination / name).read_bytes(), manual.read(prefix + name), name)
-            self.assertEqual(json.loads(archive.read("manifest.json")),
-                             json.loads((ROOT / prefix / "manifest.json").read_bytes()))
+            self.assertFalse(any(n.startswith(("custom_components/", "www/", "driver/")) for n in manual.namelist()))
+            self.assertIn("driver/guard.py", expected)
+            self.assertIn("www/vitapower-plan-card.js", expected)
+            self.assertNotIn("bundle.zip", expected)
+            self.assertEqual(json.loads(archive.read("manifest.json")), json.loads(manual.read("vitapower-pakket.json")))
+            for name in expected:
+                self.assertEqual((ROOT / prefix / name).read_bytes(), archive.read(name), name)
 
-    def test_rejects_stale_bundle_and_duplicate(self):
-        with patch.object(release, "bundle", return_value=b"stale"), self.assertRaises(ValueError):
-            release.build()
-        copies = release.files(ROOT)
-        duplicate = next(item for item in copies if item[1].is_relative_to(release.COMPONENT))
-        with patch.object(release, "files", return_value=copies + [duplicate]), self.assertRaises(ValueError):
+    def test_rejects_duplicate_member(self):
+        copies = release.component_files(ROOT)
+        with patch.object(release, "component_files", return_value=copies + copies[:1]), self.assertRaises(ValueError):
             release.build()
 
     def test_no_local_files_and_no_path_escape(self):

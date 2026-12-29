@@ -16,11 +16,11 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>Met alleen de accu en een telefoon kun je de VitaPower via de fabrikant in gebruik nemen en deze gids lezen. Ons pakket draait straks op een apparaat in je eigen huis. Je kunt de installatie in stappen doen en later verdergaan waar je was gebleven.</p>
 <h2>1. Van de doos naar je eerste dashboard</h2>
 <ol>
-<li>Volg de <a href="https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation">AlphaESS-handleiding voor de VitaPower</a> voor plaatsing, ingebruikname en de Energy Life-app. Zoek in je aansluitgegevens het aantal netfasen en de hoofdzekering per fase. Laat bij drie fasen de accufase vaststellen als deze onbekend is.</li>
-<li>Kies een apparaat dat thuis aan kan blijven. Een <strong>Home Assistant Green</strong> komt met Home Assistant OS. Een geschikte Raspberry Pi of een eigen pc met Home Assistant OS werkt ook. Voor de begeleide installatie van EMHASS is Home Assistant OS de eenvoudigste route. Sluit de HA-host aan op je router, open Home Assistant vanaf telefoon of computer op hetzelfde netwerk en maak je eerste beheerder aan. Controleer onder <strong>Instellingen → Systeem → Over</strong> dat Core minstens 2026.11.3 is. <a href="https://www.home-assistant.io/installation/">Hardware en officiële installatiekeuzes</a> · <a href="https://www.home-assistant.io/getting-started/onboarding/">Eerste aanmelding</a></li>
-<li>Open de <a href="#installatie">Marktplaats-installatie</a>, meld je aan bij GitHub als daarom wordt gevraagd en kies de bèta. Open <strong>VitaPower installatiehulp → Meekijken met een statusdashboard</strong>. Na de gevraagde configuratiecontrole en herstart verschijnt <strong>VitaPower</strong> in de zijbalk. Ook zonder meter of prijsabonnement kun je hier beginnen. Accumetingen verschijnen zodra de lokale driver verbonden is.</li>
-<li>Verbind de LAN-poort van de VitaPower met je netwerk en zoek het lokale adres in de apparatenlijst van je router. Via <strong>Opnieuw configureren</strong> kun je de volledige pakketbestanden plaatsen. Kies en bevestig je installatieprofiel. Bij drie fasen regel je eerst de P1-lezer uit stap 5, zodat de wizard de fasekanalen kan controleren. Volg de <a href="#driver">driverstappen</a> wanneer je de lokale bediening wilt overdragen. De driver geeft bij het verbinden een bestaande externe opdracht vrij. Controleer daarna of laadpercentage en AC-vermogen worden bijgewerkt.</li>
-<li>Wil je plannen en sturen? Voor fysieke sturing heb je een slimme meter en een geschikte P1-lezer nodig. Bij één fase zijn bijvoorbeeld HomeWizard P1 of een geschikte DSMR-lezer mogelijk. Bij drie fasen ondersteunt dit pakket één HomeWizard P1 met ingeschakelde fasekanalen en één VitaPower. Controleer of de netmeter actuele spanning, stroom én nettovermogen van de accufase geeft. Neem de limieten van je eigen aansluiting en accugroep over. <a href="#onderdelen">Meters koppelen</a> · <a href="#compatibiliteit">Ondersteunde aansluitingen</a></li>
+<li>Controleer de installatie en verbind de accu met je netwerk. Zoek het lokale adres van de VitaPower.</li>
+<li><a href="#installatie">Installeer de integratie via HACS</a>. Is er al een koppeling? Lees dan eerst <a href="#bijwerken">Bijwerken</a>.</li>
+<li>Kies <strong>Alleen uitlezen</strong>. Controleer of acculading en vermogen actuele metingen tonen. De ingebouwde driver heeft in deze stand geen schrijfbediening.</li>
+<li>Voor planning heb je ook de <a href="#installatie">aanvullende bestanden</a>, EMHASS en een geschikte meter nodig. Begin met fysieke sturing uit.</li>
+<li><a href="#hardware">Controleer je aansluitprofiel en de bronnen</a> voordat je de accu laat regelen.</li>
 </ol>
 <h2>Hoe ziet een eerste plan eruit?</h2>
 <p>Je kunt dit fictieve voorbeeld al op je telefoon lezen. Bij een kwartierprijs van € 0,12/kWh en een plan van +800 W zou de accu in dat kwartier 0,20 kWh opnemen aan de AC-zijde. Bij een duur kwartier en 350 W afname kan de regeling circa 350 W ontladen als de grenzen en metingen dat toelaten. Op het dashboard zie je het plan, de opdracht en het gemeten vermogen afzonderlijk. Zo kun je ook met de bediening uit een plan leren lezen.</p>
@@ -38,17 +38,17 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <tr>
 <td><strong>Home Assistant</strong> (planner)</td>
 <td>Open je gebruikersprofiel linksonder → <strong>Beveiliging → Langlevende toegangstokens → Token aanmaken</strong>. Geef het een herkenbare naam zoals VitaPower-planner en kopieer het direct. <a href="https://my.home-assistant.io/redirect/profile/">Profiel openen</a> · <a href="https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token">Tokeninformatie</a></td>
-<td>VitaPower-installatiehulp → <strong>EMHASS en prognoses → Nieuw Home Assistant-toegangstoken</strong>. De HA-URL is vanuit Core meestal <code>http://127.0.0.1:8123</code>. Gebruik je eigen HTTPS-adres als Core zelf TLS gebruikt.</td>
+<td>Voeg het token lokaal toe aan het veld <code>ha_token</code> in <code>planner/config.json</code>. De HA-URL is vanuit Core meestal <code>http://127.0.0.1:8123</code>. Gebruik je eigen HTTPS-adres als Core zelf TLS gebruikt.</td>
 </tr>
 <tr>
 <td><strong>EMHASS</strong> (planner)</td>
-<td>Op HA OS kan de wizard na bevestiging de officiële app installeren. Open de app, controleer de basisinstellingen voor één AC-accu en je tijdzone en start de app. Open als HA-beheerder de EMHASS-webinterface via de zijbalk. Klik op het <strong>sleutelpictogram</strong> voor het API-token. Je kunt ook zelf <code>emhass_api_token</code> instellen in de appconfiguratie. <a href="https://emhass.readthedocs.io/en/stable/api_authentication.html">Officiële uitleg, ook voor Docker</a></td>
-<td>In dezelfde wizard → <strong>Nieuw EMHASS-API-token</strong>. Gebruik het rechtstreekse serveradres, bij de gebruikelijke HA-app <code>http://5b918bf2-emhass:5000</code>. Bij Home Assistant Container richt je een <a href="https://emhass.readthedocs.io/en/stable/installation_methods.html">aparte EMHASS-server</a> in. Controleer op het dashboard of een <strong>actueel kwartierplan</strong> verschijnt.</td>
+<td>Installeer op HA OS zelf de officiële EMHASS-app. Open de app, controleer de basisinstellingen voor één AC-accu en je tijdzone en start de app. Open als HA-beheerder de EMHASS-webinterface via de zijbalk. Klik op het <strong>sleutelpictogram</strong> voor het API-token. Je kunt ook zelf <code>emhass_api_token</code> instellen in de appconfiguratie. <a href="https://emhass.readthedocs.io/en/stable/api_authentication.html">Officiële uitleg, ook voor Docker</a></td>
+<td>Voeg het token lokaal toe aan het veld <code>emhass_token</code> in <code>planner/config.json</code>. Gebruik het rechtstreekse serveradres, bij de gebruikelijke HA-app <code>http://5b918bf2-emhass:5000</code>. Bij Home Assistant Container richt je een <a href="https://emhass.readthedocs.io/en/stable/installation_methods.html">aparte EMHASS-server</a> in. Controleer op het dashboard of een <strong>actueel kwartierplan</strong> verschijnt.</td>
 </tr>
 <tr>
 <td><strong>AlphaESS / lokale driver</strong></td>
 <td>Voor de lokale Modbus-koppeling heb je het LAN-adres van je accu nodig. Er is geen aanvraag voor een AlphaESS-cloudsleutel. <a href="#driver">Driver aansluiten</a></td>
-<td>Voeg <strong>AlphaESS VitaPower</strong> toe bij Apparaten &amp; diensten. Controleer SOC en werkelijk AC-vermogen in het apparaat.</td>
+<td>Koppel de ingebouwde driver via <strong>VitaPower installatiehulp</strong>. Controleer SOC en werkelijk AC-vermogen in het apparaat.</td>
 </tr>
 <tr>
 <td><strong>P1-lezer</strong></td>
@@ -86,11 +86,9 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <h2>3. Begin met een proefplan</h2>
 <p>Kies in de wizard je contract en prognose. Is je HA-installatie nieuw, dan kun je met 24 eigen uurwaarden in watt beginnen totdat je voldoende verbruikshistorie hebt. Laat fysieke bediening uit. Controleer de tijd, prijs, laadrichting en de grenzen van het eerste kwartierplan. Bij drie fasen horen de prognoses en fysieke metingen bij de accufase. Met alleen woningtotalen kun je een simulatie voor de hele woning maken. Volg daarna de <a href="#hardware">eerste fysieke proef</a>.</p>
 </section><section id="installatie"><h1>Je VitaPower toevoegen aan Home Assistant</h1>
-<p>Heb je alleen de accu en nog geen Home Assistant? <a href="#start">Start hier vanaf nul</a>.</p>
-<p>Begin als beheerder van je eigen Home Assistant. Voor deze uitgave heb je Core <strong>2026.11.3 of hoger</strong> nodig. Je vindt je versie onder <strong>Instellingen → Systeem → Over</strong>. Je installeert de VitaPower-installatiehulp via de ingebouwde <strong>Marktplaats</strong>. Gebruik je al een oudere VitaPower-installatie, lees dan eerst <a href="#bijwerken">Bijwerken</a>.</p>
+<p>Gebruik je al een VitaPower-integratie? Lees eerst <a href="#bijwerken">Bijwerken</a>. Begin bij een nieuwe installatie met uitlezen. Activeer de regeling pas nadat je de meetwaarden, limieten en de aansluiting hebt gecontroleerd.</p>
 <h2>Kies hoe je updates ontvangt</h2>
-<p>De installatiehulp zet <strong>automatisch bijwerken</strong> voor nieuwe installaties standaard aan. Alleen stabiele updates worden automatisch geïnstalleerd. Een update kan Home Assistant herstarten. Je kunt de schakelaar meteen uitzetten en later zelf een update starten.</p>
-<p>Kies bij <strong>Wil je bètaversies ontvangen?</strong> voor <strong>Ja</strong> of <strong>Nee</strong>. Bij <strong>Ja</strong> zie je ook beschikbare testversies. Voor de installatie van elke bèta moet je de versie apart bevestigen. De versiecontrole loopt elke vijf minuten. <a href="#bijwerken">Instellingen en versienummers</a></p>
+<p>HACS verzorgt de installatie en de updates van de integratie. Je kiest zelf het moment. De installatiehulp installeert geen andere integraties of dashboardkaarten en start Home Assistant niet opnieuw.</p>
 <h2>Laat de energiezuinige modus uit</h2>
 <blockquote>
 <p><strong>Laat je Home Assistant de VitaPower aansturen? Houd dan in Energy Life de optie Energiezuinige modus op Uit.</strong> Controleer dit ook bij een nieuwe accu. Volgens AlphaESS staat deze optie af fabriek aan.</p>
@@ -105,72 +103,26 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p><strong>Staat de accu al in de spaarstand?</strong> Schakel de functie in Energy Life uit en sla de wijziging op. Daarmee verlaat de accu de spaarstand. Met de knop op het apparaat kun je de accu ook tijdelijk wekken, maar als de functie aan blijft, kan de accu opnieuw in de spaarstand gaan.</p>
 <p><a href="https://docs.alphaess.com/apps/energy-life/use-energy-life/device-control/low-power-mode.html">Uitleg van AlphaESS over de energiezuinige modus (Low Power Mode)</a></p>
 <h2>1. Open het project in de Marktplaats</h2>
-<ol>
-<li>Klik op <strong><a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&amp;repository=vitapower-emhass-nl&amp;category=integration">Open VitaPower in mijn Marktplaats</a></strong>. Vul zo nodig het adres in dat je normaal gebruikt om jouw Home Assistant te openen.</li>
-<li>Bevestig het toevoegen van de repository. Vraagt de Marktplaats om een GitHub-verbinding? Volg de aanmelding met je eigen GitHub-account en ga terug naar Home Assistant.</li>
-<li>Kies op de projectpagina voor <strong>Installeren</strong>. Schakel <strong>Pre-release</strong> in als de gewenste bètaversie nog ontbreekt.</li>
-<li>Open <strong><a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup">VitaPower installatiehulp</a></strong>. Je kunt ook naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen</strong> gaan en <strong>VitaPower installatiehulp</strong> zoeken. Volg een herstartmelding van Home Assistant als die verschijnt.</li>
-</ol>
-<p>Liever via de menu’s? Ga naar <strong>Instellingen → Marktplaats → Toevoegen via link</strong>, plak <code>https://github.com/JA16122000/vitapower-emhass-nl</code> en kies <strong>Integratie</strong>. De Marktplaats is ingebouwd vanaf Home Assistant 2026.11. <a href="https://www.home-assistant.io/integrations/marketplace/">Officiële uitleg</a></p>
+<p>Open <a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&amp;repository=vitapower-emhass-nl&amp;category=integration">VitaPower in HACS</a>. Voeg de repository zo nodig zelf toe als integratie. Installeer de versie die je wilt gebruiken. Voer een vereiste herstart zelf uit. Open daarna <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup">VitaPower installatiehulp</a>.</p>
 <h2>2. Kies wat je wilt gebruiken</h2>
-<table>
-<thead>
-<tr>
-<th>Keuze in de wizard</th>
-<th>Wat krijg je?</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Alleen uitlezen zonder EMHASS</strong></td>
-<td>Een nieuwe lokale koppeling en het statusdashboard. De VitaPower blijft zelf het laden en ontladen regelen.</td>
-</tr>
-<tr>
-<td><strong>Meekijken met een statusdashboard</strong></td>
-<td>De installatiecontrole en beschikbare metingen van je bestaande koppeling. Je kunt het dashboard ook alvast bekijken voordat je de accu hebt.</td>
-</tr>
-<tr>
-<td><strong>Planning en lokale sturing voorbereiden</strong></td>
-<td>De prijsadapters, de EMHASS-koppeling, de regelpakketten en het volledige dashboard voor één VitaPower 3600 AC op één bemeten netfase.</td>
-</tr>
-<tr>
-<td><strong>Alleen de installatiecheck toevoegen</strong></td>
-<td>Een sensor die aangeeft wat ontbreekt. Kies deze route als je de checklist wilt gebruiken in je bestaande inrichting.</td>
-</tr>
-</tbody>
-</table>
 <h3>Alleen uitlezen zonder EMHASS</h3>
-<p>Sluit de VitaPower via de LAN-poort aan op je thuisnetwerk. Zoek het lokale IP-adres van de accu op in je router. Je hebt geen P1-meter, prijsbron, toegangstokens of EMHASS nodig.</p>
-<ol>
-<li>Kies <strong>Alleen uitlezen zonder EMHASS</strong> en vul het IP-adres van de accu in. De wizard gebruikt poort <strong>502</strong> en Modbus-unit <strong>85</strong>.</li>
-<li>Controleer of de Modbus-verbinding vrij is en bevestig dit. De accu ondersteunt één Modbus TCP-client tegelijk. Gebruik je bijvoorbeeld evcc alleen voor je auto, dan kan dat gewoon. Maakt evcc rechtstreeks verbinding met de accu via Modbus, dan is die verbinding al bezet.</li>
-<li>Rond de wizard af. De installatiehulp plaatst <strong>VitaPower NL 0.6.19</strong> en het statusdashboard. <a href="https://my.home-assistant.io/redirect/tools_yaml/">Controleer de configuratie</a> onder <strong>Hulpmiddelen → YAML</strong>. Kies na een geslaagde controle onder <strong>Instellingen → Systeem</strong> via het aan/uit-symbool <strong>Home Assistant opnieuw starten</strong>.</li>
-<li>Na de herstart probeert Home Assistant de accu automatisch te koppelen. Open <strong>VitaPower</strong> in de zijbalk. Zie je het laadpercentage en het accuvermogen? Dan ben je klaar.</li>
-</ol>
-<p><strong>Lukt koppelen niet?</strong> Controleer het IP-adres, de netwerkkabel en de vrije Modbus-verbinding. Open <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren</strong> en probeer het opnieuw.</p>
-<p><strong>Later toch sturen?</strong> De koppeling blijft alleen uitlezen, ook als je later de planning toevoegt. Voor fysieke bediening moet je de accu bewust opnieuw koppelen met sturing en de controles in stap 5 doorlopen.</p>
+<p>Kies <strong>Alleen uitlezen</strong>, vul het lokale IPv4-adres van de VitaPower in en bevestig dat de Modbus-verbinding vrij is. Controleer het gevonden apparaat en de metingen. Voor deze route heb je geen dashboardbestand, planner, P1-meter of toegangstoken nodig.</p>
 <h3>Bestaande koppeling of volledige installatie</h3>
-<p>Lees het bestandsoverzicht, bevestig de wijzigingen en rond de wizard af. Vraagt de hulp om een herstart, <a href="https://my.home-assistant.io/redirect/tools_yaml/">controleer dan eerst de configuratie</a>. Open na de herstart <strong>VitaPower</strong> in de zijbalk. Voor het statusdashboard ben je nu klaar. Volg voor de volledige installatie de volgende stappen.</p>
+<p>Voor een statusdashboard plaats je zelf alleen het voorbeeldbestand <code>vitapower-monitor.yaml</code> en voeg je het dashboard toe. Voor het volledige dashboard met de uitgebreide grafiek installeer je zelf <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> via HACS.</p>
 <h2>3. Koppel je eigen meters, tarieven en planner</h2>
-<p>Bij drie fasen kan één VitaPower regelen op de bekende accufase met de drie bijbehorende HomeWizard P1-kanalen. Voor meekijken of een proefplan mag je ook het woningtotaal gebruiken. Wil je ook een voorbeeldplan zien, vink dan bij het installatieprofiel de optie voor simulatie aan. Kies het nettovermogen van de hele woning en de metingen van één gekozen VitaPower. De simulatie geeft een indicatie voor die accu. Ook bij meerdere hoofdunits blijft de fysieke bediening uit.</p>
-<p>Open de installatiehulp opnieuw en kies <strong>Mijn opstelling, meters en planner instellen</strong> zodra de pakketbestanden zijn geplaatst. Bij <strong>Hoe is je VitaPower aangesloten?</strong> geef je de gegevens van je eigen installatie op. Bij de installatiecheck vind je hulp voor ontbrekende koppelingen. Voeg bijvoorbeeld de koppeling voor jouw P1-lezer of leverancier toe, doorloop de aanmelding en kom daarna terug in de wizard. Voor de planning is een werkende EMHASS-app op Home Assistant OS of een eigen bereikbare EMHASS-server nodig.</p>
 <ol>
-<li>Selecteer je P1-sensoren voor het nettovermogen, de spanning en de stroom van dezelfde netfase. Koppel het laadpercentage en het werkelijke AC-vermogen van jouw accu. Bij netafname hoort het genormaliseerde netvermogen positief te zijn. Bij ontladen hoort het genormaliseerde accuvermogen positief te zijn.</li>
-<li>Kies de leverancier en de <strong>volledige reeks all-in inkoopprijzen</strong> van jouw contract. Vergelijk een goedkoop en een duur kwartier met de leveranciersapp. Een tarief van 30 cent verschijnt als <strong>€ 0,30/kWh</strong>. <a href="#prijzen">Prijsbron koppelen</a></li>
-<li>Koppel een werkende EMHASS-server en vul de toegangstokens uitsluitend in je eigen Home Assistant in. Kies de bron voor je huishoudverbruik en je zonneprognose. Je kunt met een eigen verbruiksprofiel van 24 uur beginnen. Voor een woning zonder panelen kun je nulproductie kiezen. <a href="#planner">EMHASS en tokens</a></li>
-<li>Controleer het overzicht voor je de instellingen opslaat. Volg de melding over de configuratiecontrole en een Core-herstart bij gewijzigde YAML. De checklist toont daarna de eerstvolgende ontbrekende meting of koppeling. <a href="#vereisten">Alle vereisten</a></li>
+<li>Maak een back-up. Download bij <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases">de uitgave van jouw versie</a> het aanvullende bestand <strong>Home-Assistant-installatie.zip</strong>. Pak het eerst in een lege map uit.</li>
+<li>Plaats de benodigde mappen <code>custom_templates</code>, <code>packages</code>, <code>planner</code>, <code>vitapower</code> en het gekozen dashboardbestand onder je Home Assistant-configuratiemap. Bewaar je bestaande instellingen. De ZIP bevat geen tweede integratie. De blauwdruk is optioneel.</li>
+<li>Kies in de installatiehulp <strong>Planning en lokale sturing voorbereiden</strong>. Voeg de getoonde regels zelf samen met je bestaande <code>configuration.yaml</code>. Gebruik elke hoofdsleutel en elk pakket één keer. Gebruik je al <code>packages: !include_dir_named packages</code>? Dan heb je alleen het dashboardgedeelte nodig. Controleer de configuratie en herstart zelf.</li>
+<li>Installeer EMHASS afzonderlijk. Maak bij een eerste installatie lokaal <code>planner/config.json</code> vanuit <code>planner/config.example.json</code>. Neem de juiste adressen en tokens op. Bewaar deze uitsluitend lokaal. Zie <a href="#onderdelen">Onderdelen</a> en <a href="#planner">Planner</a>.</li>
+<li>Koppel de ingebouwde driver alleen met een vrije verbinding en uitgeschakelde sturing. Selecteer de juiste P1-, accu- en vermogenssensoren, leverancier, fase en grenzen. De installatiehulp toont welke regels je zelf moet aanpassen in je YAML- en JSON-bestanden. Controleer de configuratie en laad deze opnieuw. Bevestig de instellingen pas nadat de controle slaagt.</li>
 </ol>
-<p>Heb je al een werkend plan? Neem in <strong>EMHASS en prognoses</strong> de SOC-grenzen en rendementen van je bestaande model over. Bij een historische huisprognose kies je een vergelijking met hetzelfde dagtype of met de drie voorafgaande kalenderdagen. Selecteer eventuele kwartiersensoren voor extra apparaatverbruik dat nog niet in de basisprognose zit. Voor de terugleververgoeding kun je een vast bedrag, een kwartiersensor met eindprijzen of de onderdelen van je eigen contract kiezen. De wizard laat je bestaande model- en tariefkeuzes bij herconfiguratie behouden.</p>
-<p>Ontbreekt een onderdeel? <a href="#onderdelen">Open de stappen voor je meter, tarieven of EMHASS</a>.</p>
 <h3>Vergelijken met je bestaande accuregeling</h3>
-<p>Heb je de volledige pakketten geplaatst en staat het pakket nog in het meekijkprofiel? Open de installatiehulp opnieuw en kies <strong>Proefplanning naast mijn bestaande regeling instellen</strong>. Selecteer je meetbronnen, contract, prognoses en modelwaarden. Je bestaande regeling kan de accu tijdens het vergelijken blijven aansturen. Deze route schrijft alleen de gekozen bronnen en plannerinstellingen.</p>
-<p>Vergelijk plannen vanaf hetzelfde kwartier, met dezelfde beginlading en de volledige rekenhorizon. Controleer de inkoopprijs en prijsband, de verwachte huisvraag en zonproductie, de terugleververgoeding, de vermogensopdracht en de eindlading. Neem daarbij een aparte start van grote apparaten en een dure periode mee. Een bron die de uitvoer van je oude planner kopieert, valt weg als je die planner uitzet. Laat de onafhankelijke bron eerst zelf een nieuw plan voeden. Voor fysieke overname volg je stap 5.</p>
+<p>Een bestaand systeem kan blijven meten zolang de nieuwe driver geen tweede verbinding opent. Gebruik voor een vergelijking de beschikbare meetwaarden. Laat de fysieke sturing van VitaPower uit.</p>
 <h2>4. Controleer een kwartier</h2>
-<p>Laat de fysieke hoofdschakelaar uit. Vergelijk de meters op het dashboard met P1 en met de VitaPower. Kijk bij <strong>Hulpmiddelen → Statussen</strong> naar <code>sensor.vp_plan</code>. Controleer de status, de berekentijd en het begin van het huidige kwartier. De gekleurde stroken op het dashboard staan op dezelfde tijdas als de prijzen. Controleer bij de volgende kwartiergrens of de planner een nieuw plan maakt. <a href="#dashboard">Uitleg over de grafiek en de knoppen</a></p>
+<p>Vergelijk de actuele tijd, tariefbron, spanning, stroom, netrichting en acculading met je eigen meters. Controleer de berekening en eventuele blokkades in de installatiestatus.</p>
 <h2>5. Fysieke accubediening afzonderlijk inrichten</h2>
-<p>Wil je dat Home Assistant opdrachten naar de accu stuurt? Bevestig je installatieprofiel in de wizard. Geef het aantal netfasen, het aantal complete VitaPower-hoofdunits en het aantal VitaMate-uitbreidingen op. Kies je het stekkerprofiel, bevestig dan ook dat de groep met de andere aangesloten apparaten voldoende ruimte heeft. Kies een vaste eigen groep met vermogensvrijgave alleen wanneer dat op jouw installatie van toepassing is. Kies bij drie fasen de bekende accufase. Bij twijfel of meerdere hoofdunits kun je meekijken. Controleer bij een ondersteund profiel de bedrade LAN-verbinding, de P1-metingen en de grenzen van je aansluiting en accugroep. <a href="#compatibiliteit">Profielen en vermogensgrenzen</a> De wizard laat je <strong>VitaPower NL</strong> afzonderlijk bekijken en de installatie apart bevestigen.</p>
-<p><strong>Geef een actieve opdracht eerst vrij via de regelaar die haar heeft verstuurd.</strong> VitaPower NL laat onbekende opdrachten bij het starten ongemoeid. Controleer in Energy Life beide instellingen voordat je de sturing inschakelt. Kies <strong>Eigen gebruik</strong> en laat <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staan. De pakketinstallatie en de keuze voor de driver zijn afzonderlijk van de fysieke hoofdschakelaar. Die schakelaar begint na een Core-herstart uit.</p>
-<p>Volg de driverhandleiding, koppel ook de teruggelezen vermogensopdracht en de storingssignalen van dezelfde accu. Gebruik daarna de fysieke proef om bij een kleine opdracht de werkelijke reactie van accu en P1 te controleren. Ga pas over op <strong>Automatisch</strong> als de proef klopt. <a href="#driver">Driver installeren en controleren</a> · <a href="#hardware">Eerste fysieke proef en vrijgeven</a></p>
+<p>Volg de <a href="#driver">driverinstructies</a> en <a href="#hardware">controle voor je aansluiting</a>. De aanwezigheid van een plan geeft op zichzelf geen toestemming voor accusturing.</p>
 <h2>Als iets ontbreekt</h2>
 <table>
 <thead>
@@ -280,7 +232,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>Vanaf <strong>0.5.0b28</strong> stelt de wizard voor een bevestigde éénfase-installatie bij voorkeur de originele, beschikbare L1-kanalen van één HomeWizard P1 voor. Ook hernoemde sensoren worden herkend. De wizard combineert geen delen van verschillende meters en kiest niet tussen meerdere complete meters. Bestaande eigen bronkeuzes blijven behouden.</p>
 <p>Ontbreken de stroom- of spanningssensoren in de keuzelijst? Die kunnen bij de HomeWizard-koppeling standaard uitgeschakeld zijn. Open je P1-apparaat onder <strong>Instellingen → Apparaten &amp; diensten → HomeWizard</strong>, toon de uitgeschakelde entiteiten en schakel de stroom- en spanningsmeting van de juiste fase in. Ga daarna terug naar Meetbronnen.</p>
 <p>Krijg je deze melding op een bestaande installatie? Open <strong>VitaPower installatiehulp → Opnieuw configureren → Meetbronnen</strong> en controleer vermogen, stroom en spanning van dezelfde accufase. Bij één fase hebben de drie L1-kanalen de voorkeur. Controleer bij eigen REST-sensoren ook welke JSON-velden ze lezen: bijvoorbeeld <code>active_power_l1_w</code>, <code>active_voltage_l1_v</code> en <code>active_current_l1_a</code>. Gebruik deze L1-keuze alleen voor de bevestigde éénfaseaansluiting of de bevestigde accufase L1. Bij een driefasenaansluiting blijft de gekozen accufase L1/L2/L3 bepalend.</p>
-<p>De update herschrijft geen eigen REST-configuratie en wijzigt geen geselecteerde meetbron zonder de wizardbevestiging. De fysieke sturing blijft wachten bij verouderde, ongeldige of onderling onmogelijke waarden. Maak die controle niet ruimer om een bronprobleem te verbergen. Een meetinterval van één seconde betekent bovendien niet dat de accu iedere verbruiksverandering binnen één seconde kan compenseren.</p>
+<p>Wijzig je eigen REST-configuratie en meetbronbestanden zelf. De installatiehulp controleert de waarden bij de bevestiging. De fysieke sturing blijft wachten bij verouderde, ongeldige of onderling onmogelijke waarden. Maak die controle niet ruimer om een bronprobleem te verbergen. Een meetinterval van één seconde betekent bovendien niet dat de accu iedere verbruiksverandering binnen één seconde kan compenseren.</p>
 <p>Je kunt de API-velden vergelijken met het <a href="https://api-documentation.homewizard.com/docs/v1/telegram/">oorspronkelijke P1-telegram</a>. Dat kan helpen onderscheid te maken tussen de slimme meter en de verwerking door de P1-lezer. Gebruik voor die vergelijking ook de telegramtijd; twee opeenvolgende HTTP-verzoeken kunnen een telegramgrens passeren. De <a href="https://api-documentation.homewizard.com/docs/v1/measurement/">HomeWizard-kanaalbeschrijving</a> beschrijft de afzonderlijke meetvelden.</p>
 <h3>Een korte onderbreking terugzoeken</h3>
 <p>Open de geschiedenis van <strong>VP P1 status</strong> (<code>sensor.vp_p1_status</code>). De sensor toont <code>ok</code> bij een bruikbare set. Tijdens een onderbreking vermeldt hij welke waarde ontbreekt of waarom de metingen niet samen bruikbaar zijn. W staat voor netvermogen, V voor spanning en A voor stroom.</p>
@@ -315,7 +267,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 </tbody>
 </table>
-<p>Bij <strong>VitaPower NL</strong> controleert de installatiehulp vanaf 0.6.6 dezelfde maximale leeftijd van vijf seconden voor de bron en de VP-sensor als de driver. Bij de eerdere driver geldt tien seconden voor de bron.</p>
+<p>Bij <strong>VitaPower NL</strong> geldt voor de bron en de VP-sensor dezelfde maximale leeftijd van vijf seconden.</p>
 <p>Tijdens een onderbreking let de regeling extra op de drie gekoppelde bronnen. Zodra alle drie een nieuwe numerieke waarde binnen één meetvenster melden, kan Home Assistant de set meteen verwerken. De gewone controle per seconde blijft actief, ook voor gelijkblijvende waarden. De regeling vraagt de meter hierbij niet vaker uit. Bij herstel voert ze alle gebruikelijke controles opnieuw uit. Tijdens een regelpauze blijft ook de wachttijd gelden.</p>
 <h2>Laadpaalvoorrang</h2>
 <p>Deze optie staat standaard uit. Je gebruikt haar met de lokale sturing van VitaPower NL. De laadpaal houdt zijn eigen beveiliging en dynamische stroombegrenzing. VitaPower leest alleen mee en begrenst de opdracht aan de thuisaccu. Tijdens een uitval van Home Assistant, een veiligheidsstop of verlies van externe sturing kan de omvormer zelfstandig werken.</p>
@@ -338,15 +290,15 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <h2>Tarief en zonnepanelen</h2>
 <p>Kies de prijsbron van je eigen contract. Voor Tibber opent de installatiecheck de Tibber-koppeling. Voor het Nederlandse tariefblad kun je Nord Pool toevoegen en de kosten uit je eigen contract invullen. Zonneplan One kun je via de Marktplaats toevoegen. Een bestaande sensor met je volledige tariefreeks kun je direct selecteren. Gebruik je Solcast, volg dan de stappen voor je <a href="#start">account, dak en API-sleutel</a>. Heb je Forecast.Solar gekozen, stel dan je eigen panelen in. Bij een eigen prognose of <strong>Geen zonnepanelen</strong> kun je die stap overslaan.</p>
 <h2>EMHASS</h2>
-<p>Voor het maken van een kwartierplan is een werkende EMHASS-server nodig. Als je er al een gebruikt, vul dan het serveradres en je eigen tokens in bij <strong>EMHASS en prognoses</strong>. De VitaPower-installatiehulp gebruikt een geslaagde berekening om de verbinding te bevestigen. Ontbrekende tokens geven alleen aan dat de koppeling nog moet worden afgemaakt.</p>
+<p>Voor een kwartierplan heb je de aanvullende bestanden uit <code>Home-Assistant-installatie.zip</code> en een werkende EMHASS-server nodig. Gebruik je al zo’n server? Vul het serveradres en je eigen tokens lokaal in volgens de <a href="#planner">instructies voor de planner</a>. Controleer of een berekening slaagt voordat je de sturing inschakelt.</p>
 <ul>
-<li><strong>Home Assistant OS</strong>. Kies in de VitaPower-installatiehulp voor de optionele installatie van EMHASS. Bevestig het toevoegen van de officiële EMHASS-appbron en de installatie van de app. Open de app om je instellingen te controleren en haar te starten. Gebruik je al EMHASS op een andere computer, koppel dan die server.</li>
-<li><strong>Via het Apps-menu</strong>. <a href="https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdavidusb-geek%2Femhass-add-on">Voeg de EMHASS-app-repository toe</a> en <a href="https://my.home-assistant.io/redirect/supervisor_addon/?addon=5b918bf2_emhass">open de EMHASS-app</a>. Kies <strong>Installeren</strong>, daarna <strong>Starten</strong> en volg de <a href="#planner">stappen voor de kwartierplanner</a>.</li>
+<li><strong>Home Assistant OS</strong>. Installeer EMHASS zelf via het Apps-menu, tenzij je een bestaande EMHASS-server gebruikt. De installatiehulp kan de appstatus controleren.
+<a href="https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdavidusb-geek%2Femhass-add-on">Voeg de EMHASS-app-repository toe</a> en <a href="https://my.home-assistant.io/redirect/supervisor_addon/?addon=5b918bf2_emhass">open de EMHASS-app</a>. Kies <strong>Installeren</strong>, daarna <strong>Starten</strong> en volg de <a href="#planner">stappen voor de kwartierplanner</a>.</li>
 <li><strong>Home Assistant Container</strong>. Verbind een bestaande EMHASS-server of richt EMHASS als aparte dienst in met de <a href="https://emhass.readthedocs.io/en/stable/installation_methods.html">installatiehandleiding van EMHASS</a>.</li>
 </ul>
 <p>Je bevestigt de installatie van een app of een externe koppeling in het eigen Home Assistant-scherm. Bij een leveranciersaccount voltooi je daar ook de aanmelding.</p>
 </section><section id="vereisten"><h1>Wat heb je nodig?</h1>
-<p>Voor het statusdashboard volstaan de VitaPower-installatiehulp uit de Marktplaats en een beheerdersaccount in Home Assistant. Ontbreekt bijvoorbeeld de P1-meter of EMHASS, dan kun je alvast kijken wat je nog moet aansluiten. De onderstaande tabel beschrijft wat nodig is voor een <strong>werkende, fysieke accuregeling</strong>.</p>
+<p>Voor alleen uitlezen heb je de integratie uit HACS, een beheerdersaccount en een vrije lokale verbinding met de VitaPower nodig. Je kunt de installatiecheck ook zonder gekoppelde accu openen. Het statusdashboard voeg je desgewenst zelf toe. De onderstaande tabel beschrijft wat nodig is voor een <strong>werkende, fysieke accuregeling</strong>.</p>
 <table>
 <thead>
 <tr>
@@ -358,8 +310,8 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <tbody>
 <tr>
 <td>Home Assistant</td>
-<td>De Marktplaats is ingebouwd vanaf Core 2026.11. Deze uitgave vereist Home Assistant Core <strong>2026.11.3 of hoger</strong>. Gebruik een beheerdersaccount.</td>
-<td>Open de Marktplaats en volg de wizard via <a href="#installatie">Begin hier</a>. Met Home Assistant Container beheer je de configuratiemap zelf en laat je EMHASS als aparte dienst draaien.</td>
+<td>Deze uitgave vereist Home Assistant Core <strong>2026.11.3 of hoger</strong>. Gebruik een beheerdersaccount.</td>
+<td>Installeer VitaPower via HACS en volg de <a href="#installatie">installatiehandleiding</a>. Met Home Assistant Container beheer je de configuratiemap zelf en laat je EMHASS als aparte dienst draaien.</td>
 </tr>
 <tr>
 <td>Geschikte accu</td>
@@ -368,8 +320,8 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 <tr>
 <td>Lokaal contact met de accu</td>
-<td>Home Assistant ontvangt SOC, werkelijk <strong>AC</strong>-vermogen, teruggelezen vermogensopdracht, BMS-/SOC-grenzen en storingssignalen. De driver biedt ook de select- en getalentiteit voor de bediening.</td>
-<td>Sluit de LAN-poort van deze VitaPower aan. Installeer de <a href="#driver">VitaPower NL</a> op basis van onsmam 0.4.0 en voeg het apparaat toe bij <strong>Instellingen → Apparaten &amp; diensten</strong>. Volg de <a href="#compatibiliteit">stappen voor jouw accu</a>.</td>
+<td>Home Assistant ontvangt SOC, werkelijk <strong>AC</strong>-vermogen, teruggelezen vermogensopdracht, BMS- en SOC-grenzen en storingssignalen. In de bedieningsstand biedt de ingebouwde driver ook de select- en getalentiteit.</td>
+<td>Verbind de LAN-poort van de VitaPower. Controleer of de oude driver volledig uit staat en koppel de accu via de <strong>VitaPower installatiehulp</strong>. <a href="#driver">Overstappen en koppelen</a> · <a href="#compatibiliteit">Ondersteunde opstellingen</a></td>
 </tr>
 <tr>
 <td>Netmeter</td>
@@ -408,15 +360,15 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 </tbody>
 </table>
-<p><strong>Wat is optioneel?</strong> Het aparte VitaPower-dashboard, de speciale grafiek, Forecast.Solar bij gebruik van een andere prognose, de Tibber- en beursprijsroute bij gebruik van Zonneplan, en het meeplannen van individuele apparaten. De vier knoppen en de gewone meters gebruiken ingebouwde Home Assistant-kaarten.</p>
-<p><strong>Wat installeert het pakket?</strong> De Marktplaats installeert de installatiehulp. Na jouw bevestiging plaatst die de benodigde eigen dashboard- of pakketbestanden. Voor de beveiligde Modbus-driver vraagt de hulp afzonderlijk toestemming. Bij een ontbrekende meter, prijsbron of planner verwijst de installatiecheck naar de passende instel- of installatiepagina. Je koppelt je eigen apparaat, dienst en account. Zo meld je je voor Tibber aan bij Tibber en vul je de verbinding met EMHASS in op je eigen Home Assistant. <a href="https://www.home-assistant.io/integrations/marketplace/">Marktplaats</a></p>
+<p><strong>Wat is optioneel?</strong> Het aparte VitaPower-dashboard, een zonneprognose bij een installatie zonder panelen en het meeplannen van individuele apparaten. Voor de volledige grafieken heb je <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> nodig. Installeer die zelf via HACS. De gewone meters gebruiken ingebouwde Home Assistant-kaarten.</p>
+<p><strong>Wat installeert HACS?</strong> Eén integratie met de installatiehulp, de lokale driver, de eigen dashboardkaart en de hulpbestanden. Voor het aparte dashboard of voor planning en regeling download je ook de bijpassende <code>Home-Assistant-installatie.zip</code>. Maak een back-up en voeg zelf de aangegeven bestanden en regels toe. De hulp toont welke instellingen nog ontbreken. Controleer je wijzigingen voordat je de fysieke sturing aanzet. <a href="#installatie">Installatiestappen</a></p>
 <p><strong>Waar controleer ik mijn voortgang?</strong> Open de installatiehulp of voeg de kaart <strong>Installatiestatus</strong> toe. Volg de aangegeven eerstvolgende stap. Eén geldige planning, een bevestigd setpoint en daadwerkelijk gemeten accuvermogen zijn drie verschillende controles.</p>
 </section><section id="dashboard"><h1>Het VitaPower-dashboard</h1>
 <p>De kaart <strong>Accubediening</strong> toont de actuele acculading, de bevestigde opdracht en het gemeten vermogen. Bij <a href="#het-laaddoel-kiezen">handmatig laden</a> kies je één doel en berekent de regeling de omvormergrens.</p>
-<p>Kies tijdens het instellen <strong>Meekijken met een statusdashboard</strong> voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. <strong>Planning en lokale sturing voorbereiden</strong> levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je <strong>VitaPower</strong> in de zijbalk. Beide routes gebruiken <code>/vitapower-accu</code> op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. <a href="#installatie">Installatiehandleiding</a></p>
+<p>De integratie levert de kaart voor <strong>Accubediening</strong> en de plangrafiek. Wil je een compleet dashboard in de zijbalk? Download de aanvullende <code>Home-Assistant-installatie.zip</code> van dezelfde uitgave. Kies in de installatiehulp <strong>Zelf het statusdashboard toevoegen</strong> voor de checklist en metingen, of <strong>Planning en lokale sturing voorbereiden</strong> voor de uitgebreide weergave. Plaats zelf het passende bestand (<code>vitapower-monitor.yaml</code> of <code>vitapower-dashboard.yaml</code>) en voeg het getoonde voorbeeld samen met je bestaande configuratie. Gebruik voor beide routes dezelfde dashboardsleutel <code>vitapower-accu</code>. Controleer de configuratie en herstart Home Assistant wanneer je klaar bent. <a href="#installatie">Installatiehandleiding</a></p>
 <p>De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.</p>
-<p>De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, met <strong>Samen</strong>, <strong>Vandaag</strong>, <strong>Morgen</strong>, de gemeten en verwachte acculading en een tijdsbalk die meebeweegt bij aanwijzen. De benodigde Statistics Graph-kaart wordt via de Marktplaats opgehaald. De statusroute bevat alleen de checklist en metingen; voor de plangrafiek moet ook de planning zijn ingericht.</p>
-<p>Vanaf <strong>0.5.0b27</strong> krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.</p>
+<p>Voor de volledige grafiek met <strong>Samen</strong>, <strong>Vandaag</strong>, <strong>Morgen</strong> en beide laadcurven installeer je zelf <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> via HACS. De plangrafiek gebruikt gegevens van de aanvullende planner. Je kunt het statusdashboard zonder deze kaart of planner gebruiken.</p>
+<p>Elke gewijzigde versie van de VitaPower-kaart krijgt een eigen laadadres. Sla je werk op en laad een al geopend dashboard na een update opnieuw. Haal bij de overstap een oude moduleverwijzing weg zoals beschreven bij <a href="#bijwerken">Bijwerken</a>.</p>
 <p>Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar.</p>
 <h3 id="eerste-keer-verkopen">Eerste keer verkopen</h3>
 <p>Controleer je teruglevertarief en kies bij <strong>Prijsbron en regeling</strong> voor <strong>Alleen met knop</strong>. Staat er <strong>Kooksensor nog niet ingesteld</strong>? Via <strong>Instellen</strong> kun je een <code>binary_sensor</code> koppelen. Heb je geen kooksensor, open dan bij <strong>Accubediening</strong> het venster <strong>Verkopen</strong> en kies eenmalig <strong>Geen kooksensor gebruiken</strong>. Dat kan in de stand <strong>Automatisch</strong> zonder lopende opdracht. Deze keuze slaat alleen je voorkeur op. Je controleert voortaan zelf of je klaar bent met koken en bevestigt de verkoop apart met <strong>Start nu</strong>.</p>
@@ -432,7 +384,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <tbody>
 <tr>
 <td>Een stand, tijdelijke opdracht of reserve kiezen</td>
-<td><a href="#accubediening-met-zes-knoppen">Accubediening met zes knoppen</a></td>
+<td><a href="#accubediening">Accubediening</a></td>
 </tr>
 <tr>
 <td>Hulp bij een ontbrekend onderdeel</td>
@@ -465,12 +417,47 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <li>Herhaal dit voor andere kaarten en sluit af met <strong>Gereed</strong>. De bediening en planningsgrafiek gebruiken dezelfde lokale JavaScript-module uit de volledige installatie. Voor de status en de meters volstaan de ingebouwde Home Assistant-kaarten.</li>
 </ol>
 <p>Dezelfde blokken staan als losse bestanden in <code>dashboard/kaarten/</code>, bijvoorbeeld <a href="#dashboard">bediening.yaml</a>. In een zelfgeschreven YAML-dashboard plaats je een blok als lijstitem onder <code>cards:</code> van het gekozen tabblad of de gekozen sectie. <a href="https://www.home-assistant.io/dashboards/cards/">Kaarten</a> · <a href="https://www.home-assistant.io/dashboards/sections/">Secties en slepen</a> · <a href="https://www.home-assistant.io/dashboards/masonry/">Masonry en kolommen</a></p>
-<h2 id="accubediening-met-zes-knoppen">Accubediening met zes knoppen</h2>
-<p>Naast <strong>Accubediening</strong> staat het pakketnummer van de volledige installatie, bijvoorbeeld <strong>Pakket 0.6.16</strong>. Het nummer komt uit Home Assistant. Tijdens een update verschijnt het nieuwe nummer pas zodra de volledige installatie is bevestigd. Is de informatie niet eenduidig beschikbaar, controleer dan <strong>VitaPower volledige installatie</strong> bij de installatiehulp.</p>
-<p>Onder <strong>Technische informatie</strong> vind je het pakketnummer en de versie van de gekoppelde accudriver. De driver heeft zijn eigen nummer en kan bij meerdere pakketversies gelijk blijven. Ontbreekt de koppeling of geeft de driver geen herkenbare versie door, dan staat er <strong>Niet beschikbaar</strong>.</p>
-<p><strong>Automatisch</strong> hervat de planning. <strong>Ontladen</strong> volgt de actuele huisvraag. <strong>Rust</strong> vraagt 0 W zolang de sturing actief is. <strong>Laden</strong> en <strong>Verkopen</strong> openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop <strong>Reserve</strong> opent de instellingen voor de minimale acculading, automatisch bijladen en de piekgrens.</p>
+<h2 id="accubediening">Accubediening</h2>
+<p>Naast <strong>Accubediening</strong> staat het pakketnummer van de geladen integratie, bijvoorbeeld <strong>Pakket 0.6.24</strong>. Controleer dit nummer na een update in HACS. De aanvullende bestanden voor planning en regeling werk je zelf bij. Controleer afzonderlijk of ze bij deze uitgave horen.</p>
+<p>Onder <strong>Technische informatie</strong> vind je de versie van het pakket en van de ingebouwde accudriver. Geeft de gekoppelde entiteit geen herkenbare driverversie door, dan staat er <strong>Niet beschikbaar</strong>.</p>
+<p><strong>Automatisch</strong> hervat de planning. <strong>Ontladen</strong> volgt de actuele huisvraag. <strong>NOM</strong> kan ook een gemeten overschot opslaan. <strong>Rust</strong> vraagt 0 W zolang de sturing actief is. <strong>Laden</strong> en <strong>Verkopen</strong> openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop <strong>Reserve</strong> opent de instellingen voor de minimale acculading, automatisch bijladen en de piekgrens.</p>
 <pre><code class="language-yaml">type: custom:vitapower-bediening
 </code></pre>
+<h3 id="nul-op-de-meter">Nul op de meter</h3>
+<table>
+<thead>
+<tr>
+<th>Wat wil je doen?</th>
+<th>Kies</th>
+<th>Bij afname</th>
+<th>Bij overschot</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Alleen de huisvraag aanvullen</td>
+<td><strong>Ontladen</strong></td>
+<td>De accu levert aan huis.</td>
+<td>De accu laadt niet bij.</td>
+</tr>
+<tr>
+<td>De meter in beide richtingen volgen</td>
+<td><strong>NOM</strong></td>
+<td>De accu levert aan huis.</td>
+<td>De accu neemt het overschot op.</td>
+</tr>
+<tr>
+<td>Weer op prijs en planning sturen</td>
+<td><strong>Automatisch</strong></td>
+<td>De regeling volgt EMHASS.</td>
+<td>De regeling volgt EMHASS.</td>
+</tr>
+</tbody>
+</table>
+<p>Kies <strong>NOM</strong> bij <strong>Accubediening</strong>. Stop eerst een lopende tijdelijke opdracht. Zodra je NOM kiest, telt de actuele balans op de ingestelde meter of fase. De regeling laat de prijsplanning, verkoop en automatisch bijladen uit het net tijdelijk buiten beschouwing. De keuze blijft staan als EMHASS opnieuw rekent. Kies <strong>Automatisch</strong> om weer volgens het plan te werken. Bij terugkeer naar <strong>Automatisch</strong> mag de regeling de eigen sturing maximaal vijf seconden op 0 W houden terwijl EMHASS rekent. Hiervoor moet het vorige plan op de tijd van de standwissel na nog geldig zijn. Alleen een nieuw geldig plan mag weer vermogen vragen. Na een herstart begint de regeling in <strong>Automatisch</strong>.</p>
+<p>Bij 800 W overschot vraagt NOM vanuit rust maximaal 770 W laden. De regeling laat 25 W ruimte en rondt af naar beneden in stappen van 10 W. Verbruikt het huis vervolgens 600 W meer dan je opwekt, dan gaat de opdracht eerst naar 0 W. Pas na bevestiging van die nulstand, gemeten rust en een nieuw P1-bericht kan de accu 600 W gaan leveren. Een nieuwe richting begint vanaf 50 W beschikbaar vermogen na aftrek van de eventuele marge.</p>
+<p>Nul is het streefvermogen op de meter. Een kleine restafname of teruglevering is normaal. Als een apparaat inschakelt of een wolk voor de zon schuift, kan het netvermogen kort sterker afwijken. De P1-meter ziet ook andere opwek op dezelfde aansluiting. Hij kan de herkomst van het overschot niet vaststellen.</p>
+<p>Je minimumreserve begrenst de afgifte. De bovengrens begrenst het laden. Bij een volle accu gaat extra opwek naar het net. Bij de reserve kan NOM nog wel laden met overschot. De eigen vermogensgrenzen, ingevulde Energy Life-grenzen, installatiegrenzen en accubeveiligingen blijven gelden. Heeft de laadpaal voorrang tijdens een sessie, dan wacht NOM. Bij wegvallende metingen kan de regeling de sturing om veiligheidsredenen vrijgeven.</p>
 <h3 id="een-tijdelijke-opdracht-geven">Een tijdelijke opdracht geven</h3>
 <ol>
 <li>Kies bij <strong>Laden</strong> een bron. Bij <strong>Zon en net</strong> begrens je het totale laadvermogen. Bij <strong>Netstroom plus beschikbare zon</strong> begrens je alleen het extra vermogen uit het net. Met <strong>Alleen zonneoverschot</strong> volgt het laadvermogen het gemeten overschot.</li>
@@ -485,7 +472,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <p>De kaart gebruikt dit standaard bij alle drie de handmatige laadbronnen. De omvormergrens blijft binnen de maximale acculading en 100%. Als de extra meetstap niet past, geldt het doel zelf als bovengrens. De automatische planning, het reserveherstel en verkoop blijven ongewijzigd.</p>
 <p>De accu rapporteert in stappen van 0,4 procentpunt. Bij bijvoorbeeld 15% zijn 14,8% en 15,2% de naastliggende meetstappen. Kies altijd een bereikbaar doel boven de huidige lading. Een eerdere tijd- of energiegrens blijft voorgaan.</p>
 <p>Na een doelstop volgt een controle van het nulpunt en de werkelijke accustand. De kaart wacht op minimaal 45 seconden gemeten rust, bevestigd 0 W en een stabiele accustand. Een meetgat of een opvolgende opdracht kan de uitslag onzeker maken. De controle start geen nieuwe laadbeurt.</p>
-<p>Gebruik je de actie <code>vitapower_setup.opdracht</code>? Het dashboard stuurt voor de extra meetstap automatisch <code>stop_pct</code> als stopdoel en <code>target_pct</code> als omvormergrens mee. Bestaande eigen automatiseringen die alleen <code>target_pct</code> meesturen houden precies die bovengrens. Bij vervangen of stoppen kun je met <code>command_id</code> de actuele <code>id</code> uit <code>sensor.vp_bediening</code> controleren.</p>
+<p>Gebruik je de actie <code>vitapower_setup.opdracht</code>? Het dashboard stuurt voor de extra meetstap automatisch <code>stop_pct</code> als stopdoel en <code>target_pct</code> als omvormergrens mee. Bestaande eigen automatiseringen die alleen <code>target_pct</code> meesturen houden precies die bovengrens. Bij vervangen of stoppen kun je met <code>command_id</code> de actuele <code>id</code> uit de geregistreerde entiteit <strong>VP bediening</strong> controleren. Standaard heet die <code>sensor.vp_bediening</code>. Gebruik na hernoemen de actuele entiteits-ID in eigen automatiseringen.</p>
 <h3 id="hoeveelheid-en-sessietotaal">Hoeveelheid en sessietotaal</h3>
 <p><strong>100 Wh is 0,1 kWh.</strong> Bij 800 W gedurende 15 minuten kun je bij constant vermogen 0,2 kWh laden. Bij een mogelijk te grote hoeveelheid vraagt de kaart om bevestiging. De kaart gebruikt ook de geschatte ruimte in de accu als de capaciteit bekend is. Energie op de AC-zijde en energie die de accu opslaat kunnen door verliezen verschillen. Bij verkoop telt ook de zonnestroom die het net op gaat mee. Een bevestiging wordt niet in de snelkeuze bewaard. Controleer het doel na een wijziging opnieuw.</p>
 <p><strong>Aanpassen → Opdracht vervangen</strong> houdt bij dezelfde richting het totaal van de sessie bij. De kaart laat dan de huidige opdracht én de hele sessie zien. Als je na 0,12 kWh de opdracht vervangt en nog 0,08 kWh laadt, is het totaal 0,20 kWh. De nieuwe energiegrens en tijdslimiet gelden voor de vervangende opdracht. Na afloop zie je het laatste resultaat met het sessietotaal. Een nieuwe losse opdracht, een andere richting of herstart begint een nieuwe telling.</p>
@@ -602,7 +589,7 @@ cards:
       - {from: 35, color: '#43a878'}
 </code></pre>
 <h2 id="dagtellers">Dagtellers</h2>
-<p>Met VitaPower NL en de oudere driver op basis van 0.4.0 verschijnt de dagenergie van de in de wizard gekozen accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.</p>
+<p>De ingebouwde VitaPower NL-driver levert de dagtellers van de gekoppelde accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.</p>
 <pre><code class="language-yaml">type: markdown
 title: Accu vandaag
 content: |-
@@ -770,15 +757,15 @@ entities:
     label: Handmatige invoer · 0 = niet ingevuld
 </code></pre>
 <h2 id="planningsgrafiek">Planningsgrafiek</h2>
-<p>De volledige installatiewizard installeert <strong><a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card van cataseven</a></strong> via de Home Assistant-Marktplaats. Een bestaande installatie wordt hergebruikt; de Marktplaats verzorgt de updates. Dezelfde grafiek komt mee bij nieuwe installaties en bij het bijwerken van de pakketbestanden. Bij een losse YAML-installatie kan de eerste beheerder die het VitaPower-dashboard opent deze stap afronden. Accepteer zo nodig de eerste Marktplaatsmelding en kies <strong>Grafiek opnieuw laden</strong>. Als de grafiekkaart tijdelijk ontbreekt, blijven de kwartierprijzen, planning en schuifregelaar beschikbaar in de eenvoudige lokale weergave.</p>
+<p>Installeer voor de volledige grafiek zelf <strong><a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card van cataseven</a></strong> via HACS. Is de kaart al geïnstalleerd? Controleer dan de versie in HACS en herlaad het dashboard. Het openen van het dashboard installeert niets. Zonder deze grafiekkaart blijven de kwartierprijzen, planning en schuifregelaar beschikbaar in de eenvoudige lokale weergave.</p>
 <p>De grafiek toont de vloeiende prijslijn met kleurverloop en vlakvulling, de Nu-markering, gemeten acculading en verwachte acculading op de rechter schaal. Onder de grafiek staan aparte stroken voor het huishoudplan en verkoop. De titel noemt vandaag, morgen of beide dagen. Bij de actuele prijs staat €/kWh; voor Zonneplan vermeldt het bijschrift dat belastingen en btw inbegrepen zijn. De melding onder de grafiek geeft aan wanneer het geldige plan 100% verwacht, of dat het huidige plan geen 100% bereikt.</p>
 <pre><code class="language-yaml">type: custom:vitapower-plan-card
 prices: sensor.vp_prices
 plan: sensor.vp_plan
 </code></pre>
 <h3 id="als-de-grafiek-ontbreekt">Als de grafiek ontbreekt</h3>
-<p>Het uitgebreide dashboard gebruikt <code>/local/vitapower-plan-card.js</code>. De begeleide installatie registreert de module bij <code>frontend.extra_module_url</code>. Verandert de grafiek bij een update, dan krijgt het bestand een nieuwe URL. Heropen het dashboard na de Core-herstart om de nieuwe kaart te laden. Na de configuratiecontrole en een Core-herstart kun je dezelfde kaart ook op je eigen dashboard plaatsen.</p>
-<p>Verschijnt <em>Custom element doesn't exist: vitapower-plan-card</em>? Herlaad het dashboard in de browser of companion-app. Open vervolgens het modulepad op je eigen Home Assistant-adres. Bij een 404 open je <strong>Opnieuw configureren</strong> in de VitaPower-installatiehulp en controleer je de plaatsing van de begeleide installatie. Gebruik je alleen het statusdashboard, dan kun je via diezelfde wizard overstappen op de volledige installatie.</p>
+<p>De integratie registreert haar eigen module op <code>/vitapower_setup/static/vitapower-plan-card.js</code>. Je hoeft de kaart niet zelf te kopiëren of toe te voegen aan de dashboardbronnen. Bij een overstap van een oudere uitgave verwijder je zelf de oude verwijzing uit <code>frontend.extra_module_url</code> of uit je dashboardbronnen. Laat andere modules staan. <a href="#bijwerken">Overstappen</a></p>
+<p>Verschijnt <em>Custom element doesn't exist: vitapower-plan-card</em>? Controleer onder <strong>Instellingen → Apparaten &amp; diensten</strong> of de VitaPower-integratie geladen is. Herlaad de pagina of de companion-app. Open bij aanhoudende problemen het modulepad op je eigen Home Assistant-adres. Bij een 404 controleer je de installatie via HACS en het logboek van Home Assistant.</p>
 <h3 id="wat-betekenen-de-stroken?">Wat betekenen de stroken?</h3>
 <p>De prijslijn toont de inkoopprijs. Het kleurverloop van groen via oranje naar rood volgt de prijsniveaus in €/kWh. De aparte stroken tonen de laad- en ontlaadplanning. <strong>Groen</strong> geeft gepland laden aan en <strong>geel</strong> gepland ontladen. De breedte is de tijdsduur. Tik op een kwartier of gebruik de schuifregelaar om de prijs, prijsband en het verwachte vermogen te zien. Het detail noemt ook kwartieren met 0 W en kwartieren waarvoor het plan nog ontbreekt. Ontbrekende prijzen onderbreken de lijn.</p>
 <p>Met <strong>Samen</strong> zie je vandaag en morgen zodra de prijzen er zijn. Een lichtpaarse markering betekent <strong>Verkoopkans</strong>. Het tarief komt in aanmerking en de verwachte acculading aan het begin van dat kwartier ligt voldoende boven de berekende avondreserve. Elke kans gebruikt het huishoudplan als uitgangspunt. Meerdere kansen kun je daarom niet zonder herberekening bij elkaar optellen. Ook bij netverkoop uit kun je kansen bekijken. De volle paarse markering <strong>Verkopen (vrijgegeven)</strong> verschijnt uitsluitend in het huidige kwartier bij een door de regeling vrijgegeven en bevestigde ontlaadopdracht. Werkelijk netto teruggeleverd vermogen lees je op de netmeter. Bij de grafiek staat welke verkoopstand geldt en of je in proefbedrijf kijkt.</p>
@@ -810,139 +797,40 @@ plan: sensor.vp_plan
 <p><a href="#driver">Toelichting bij de metingen</a></p>
 <p>Bij een nieuw plan blijft je handmatige keuze leidend zolang de actuele grenzen dat toelaten. De kaart toont waar mogelijk de reden van een stop. Met <strong>Alleen met knop</strong> kan de geschatte opbrengst ook de gemeten afbouw van een accuverkoop bevatten, tot maximaal 15 seconden na afloop. De opdracht eindigt op tijd.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
+<h2 id="overstappen-naar-0.6.24">Overstappen naar 0.6.24</h2>
+<p>De integratie, dashboardkaart en Modbus-driver krijgen samen één update in HACS. Optionele bestanden voor de planner en het YAML-dashboard beheer je zelf. De installatiehulp verandert geen bestanden in je configuratiemap.</p>
+<p>De GitHub-tag is <strong>v0.6.24</strong>. De oude VitaPower-updater herkent alleen versienummers zonder de v. Zo kun je de overstap zelf voorbereiden. Controleer ook je instellingen voor automatische updates in Home Assistant en HACS.</p>
+<h3 id="vóór-je-bijwerkt">Vóór je bijwerkt</h3>
+<ol>
+<li>Maak een volledige back-up en controleer of die beschikbaar is. Leg de oude versie, de namen van de bronnen en de ingestelde grenzen vast.</li>
+<li>Schakel bij een oudere versie <strong>VitaPower automatisch bijwerken</strong> uit. De oude installatie kan anders zelfstandig de nieuwe integratie downloaden voordat je de overstap hebt voorbereid. Wacht tot lopende updates en handmatige acties zijn afgelopen.</li>
+<li>Zet de fysieke sturing uit. Controleer aan de hand van de externe sturing en de werkelijke metingen dat de overdracht is voltooid. Alleen een bevestigd setpoint van 0 W is onvoldoende.</li>
+<li>Schakel de oude koppeling <strong>AlphaESS VitaPower (Modbus)</strong> uit bij Apparaten en diensten. Laat de oude bestanden en de registervermeldingen staan. Controleer na een herstart dat de koppeling niet meer is geladen. Open nooit twee verbindingen naar dezelfde accu.</li>
+<li>Verwijder zelf alleen de oude verwijzing naar <code>/local/vitapower-plan-card.js</code> uit de frontendconfiguratie of de dashboardbronnen, ook als de URL eindigt op een versienummer. Laat andere modules staan. Controleer de configuratie.</li>
+</ol>
+<h3 id="installeren-en-controleren">Installeren en controleren</h3>
+<ol>
+<li>Installeer VitaPower via HACS en herstart Home Assistant als daarom wordt gevraagd. De optionele <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> installeer je zelf voor de uitgebreide grafiek.</li>
+<li>Werk je met EMHASS of het YAML-dashboard? Pak <strong>Home-Assistant-installatie.zip</strong> uit de <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases">bijbehorende uitgave</a> in een aparte map uit. Vergelijk de inhoud met je eigen bestanden. Neem de bijbehorende scripts, sjablonen, pakketten en dashboardwijzigingen over. Behoud lokale meter- en tariefinstellingen, tokens, apparaatprognoses en eigen aanpassingen. Voeg geen dubbele pakketten of dashboards toe.</li>
+<li>Kies <strong>Opnieuw configureren</strong> in de installatiehulp. Koppel eerst de ingebouwde driver. Een oude koppeling wordt nooit automatisch geïmporteerd. Begin bij twijfel met alleen uitlezen. Controleer het apparaat en de nieuwe entiteitsnamen in Home Assistant.</li>
+<li>Controleer de koppelingen in <code>vitapower/meters.yaml</code>, <code>vitapower/hardware.yaml</code>, het dashboard, je automatiseringen, scripts en eventuele externe systemen. De oorspronkelijke entiteiten kunnen hun namen behouden. De nieuwe kunnen daardoor eindigen op bijvoorbeeld <code>_2</code>. Controleer ook de twee dagtellers en de cyclusmeting. Reken op een nieuw meetvak bij een andere bron.</li>
+<li>Controleer de getoonde wijzigingen en pas ze waar nodig zelf toe. Controleer de configuratie en herstart zelf. Bevestig het profiel opnieuw met de juiste fase, stroomgrenzen, laadlimieten en reserve. Controleer de installatiestatus en vergelijk een volledig kwartier met P1, de accu en EMHASS.</li>
+<li>Schakel fysieke sturing pas zelf in na een geslaagde controle. Controleer terugmelding én werkelijk vermogen. Laat de sturing uit als er een oude opdracht, een profielverschil of een ontbrekende meting zichtbaar blijft.</li>
+</ol>
+<h3 id="als-de-vorige-updater-al-is-begonnen">Als de vorige updater al is begonnen</h3>
+<p>Kijk eerst welke versie HACS heeft geplaatst en welke versie Home Assistant heeft geladen. Een onderbroken oude update wordt niet automatisch hervat. Bewaar de back-up. Is de configuratie onvolledig, herstel die eerst. Laat de sturing uit tot de koppelingen opnieuw gecontroleerd zijn. De nieuwe versie voert geen achtergebleven update- of hervattingsopdracht uit.</p>
+<h3 id="terug-naar-de-vorige-situatie">Terug naar de vorige situatie</h3>
+<p>Zet de sturing uit en controleer de vrijgave. Schakel de nieuwe koppeling uit voordat je de oude herstelt. Gebruik de back-up van vóór de overstap en controleer na het herstellen opnieuw de koppeling, het plan en de grenzen. Houd rekening met andere wijzigingen die sinds die back-up zijn gedaan.</p>
 <h2 id="dubbele-drivermelding">Dubbele drivermelding</h2>
-<p>Zie je naast <strong>VitaPower volledige installatie</strong> een update van <strong>AlphaESS VitaPower (Modbus)</strong> van onsmam? Na een overstap kan de Marktplaats het oude versienummer onthouden. Beide drivers gebruiken dezelfde map. <strong>Installeer of verwijder de losse driver niet in de Marktplaats</strong> zolang VitaPower NL die map beheert.</p>
-<p>Vanaf <strong>0.6.19b2</strong> controleert de installatiehulp bij het opstarten en tijdens de vijfminutencontrole de herkomst van de oude update. Bij één herkenbare, actieve en ongewijzigde NL-driver schakelt ze de oude update-entiteit uit. Dit blijft gelden bij nieuwe versies en na een herstart. De bron kan nog wel zichtbaar zijn in de Marktplaats. De installatiehulp wijzigt geen bestanden van de driver en stopt de accusturing hiervoor niet.</p>
-<h3 id="de-oude-melding-blijft-zichtbaar">De oude melding blijft zichtbaar</h3>
-<ol>
-<li>Controleer bij <strong>Accubediening → Technische informatie</strong> dat de driver <strong>VitaPower NL</strong> is. Gebruik je de originele driver of twijfel je? Laat de update-entiteit dan ongemoeid.</li>
-<li>Controleer bij de losse update dat de bron <strong>onsmam/HA-Alphaess-vitapower</strong> is. Controleer ook of er geen installatie loopt. Ga bij een onbekende bron of een lopende installatie niet verder.</li>
-<li>Kies bij <strong>VitaPower installatiehulp → Opnieuw configureren</strong> de optie <strong>Oude drivermelding uitschakelen</strong> als die beschikbaar is. Controleer de getoonde entiteit en bevestig. De hulp toont deze keuze alleen als ze de driver en de oude update kan verifiëren.</li>
-<li>Werk je met een eerdere versie, of heb je de losse update op automatisch staan? Schakel eventuele automatiseringen voor die losse update uit. Ga naar <strong>Instellingen → Apparaten en diensten → Entiteiten</strong>. Open uitsluitend de gecontroleerde update-entiteit van onsmam, zet <strong>Ingeschakeld</strong> uit en sla op. De entiteit kan anders heten als je haar hebt hernoemd.</li>
-<li>Controleer bij <strong>Instellingen → Updates</strong> dat de dubbele melding weg is. <strong>VitaPower volledige installatie</strong> blijft ingeschakeld. Controleer ook of je accugegevens actueel zijn.</li>
-</ol>
-<p><strong>Terug naar de oorspronkelijke driver?</strong> Alleen bij een herkende terugkeer naar een ongewijzigde originele 0.3.0 of 0.4.0 kan de installatiehulp de door haarzelf uitgeschakelde entiteit weer inschakelen. Controleer bij andere versies of na een handmatige keuze de uitgeschakelde entiteiten en schakel de oude update zelf weer in zodra de originele driver draait. Een handmatig uitgeschakelde entiteit blijft uit.</p>
-<h2 id="bijwerken-naar-0.6.20">Bijwerken naar 0.6.20</h2>
-<p>Maak vooraf een back-up en kies <strong>VitaPower volledige installatie</strong>. Controleer na de eventuele herstart bij <strong>Accubediening</strong> of je <strong>Pakket 0.6.20</strong> ziet. Gebruik je de eigen accudriver? Dan is <strong>VitaPower NL 0.6.19</strong> onder <strong>Technische informatie</strong> de juiste versie. De driver blijft gelijk.</p>
-<p>Bij een korte weigering door EMHASS (HTTP 429) probeert de planner de berekening automatisch opnieuw. Je hoeft hiervoor niets in te stellen. Controleer bij problemen of het nieuwe kwartierplan geldig is. Laat je zelf ook een andere automatisering met dezelfde EMHASS-app rekenen? Kies dan verschillende startmomenten om gelijktijdige aanvragen te voorkomen.</p>
-<h2 id="in-0.6.19">In 0.6.19</h2>
-<p>Kom je van een bèta? Controleer ook de bewaarde keuze voor de kooksensor en de instelling voor extra diagnose.</p>
-<p>Een geldige handmatige opdracht kan doorlopen bij een herberekening. Doel en eindtijd blijven gelden. Bij een wijziging van het geplande laadvermogen kan de regeling tijdens automatisch laden uit het net doorladen of het vermogen verlagen. De bestaande grenzen blijven gelden. Je hoeft hiervoor niets in te stellen. Controleer na de update of de metingen actueel zijn en het kwartierplan geldig is.</p>
-<p>In <strong>Hulpmiddelen → Statussen</strong> toont <code>sensor.vp_regelstatus</code> onder <code>last_plan_request</code> wanneer en waarom de automatisering de laatste planberekening aanvroeg. Een aanvraag kan ook worden afgewezen. Controleer daarom bij een onderbreking ook de actuele planstatus en het <a href="#driver">teruggelezen vermogen</a>.</p>
-<h2 id="in-0.6.17">In 0.6.17</h2>
-<p>Gebruik <strong>VitaPower volledige installatie</strong> om de regeling en de kaart samen bij te werken. Ververs daarna je dashboard en controleer of <a href="#dashboard">Accubediening</a> <strong>Pakket 0.6.17</strong> toont. De eigen driver blijft <strong>VitaPower NL 0.6.14</strong>. Je hoeft geen grenzen te verlagen.</p>
-<p>Bevestigt de omvormer een ontlaadopdracht maar blijft het gemeten AC-vermogen rond nul? Dan verschijnt een waarschuwing op de kaart. Bij automatisch ontladen voor het huishouden kan de regeling na een bevestigde nulopdracht één keer opnieuw proberen te leveren. Daarvoor moeten nieuwe metingen voldoende vraag en ruimte binnen je grenzen laten zien. Blijft de levering uit, dan volgt geen nieuwe poging voor dezelfde onderbreking. Bij handmatige opdrachten en verkoop krijg je alleen de waarschuwing.</p>
-<h2 id="in-0.6.16">In 0.6.16</h2>
-<p>Controleer na de update het pakketnummer bij <a href="#dashboard">Accubediening</a>. Heb je de eigen driver, dan zie je bij <strong>Technische informatie</strong> het versienummer daarvan. Bij pakket <strong>0.6.16</strong> hoort de ongewijzigde driver <strong>VitaPower NL 0.6.14</strong>. Alleen de installatiehulp en de kaart zijn vernieuwd. Je hoeft de driver niet apart te installeren.</p>
-<h2 id="in-0.6.15">In 0.6.15</h2>
-<p>De update wijzigt de installatiehulp en het updatebeleid. De accuregeling en de eigen driver blijven gelijk aan die van 0.6.14. Een bestaande voorkeur voor automatisch bijwerken blijft behouden. Wie eerder automatisch bèta’s ontving, ziet die vanaf 0.6.15 alleen als aanbod. Dit gaat in zodra de nieuwe installatiehulp draait.</p>
+<p>De oude koppeling en de nieuwe driver gebruiken verschillende domeinen. Alleen jij kiest of je een oude melding nog nodig hebt. VitaPower past de update-entiteiten van andere projecten niet aan.</p>
 <h2 id="versienummers-vanaf-2027">Versienummers vanaf 2027</h2>
-<p>Vanaf 1 januari 2027 gebruiken we <strong>jaar.maand.volgnummer</strong>. De publicatiedatum in Nederland bepaalt de maand. Het eerste stabiele nummer van elke maand eindigt op nul. Er hoeft geen uitgave te verschijnen als er niets te wijzigen is.</p>
-<table>
-<thead>
-<tr>
-<th>Voorbeeld</th>
-<th>Betekenis</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>2027.1.0b1</td>
-<td>Eerste testversie vóór de eerste stabiele uitgave van januari</td>
-</tr>
-<tr>
-<td>2027.1.0b2</td>
-<td>Volgende testversie, opnieuw bevestigen</td>
-</tr>
-<tr>
-<td>2027.1.0</td>
-<td>Eerste stabiele uitgave in januari</td>
-</tr>
-<tr>
-<td>2027.1.1</td>
-<td>Eerste vervolgupdate in januari</td>
-</tr>
-<tr>
-<td>2027.2.0</td>
-<td>Eerste stabiele uitgave in februari</td>
-</tr>
-<tr>
-<td>2028.1.0</td>
-<td>Eerste stabiele uitgave in het nieuwe jaar</td>
-</tr>
-</tbody>
-</table>
-<p>Je kunt vanaf 0.6.15 rechtstreeks naar een nieuwe stabiele kalenderuitgave. Het volgnummer is geen dag van de maand. Een bèta is optioneel. Eerdere wijzigingen blijven beschikbaar bij <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases">alle uitgaven</a>.</p>
+<p>Vanaf 1 januari 2027 gebruiken we jaar, maand en volgnummer. De eerste stabiele versie van januari heet 2027.1.0. Het achtervoegsel b1 in 2027.1.0b1 betekent eerste bèta.</p>
 <h2 id="een-testversie-proberen">Een testversie proberen</h2>
-<ol>
-<li>Open <strong>Instellingen → Apparaten en diensten → VitaPower installatiehulp</strong>. Zet bij de entiteiten <strong>VitaPower bètaversies weergeven</strong> aan. Bij de eerste installatie krijg je de vraag <strong>Wil je bètaversies ontvangen?</strong> Kies <strong>Ja</strong> of <strong>Nee</strong>. Je kunt dit later wijzigen.</li>
-<li>Bij een nieuwere testversie toont <strong>VitaPower bètaversie</strong> de wijzigingen. De gewone update <strong>VitaPower volledige installatie</strong> blijft voor stabiele versies. Maak voor een proef een back-up. Een testversie kan fouten bevatten en de installatie kan Home Assistant herstarten.</li>
-<li>Kies bij de installatiehulp <strong>Opnieuw configureren</strong> en kies de bètaversie. Controleer het getoonde nummer en lees de wijzigingen. Vink de bevestiging alleen aan als je juist die versie nu wilt installeren. Bij annuleren gebeurt er niets. De keuze verschijnt alleen als er een geschikte bèta is.</li>
-<li>De installatiehulp controleert het aanbod opnieuw. Bij een ingetrokken of gewijzigde bèta vervalt de bevestiging. Een begonnen installatie mag na een herstart dezelfde bevestigde versie afronden. Voor een volgende bèta moet je opnieuw kiezen.</li>
-</ol>
-<p>Zet de weergave uit om nieuwe aanbiedingen te verbergen. Hiermee ga je niet terug naar een oudere versie. Als een nieuwere stabiele versie verschijnt, volgt die je normale instelling voor automatisch bijwerken. De stabiele versie 2027.1.0 volgt bijvoorbeeld op 2027.1.0b2.</p>
-<h2 id="in-0.6.14">In 0.6.14</h2>
-<p>De optionele <a href="#onderdelen">laadpaalvoorrang</a> staat na de update uit. Wil je deze functie gebruiken, werk dan de volledige installatie inclusief VitaPower NL bij. Zonder laadpaal is de overstap vanaf 0.6.12 of 0.6.13 voor deze functie niet nodig.</p>
-<h2 id="in-0.6.13">In 0.6.13</h2>
-<p>De Marktplaats haalt vanaf 0.6.13 de installatiehulp en de bijbehorende bestanden op als één ZIP. Je volgt dezelfde stappen als voorheen. GitHub telt hoe vaak die ZIP wordt opgehaald, ook bij updates. De lokale driver, regeling en instellingen veranderen bij een overstap van 0.6.12 naar 0.6.13 niet.</p>
-<h2 id="in-0.6.12">In 0.6.12</h2>
-<p>Bij automatisch gepland laden kan de regeling eerder reageren op een plotselinge verbruiksstijging. Bij weinig netruimte houdt ze een deel daarvan vrij om de kans op een geweigerde opdracht te verkleinen. Hiervoor hoef je niets in te stellen. Na de update kun je bij een laadpauze de <a href="#onderdelen">P1-status</a> en de <a href="#driver">driverdiagnose</a> vergelijken.</p>
-<p>Sinds 0.6.11 geef je bij handmatig laden vanuit het dashboard één doel op. De regeling berekent de omvormergrens standaard zelf en kan de omvormer één meetstap van 0,4 procentpunt extra ruimte geven. De ingestelde laadlimiet blijft gelden. Ververs een open dashboard na de update. Controleer of het venster <strong>Laden</strong> je doel toont en of de automatische planning weer actueel is.</p>
-<p>Gebruik <strong>VitaPower volledige installatie</strong> om de installatiehulp, de beheerde lokale driver en de regelbestanden samen te vernieuwen. Bij alleen uitlezen blijft de sturing uit. Je hoeft de accu niet opnieuw te koppelen.</p>
-<p>Controleer na de herstart <strong>VP bediening</strong>. Vanaf 0.6.10 werken de overdracht naar Automatisch en de sessiemeting met de bijgewerkte bediening, het regelsjabloon en VitaPower NL uit dezelfde volledige installatie. Nieuwe en bijgewerkte installaties met piekopvang gebruiken standaard een aparte piekgrens van 20% en hervatten vanaf 21%. Controleer op de <a href="#dashboard">bedieningskaart</a> de reden bij een blokkade. Ververs een geopende dashboardpagina om de nieuwe kaart te laden.</p>
-<p>Je bestaande minimumreserve, keuze voor automatisch aanvullen en vermogenslimieten blijven behouden. Zonder eerdere instelling is de reserve 10% en staat automatisch aanvullen uit. Een hogere apparaatgrens of een hoger modelminimum blijft gelden. Controleer vóór inschakelen het minimum, het maximale herstelvermogen en de wachttijd. De regeling kan anders direct stroom uit het net afnemen als de accu al onder de ingestelde grens staat. Laat de beveiligingen van het apparaat actief. Een eigen dashboard kan de nieuwe <a href="#dashboard">bedieningskaart</a> apart toevoegen. Automatiseringen die rechtstreeks de stand Laden selecteren moeten over naar de begrensde actie <code>vitapower_setup.opdracht</code>.</p>
-<p>Controleer bij automatische regeling of <code>binary_sensor.vp_idle_import</code> aanwezig is. De sensor mag uit staan. Hij gaat alleen aan wanneer een bevestigde nulopdracht, een rustig omvormervermogen en voldoende netafname tegelijk zichtbaar zijn. De regeling controleert daarna of het plan ontladen toestaat.</p>
-<p>Een herstart onderbreekt een lopende cyclusmeting. De update kan eerdere, afgebroken meetpogingen niet terughalen. <a href="#dashboard">Lees hoe de cyclusmeter werkt</a>.</p>
-<h3 id="overstappen-vanaf-oudere-versies">Overstappen vanaf oudere versies</h3>
-<p><strong>Vanaf 0.6.1</strong> krijg je twee <a href="#dashboard">optionele velden voor Energy Life</a> op het standaarddashboard met planner. Beide beginnen op 0. Je hoeft de installatiehulp niet opnieuw te doorlopen. Zie je de velden na de volledige update nog niet, vernieuw dan de dashboardpagina.</p>
-<p><strong>Vanaf 0.6.0, 0.5.0b37 of 0.5.0b38</strong> omvat de volledige update ook de overstap naar VitaPower NL voor een herkende, beheerde driver.</p>
-<p>Maak voor een handmatige update een back-up. Voor de stabiele versie 0.6.20 kan <strong>Pre-release</strong> uit blijven staan. De lokale limieten blijven staan.</p>
-<ul>
-<li><strong>VitaPower automatisch bijwerken staat aan.</strong> Laat de volledige update afronden. De regeling pauzeert tijdelijk. Home Assistant Core kan twee keer herstarten.</li>
-<li><strong>Je werkt zelf bij.</strong> Kies bij <strong>Instellingen → Updates</strong> de update <strong>VitaPower volledige installatie</strong>. Is alleen de installatiehulp bijgewerkt, volg dan de stappen onder <a href="#als-de-marktplaats-vitapower-al-beheert">Als de Marktplaats VitaPower al beheert</a>. Werk ook via de installatiehulp de beheerde driver bij als je uitsluitend de losse onderdelen vernieuwt.</li>
-<li><strong>Je kijkt alleen mee of gebruikt een andere driver.</strong> De update voegt geen fysieke sturing toe en neemt een losse oorspronkelijke driver niet vanzelf over. Voor een bewuste overstap kies je <a href="#driver">VitaPower NL installeren of bijwerken</a>.</li>
-<li><strong>Je hebt bestanden zelf aangepast of een eerdere driverbewerking onderbroken.</strong> Bewaar je wijzigingen. Rond een onderbroken bewerking eerst af via de installatiehulp. Onbekende wijzigingen in beheerde bestanden stoppen de update.</li>
-</ul>
-<p>Controleer na afloop of <strong>VitaPower volledige installatie</strong> versie <strong>0.6.20</strong> toont. Onder <strong>Vermogen setpoint</strong> hoort het attribuut <code>driver</code> <strong>VitaPower NL 0.6.19</strong> te tonen. Kijk bij automatische sturing of actuele metingen en een nieuw kwartierplan beschikbaar zijn. Een eerdere handmatige opdracht start je zo nodig opnieuw.</p>
-<p><strong>Gebruik je eigen tussensensoren?</strong> Controleer bij uitblijvende sturing of het AC-vermogen, de acculading en het teruggelezen vermogen rechtstreeks van dezelfde VitaPower komen. Kies in de wizard de bijbehorende sensoren van de driver. De waarden voor vermogen, spanning en stroom van de P1-meter moeten bij een opdracht maximaal vijf seconden oud zijn. Bij drie fasen horen ze bij de gekozen accufase van één HomeWizard P1. <a href="#compatibiliteit">De juiste bronnen kiezen</a></p>
-<p>Rond bij een nieuwe installatie eerst de koppeling met de accu af voordat je de volledige update inschakelt voor een gestuurde installatie. Meekijken kan zonder deze koppeling.</p>
+<p>Kies een bèta alleen bewust in HACS en bekijk eerst de bijbehorende versienotities. Er is geen eigen bètakanaal of automatische updater meer in de installatiehulp.</p>
 <h2 id="de-volledige-installatie-automatisch-bijwerken">De volledige installatie automatisch bijwerken</h2>
-<p>Bij <strong>nieuwe installaties vanaf 0.6.15</strong> staat <strong>VitaPower automatisch bijwerken</strong> standaard aan. Kies je liever zelf het moment, zet deze schakelaar dan uit in de installatiehulp. Bestaande installaties behouden hun keuze. Ook een installatie zonder eerdere toestemming voor automatische updates blijft uit. De versiecontrole loopt iedere vijf minuten. Alleen gepubliceerde stabiele uitgaven komen in aanmerking voor automatische installatie. Bèta’s, concepten en losse wijzigingen op GitHub worden hierbij overgeslagen.</p>
-<p>De updater werkt de installatiehulp via de Marktplaats bij en plaatst daarna ook de bijbehorende pakketten, sjablonen, grafiek en al beheerde bewaakte driver. Je eigen meters, contracten, vermogenslimieten, plannerinstellingen, tokens en aangepaste dashboardindeling blijven behouden. Een onbekende wijziging in een beheerd bestand stopt de update en geeft een melding; die wordt niet overschreven. De oorspronkelijke onsmam-integratie wordt niet vanzelf vervangen door onze driver.</p>
-<p>Bij de stap van <strong>0.6.8 naar 0.6.9</strong> kan Core nog tweemaal herstarten. De oude installatiehulp begint de update. Vanaf een draaiende <strong>0.6.9</strong> haalt de Marktplaats eerst de installatiehulp op terwijl de bestaande regeling nog actief is. De updater wacht hiervoor niet op een bepaalde acculading, prijs of huisvraag.</p>
-<p>Als de installatiecode gelijk blijft, kan de updater vooraf de bestanden controleren en wijzigingen in één Core-herstart combineren. Als de installatiecode zelf wijzigt, laadt Core eerst de nieuwe installatiehulp. Na die eerste herstart controleert de updater wat nog moet worden toegepast.</p>
-<ul>
-<li>Alleen de offline handleiding of de meegeleverde informatie- en licentietekst bijgewerkt? Een tweede herstart is overbodig.</li>
-<li>Alleen de dashboardkaart en haar versieverwijzing gewijzigd, eventueel samen met die teksten? VitaPower controleert de kaart op schijf en vervangt de bestaande verwijzing in de actieve Home Assistant-frontend. Het open dashboard kan daarbij opnieuw laden. Bewaar je eigen dashboardwijzigingen voordat je bijwerkt.</li>
-<li>Een driver, automatisering, sjabloon of andere configuratie gewijzigd? Of is de nieuwe verwijzing niet eenduidig te controleren? De updater houdt de extra Core-herstart als vangnet. Onbekende aanpassingen aan beheerde bestanden blijven de update blokkeren.</li>
-</ul>
-<p>De Raspberry Pi blijft aan. Tijdens de vrijgave kan de omvormer zelfstandig laden of ontladen. Ook zonder tweede herstart controleert de updater alle beheerde bestanden en de configuratie voordat de regeling mag hervatten.</p>
-<p>De updater bevestigt de volledige versie pas na verificatie. Hervatting van een eerder actieve automatische regeling vereist het bevestigde profiel, een nieuwe planning en verse metingen. Een eerdere handmatige opdracht wordt niet herhaald. Bij <a href="#dashboard">automatisch aanvullen</a> kan de regeling na een herstart al met een korte reeks stabiele metingen beoordelen of wachten op een goedkopere geplande laadbeurt verantwoord is.</p>
-<p>De update-entiteit toont ook de lopende stap, de doelversie en een eventuele fout. Bij een onderbroken verbinding wordt de controle herhaald. EMHASS zelf, Home Assistant, andere kaarten en apparaatfirmware vallen buiten deze projectupdates. Die hebben hun eigen updateprocedure.</p>
-<p>Vanaf <strong>0.5.0b29</strong> behoudt de watchdog bij een tijdelijke communicatieonderbreking de keuze op de fysieke hoofdschakelaar en pauzeert hij alleen de uitvoering. Na een Core-herstart blijft die keuze ook bewaard, terwijl de uitvoering wacht op bevestigde vrijgave en twintig seconden geldige controles. Een nieuwe installatie begint uit en een handmatige uitstand blijft uit. Stond een oudere versie al uit na een watchdog-stop, controleer dan de vrijgave en zet de hoofdschakelaar eenmaal bewust aan. <a href="#hardware">Herstelvoorwaarden</a></p>
-<h2 id="beschikbare-versies-in-de-marktplaats">Beschikbare versies in de Marktplaats</h2>
-<p>Als je VitaPower via de Marktplaats hebt geïnstalleerd, verschijnen beschikbare versies en hun wijzigingen onder <strong>Instellingen → Updates</strong>. Voor een via een link toegevoegd project controleert Home Assistant dit met de gekoppelde GitHub-account ongeveer elke 48 uur. Het installeren van een update is een aparte keuze.</p>
-<p>Gebruik voor een bètaproef de <a href="#een-testversie-proberen">afzonderlijke bevestiging in VitaPower</a>. De Marktplaats heeft een eigen instelling <strong>Pre-release</strong> voor de losse installatiehulp. Laat die en automatisch installeren van die losse component uit als je VitaPower de volledige installatie laat beheren. De instellingen van VitaPower gelden alleen voor de eigen updater. <a href="https://contributors.home-assistant.io/marketplace/guides/releases/">Hoe Home Assistant nieuwe versies toont</a></p>
-<p>Voor een melding op je telefoon kun je in de automatiseringseditor de update-entiteit van dit project kiezen. Gebruik de overgang <strong>Uit → Aan</strong> als trigger en selecteer als actie <strong>Stuur een melding</strong> naar jouw telefoon. <a href="https://www.home-assistant.io/integrations/marketplace/#automation-show-a-notification-when-an-update-is-available">Voorbeeld van een updatemelding</a></p>
-<p>Vanaf <strong>0.5.0b21</strong> gebruikt de planningsgrafiek Statistics Graph Chart Card. De wizard neemt de kaart via de Marktplaats mee wanneer je <strong>Pakketbestanden en dashboard bijwerken</strong> bevestigt. De kaartnaam <code>custom:vitapower-plan-card</code> blijft gelijk, zodat bestaande VitaPower-kaarten na de update dezelfde nieuwe grafiek gebruiken. Een bestaande ApexCharts-installatie blijft beschikbaar voor andere dashboards.</p>
-<h2 id="hoe-komen-verbeteringen-van-onsmam-en-emhass-hier-terecht?">Hoe komen verbeteringen van onsmam en EMHASS hier terecht?</h2>
-<p>Het project plant elke vijf minuten een GitHub-controle van de stabiele uitgaven van de onsmam-driver, de EMHASS-rekenkern en de EMHASS-app voor Home Assistant OS. Bij een nieuwe versie van de oorspronkelijke driver wordt de referentie met opstartbeveiliging gecontroleerd. Wijzigingen voor de eigen driver VitaPower NL worden afzonderlijk beoordeeld en getest. Een proef met een virtuele accu controleert de bediening. De plannertest laat de echte EMHASS-server een kwartierplan uitrekenen met verzonnen meterstanden en tarieven. Als de combinatie slaagt en het wijzigingsvoorstel is beoordeeld, verschijnt een nieuwe VitaPower-bèta. In de versienotities lees je wat is veranderd en of je de driver moet bijwerken. Bij een conflict of mislukte controle blijft de vorige uitgave beschikbaar.</p>
-<p>De VitaPower-release verschijnt op GitHub. Je kunt deze handmatig installeren of volledige automatische updates inschakelen zoals hierboven. Zonder die schakelaar werk je een door VitaPower beheerde driver via de installatiehulp bij. Laat automatisch bijwerken van de oorspronkelijke onsmam-driver uit zolang je deze aangepaste variant gebruikt. EMHASS zelf werk je bij via de app van Home Assistant OS of op je eigen EMHASS-server.</p>
-<h2 id="als-de-marktplaats-vitapower-al-beheert">Als de Marktplaats VitaPower al beheert</h2>
-<ol>
-<li>Draait de fysieke regeling, zet dan <strong>VP fysieke regeling inschakelen</strong> uit. Wacht tot de accu de vrijgave heeft bevestigd. Bij de ondersteunde driver zie je de onderliggende Modbus-stand <strong>auto</strong> en <strong>Dispatch op afstand</strong> op <strong>uit</strong>. Maak een back-up van Home Assistant.</li>
-<li>Open de VitaPower-update bij <strong>Instellingen → Updates</strong> of via de repository in de <strong>Marktplaats</strong>. Lees de opmerkingen bij de versie en installeer de update. Gebruik voor een testversie de <a href="#een-testversie-proberen">stappen voor een bèta</a>. <a href="https://contributors.home-assistant.io/marketplace/guides/releases/">Updates via de Marktplaats</a></li>
-<li>Volg de herstartmelding van Home Assistant voor de bijgewerkte integratie. Ga daarna naar <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren</strong>. Kies <strong>Pakketbestanden en dashboard bijwerken</strong> als deze optie wordt aangeboden. De Marktplaats werkt de installatiehulp bij. De wizard toont welke bestanden daarbuiten ook een update nodig hebben. Controleer het overzicht en bevestig.</li>
-<li>Doorloop de configuratiecontrole in <strong>Hulpmiddelen → YAML</strong> en herstart Home Assistant Core wanneer de wizard daarom vraagt. Open <strong>VitaPower</strong> in de zijbalk en controleer de installatiestatus, de actuele P1- en SOC-metingen en het nieuwe kwartierplan. Gebruik voor de driver de afzonderlijke procedure. <a href="#driver">Driver bijwerken</a></li>
-</ol>
-<p><strong>Overstappen vanaf 0.4 of eerder?</strong> Open na het bijwerken van de pakketbestanden en de Core-herstart de bestaande installatiehulp opnieuw. Bevestig het installatieprofiel voor jouw woning en accu. Tot dan blijft fysieke sturing geblokkeerd. Controleer je bestaande stroom- en vermogenslimieten voordat je de fysieke proef herhaalt. <a href="#compatibiliteit">Profiel kiezen</a></p>
-<p>Heb je eerder het statusdashboard gekozen en wil je nu de volledige planning? Kies bij <strong>Opnieuw configureren</strong> voor <strong>Planning en lokale sturing voorbereiden</strong>. De zijbalkingang blijft <strong>VitaPower</strong>.</p>
-<h2 id="als-je-eerder-de-handmatige-0.1-,-0.2--of-0.3-bèta-installeerde">Als je eerder de handmatige 0.1-, 0.2- of 0.3-bèta installeerde</h2>
-<p>Maak eerst een back-up van je HA-configuratie. Bewaar je lokale meter- en prijsinstellingen, de privétokens in <code>planner/config.json</code>, je dashboard en eventuele eigen wijzigingen. Laat een bestaande accuregelaar de fysieke bediening vrijgeven voordat je een bestaande integratie gaat bijwerken. Controleer onder <strong>Instellingen → Apparaten &amp; diensten</strong> of <strong>VitaPower installatiehulp</strong> al is toegevoegd.</p>
-<p>Voeg daarna de publieke repository toe via de <a href="#installatie">Marktplaats-installatiestappen</a>. Werk de installatiehulp bij en volg de Home Assistant-melding om Core opnieuw te starten. Open vervolgens de <strong>bestaande</strong> installatiehulp via <strong>Opnieuw configureren</strong>. De begeleide updater toont of de bestanden van jouw eerdere installatie worden herkend. Controleer de voorgestelde bestanden voordat je bevestigt.</p>
-<p>Bij eigen wijzigingen kan de wizard melden dat een pad, een YAML-indeling of een bestand afwijkt. Laat de huidige installatie in dat geval op haar plaats. Vergelijk het gemelde bestand met je eigen back-up en de oorspronkelijke distributie voordat je een conflict oplost. De installatiecheck blijft beschikbaar. Een conflict vraagt om een nieuwe voorvertoning. Na een geslaagde plaatsing controleer je de configuratie vóór de herstart.</p>
-<p>Na iedere overstap bepaal je zelf of en wanneer je opnieuw fysieke bediening inschakelt. Controleer daarvoor de bevestigde vrijgave, de ingestelde limieten en de metingen. <a href="#hardware">Fysieke proef</a></p>
+<p>De oude schakelaar vervalt. Controleer bij elke HACS-update de toelichting over de eventuele losse plannerbestanden. Kies zelf wanneer je de update en een eventuele herstart uitvoert.</p>
 </section><section id="prijzen"><h1>Je energiemaatschappij of prijsbron kiezen</h1>
+<p>Voor planning en de prijskeuze op het dashboard heb je de aanvullende bestanden uit <code>Home-Assistant-installatie.zip</code> nodig. Volg de <a href="#installatie">installatiehandleiding</a>. De installatiehulp toont welke wijzigingen je zelf in de vermelde bestanden moet overnemen. Laat de hulp ze daarna controleren.</p>
 <p>Kies je maatschappij op het dashboard onder <strong>VP energiemaatschappij / prijsbron</strong>. De keuze bepaalt uit welke Home Assistant-entiteit de planner jouw tarieven haalt. Bij een overstap geef je het nieuwe merk een eigen koppeling. Tot die werkt, toont de prijssensor <strong>Koppeling ontbreekt</strong> en levert hij nul kwartieren.</p>
 <table>
 <thead>
@@ -987,12 +875,12 @@ plan: sensor.vp_plan
 <ol>
 <li>Koppel Tibber aan Home Assistant en zoek de huidige stroomprijssensor van de woning waarvan je de accu regelt. De eenheid moet <code>EUR/kWh</code> of <code>€/kWh</code> zijn. <a href="https://www.home-assistant.io/integrations/tibber/">Tibber-integratie</a></li>
 <li>Open <strong>Hulpmiddelen → Acties</strong> en voer <code>tibber.get_prices</code> uit. In het antwoord staat onder <code>prices</code> de exacte sleutel voor jouw woning. Controleer dat opeenvolgende <code>start_time</code>-waarden vijftien minuten verschillen. <a href="https://www.home-assistant.io/actions/tibber.get_prices/">Voorbeeld van het antwoord</a></li>
-<li>Vul in de installatiewizard de woningsleutel en bijbehorende stroomprijssensor in. Handmatig kan dit in <code>vitapower/tibber.yaml</code> via <code>home_name</code> en <code>price_sensor</code>. Het pakket <code>packages/vitapower_tibber.yaml</code> leest deze gegevens na het laden van de pakketten in.</li>
+<li>Controleer in de installatiehulp de woningsleutel en de bijbehorende stroomprijssensor. Vul <code>home_name</code> en <code>price_sensor</code> in <code>vitapower/tibber.yaml</code> in. Het pakket <code>packages/vitapower_tibber.yaml</code> leest deze gegevens na het laden van de pakketten in.</li>
 <li>Kies <strong>Tibber (EUR)</strong>. De adapter vraagt bij deze keuze en daarna elk half uur de gepubliceerde prijzen voor vandaag en morgen op. De algemene prijssensor neemt ze binnen een minuut over. Bij een leeg antwoord, verkeerde woningsleutel, onbekende valuta of uurprijzen verschijnt geen geldige reeks.</li>
 </ol>
 <p>De Tibber-adapter is gecontroleerd aan de hand van het antwoordformaat van de standaardintegratie en met gesimuleerde kwartierprijzen. Een praktijktest met een persoonlijk Tibber-contract staat nog open.</p>
 <h2>Andere leverancier met eigen prijssensor</h2>
-<p>Open de toestanden in Home Assistant en zoek de bron die de <strong>inkoopprijs van jouw contract</strong> voor vandaag en eventueel morgen bevat. Een sensor die alleen de huidige prijs toont, geeft EMHASS geen vooruitblik. Selecteer in de installatiewizard jouw merk, de eigen prijssensor, de lijst met tarieven en de bijbehorende velden. Voor wie de lokale configuratie wil inzien, staat dit profiel in <code>vitapower/prijsbronnen.yaml</code>. Zo kun je voor een contract met uurprijzen bijvoorbeeld het volgende profiel gebruiken. De entiteit en veldnamen hieronder zijn voorbeelden.</p>
+<p>Open de toestanden in Home Assistant en zoek de bron die de <strong>inkoopprijs van jouw contract</strong> voor vandaag en eventueel morgen bevat. Een sensor die alleen de huidige prijs toont, geeft EMHASS geen vooruitblik. Selecteer in de installatiewizard jouw merk, de eigen prijssensor, de lijst met tarieven en de bijbehorende velden. Neem het profiel over in <code>vitapower/prijsbronnen.yaml</code>. Zo kun je voor een contract met uurprijzen bijvoorbeeld het volgende profiel gebruiken. De entiteit en veldnamen hieronder zijn voorbeelden.</p>
 <pre><code class="language-yaml">ANWB Energie:
   entity: sensor.mijn_anwb_contracttarieven
   attribute: prijzen_vandaag
@@ -1015,7 +903,8 @@ tarief:
 <p>De optionele <a href="#marktcontract">Nederlandse beursprijsadapter</a> kan <code>sensor.vp_contracttarief</code> voeden als jouw prijsformule bij de adapter past. Configureer je contractgegevens in de adapter en bevestig de formule aan de hand van je eigen tariefblad. Een kale beursprijs mist contractuele opslagen en belastingen. Controleer meerdere eindprijzen met je leveranciersapp, ook een negatieve prijs als die beschikbaar is.</p>
 <p>Kies daarna je leverancier op het dashboard. Zonder expliciet gekoppelde prijssensor wordt de berekende prijs automatisch gebruikt als de merknaam en de valuta overeenkomen en het tariefblad een geldig uur- of kwartiertarief voor vandaag oplevert. De afrekenperiode komt uit het tariefblad. Een expliciet ingevuld profiel in <code>vitapower/prijsbronnen.yaml</code> krijgt voorrang. Voor een contract met dynamische toeslagen of een andere tariefgrondslag kun je daar een eigen sensor met het werkelijk gefactureerde tarief koppelen. <a href="#marktcontract">Beursprijsadapter instellen</a></p>
 <h2>Controle en foutzoeken</h2>
-<p>De attributen <code>source</code>, <code>source_entity</code> en <code>interval_minutes</code> laten zien welke leverancier, bron en interval gekozen zijn. De toestand van <code>sensor.vp_prices</code> toont het aantal beschikbare kwartieren voor vandaag en morgen. Onder <code>slots</code> staan de gesorteerde kwartieren in UTC met <code>start</code>, <code>end</code> en <code>price</code> in EUR/kWh. In Nederland heeft een complete kalenderdag normaal 96 kwartieren, bij het ingaan van de zomertijd 92 en bij het ingaan van de wintertijd 100. Prijzen van morgen verschijnen zodra jouw bron ze publiceert.</p>
+<p>De attributen <code>source</code>, <code>source_entity</code> en <code>interval_minutes</code> laten zien welke leverancier, bron en interval gekozen zijn. De toestand van <code>sensor.vp_prices</code> toont het aantal kwartieren in de gepubliceerde lijst. Onder <code>slots</code> staan de gesorteerde kwartieren in UTC met <code>start</code>, <code>end</code> en <code>price</code> in EUR/kWh. In Nederland heeft een complete kalenderdag normaal 96 kwartieren, bij het ingaan van de zomertijd 92 en bij het ingaan van de wintertijd 100. Prijzen van morgen verschijnen zodra jouw bron ze publiceert.</p>
+<p>Na middernacht kan de lijst tijdelijk <strong>gisteren en vandaag</strong> bevatten. Dat gebeurt alleen als de volledige nieuwe dag exact gelijk blijft en uitsluitend de vorige dag uit de aangeleverde reeks verdwijnt. Zodra er nieuwe prijzen komen, ververst VitaPower de lijst. Een eigen automatisering die wil weten of morgen beschikbaar is, moet de lokale datum van <code>start</code> controleren. Aan het aantal kwartieren alleen kun je dat niet zien.</p>
 <ul>
 <li><strong>0 kwartieren</strong> — open het attribuut <code>status</code> voor de reden. Controleer eerst of de gekozen bron beschikbaar is en of het lijstattribuut bestaat.</li>
 <li><strong>Dubbel tijdstip of verkeerde intervalduur</strong> — controleer of vandaag en morgen overlappen, of je profiel 15 dan wel 60 minuten verwacht en of de UTC-offset bij een klokwissel beschikbaar blijft.</li>
@@ -1181,8 +1070,8 @@ tarief:
 <ol>
 <li>Voeg in Home Assistant bij <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen</strong> de officiële integratie <strong>Nord Pool</strong> toe. Kies <strong>NL</strong> en <strong>EUR</strong>. Gebruik voor deze Nederlandse markt de HA-tijdzone <strong>Europe/Amsterdam</strong>.</li>
 <li>Ga naar <strong>Ontwikkelaarstools → Acties</strong> en zoek <strong>Nord Pool: Get price indices for date</strong>. Selecteer de integratie, kies vandaag, NL, EUR en de intervalduur volgens jouw tariefblad. Bekijk de YAML om het veld <code>config_entry</code> over te nemen. De <strong>actie</strong> retourneert EUR per <strong>MWh</strong>. De gewone Nord Pool-sensor toont EUR per kWh en is hier geen invoer. <a href="https://www.home-assistant.io/actions/nordpool.get_price_indices_for_date/">Officiële actie met voorbeeld en antwoordformaat</a></li>
-<li>Volg de begeleide installatie en kies in de wizard jouw leverancier met de Nederlandse beursprijsroute. Selecteer de Nord Pool-koppeling.</li>
-<li>Vul de ingangsdatum en de laatste geldige datum van je tariefblad in. De technische equivalenten staan in <code>/config/vitapower/marktcontract.yaml</code>. De einddatum telt mee. Vul de opslag en energiebelasting in <strong>€/kWh exclusief btw</strong>, het btw-percentage als percentage en het tariefinterval als geheel getal <strong>15</strong> of <strong>60</strong>. Gebruik 60 uitsluitend als jouw contract een prijs per heel uur afrekent. Vink de bevestiging in de wizard aan wanneer je de formule en alle waarden hebt gecontroleerd. Voor een extra leverancier kun je een nieuw blok met diens eigen voorwaarden toevoegen.</li>
+<li>Plaats de aanvullende bestanden uit <code>Home-Assistant-installatie.zip</code> volgens de <a href="#installatie">installatiehandleiding</a>. Kies in de installatiehulp jouw leverancier met de Nederlandse beursprijsroute. Selecteer de Nord Pool-koppeling.</li>
+<li>Vul de ingangsdatum en de laatste geldige datum van je tariefblad in. Neem de getoonde wijzigingen zelf over in <code>/config/vitapower/marktcontract.yaml</code>. De einddatum telt mee. Vul de opslag en energiebelasting in <strong>€/kWh exclusief btw</strong>, het btw-percentage als percentage en het tariefinterval als geheel getal <strong>15</strong> of <strong>60</strong>. Gebruik 60 uitsluitend als jouw contract een prijs per heel uur afrekent. Vink de bevestiging in de wizard aan wanneer je de formule en alle waarden hebt gecontroleerd. Voor een extra leverancier kun je een nieuw blok met diens eigen voorwaarden toevoegen.</li>
 <li>Voor een merk zonder ingestelde eigen prijsbron gebruikt de selector automatisch de berekende contractprijzen met de ingestelde intervalduur. Een eigen bronkoppeling bij hetzelfde merk heeft voorrang. Laat die koppeling weg wanneer je de Nord Pool-route wilt gebruiken.</li>
 <li>Controleer de HA-configuratie en herlaad de gewijzigde configuratie volgens de <a href="#installatie">installatiehandleiding</a>. Kies jouw leverancier op het dashboard. Bij <code>sensor.vp_contracttarief</code> moet <code>supplier</code> exact de selectie tonen, met <code>status: ok</code> en onder <code>prices</code> een volledige dag. In <code>sensor.vp_prices</code> verschijnt de lijst voor de planner. Vergelijk twee tijdvakken met de app of publicatie van je leverancier, bij voorkeur ook een negatief geprijsd tijdvak.</li>
 </ol>
@@ -1195,6 +1084,67 @@ tarief:
 <p>De driver geeft iedere expliciete opdracht een korte looptijd van maximaal 25 seconden, met 3 seconden transportmarge. De klokwisseling naar een nieuw kwartier maakt die opdracht niet meer ongeldig. Laden blijft laden, ontladen blijft de actuele huisvraag volgen en rust blijft 0 W tijdens het rekenen. Er is geen tussentijdse verplichte rust of fabrieksmodus. Een nieuwe gecontroleerde planrij mag de richting op het bedoelde tijdstip veranderen. Zonder nieuwe expliciete opdrachten, bij een fout, handmatig uit of na een herstart blijft de bestaande vrijgavebeveiliging gelden. De fysieke grenzen en Modbus-wachttijden zijn niet verhoogd.</p>
 <p>De snelle vermogensregeling draait los van EMHASS. Een bevestigde opdracht geeft aan welk vermogen de omvormer heeft geaccepteerd. Het gemeten AC-vermogen laat zien wat de accu op dat moment werkelijk levert. Dat kan nog enkele seconden achterlopen. Ook de P1-meter heeft een eigen meetritme. Als een meting nog de oude situatie laat zien, kan te vroeg bijsturen dezelfde verandering twee keer meetellen.</p>
 <p>Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.</p>
+<h2>Schaduwproef bij terugkeer naar Automatisch</h2>
+<p>In pakket 0.6.24 vergelijkt de planner twee uitkomsten. De eerste is het laatste gecontroleerde plan dat tijdens <strong>Laden</strong>, <strong>Ontladen</strong>, <strong>Rust</strong>, <strong>Verkopen</strong> of <strong>NOM</strong> is berekend. De tweede is de nieuwe berekening bij terugkeer naar <strong>Automatisch</strong>. De bestaande regeling bepaalt alle echte opdrachten. De proef start geen berekening, slaat geen aanvraag over en geeft de omvormer geen opdracht.</p>
+<p>De proef gebruikt de echte standwissel en zoekt in de eerste vijf seconden naar een bruikbare meting van de P1-meter en de omvormer. Het plan moet bij hetzelfde kwartier, dezelfde sessie, prijzen, instellingen en hetzelfde installatieprofiel horen. De actuele acculading mag hooguit 0,4 procentpunt afwijken van de verwachte lading op het meetmoment. Het verschil tussen de gemeten en de verwachte netto huisvraag moet kleiner zijn dan 500 W. De proef kijkt ook naar de vermogensgrenzen, laadpaalvoorrang, waarschuwingen en de vorige opdracht. Er wordt geen toestemming voor verkoop overgenomen.</p>
+<h3>De metingen bekijken</h3>
+<p>Open <strong>Ontwikkelaarstools → Statussen</strong> en zoek naar <code>sensor.vp_regelstatus</code> of <code>sensor.vp_plan</code>. Open het attribuut <code>plan_shadow</code>. Kijk bij een recente terugkeer ook naar de tijd van die gebeurtenis. Een teller zegt op zichzelf niets over de laatste opdracht.</p>
+<table>
+<thead>
+<tr>
+<th>Gegeven</th>
+<th>Betekenis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>last_return.reason</code></td>
+<td>Waarom het eerdere plan in de vergelijking wel of geen kandidaat was. Bij ontbrekende gegevens blijft het resultaat onbevestigd.</td>
+</tr>
+<tr>
+<td><code>waiting_for_meters</code></td>
+<td>De nieuwe berekening was al klaar voordat er verse metingen van zowel P1 als de omvormer waren. De proef telt dit bij onvolledig bewijs.</td>
+</tr>
+<tr>
+<td><code>last_return.observed_w</code></td>
+<td>Eerst het geplande vermogen tijdens de handmatige opdracht en daarna het nieuwe plan, beide in watt voor hetzelfde kwartier. Deze vergelijking kan ook bij ontbrekende metingen zichtbaar zijn en geeft geen toestemming om het oude plan te gebruiken.</td>
+</tr>
+<tr>
+<td><code>last_return.direction</code> en <code>fresh_direction</code></td>
+<td>De voorgestelde richting en de richting van het nieuw berekende plan. Controleer ook <code>same_watts</code>. Dezelfde richting kan een ander vermogen betekenen.</td>
+</tr>
+<tr>
+<td><code>last_return.time_to_plan_ms</code></td>
+<td>Tijd tussen terugkeer en de nieuwe uitkomst bij de planner, in milliseconden. De fysieke omvormer kan later reageren.</td>
+</tr>
+<tr>
+<td><code>last_return.lead_ms</code></td>
+<td>Tijd van de vergelijkbare meting tot het nieuwe plan. Dit is hooguit potentiële tijdwinst, ook als beide plannen overeenkomen.</td>
+</tr>
+<tr>
+<td><code>totals.returns</code>, <code>eligible</code>, <code>blocked</code>, <code>incomplete</code> en <code>blocks</code></td>
+<td>Aantal waargenomen overgangen, mogelijke hervattingen, blokkades, onvolledig bewijs en redenen.</td>
+</tr>
+<tr>
+<td><code>totals.different_direction</code></td>
+<td>Aantal vergelijkingen waarbij het nieuwe plan een andere richting koos.</td>
+</tr>
+<tr>
+<td><code>totals.background</code></td>
+<td>Hoe vaak de echte herberekening in de simulatie naast een hervatting had kunnen lopen.</td>
+</tr>
+<tr>
+<td><code>totals.would_coalesce</code> en <code>unknown_queue</code></td>
+<td>Mogelijke dubbele aanvragen en aanvragen met onvoldoende gegevens voor een vergelijking.</td>
+</tr>
+<tr>
+<td><code>totals.emhass_requests</code>, <code>http_429</code> en <code>recovered_429</code></td>
+<td>Werkelijke rekenpogingen, door EMHASS geweigerde pogingen en berekeningen die na een weigering alsnog zijn geaccepteerd.</td>
+</tr>
+</tbody>
+</table>
+<p>Alleen een periodieke controle of inhaalpoging binnen vijf seconden na de oorspronkelijke start kan als dubbel meetellen. De invoer, instellingen en voorspellingen moeten gelijk zijn. In de laatste dertig seconden van een kwartier, bij een wijziging of na een weigering telt de proef geen besparing. Ook binnen vijf seconden loopt de resterende kwartierduur terug. Vergelijkbare invoer garandeert daarom geen identieke uitkomst. Een dubbele aanvraag is geen aangetoonde oorzaak van HTTP 429.</p>
+<p>De proef houdt lokaal één record bij in <code>planner/plan_schaduw.sqlite3</code> met het laatst bruikbare handmatige plan, de vergelijkingsgegevens en tellers. Het actieve plan blijft in <code>planner/plan_actief.sqlite3</code>. Na een nieuwe startsessie vervalt het oude vergelijkingsplan. De tellers lopen door. Bij een onleesbaar proefbestand toont <code>status</code> de waarde <code>observation_unavailable</code> en blijft de gewone planning bruikbaar.</p>
 <h2>Automatisch laden bij een plotselinge stijging van het huisverbruik</h2>
 <p>Een grootverbruiker kan inschakelen terwijl de accu volgens plan laadt. De netafname stijgt dan en er blijft minder ruimte over om de accu te laden. Vanaf 0.6.12 kan een duidelijke stijging al vóór de volgende vaste controle een nieuwe beoordeling starten. De driver toetst een laadopdracht bij de eerste beoordeling en opnieuw vlak voor het schrijven naar de omvormer.</p>
 <p>Bij weinig netruimte houdt de regeling voor gepland laden een marge aan van maximaal 300 W en hoogstens een kwart van de resterende ruimte. Is er bijvoorbeeld nog 800 W ruimte, dan is de marge hoogstens 200 W. De accu kan daardoor iets langzamer laden. Dit verkleint de kans dat een kleine volgende stijging van de huisvraag de opdracht alsnog te groot maakt.</p>
@@ -1237,6 +1187,9 @@ tarief:
 <p>De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd stabiel levert, hoeft de regeling bij een nieuwe piek die tijd niet opnieuw af te wachten. Bij een meetgat, een ontbrekende bevestiging of een nog veranderend vermogen blijft de bestaande bewaking gelden. De oude tijdgrens van 15 seconden voor het beoordelen van een opdracht blijft beschikbaar. Die grens geeft op zichzelf geen toestemming om te ontladen.</p>
 <p><strong>Zelf controleren.</strong> Bekijk in Home Assistant de geschiedenis van <code>sensor.vp_grid_power</code> (netafname positief), <code>sensor.vp_confirmed_setpoint</code> (ontladen negatief) en <code>sensor.vp_battery_power</code> (werkelijke afgifte positief). <code>sensor.vp_peak_tracking</code> toont het gevolgde ontlaadvermogen in watt zodra de metingen overeenkomen. Een waarde van 0 W betekent dat de regeling op dat moment geen stabiele ontlading bevestigt. Dit is geen vermogensopdracht. Korte netafname of teruglevering blijft mogelijk tijdens het op- en afregelen.</p>
 <h2>Wisseling van het plan en hervatten na 0 W</h2>
+<p><strong>Om middernacht.</strong> Als alleen de volledige vorige dag uit de prijsbron verdwijnt, controleert VitaPower de bron, het contractinterval en alle begin- en eindtijden en bedragen van de nieuwe dag. Komen die exact overeen, dan blijft de bestaande prijslijst staan. De eerdere koppeling van het plan aan die lijst blijft zo geldig. Een ontbrekend kwartier, andere prijs of gewijzigde bron krijgt de normale controle. Geen enkele plantermijn wordt verlengd.</p>
+<p><strong>Na vrijgave.</strong> Bij automatisch ontladen voor het huis kan de nulopdracht al vóór de overname zijn verstuurd. De snelle hervatting telt vanaf het moment dat de sturing weer actief is en de nulopdracht opnieuw is bevestigd. De omvormer moet in rust zijn (binnen 45 W van nul) en het huis moet minstens 100 W afnemen van het net. Na het begin van de stabiele meting moeten zowel P1 als de omvormer minstens 3,2 seconden verder zijn. Eerdere metingen tellen niet mee. De tijd op de klok alleen is onvoldoende.</p>
+<p><strong>Terugkijken.</strong> Bij <code>sensor.vp_prijsovergang</code> zie je de datum en de eerste vergelijking in de eerste minuut van de dag. <code>behouden</code> betekent dat alle getoetste kwartieren overeenkwamen. <code>niet_gemeten</code> betekent dat die vergelijking ontbreekt. Dit bewijst op zichzelf geen doorlopende stroomlevering. Kijk in de geschiedenis van <code>sensor.vp_regelstatus</code> ook naar <code>plan_check</code> (bijvoorbeeld <code>overdracht</code>, <code>prijsversie</code> of <code>geldigheidsduur</code>) en <code>idle_evidence</code> (bijvoorbeeld <code>nul_onbevestigd</code>, <code>wacht_op_p1</code> of <code>wacht_op_ac</code>). Dit laatste veld geeft alleen de meetvoorwaarden voor snellere hervatting weer. Vergelijk altijd de opdracht, de bevestiging en het gemeten accuvermogen.</p>
 <p><strong>EMHASS is even bezet.</strong> Weigert EMHASS de planberekening met HTTP 429? De planner laat de eerste weigering nog niet als mislukt plan zien. Hij wacht eerst één seconde en bij een tweede weigering twee seconden. Vraagt EMHASS via <code>Retry-After</code> om langer te wachten, dan respecteert de planner die termijn. Alleen in de eerste zes seconden kan hij een nieuwe poging beginnen. Hij bouwt de invoer opnieuw op met actuele meetwaarden en controleert onder meer sessie, tarieven, stand en grenzen. De pogingen delen hetzelfde tijdsbudget van 45 seconden voor de berekening.</p>
 <p>Bij herstel zie je op <code>sensor.vp_plan</code> de waarde <code>candidate_accepted_after_429</code> bij <code>activation_reason</code>. Alleen het rekenverzoek aan EMHASS wordt herhaald. De planner herhaalt geen opdrachten aan de accu. Bij aanhoudende weigeringen kan alleen een nog geldig en passend plan actief blijven. Zonder zo’n plan kan de regeling een opdracht stoppen.</p>
 <p><strong>Handmatige bediening.</strong> De planner kan de verwachte huisvraag bijstellen terwijl je <strong>Laden</strong>, <strong>Ontladen</strong>, <strong>Rust</strong> of <strong>Verkopen</strong> gebruikt. Die herberekening verandert je keuze niet. Bij verkoop uit de accu controleert de driver of dezelfde opdracht nog geldig is en of het vermogen ook binnen de actuele grenzen past. Bij <strong>Alleen accuoverschot</strong> kan de nieuwe raming de ruimte voor verkoop verkleinen. Een opdracht die je intussen hebt vervangen of gestopt krijgt geen nieuwe toestemming.</p>
@@ -1259,7 +1212,7 @@ tarief:
 <h2>1. EMHASS verbinden</h2>
 <ol>
 <li>Installeer EMHASS als Home Assistant-app of gebruik een bestaande EMHASS-server. Gebruik voor deze uitgave <strong>EMHASS 0.21.0</strong>. De parser is gecontroleerd met het antwoord van een echte berekening op deze versie. Een werkende EMHASS-basisconfiguratie met Home Assistant-verbinding is vereist. Configureer één AC-gekoppelde batterij en kies de tijdzone van Home Assistant.</li>
-<li>Open in de <strong>VitaPower installatiehulp</strong> de stap voor EMHASS en prognoses. De begeleide installatie plaatst de benodigde plannerbestanden en de wizard slaat de verbinding op in het lokale bestand <code>planner/config.json</code>. Vul de toegangstokens alleen in op je eigen Home Assistant. Deel ze ook niet in een screenshot of foutmelding.</li>
+<li>Download voor de planning het aanvullende pakket <code>Home-Assistant-installatie.zip</code> van dezelfde versie. Volg de <a href="#installatie">installatiehandleiding</a> om de benodigde plannerbestanden zelf te plaatsen. Controleer je keuzes in de <strong>VitaPower installatiehulp</strong> en verwerk de getoonde wijzigingen zelf in <code>planner/config.json</code>. Vul de toegangstokens alleen in op je eigen Home Assistant. Deel ze ook niet in een screenshot of foutmelding.</li>
 <li>Vul bij de Home Assistant-verbinding (<code>ha_url</code>) het adres van HA Core in, bereikbaar vanuit HA Core zelf. Standaard is dat <code>http://127.0.0.1:8123</code>. Gebruik het juiste HTTPS-adres wanneer je TLS op Core hebt ingesteld. Maak onder je gebruikersprofiel in Home Assistant een langlevend toegangstoken aan voor <code>ha_token</code>. Het moet de opgegeven sensoren kunnen lezen en, afhankelijk van je prognosekeuzes, de acties <code>recorder.get_statistics</code> en <code>forecast_solar.get_forecast</code> mogen gebruiken.</li>
 <li>Vul bij de EMHASS-verbinding (<code>emhass_url</code>) het directe adres van de EMHASS-webserver in. Voor de gebruikelijke Home Assistant-app is het voorbeeldadres <code>http://5b918bf2-emhass:5000</code>. Controleer de hostnaam en poort van jouw app. Vul in <code>emhass_token</code> het API-token uit EMHASS in. Een dashboard- of ingress-URL werkt hier niet.</li>
 <li>Controleer na wijziging van de pakketten in Home Assistant de configuratie en laad de pakketten volgens de hoofdhandleiding. Bij latere wijzigingen aan alleen <code>config.json</code> leest de eerstvolgende berekening de nieuwe waarden.</li>
@@ -1452,94 +1405,20 @@ tarief:
 </tr>
 </tbody>
 </table>
-</section><section id="driver"><h1>VitaPower NL installeren en herstellen</h1>
-<p>VitaPower NL is de standaarddriver voor de AlphaESS VitaPower 3600 AC. De driver bouwt voort op <strong>onsmam 0.4.0</strong> en gebruikt de gedeelde Modbus-verbinding van Home Assistant.</p>
-<h2>Alleen uitlezen</h2>
-<p>Kies bij een nieuwe installatie <a href="#installatie">Alleen uitlezen zonder EMHASS</a>. Vul het lokale IP-adres van de accu in en bevestig dat de Modbus-verbinding vrij is. De wizard gebruikt poort 502 en unit 85. Na de configuratiecontrole en een herstart probeert Home Assistant de accu automatisch te koppelen. De driver leest de metingen uit en stuurt ook bij starten en stoppen geen opdrachten naar de accu.</p>
-<p>Heb je al een lokale koppeling? Kies <strong>Meekijken met een statusdashboard</strong> om de beschikbare metingen te tonen. Je bestaande koppeling behoudt haar instellingen.</p>
-<p>Voor alleen uitlezen ben je hiermee klaar. De volgende stappen gelden als je Home Assistant ook de accu wilt laten aansturen. Daarvoor moet je een accu die alleen wordt uitgelezen opnieuw koppelen met sturing.</p>
-<h2>Voordat je sturing instelt</h2>
-<p>Sluit de VitaPower aan via haar <strong>LAN-poort</strong>, zoek haar lokale IP-adres op en kies in Energy Life <strong>Eigen gebruik</strong>. Laat voor automatische sturing de <a href="#installatie">energiezuinige modus</a> op <strong>Uit</strong> staan. Rond wijzigingen aan een bestaande bediening eerst af. Zet de externe regeling uit en controleer dat de batterij de vrijgave bevestigt. Bij de onsmam-driver zie je <strong>Sturing</strong> op <code>auto</code>, <strong>Dispatch op afstand</strong> op <code>off</code> en het ingestelde vermogen op 0 W. De fabrieksregeling kan dan zelf op het huisverbruik reageren. De VitaPower ondersteunt één Modbus TCP-client tegelijk. Geef een eerder gebruikte Modbus-verbinding vrij voordat deze driver verbinding maakt.</p>
-<p>De driver gebruikt één verbinding voor het uitlezen en aansturen. Hij vraagt het AC-vermogen ongeveer elke 0,9 seconde op en de overige meetgroepen ongeveer elke 4,5 seconden. De werkelijke tijd hangt af van de reacties van de accu. Het tijdstip van ontvangst is geen garantie voor de leeftijd van de fysieke meting.</p>
-<p>Bij het starten controleert de driver de identiteit van de accu. Hij wacht op twee neutrale terugmeldingen voordat hij sturing toestaat. Een onbekende actieve opdracht laat hij ongemoeid. Onderzoek bij blijvende externe sturing eerst welke andere regelaar nog actief is.</p>
-<h2>De driver vanuit Home Assistant toevoegen</h2>
-<ol>
-<li>Geef de accu eerst vrij zoals hierboven beschreven. Open de <strong>VitaPower installatiehulp</strong> via <strong>Instellingen → Apparaten &amp; diensten → ⋮ → Opnieuw configureren</strong>. Gebruik de begeleide route en kies <strong>VitaPower NL installeren of bijwerken</strong>.</li>
-<li>Lees de uitleg en controleer het overzicht. Bevestig het plaatsen van de driver afzonderlijk. Wacht bij een conflict met een andere of lokaal gewijzigde driver. Bewaar dan je bestaande installatie en vergelijk de gemelde bestanden.</li>
-<li>Controleer de configuratie onder <strong>Hulpmiddelen → YAML</strong>. Herstart <strong>Home Assistant Core</strong> als deze slaagt. Ga naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL</strong>. Vul het LAN-adres van je eigen accu in. De gebruikelijke poort is 502 en het Modbus-unitnummer is 85. Bij een al geconfigureerde accu open je het bestaande apparaat.</li>
-<li>Zoek <strong>Vermogen setpoint</strong> op bij dit apparaat in <strong>Hulpmiddelen → Statussen</strong>. Het attribuut <strong>opstartbeveiliging</strong> moet <strong>1</strong> zijn. Controleer de meetkoppelingen en volg daarna de instructies voor <a href="#hardware">de eerste fysieke proef</a>.</li>
-</ol>
-<p>Controleer ook het attribuut <code>driver</code> op <strong>VitaPower NL 0.6.19</strong>. De driver toetst je bevestigde installatieprofiel, de gekoppelde meters, de accufase en de ingestelde grenzen. Een lagere limiet in Home Assistant blijft gelden. Je hoeft de laadgrens uit Energy Life niet over te nemen. De accu hield in de <a href="#hardware">praktijkproef</a> de appgrens aan bij een hogere opdracht. De driver leest die instelling niet rechtstreeks uit. Voor de planning kun je de waarde apart doorgeven via <a href="#dashboard">Energy Life op het dashboard</a>.</p>
-<h2>Herstel en geavanceerd beheer vanuit de bronbestanden</h2>
-<p>Het meegeleverde hulpprogramma draait op een computer met Python 3.10 of hoger die de HA-configuratiemap kan openen. Het werkt lokaal, ook via een gemounte netwerkshare. Het controleert de volledige inhoud van de drivermap en herkent de oorspronkelijke versies 0.3.0 en 0.4.0, de bekende referentievarianten met beveiliging 1 en de meegeleverde uitgave. Bij een onbekende versie of een eigen wijziging vermeldt het programma de map die je moet vergelijken. Houd Home Assistant op Eigen gebruik zoals hierboven beschreven en laat andere installaties of updates eerst afronden.</p>
-<p>Gebruik in de uitgepakte installatie-zip de onderstaande opdrachten. Werk je vanuit de GitHub-broncode, vervang dan de map <code>driver/nl</code> door <code>driver_nl</code>. In dit voorbeeld staat de configuratie in <code>/config</code>.</p>
-<pre><code class="language-sh">python3 driver/nl/beheer.py check /config
-python3 driver/nl/beheer.py install /config
-</code></pre>
-<p>Op Windows, als <code>H:\</code> de gedeelde map is waarin je <code>configuration.yaml</code> ziet:</p>
-<pre><code class="language-powershell">py -3 .\driver\nl\beheer.py check H:\
-py -3 .\driver\nl\beheer.py install H:\
-</code></pre>
-<p>Noteer het <strong>herstelnummer</strong> uit de uitvoer. De eerdere drivermap en het installatieverslag staan onder <code>.vitapower-driver</code> in de HA-configuratiemap. Een herhaalde installatie van dezelfde inhoud doet niets. Na een onderbreking kun je dezelfde opdracht nogmaals uitvoeren. Het programma rondt eerst de eerdere plaatsing af. Herstart Core na de plaatsing en controleer het hierboven genoemde attribuut.</p>
-<p>Wil je de vorige versie terugzetten? Geef de fysieke bediening eerst vrij, laat deze uit en voer uit:</p>
-<pre><code class="language-sh">python3 driver/nl/beheer.py restore /config HERSTELNUMMER
-</code></pre>
-<p>Vervang <code>HERSTELNUMMER</code> door het nummer van je eigen installatie. Bij een eerste installatie herstelt het programma de eerdere toestand zonder drivermap. Bij een update zet het de eerdere bestanden terug. Herstart vervolgens Core. Een oorspronkelijke 0.3.0- of 0.4.0-driver heeft geen opstartbeveiliging en kan zijn laatst opgeslagen opdracht bij opstarten opnieuw versturen.</p>
-<h2>Opstarten, korte opdrachten en toekomstige updates</h2>
-<p>De driver herhaalt geen oude opdracht. Vóór elke schrijfactie controleert hij de actuele aanvraag en de voorwaarden voor aansturing. Hij leest de opdracht terug. Zolang de regeling actief is, moet zij het gewenste vermogen regelmatig opnieuw aanvragen. De opdracht op de accu loopt na maximaal 21 seconden af. De bewaking kan een eigen opdracht intrekken en kan niet zelfstandig meer vermogen vragen.</p>
-<p>VitaPower NL en de oorspronkelijke integratie gebruiken hetzelfde Home Assistant-domein. Laat het automatisch bijwerken van de losse oorspronkelijke integratie uit als je VitaPower NL gebruikt. Gebruik <a href="#bijwerken">VitaPower volledige installatie</a> voor de combinatie van installatiehulp, pakketten en driver. Het oude versienummer <code>0.4.0</code> hoort bij de oorspronkelijke bron. Bij de nieuwe driver herken je de actieve variant aan het attribuut <code>driver</code> op <strong>Vermogen setpoint</strong>.</p>
-<p>Wil je terug naar de vorige driver? Geef de bediening vrij, laat deze uit en kies <strong>Herstel van de vorige driver bekijken</strong> in de installatiehulp. Controleer het herstelnummer en de genoemde versie voordat je bevestigt. Controleer de configuratie en herstart daarna Core.</p>
-<h2>HA accepteert een opdracht, maar de accu lijkt niets te doen</h2>
-<p>De schrijfbare <strong>Vermogen setpoint</strong> en de selectiestand <strong>Sturing</strong> tonen wat HA heeft aangenomen. De fysieke entiteiten <strong>Dispatch op afstand</strong>, <strong>Dispatch vermogen</strong> en <strong>AC-vermogen</strong> vertellen wat de accu terugmeldt. Geef bij een melding de tijdstippen, gebruikte acties en deze terugmeldingen door. De volgorde telt: een expliciete setpointactie geeft een korte toestemming; <code>on</code> zonder een verse setpointactie start geen opdracht. Die toestemming blijft begrensd door haar oorspronkelijke looptijd, ook bij een kwartierwissel. Een 0 W-opdracht kan worden herkend aan actieve fysieke dispatch met vermogen 0 W, terwijl het AC-vermogen nog enig eigenverbruik kan tonen.</p>
-<p>Controleer in Energy Life onder <strong>Batterij → Meer details → Host → Instellingen → Batterij-uitbreiding</strong> of de schakelaar aan staat en welke voortgangsmelding er is. De menuoptie zelf bewijst geen lopende uitbreiding. Volgens AlphaESS schakelt de functie na een geslaagde uitbreiding automatisch uit. Een actieve voorbereiding kan zelf laden of ontladen; de beschikbare documentatie bewijst niet dat die functie iedere Modbus-opdracht blokkeert. Start geen nieuwe uitbreiding om een driverprobleem te testen. <a href="https://docs.alphaess.com/apps/energy-life/use-energy-life/device-control/battery-expansion.html">Officiële uitleg van Battery Expansion</a></p>
-<p>Vermeld ook de Energy Life-modus, de omvormerfirmware, de SOC en eventuele accufouten. Gebruik één Modbus TCP-client. Op een driefasenaansluiting blijven de fasemetingen en fasegrenzen nodig; de som van de drie P1-fasen vervangt de meting van de accufase niet. Eén VitaPower op een bevestigde L1, L2 of L3 kan actief worden geregeld met de oorspronkelijke fasekanalen van één HomeWizard P1 en het passende aansluitprofiel. Bij een onbekende fase, ontbrekende fasekanalen of meerdere hoofdunits blijft het bij meekijken en proefplanning.</p>
-<p>De twee dagtellers beginnen bij de eerste meting en beginnen op lokale middernacht opnieuw. <strong>Energie geladen van net vandaag</strong> is de opname aan de AC-zijde van de batterij, inclusief eigen zonnestroom en omzettingsverlies. <strong>Energie ontladen vandaag</strong> volgt de ontlaadteller van de accu. De cumulatieve waarden van de accu kunnen enkele minuten achterlopen.</p>
-<p>De meegeleverde driver en Modbus-bibliotheek vallen onder Apache-2.0. De oorspronkelijke copyrightvermeldingen en de beschrijving van de lokale wijzigingen staan in de drivermap. <a href="https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d5c987135a730438b934509ab3d1">Officiële bronversie 0.4.0</a></p>
-<h2>Diagnose van een korte onderbreking</h2>
-<p>Viel het laden stil rond een planwissel? Bekijk in <strong>Hulpmiddelen → Statussen</strong> bij <code>sensor.vp_regelstatus</code> het attribuut <code>last_plan_request</code>. Daar staan de aanleiding (<code>reason</code>), het tijdstip (<code>requested_at</code>) en indien beschikbaar de entiteit (<code>source</code>) van de laatste aanvraag door de plannerautomatisering. Controleer aan de hand van <code>plan_revision</code> en <code>activation_reason</code> of er ook een nieuw plan actief werd.</p>
-<p>Bij <code>gewijzigde_vraag</code> laat <code>deviation_at_request</code> zien of de huisvraag, de acculading of beide bij de aanvraag afweken. De verschillen staan in <code>house_delta_w</code> (watt) en <code>soc_delta_pct</code> (procentpunt). Het gaat om een momentopname. Een eerdere afwijking kan alweer verdwenen zijn. Uit de totale huisvraag kun je ook niet afleiden welk apparaat aansloeg.</p>
-<p>Open de integratie <strong>AlphaESS VitaPower (Modbus)</strong> onder <strong>Instellingen → Apparaten &amp; diensten</strong> en download de diagnose. Bij een beheerde driver met sturing bevat <code>recent_dispatch_events</code> de laatste 32 gebeurtenissen sinds het laden van de driver. Naast fouten en bevestigde nulovergangen zie je vanaf 0.6.18 een geslaagde overgang tijdens automatisch laden als <code>charge_handover</code>. Vergelijk <code>requested_w</code> met <code>confirmed_w</code> en met het gemeten AC-vermogen. Een bevestiging vertelt alleen welke opdracht de omvormer heeft geaccepteerd.</p>
-<p>Bij een time-out geldt één gezamenlijke deadline van drie seconden. In <code>dispatch_trace</code> staan bij <code>recent</code> en <code>anomalies</code> de tijden in milliseconden voor wachten op de bus (<code>bus_wait_ms</code>), vooraf uitlezen (<code>pre_read_ms</code>), controles (<code>checks_ms</code>), schrijven (<code>write_ms</code>) en teruglezen (<code>readback_ms</code>). De wachttijd voor de bus staat los van <code>elapsed_ms</code>, dat pas begint na het verkrijgen van de bus. Een overgeslagen stap heeft geen tijd. Bij een onderbreking zie je de tijd tot de fout. Als de bus nooit beschikbaar kwam, kan alleen de foutstap bekend zijn. Het bereiken van de deadline tijdens het teruglezen bewijst op zichzelf geen trage reactie van de omvormer.</p>
-<p>Bij een geweigerde laadopdracht geeft <code>substage</code> de stap aan. De eerste controle heet <code>first_permit</code>. De tweede controle vlak vóór het schrijven heet <code>second_permit</code>. De beschikbare ruimte kan tussen beide controles veranderen. Vanaf 0.6.12 vermeldt de driver waar mogelijk ook welke grens de opdracht tegenhield.</p>
-<table>
-<thead>
-<tr>
-<th>Veld</th>
-<th>Betekenis</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>charge_limiter</code></td>
-<td>De bepalende grens, bijvoorbeeld <code>grid</code> voor de netruimte, <code>branch</code> voor de groep of <code>bms</code> voor de accubeveiliging.</td>
-</tr>
-<tr>
-<td><code>charge_limit_w</code></td>
-<td>Het op dat moment toegestane laadvermogen volgens die grens, naar beneden afgerond op hele watts. Bij geen ruimte staat hier 0 W.</td>
-</tr>
-<tr>
-<td><code>charge_limits_w</code></td>
-<td>De afzonderlijke grenzen die de driver bij deze controle heeft vergeleken.</td>
-</tr>
-</tbody>
-</table>
-<p>Vergelijk het gevraagde vermogen met de grens in dezelfde melding. Een eerdere schatting op het dashboard kan nog op andere metingen berusten. Ontbreken de grensvelden, dan kun je de oorzaak niet uit het gevraagde vermogen alleen afleiden.</p>
-<p>In <code>ac_poll</code> staan het langste ontvangstinterval, het aantal intervallen boven drie seconden en het laatste tijdstip van zo’n onderbreking. <code>interleaved_polls</code> telt hoe vaak een al verschuldigde AC-meting tussen langzame uitlezingen is uitgevoerd. Dit zijn ontvangsttijden in Home Assistant. De fysieke meettijd in de accu blijft onbekend.</p>
-<p>Bij een trage controle kan de resterende looptijd van een opdracht korter worden. <code>shortened_dispatches</code> telt zulke bevestigde opdrachten. De driver verlengt de toestemming niet, schrijft een onbevestigde opdracht niet blind opnieuw en controleert de teruggelezen registers.</p>
-<h2>Extra registers</h2>
-<p>Zet <strong>Extra registers uitlezen</strong> aan als je aanvullende meetgegevens nodig hebt. Deze optie staat standaard uit. De driver hergebruikt ontvangen gegevens en leest waar mogelijk één aanvullend blok per keer. Voor zo'n aanvraag is 300 ms beschikbaar. Na een fout wacht de driver minimaal vijf minuten voor hetzelfde blok. Voor langzaam opgevraagde identificatievelden geldt zes uur. De overige blokken kunnen wel gegevens blijven geven. Schakel extra uitlezing weer uit als je verbindingsproblemen merkt.</p>
-<p>In de diagnose bevat <code>extra_registers</code> het aantal pogingen (<code>reads</code>) en een gezamenlijke teller (<code>errors</code>). Vanaf 0.6.19 zie je drie afzonderlijke aantallen.</p>
-<ul>
-<li><code>read_errors</code> telt time-outs, transportproblemen en ongeldige antwoorden.</li>
-<li><code>unusable_values</code> telt ontvangen waarden die de driver niet kan gebruiken, bijvoorbeeld een leeg optioneel veld.</li>
-<li><code>internal_errors</code> telt problemen bij de verwerking.</li>
-</ul>
-<p>Bekijk <code>blocks</code> voor de telling per registerblok en <code>events</code> voor de laatste zestien fout- en herstelmeldingen met tijd in UTC. <code>events_dropped</code> vertelt hoeveel oudere meldingen uit het overzicht verdwenen zijn. Een blok kan meerdere sensoren leveren. Een fout op 0x044B kan daardoor twee foutmaskers tegelijk onbeschikbaar maken. Bewaar de diagnose vóór een herstart. Controleer afzonderlijk de sturing, de P1-meting en het gemeten AC-vermogen.</p>
-<p>Bij een planwissel is <code>planned_w</code> het geplande accuvermogen en <code>forecast_net_w</code> de voorspelde netto huisvraag. De eerste waarde kan veranderen terwijl de tweede gelijk blijft.</p>
+</section><section id="driver"><h1>Ingebouwde Modbus-driver</h1>
+<p>Vanaf 0.6.24 zit de eigen driver onder <code>custom_components/vitapower_setup/driver</code>. De driver gebruikt dezelfde configuratievermelding en hetzelfde domein als de installatiehulp. Er is geen afzonderlijke driverdownload nodig.</p>
+<h2>Eerste verbinding</h2>
+<p>Gebruik <a href="#installatie">Alleen uitlezen</a> met een vrije Modbus-verbinding. De driver controleert het adres en de apparaatidentiteit. In de uitleesstand ontbreken de schrijfplatforms. Na het uitschakelen van de oude koppeling kan Home Assistant nog even bezig zijn de verbinding af te sluiten. Wacht dan tot de koppeling volledig gestopt is.</p>
+<h2>Overstappen</h2>
+<p>Volg het <a href="#bijwerken">migratieplan</a>. Laat slechts één actieve koppeling toe. De integratie controleert geregistreerde koppelingen en haar eigen actieve verbinding. Andere systemen buiten Home Assistant kan ze niet uitsluiten. Sluit die zelf af voordat je de ingebouwde driver koppelt.</p>
+<h2>Lokale sturing</h2>
+<p>Selecteer de ingebouwde driver voor bediening via de installatiehulp. Controleer de meetbronnen en het installatieprofiel zoals beschreven bij <a href="#hardware">Hardware</a>. De driver wacht op een neutrale overdracht. Een actieve externe opdracht wordt bij koppeling niet stilzwijgend overgenomen. De regeling controleert onder andere het profiel, actuele metingen, de ingestelde grenzen, meldingen van de omvormer en de externe sturing. Controleer zowel de opdracht als het fysieke vermogen.</p>
+<h2>Herkomst en licentie</h2>
+<p>De bestaande eigen NL-driver is voor dit integratiedomein aangepast. De meegeleverde protocolcode is gebaseerd op <a href="https://github.com/onsmam/HA-Alphaess-vitapower">onsmam/HA-Alphaess-vitapower</a>. De bronvermelding, auteursrechten en licentie staan bij <a href="https://github.com/JA16122000/vitapower-emhass-nl/blob/main/custom_components/vitapower_setup/driver/LICENTIE-UPSTREAM.txt">de driver</a> en <a href="https://github.com/JA16122000/vitapower-emhass-nl/blob/main/custom_components/vitapower_setup/driver/WIJZIGINGEN.txt">de wijzigingen</a>.</p>
 </section><section id="hardware"><h1>Fysieke VitaPower-regeling instellen</h1>
-<p>Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC op één bemeten accufase, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. Voor de plaatsing en versie van de lokale Modbus-integratie, zie <a href="#compatibiliteit">Compatibiliteit en herkomst</a>.</p>
+<p>Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC op één bemeten accufase, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. De lokale driver hoort bij de VitaPower-integratie. Zie <a href="#compatibiliteit">Compatibiliteit en herkomst</a>.</p>
 <h2>Meetbronnen koppelen</h2>
-<p>Kies de meters in de wizard via <strong>Mijn opstelling, meters en planner instellen</strong>. Deze koppelingen worden lokaal vastgelegd in <code>vitapower/meters.yaml</code>. Open <strong>Ontwikkelaarstools → Statussen</strong> om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.</p>
+<p>Kies de meters in de wizard via <strong>Mijn opstelling, meters en planner instellen</strong>. Neem de getoonde wijzigingen zelf over in <code>vitapower/meters.yaml</code> uit het aanvullende pakket en laat de installatiehulp ze opnieuw controleren. Open <strong>Ontwikkelaarstools → Statussen</strong> om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.</p>
 <table>
 <thead>
 <tr>
@@ -1572,13 +1451,13 @@ py -3 .\driver\nl\beheer.py install H:\
 <tr>
 <td><code>sensor.vp_confirmed_setpoint</code></td>
 <td>Fysiek teruggelezen doelvermogen in W, laden positief</td>
-<td>+300 W. Bij de onsmam-integratie is de tekenfactor van <strong>Dispatch-vermogen</strong> −1</td>
+<td>+300 W. Bij de ingebouwde driver is de tekenfactor van <strong>Dispatch-vermogen</strong> −1</td>
 </tr>
 </tbody>
 </table>
-<p>Controleer in Statussen dat het attribuut <code>source_reported_ts</code> doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Bij VitaPower NL mogen de P1-waarden en de bijbehorende rapporten in Home Assistant maximaal 5 seconden oud zijn. Bij de eerdere driver geldt 10 seconden voor de bron. De drie rapportagetijden mogen hoogstens 0,6 seconde uiteenliggen. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.</p>
+<p>Controleer in Statussen dat het attribuut <code>source_reported_ts</code> doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Bij VitaPower NL mogen de P1-waarden en de bijbehorende rapporten in Home Assistant maximaal 5 seconden oud zijn. De drie rapportagetijden mogen hoogstens 0,6 seconde uiteenliggen. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.</p>
 <h2>Bedieningsentiteiten koppelen</h2>
-<p>Open in de wizard de stap voor lokale accubediening. De tabel hieronder geeft ook de bijbehorende sleutels in <code>vitapower/hardware.yaml</code>. Zoek onder <strong>Instellingen → Apparaten &amp; diensten → AlphaESS VitaPower → Entiteiten</strong> de functies uit de tabel. Controleer op het apparaat ook de standaard uitgeschakelde entiteiten en activeer benodigde sensoren. Kopieer de daadwerkelijke entity-ID per functie.</p>
+<p>Open in de wizard de stap voor lokale accubediening. Controleer de getoonde sleutels en neem de wijzigingen zelf over in <code>vitapower/hardware.yaml</code>. Zoek onder <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp → Entiteiten</strong> de functies uit de tabel. Controleer op het apparaat ook de standaard uitgeschakelde entiteiten en activeer benodigde sensoren. Kopieer de daadwerkelijke entity-ID per functie.</p>
 <table>
 <thead>
 <tr>
@@ -1763,11 +1642,11 @@ py -3 .\driver\nl\beheer.py install H:\
 </tr>
 <tr>
 <td>Lokale bediening</td>
-<td><strong>VitaPower NL</strong> bouwt voort op <strong>onsmam/HA-Alphaess-vitapower 0.4.0</strong>. Het attribuut <code>driver</code> op <strong>Vermogen setpoint</strong> toont de actieve variant.</td>
+<td><strong>VitaPower NL</strong> is onderdeel van <code>vitapower_setup</code>. Het attribuut <code>driver</code> op <strong>Vermogen setpoint</strong> toont de actieve versie.</td>
 </tr>
 <tr>
 <td>Home Assistant</td>
-<td>De validatieworkflow van dit pakket gebruikt <strong>Home Assistant Core 2026.11.3</strong>. De driver zelf noemt <strong>2026.10.0</strong> als minimum. Zie de teststatus voor de reikwijdte van die controle.</td>
+<td>De integratie en de ingebouwde driver vereisen <strong>Home Assistant Core 2026.11.3 of hoger</strong>. Bekijk de <a href="#testen">teststatus</a> voor de reikwijdte van de controles.</td>
 </tr>
 <tr>
 <td>P1</td>
@@ -1783,11 +1662,11 @@ py -3 .\driver\nl\beheer.py install H:\
 <p>De software reserveert 0,5 A op de bemeten fase. Voor 25, 35 en 40 A is het maximale regelbudget respectievelijk 24,5, 34,5 en 39,5 A. Dit budget geldt voor de combinatie van huis en accu op die fase. Een oud profiel blijft op 24,5 A totdat je de aansluiting opnieuw bevestigt. Een lagere ingestelde aansluitgrens begrenst eerder. De installatiecontrole moet tijdens het regelen actuele profielgegevens leveren. Zodra de wizard een ander profiel opslaat, wacht de regeling op overeenkomende instellingen en actuele terugmeldingen.</p>
 <ol>
 <li>Verbind de <strong>LAN-poort</strong> van de VitaPower met het thuisnetwerk. Volgens de uitgever stelt dit model Modbus op de bedrade aansluiting beschikbaar en accepteert het één Modbus-TCP-client tegelijk. Controleer of er al een ander proces of een aparte YAML-Modbusverbinding met de accu verbonden is.</li>
-<li>Installeer de meegeleverde beveiligde driver volgens <a href="#driver">Driver installeren en bijwerken</a>. Staat er een oudere driver, geef de accu eerst vrij en volg het pad voor een bestaande installatie.</li>
-<li>Open <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen → VitaPower lokaal · EMHASS NL</strong>. Gebruik het LAN-adres van je eigen accu. De standaardpoort is <code>502</code> en de standaard Unit ID is <code>85</code>.</li>
+<li>Gebruik één Modbus-verbinding voor de accu. Bij een bestaande installatie geef je de accu eerst vrij, schakel je de oude koppeling zelf uit en wacht je tot deze volledig is gestopt. Volg de <a href="#bijwerken">overstap voor bestaande installaties</a>.</li>
+<li>Open <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp</strong>. Kies voor alleen lezen <strong>Alleen uitlezen zonder EMHASS</strong>. Voor bediening volg je <a href="#driver">de stappen voor de ingebouwde driver</a>. Vul het LAN-adres van je accu in. De integratie gebruikt poort <code>502</code> en Unit ID <code>85</code>.</li>
 <li>Kies in de <strong>Energy Life-app van AlphaESS</strong> op de VitaPower <strong>Eigen gebruik</strong>. Deze keuze hoort bij de accu en geldt bij iedere energieleverancier. De leverancier kies je in Home Assistant voor de prijsgegevens. Zorg dat één regelaar de schrijfbediening beheert. Controleer voor het inrichten dat de onderliggende Modbus-stand op <code>auto</code> staat als de accu aan de app is vrijgegeven.</li>
 </ol>
-<p>VitaPower NL wordt binnen dit project onderhouden. De oorspronkelijke integratie van onsmam is de basis van de driver. <a href="https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/README.md">Installatie en entiteiten, versie 0.4.0</a> · <a href="https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/hacs.json">Versievereisten voor HACS</a> · <a href="https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE">Apache-2.0-licentie van de Modbus-integratie</a></p>
+<p>VitaPower NL wordt binnen dit project onderhouden. De code is afgeleid van <a href="https://github.com/onsmam/HA-Alphaess-vitapower/tree/0.4.0">onsmam/HA-Alphaess-vitapower 0.4.0</a>. Je hoeft die integratie niet te installeren. <a href="https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE">Apache-2.0-licentie van de Modbus-integratie</a></p>
 <p>Zie ook de <a href="https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/modes-switch.html">officiële AlphaESS-uitleg van de modusschakelaar</a>.</p>
 <h2>Controleer de vermogensrichting</h2>
 <p>Onderstaande voorbeelden gelden voor de Nederlandse entiteitsnamen van de referentie. Taal, een afwijkende apparaatnaam of een eigen hernoeming kan een ander ID opleveren. Open het apparaat onder <strong>Instellingen → Apparaten &amp; diensten</strong> en kies de entiteit met de beschreven functie.</p>
@@ -1833,11 +1712,12 @@ py -3 .\driver\nl\beheer.py install H:\
 </tr>
 </tbody>
 </table>
-<p>Voorbeeld bij stabiel laden met 300 W: de schrijfbare <strong>Vermogen setpoint</strong> toont <code>+300 W</code>, de ruwe sensor <strong>Dispatch-vermogen</strong> toont <code>−300 W</code> en <strong>AC-vermogen</strong> ligt rond <code>−300 W</code>. De genormaliseerde <code>sensor.vp_confirmed_setpoint</code> hoort dan <code>+300 W</code> aan te geven. Vergelijk de drie waarden terwijl de regeling al draait of tijdens de proef uit de handleiding. De combinatie van de teruggelezen opdracht en de AC-meting laat zien of de omvormer de opdracht ook uitvoert. <a href="https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/custom_components/alphaess_modbus_vitapower/sensor.py">Definitie van de terugleessensor</a></p>
+<p>Voorbeeld bij stabiel laden met 300 W: de schrijfbare <strong>Vermogen setpoint</strong> toont <code>+300 W</code>, de ruwe sensor <strong>Dispatch-vermogen</strong> toont <code>−300 W</code> en <strong>AC-vermogen</strong> ligt rond <code>−300 W</code>. De genormaliseerde <code>sensor.vp_confirmed_setpoint</code> hoort dan <code>+300 W</code> aan te geven. Vergelijk de drie waarden terwijl de regeling al draait of tijdens de proef uit de handleiding. De combinatie van de teruggelezen opdracht en de AC-meting laat zien of de omvormer de opdracht ook uitvoert.</p>
 <h2>Wat gebeurt er als Home Assistant stopt?</h2>
 <p>Een nieuwe installatie begint met de fysieke regeling uit. Na een herstart wacht VitaPower NL op twee neutrale terugmeldingen. De driver neemt een onbekende opdracht niet over en herhaalt geen oude opdracht. De regeling wacht onder meer op verse metingen en een geldige planning. <a href="#driver">Werking en herstel van de driver</a></p>
 <p>De energie-entiteiten uit 0.4.0 tellen geladen en ontladen kWh vanaf de eerste uitlezing. De laadteller meet de opname aan de AC-zijde, inclusief uit zonnepanelen afkomstige energie. <a href="#dashboard">Dagtellers op je dashboard</a></p>
 </section><section id="testen"><h1>Controles bij de bèta</h1>
+<h2>Historische controles</h2>
 <p>Versie 0.3.0-beta is geïnstalleerd in een lege, afgeschermde <strong>Home Assistant Core 2026.11.3</strong>, met beide prijsadapters en de meegeleverde VitaPower-driver. Core accepteerde de configuratie en startte. De installatiehulp opende in Home Assistant en toonde welke onderdelen ontbraken. De vier vermogens- en stroomlimieten begonnen op nul. De fysieke hoofdschakelaar stond uit. Ook na het kiezen van <strong>Laden</strong> deed het pakket in die toestand geen aanroep naar de fysieke bedieningsentiteiten. Het instelformulier van de Modbus-driver opende zonder een echte accu te koppelen.</p>
 <p>Daarna is Core afgesloten terwijl de pakketkeuze op <strong>Laden</strong> stond. Een tweede Core-proces startte met de bestaande configuratie. De wizard bleef geïnstalleerd. De planner kreeg een nieuwe sessie en de bediening begon op <strong>Automatisch</strong>, met de fysieke hoofdschakelaar uit. De installatiestatus ververste zodra de pakkethelpers beschikbaar waren.</p>
 <p>De upgrade is ook uitgevoerd op een uitgepakte kopie van de vorige installatie-ZIP. Eigen instellingen, tokens en aangepaste bestanden bleven behouden. Bij een herhaling herkende het installatieprogramma de al bijgewerkte bestanden. De bron-ZIP bevat dezelfde installatie-ZIP als de losse download.</p>
@@ -1864,7 +1744,9 @@ py -3 .\driver\nl\beheer.py install H:\
 </tbody>
 </table>
 <p>De fysieke referentie is een <strong>VitaPower 3600 AC van 8 kWh in een eenfasewoning</strong>. De overdraagbare bèta is nog niet met een tweede accu bij een ander huishouden beproefd. Voor je eigen installatie controleer je de tekenrichting, meetwaarden en terugmelding met de <a href="#hardware">eerste fysieke proef</a>.</p>
-<p>De installatie via de Marktplaats, het statusdashboard en de bestandsvoorvertoning zijn toegevoegd in de bèta 0.4. Een afgeronde test van 0.3 hierboven beschrijft de vorige uitgave. Bekijk voor de nieuwe versie de controle-uitkomsten bij de bijbehorende wijziging of release.</p>
+<p>De installatie via de Marktplaats, het statusdashboard en de bestandsvoorvertoning zijn toegevoegd in de bèta 0.4. De controles hierboven hebben betrekking op eerdere uitgaven.</p>
+<h2>Controles vanaf 0.6.24</h2>
+<p>De test voor Home Assistant Core gebruikt de HACS-uitgave met één configuratie en een ingebouwde driver. De test simuleert de Modbus-verbinding en controleert het uitlezen, herladen, opnieuw starten en weigeren van een opdracht zonder bevestigd profiel. Andere tests controleren de werking bij een bestaande driver, de geregistreerde bedieningssensor en de handmatige stappen. Raadpleeg de resultaten bij de bijbehorende wijziging of release om te zien welke controles zijn uitgevoerd.</p>
 <h2>De controles zelf uitvoeren</h2>
 <p>Ontwikkelaars kunnen de tests vanuit de uitgepakte GitHub-projectmap draaien met Python 3.13 en Node.js. Op Linux of macOS:</p>
 <pre><code class="language-sh">python3 -m venv .venv
@@ -1875,9 +1757,10 @@ python -m unittest discover -s tests -v
 node --check dashboard/vitapower-plan-card.js
 node tests/dashboard.mjs
 python tools/maak_uitgave.py ../uitgave-vitapower
+python tools/maak_release_zip.py ../uitgave-vitapower
 </code></pre>
-<p>Kies op de laatste regel een lege of nieuwe uitvoermap buiten de projectmap. De normale installatie verloopt via de Marktplaats en de VitaPower-wizard.</p>
-<p>De meegeleverde GitHub Actions-workflow controleert de tests, de offline handleiding en de gebouwde archieven bij een push of pull request. In een wegwerpconfiguratie installeert hij vervolgens de beveiligde driver, controleert de configuratie in de officiële Core-container en start Home Assistant voor de installatietest. Die test gebruikt geen accuhardware.</p>
+<p>Kies voor de twee laatste opdrachten dezelfde nieuwe uitvoermap buiten de projectmap. De eerste bouwt de aanvullende bestanden en het bronarchief. De tweede maakt <code>vitapower_setup.zip</code> voor HACS.</p>
+<p>De GitHub Actions-workflow controleert de tests, de offline handleiding en de gebouwde archieven bij een push of pull request. De installatietest gebruikt een tijdelijke configuratie in een Core-container met uitgeschakeld netwerk. Een test met een fysieke accu wordt afzonderlijk beoordeeld.</p>
 </section></main></div><script>
 for (const block of document.querySelectorAll('pre')) {
   const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'clip';

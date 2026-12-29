@@ -68,3 +68,58 @@
   {% endif %}
   {% do returns(dict(status=ns.error or 'ok', slots=[] if ns.error else ns.slots)) %}
 {%- endmacro %}
+
+{# The planner, local writer and driver bind a plan to prices.last_updated.
+   Never rewrite that timestamp or rebind an old plan. Keep the *same* two-day
+   sensor only while the fresh input equals its entire second calendar day.
+   Neither a partial day nor a changed price can be supplied from history. #}
+{% macro price_rollover(previous, normalized, provider, cfg, day, returns) -%}
+  {% set old = previous.attributes if previous is not none else {} %}
+  {% set rows = old.get('slots') %}
+  {% set fresh = normalized.slots %}
+  {% set before = as_timestamp(day - timedelta(days=1)) | int %}
+  {% set start = as_timestamp(day) | int %}
+  {% set stop = as_timestamp(day + timedelta(days=1)) | int %}
+  {% set offset = (start - before) // 900 %}
+  {% set size = (stop - start) // 900 %}
+  {% set check = namespace(result='behouden', prefix=[]) %}
+  {% if normalized.status != 'ok' or not provider or provider in ['unknown','unavailable']
+        or not cfg.entity or cfg.interval_minutes is not integer or cfg.interval_minutes not in [15,60] %}
+    {% set check.result = 'ongeldig' %}
+  {% elif previous is none or previous.state in ['unknown','unavailable'] or old.get('restored',false)
+        or old.get('status') != 'ok' %}
+    {% set check.result = 'geen_vergelijking' %}
+  {% elif old.get('source') != provider or old.get('source_entity') != cfg.entity
+        or old.get('interval_minutes') is not integer or old.get('interval_minutes') != cfg.interval_minutes
+        or old.get('unit') != 'EUR/kWh' %}
+    {% set check.result = 'bron_gewijzigd' %}
+  {% elif fresh | count > size %}
+    {% set check.result = 'horizon_uitgebreid' %}
+  {% elif offset not in [92,96,100] or size not in [92,96,100] or fresh | count != size
+        or rows is not sequence or rows is string or rows is mapping
+        or rows | count != offset + size or previous.state != (rows | count | string) %}
+    {% set check.result = 'onvolledig' %}
+  {% elif rows[offset:] | list != fresh | list %}
+    {% set check.result = 'kwartieren_gewijzigd' %}
+  {% else %}
+    {# Compare canonical UTC timestamps, including both occurrences of a repeated
+       local hour. Validate the expired prefix too, before retaining any of it. #}
+    {% for row in rows %}
+      {% set i = loop.index0 %}
+      {% set t = before + i * 900 %}
+      {% if row is not mapping or row | count != 3
+            or row.get('start') != as_datetime(t).isoformat()
+            or row.get('end') != as_datetime(t+900).isoformat()
+            or row.get('price') is not number or row.price is boolean or not is_number(row.price)
+            or (cfg.interval_minutes == 60 and i % 4 and row.price != rows[i-1].price) %}
+        {% set check.result = 'ongeldig' %}
+        {% break %}
+      {% endif %}
+      {% if i < offset %}
+        {# Plain mappings survive native rendering even with a read-only HA state. #}
+        {% set check.prefix = check.prefix + [dict(row)] %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  {% do returns(dict(outcome=check.result, slots=check.prefix + fresh | list if check.result == 'behouden' else fresh)) %}
+{%- endmacro %}

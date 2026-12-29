@@ -75,7 +75,7 @@ class Diagnostics(unittest.TestCase):
         for _, (eid, _, unit, _) in checks.METER_FIELDS.items():
             states[eid] = state(16, unit_of_measurement=unit, source_reported_ts=self.now)
         states["sensor.vp_voltage"] = state(228, unit_of_measurement="V", source_reported_ts=self.now)
-        self.entries["drv"] = SimpleNamespace(domain="alphaess_modbus_vitapower", state=EntryState.LOADED)
+        self.entries["drv"] = SimpleNamespace(domain="vitapower_setup", data={"driver": {"read_only": False}}, state=EntryState.LOADED)
         states["sensor.vp_control_advice"] = state(0, unit_of_measurement="W")
         for key in checks.LIMITS:
             states[key] = state(10)
@@ -235,7 +235,7 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(self.item("p1")["url"], checks.METER_HELP)
         self.prepare()
         del self.hass.states["sensor.vp_grid_current"]
-        self.assertEqual(self.item("p1")["url"], "/local/vitapower-hulp/index.html#onderdelen")
+        self.assertEqual(self.item("p1")["url"], "/vitapower_setup/static/vitapower-hulp/index.html#onderdelen")
 
     def test_specific_missing_files_and_synchronization(self):
         self.prepare()
@@ -341,7 +341,7 @@ class Diagnostics(unittest.TestCase):
         self.hass.states["sensor.vp_plan"].attributes["solve_started_at"] = edge-91
         self.assertFalse(checks._current_plan(*args,self.now))
     def test_native_counters_follow_renames_and_stay_on_the_selected_device(self):
-        driver = "alphaess_modbus_vitapower"
+        driver = "vitapower_setup"
         writer_id = "number.renamed"
         writer = SimpleNamespace(platform=driver, unique_id="tower_power_setpoint",
                                  disabled_by=None, device_id="A", config_entry_id="entry")

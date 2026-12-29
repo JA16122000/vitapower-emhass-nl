@@ -11,7 +11,7 @@ from modbus_connection import ModbusError
 from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .vendor.alphaess_modbus_vitapower.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,ChargeHandover,SaleHandover,permit,require
+from .limits import CeasePower,ChargeHandover,NomLimit,SaleHandover,observe_nom_match,permit,require
 
 
 def _number(value):
@@ -232,11 +232,27 @@ class ManagedBus(ReadOnlyBus):
         self.rejected=0
         self.last_ack_ms=None
         self.last_ack_handover=False
+        self.last_ack_nom_limited=False
+        self.power_since=None
+        self.nom_mode_since=None
+        self.nom_return_at=None
+        self.nom_match_at=self.nom_last_ac=None
         self.last_ack_power=None
         self.last_ack_command=None
         self.shortened_dispatches=0
         self.submit_step=None
         self.dispatch_trace = DispatchTrace()
+
+    def report(self, report, previous, identity_at):
+        """Follow every AC poll during NOM, including ramps, without extra reads."""
+        snapshot = super().report(report, previous, identity_at)
+        if self.nom_mode_since is not None and self.nom_return_at is None:
+            if "inverter" in snapshot.failed:
+                self.nom_match_at = self.nom_last_ac = None
+            elif "inverter" in snapshot.updated:
+                observe_nom_match(self, snapshot.captured_s.get("inverter"),
+                                  self.controller.device.inverter.ac_power)
+        return snapshot
 
     async def read_holding_registers(self, address, count):
         words = await super().read_holding_registers(address, count)
@@ -327,6 +343,8 @@ class ManagedBus(ReadOnlyBus):
                 require(not self._closed, 'link closed')
                 if current[0]!=0 and current!=self.owned and current!=self.pending:
                     self.owned=self.pending=None
+                    self.nom_mode_since = self.nom_return_at = None
+                    self.nom_match_at = self.nom_last_ac = None
                     raise HomeAssistantError('VitaPower: another dispatch is active')
                 if command is None:
                     if current[0]!=0:
@@ -345,6 +363,10 @@ class ManagedBus(ReadOnlyBus):
                     self.released+=1
                     self.last_ack_power=None
                     self.last_ack_command=None
+                    self.power_since=None
+                    self.nom_mode_since=None
+                    self.nom_return_at=None
+                    self.nom_match_at=self.nom_last_ac=None
                     outcome = "released" if reply is not None else "already_inactive"
                     return
                 self.submit_step = "request_check"
@@ -365,12 +387,21 @@ class ManagedBus(ReadOnlyBus):
                     self.owned = None
                     self.last_ack_power = None
                     self.last_ack_command = None
+                    self.power_since = None
+                    self.nom_mode_since = None
+                    self.nom_return_at = None
+                    self.nom_match_at = self.nom_last_ac = None
                 self.submit_step = "second_permit"
                 # The hardware stop encoded before waiting for the bus must
                 # still match the current policy and the live BMS cutoffs.
                 target = permit(ctrl,-command.power)
                 handover = isinstance(target, (ChargeHandover, SaleHandover))
-                if isinstance(target, SaleHandover):
+                nom_limited = isinstance(target, NomLimit)
+                if nom_limited:
+                    require(target.narrows(-command.power), 'request superseded')
+                    command = replace(command, power=-target.watts)
+                    target = target.target
+                elif isinstance(target, SaleHandover):
                     # A new row can only tighten an existing manual sale.
                     # Do not relax the stop from the first permit or restore
                     # higher wattage during a second replan under the lock.
@@ -396,6 +427,13 @@ class ManagedBus(ReadOnlyBus):
                     require(remaining > 2, 'request expired')
                     command = replace(command, duration=remaining)
                 words=command.registers()
+                # Bind the zero to the selected mode *before* yielding to I/O.
+                # A mode change while the write is in flight needs a new zero.
+                mode = ctrl.hass.states.get("input_select.vp_mode")
+                nom_mode = mode.last_changed if mode and mode.state == "NOM" else None
+                returning = ctrl._nom_return_at if not command.power and mode and mode.state == "Automatisch" else None
+                if returning is not None:
+                    nom_mode = self.nom_mode_since
                 self.pending=tuple(words[:9])
                 self.dispatch_writes += 1
                 self.submit_step = "write"
@@ -410,6 +448,15 @@ class ManagedBus(ReadOnlyBus):
                     raise ModbusError('Dispatch readback mismatch')
                 self.owned,self.pending=reply,None
                 self.submit_step = "publish_ack"
+                if (self.last_ack_power != -command.power or nom_mode != self.nom_mode_since
+                        or self.last_seen is None or self.last_ack_command is None
+                        or readback_done - self.last_seen[0] >= self.last_ack_command.duration):
+                    self.power_since = readback_done
+                    self.nom_match_at = self.nom_last_ac = None
+                self.nom_mode_since = nom_mode
+                self.nom_return_at = returning
+                if returning is not None:
+                    self.nom_match_at = self.nom_last_ac = None
                 self.publish(reply)
                 self.accepted+=1
                 self.shortened_dispatches += int(shortened)
@@ -417,10 +464,11 @@ class ManagedBus(ReadOnlyBus):
                 self.last_ack_ms=round((monotonic()-start)*1000,1)
                 self.last_ack_power=-command.power
                 self.last_ack_handover = handover
+                self.last_ack_nom_limited = nom_limited
                 outcome = "accepted"
             except BaseException as error:
                 if isinstance(error, CeasePower):
-                    outcome = {"soc": "soc_stop", "ev": "ev_stop"}.get(str(error), "plan_stop")
+                    outcome = {"soc": "soc_stop", "ev": "ev_stop", "nom": "nom_stop"}.get(str(error), "plan_stop")
                 else:
                     self.rejected+=1
                 raise

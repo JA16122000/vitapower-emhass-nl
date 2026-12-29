@@ -5,6 +5,7 @@ from pathlib import Path
 
 import yaml
 from jinja2 import Environment, StrictUndefined
+from test_control import control_environment
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +37,7 @@ class DashboardCards(unittest.TestCase):
         Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
         config = yaml.load((ROOT / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
         modes = config["input_select"]["vp_mode"]["options"]
-        self.assertEqual(modes, ["Automatisch", "Laden", "Ontladen", "Stand-by"])
+        self.assertEqual(modes, ["Automatisch", "Laden", "Ontladen", "Stand-by", "NOM"])
         sequence = config["script"]["vp_netexport_kwartier"]["sequence"]
         open_at = next(i for i,s in enumerate(sequence) if s.get("action") == "input_select.set_options")
         self.assertTrue(any("toegelaten" in s.get("if","") for s in sequence[:open_at]))
@@ -60,6 +61,30 @@ class DashboardCards(unittest.TestCase):
         self.assertEqual(master["type"], "simple-entity")
         for key in ("tap_action", "hold_action", "double_tap_action"):
             self.assertEqual(master[key], {"action": "none"})
+
+    def test_nom_fast_tick_and_disarm_never_restore_the_manual_mode(self):
+        class Loader(yaml.SafeLoader):
+            pass
+        Loader.add_constructor("!include", lambda loader, node: loader.construct_scalar(node))
+        config = yaml.load((ROOT / "packages/vitapower_control.yaml").read_text(), Loader=Loader)
+        self.assertEqual(config["input_select"]["vp_mode"]["initial"], "Automatisch")
+        self.assertIs(config["input_boolean"]["vp_control_paused"]["initial"], True)
+        rules = {rule["id"]: rule for rule in config["automation"]}
+        regulate = rules["vp_bundle_regulate"]
+        self.assertIn({"trigger": "time_pattern", "seconds": "/1", "id": "nom"}, regulate["triggers"])
+        env = control_environment(states=lambda entity: {"input_select.vp_mode": "NOM"}[entity])
+        tick = env.from_string(regulate["conditions"][-1]["value_template"])
+        for event, expected in (("nom", "True"), ("normal", "False"), ("p1_lost", "True"),
+                                ("load_step", "False"), ("p1_recovered", "True")):
+            self.assertEqual(tick.render(trigger={"id": event}).strip(), expected)
+        reset, = [step for step in rules["vp_bundle_control_watchdog"]["actions"]
+                  if "disarm" in str(step.get("if"))]
+        condition = env.from_string(reset["if"][0]["value_template"])
+        self.assertEqual(condition.render(reason="disarm", enabled=False).strip(), "True")
+        self.assertEqual(condition.render(reason="poll", enabled=True).strip(), "False")
+        self.assertEqual(reset["then"], [{"action": "input_select.select_option",
+                                         "target": {"entity_id": "input_select.vp_mode"},
+                                         "data": {"option": "Automatisch"}}])
 
     def test_energy_life_planning_fields_allow_zero_and_restore_after_restart(self):
         class Loader(yaml.SafeLoader):

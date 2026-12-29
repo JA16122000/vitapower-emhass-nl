@@ -1,0 +1,13 @@
+type: markdown
+title: Accu vandaag
+content: |-
+  {% set meters = state_attr('sensor.vp_installatiestatus', 'daily_energy') or {} %}
+  {% for key, label in [('charged_ac','Geladen (AC)'), ('discharged','Ontladen')] %}
+  {% set id = meters.get(key) if meters is mapping else none %}
+  {% if id is string and is_number(states(id)) and state_attr(id, 'unit_of_measurement') == 'kWh' %}
+  **{{ label }}** · {{ ('%.2f' | format(states(id) | float)) | replace('.', ',') }} kWh
+  {% else %}
+  **{{ label }}** · geen meting
+  {% endif %}
+
+  {% endfor %}

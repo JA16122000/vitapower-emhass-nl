@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from modbus_connection import ModbusError
-from test_public_limits import Denied as Refused, Fixture, NOW, limits as real_limits
+from test_public_limits import Denied as Refused, Fixture, NOW, limits as real_limits, when
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "driver_nl" / "alphaess_modbus_vitapower"
@@ -115,6 +115,8 @@ def isolated(unit):
         stub(PACKAGE + ".limits", permit=permit, require=require, CeasePower=CeasePower,
              ChargeHandover=real_limits.ChargeHandover,
              SaleHandover=real_limits.SaleHandover,
+             NomLimit=real_limits.NomLimit,
+             observe_nom_match=real_limits.observe_nom_match,
              ChargeRestriction=real_limits.ChargeRestriction,
              profile_context=lambda hass: hass.profile)
         spec = importlib.util.spec_from_file_location(PACKAGE, DRIVER / "__init__.py")
@@ -538,6 +540,337 @@ class Transport(unittest.IsolatedAsyncioTestCase):
     async def test_restored_forecast_cannot_restart_an_expired_handover(self):
         await self.replay_charge(2708, 2079, 2700, 2070,
                                  (2902, 234.5, 12.375, -2700, 88.8), first=True, inactive=True)
+
+    @contextmanager
+    def nom_link(self, ctrl):
+        """Exercise both real live permits, the controller, transport and codec."""
+        f = Fixture("fixed_8@single-25", "NOM")
+        ctrl.hass = f.hass
+        f.device.modbus_unit = ctrl.device.modbus_unit
+        f.add("sensor.vp_bediening", "NOM", active=False, minimum_pct=15, recovery_w=800)
+        f.nom_sample(800)
+        clock = Mock(return_value=998)
+
+        def check(controller, power):
+            for attr in ("_request_context", "_grant_context", "mode", "_duration", "_holding_owned"):
+                setattr(f.ctrl, attr, getattr(controller, attr))
+            f.device.dispatch_command = controller.device.dispatch_command
+            target = real_limits.permit(f.ctrl, power)
+            controller._holding_owned = f.ctrl._holding_owned
+            controller._nom_return_at = f.ctrl._nom_return_at
+            return target
+
+        stub = sys.modules[PACKAGE + ".limits"]
+        managed = sys.modules[PACKAGE + ".managed"]
+        with (patch.object(real_limits, "time", return_value=NOW),
+              patch.object(real_limits, "monotonic", clock),
+              patch.object(managed, "monotonic", clock),
+              patch.object(sys.modules[PACKAGE + ".control"], "time", return_value=NOW),
+              patch.object(stub, "profile_context", real_limits.profile_context),
+              patch.object(stub, "permit", check),
+              patch.object(stub, "CeasePower", real_limits.CeasePower),
+              patch.object(managed, "CeasePower", real_limits.CeasePower),
+              patch.object(managed, "permit", check)):
+            yield f, clock
+
+    async def test_nom_writer_advertises_local_capability(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            coordinator = dispatch_sensor(ctrl.device.modbus_unit).coordinator
+            @dataclass(frozen=True, kw_only=True)
+            class Description:
+                key: str
+                translation_key: str
+                native_min_value: int
+                native_max_value: int
+                native_step: int
+                native_unit_of_measurement: object
+                device_class: object
+                mode: object
+            sys.modules["homeassistant.components.number"] = NS(
+                NumberDeviceClass=Mock(), NumberEntityDescription=Description,
+                NumberMode=Mock(), RestoreNumber=type("Number", (), {"extra_state_attributes": None}))
+            number = importlib.import_module(PACKAGE + ".number")
+            runtime = NS(controller=ctrl, coordinator_for=lambda group: coordinator)
+            writer = number.VitaPowerSetpointNumber(runtime, number.SETPOINT_DESCRIPTION)
+            self.assertIs(writer.extra_state_attributes["nom_supported"], True)
+            self.assertEqual(writer.extra_state_attributes["driver"], f"VitaPower NL {number.DRIVER_VERSION}")
+            self.assertEqual(self.unit.writes, [])
+
+    async def test_nom_return_to_auto_keeps_owned_zero_only_for_original_five_seconds(self):
+        for change in ("normal", "expired", "foreign", "new_return", "replaced_origin", "power"):
+            self.unit = Unit()
+            with self.subTest(change=change), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                with self.nom_link(ctrl) as (f, clock):
+                    await ctrl.async_set_setpoint(0)
+                    await ctrl.async_set_mode("on")
+                    clock.return_value = 1000
+                    await ctrl.async_set_setpoint(-500)
+                    origin = bus.nom_mode_since
+                    mode = f.add("input_select.vp_mode", "Automatisch")
+                    mode.last_changed = when(NOW-2)
+                    panel = f.states["sensor.vp_bediening"].attributes
+                    panel.update(return_to_auto_ts=NOW-2, nom_return_from_ts=origin.timestamp())
+                    def before_read():
+                        self.unit.before_read = None
+                        if change == "expired":
+                            self.unit.words[0] = 0
+                        elif change == "foreign":
+                            self.unit.words[2] += 1
+                        elif change == "replaced_origin":
+                            panel["nom_return_from_ts"] -= 0.1
+                    self.unit.before_read = before_read
+                    if change in ("normal", "new_return"):
+                        await ctrl.async_set_setpoint(0)
+                        self.assertEqual((bus.nom_mode_since, bus.nom_return_at), (origin, NOW-2))
+                        self.assertIsNone(ctrl._holding_owned)
+                        self.assertIsNone(ctrl._nom_return_at)
+                        if change == "normal":
+                            await ctrl.async_set_setpoint(0)
+                            self.assertEqual([32000-w[2] for _,w in self.unit.writes], [0, -500, 0, 0])
+                            self.assertTrue(all(w[0] == 1 for _,w in self.unit.writes))
+                            self.assertEqual((bus.released, ctrl.dispatch_failures), (0, 0))
+                            # At exactly five seconds even another zero loses
+                            # its exception. Keep unrelated sensors fresh.
+                            with patch.object(real_limits, "time", return_value=NOW+3):
+                                with self.assertRaisesRegex(Refused, "no recent operation end"):
+                                    real_limits.permit(f.ctrl, 0)
+                            continue
+                        mode.last_changed = when(NOW-1)
+                        panel["return_to_auto_ts"] = NOW-1
+                    with self.assertRaises(Refused):
+                        await ctrl.async_set_setpoint(100 if change == "power" else 0)
+                    self.assertFalse(any(w[0] and w[2] != 32000 for _,w in self.unit.writes[2:]))
+                    if change in ("foreign", "expired"):
+                        self.assertEqual(len(self.unit.writes), 2)
+
+    async def test_nom_does_not_inherit_zero_from_previous_mode(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            with self.nom_link(ctrl) as (f, clock):
+                f.add("input_select.vp_mode", "Stand-by")
+                await ctrl.async_set_setpoint(0)
+                await ctrl.async_set_mode("on")
+                clock.return_value = 1000
+                f.add("input_select.vp_mode", "NOM")
+                await ctrl.async_set_setpoint(-500)
+                self.assertEqual((bus.last_ack_power, bus.power_since), (0, 1000))
+                clock.return_value = 1002
+                f.readings.data.captured_s["inverter"] = 1000.8
+                await ctrl.async_set_setpoint(-500)
+                self.assertEqual([32000-w[2] for _,w in self.unit.writes], [0, 0, -500])
+                self.assertEqual((bus.released, ctrl.dispatch_failures), (0, 0))
+
+    async def test_nom_requires_physical_idle_after_zero_before_each_reversal(self):
+        with isolated(self.unit) as driver:
+            ctrl = await self.arm(driver)
+            bus = ctrl.device.modbus_unit
+            with self.nom_link(ctrl) as (f, clock):
+                await ctrl.async_set_setpoint(0)
+                await ctrl.async_set_mode("on")
+                self.assertEqual(bus.power_since, 998)
+                clock.return_value = 1000
+                await ctrl.async_set_setpoint(-800)
+                self.assertEqual(self.unit.words[6], 38)  # 15.2% reserve
+                f.nom_sample(-1600, 800)
+                await ctrl.async_set_setpoint(770)
+                self.assertEqual(bus.power_since, 1000)
+                f.nom_sample(-800)
+                await ctrl.async_set_setpoint(770)  # both samples still pre-zero
+                clock.return_value = 1002
+                f.readings.data.captured_s["inverter"] = 1000.8
+                f.device.inverter.ac_power = 46
+                await ctrl.async_set_setpoint(770)
+                self.assertEqual(bus.power_since, 1000)
+                f.device.inverter.ac_power = 0
+                await ctrl.async_set_setpoint(770)
+                self.assertEqual(self.unit.words[6], 250)
+                f.nom_sample(800)
+                f.readings.data.captured_s["inverter"] = 1001
+                await ctrl.async_set_setpoint(-800)
+                clock.return_value = 1004
+                f.readings.data.captured_s["inverter"] = 1002.8
+                await ctrl.async_set_setpoint(-800)
+                self.assertEqual([32000-w[2] for _,w in self.unit.writes],
+                                 [0, -800, 0, 0, 0, 770, 0, -800])
+                self.assertTrue(all(words[0] == 1 for _, words in self.unit.writes))
+                self.assertEqual(ctrl.zero_transitions["nom"], 4)
+                self.assertEqual((bus.released, ctrl.dispatch_failures), (0, 0))
+
+    async def test_nom_stale_ramp_p1_cannot_start_either_direction_after_physical_stop(self):
+        for sign in (1, -1):
+            self.unit = Unit()
+            with self.subTest(sign=sign), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                with self.nom_link(ctrl) as (f, clock):
+                    await ctrl.async_set_setpoint(0)
+                    await ctrl.async_set_mode("on")
+                    clock.return_value = 1000
+                    f.nom_sample(sign * 1000)
+                    await ctrl.async_set_setpoint(-sign * 800)
+                    f.nom_sample(-sign * 1600, sign * 800)
+                    await ctrl.async_set_setpoint(sign * 770)
+                    self.assertEqual(bus.last_ack_power, 0)
+                    ctrl.device.inverter = f.device.inverter
+                    def ac_poll(stamp, watts):
+                        f.device.inverter.ac_power = watts
+                        bus._received[0x040C] = (1, stamp, None)
+                        report = bus.report(NS(updated={"inverter"}, failed={}), 0, None)
+                        f.readings.data.captured_s = report.captured_s
+                    def meter(age, watts):
+                        f.states["sensor.vp_grid_power"].state = str(watts)
+                        f.states["sensor.vp_grid_current"].state = str(abs(watts)/230)
+                        for eid, *_ in real_limits.P1.values():
+                            f.states[eid].attributes["source_reported_ts"] = NOW-age
+                    clock.return_value = 1004
+                    # P1 at 1003.20 still includes the old 800 W. AC at
+                    # 1003.52 has stopped. An apparent 1,570 W is spurious.
+                    meter(0.8, -sign * 1600)
+                    ac_poll(1003.52, 0)
+                    f.readings.data.captured_s["inverter"] = 1002.52
+                    await ctrl.async_set_setpoint(sign * 1570)
+                    self.assertEqual((bus.last_ack_power, bus.nom_match_at), (0, 1003.52))
+                    f.readings.data.captured_s["inverter"] = 1003.52
+                    await ctrl.async_set_setpoint(sign * 1570)
+                    self.assertEqual((bus.last_ack_power, bus.nom_match_at), (0, 1003.52))
+                    ac_poll(1003.61, sign * 100)
+                    self.assertIsNone(bus.nom_match_at)
+                    ac_poll(1003.87, 0)
+                    meter(0.25, -sign * 1600)
+                    await ctrl.async_set_setpoint(sign * 1570)
+                    self.assertEqual((bus.last_ack_power, bus.nom_match_at), (0, 1003.87))
+                    ac_poll(1003.99, 0)
+                    meter(0.05, -sign * 800)
+                    await ctrl.async_set_setpoint(sign * 1570)
+                    expected = 770 if sign > 0 else -800
+                    self.assertEqual([32000-w[2] for _, w in self.unit.writes],
+                                     [0, -sign*800, 0, 0, 0, 0, expected])
+                    self.assertIsNone(bus.nom_match_at)
+                    self.assertEqual((bus.released, ctrl.dispatch_failures), (0, 0))
+
+    async def test_nom_increase_waits_for_all_p1_after_physical_power_match(self):
+        for sign in (1, -1):
+            self.unit = Unit()
+            with self.subTest(sign=sign), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                with self.nom_link(ctrl) as (f, clock):
+                    await ctrl.async_set_setpoint(0)
+                    await ctrl.async_set_mode("on")
+                    clock.return_value = 1000
+                    f.nom_sample(-sign * 800 - (25 if sign > 0 else 0))
+                    await ctrl.async_set_setpoint(sign * 800)
+                    ctrl.device.inverter = f.device.inverter
+                    def ac_poll(stamp, watts):
+                        f.device.inverter.ac_power = -sign * watts
+                        bus._received[0x040C] = (1, stamp, None)
+                        report = bus.report(NS(updated={"inverter"}, failed={}), 0, None)
+                        f.readings.data.captured_s = report.captured_s
+                    def p1(age):
+                        for eid, *_ in real_limits.P1.values():
+                            f.states[eid].attributes["source_reported_ts"] = NOW-age
+                    # Even after 3.2 s the P1 reading can predate physical
+                    # delivery. An old 800 W must never be counted twice.
+                    clock.return_value = 1004
+                    ac_poll(1003.6, 800)
+                    p1(0.7)
+                    await ctrl.async_set_setpoint(sign * 1600)
+                    self.assertEqual((bus.last_ack_power, bus.nom_match_at), (sign*800, 1003.6))
+                    p1(0.3)
+                    f.states["sensor.vp_voltage"].attributes["source_reported_ts"] = NOW-0.5
+                    await ctrl.async_set_setpoint(sign * 1600)
+                    self.assertEqual(bus.last_ack_power, sign * 800)
+                    p1(0.25)
+                    def mismatch_during_pre_read():
+                        self.unit.before_read = None
+                        ac_poll(1003.8, 754)
+                    self.unit.before_read = mismatch_during_pre_read
+                    await ctrl.async_set_setpoint(sign * 1600)
+                    self.assertIsNone(bus.nom_match_at)
+                    self.assertEqual(bus.last_ack_power, sign * 800)
+                    ac_poll(1003.9, 800)
+                    await ctrl.async_set_setpoint(sign * 1600)
+                    self.assertEqual(bus.last_ack_power, sign * 800)
+                    p1(0.05)
+                    await ctrl.async_set_setpoint(sign * 1600)
+                    self.assertEqual([32000-w[2] for _, w in self.unit.writes],
+                                     [0] + [sign*800]*5 + [sign*1600])
+                    self.assertIsNone(bus.nom_match_at)
+                    self.assertEqual((bus.released, ctrl.dispatch_failures), (0, 0))
+
+    async def test_nom_trims_at_either_or_both_permits_without_restoring_power(self):
+        for sign in (-1, 1):
+            with self.subTest(sign=sign), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                with self.nom_link(ctrl) as (f, clock):
+                    await ctrl.async_set_setpoint(0)
+                    await ctrl.async_set_mode("on")
+                    clock.return_value = 1000
+                    for first, second, expected in ((530, 990, 530), (990, 480, 480),
+                                                    (350, 200, 200), (660, 0, 0)):
+                        def sample(watts):
+                            f.nom_sample(-sign * watts - (25 if sign > 0 else 0))
+                        sample(first)
+                        def change():
+                            self.unit.before_read = None
+                            f.plan.attributes["slots"][0]["power_w"] = 3200
+                            sample(second)
+                        self.unit.before_read = change
+                        await ctrl.async_set_setpoint(800 * sign)
+                        self.assertEqual((bus.last_ack_power, ctrl.setpoint), (sign*expected, sign*expected))
+                        self.assertEqual(ctrl.device.dispatch_command.power, -sign*expected)
+                        event = ctrl.recent_dispatch_events[-1]
+                        self.assertEqual(event["kind"], "nom")
+                        self.assertEqual(event["event"], "nom_limit" if expected else "zero_confirmed")
+                        self.assertIsNone(ctrl._sale_ack)
+                    self.assertEqual([32000-w[2] for _,w in self.unit.writes],
+                                     [0, 530*sign, 480*sign, 200*sign, 0])
+                    self.assertEqual((bus.released, ctrl.dispatch_failures), (0, 0))
+            self.unit = Unit()
+
+    async def test_nom_second_permit_invalidates_stale_or_changed_authority(self):
+        for issue in ("p1", "mode", "job", "bms", "ev", "soc", "ownership"):
+            self.unit = Unit()
+            with self.subTest(issue=issue), isolated(self.unit) as driver:
+                ctrl = await self.arm(driver)
+                bus = ctrl.device.modbus_unit
+                with self.nom_link(ctrl) as (f, clock):
+                    guard, _ = f.ev_priority()
+                    await ctrl.async_set_setpoint(0)
+                    await ctrl.async_set_mode("on")
+                    clock.return_value = 1000
+                    await ctrl.async_set_setpoint(-500)
+                    def change():
+                        self.unit.before_read = None
+                        if issue == "p1":
+                            f.states["sensor.vp_grid_power"].attributes["source_reported_ts"] = NOW-6
+                        elif issue == "mode":
+                            f.add("input_select.vp_mode", "Ontladen")
+                        elif issue == "job":
+                            f.states["sensor.vp_bediening"].attributes.update(active=True)
+                        elif issue == "bms":
+                            f.battery.max_discharge_power = 0
+                        elif issue == "ev":
+                            guard.return_value = 1000
+                        elif issue == "soc":
+                            f.battery.soc = 15.2
+                        else:
+                            self.unit.words[0] = 0
+                    self.unit.before_read = change
+                    if issue in ("ev", "bms", "soc"):
+                        await ctrl.async_set_setpoint(-500)
+                        self.assertEqual(bus.last_ack_power, 0)
+                        self.assertEqual(bus.released, 0)
+                    else:
+                        with self.assertRaises(Refused):
+                            await ctrl.async_set_setpoint(-500)
+                        self.assertIsNone(bus.owned)
+                    self.assertFalse(any(w[0] and w[2] != 32000 for _,w in self.unit.writes[2:]))
 
     async def replay_manual(self, *, mode="Verkopen", source="surplus", first=False,
                             change=None, second=None, expected=-3680, new_target=75.2, override=False):
@@ -1515,7 +1848,7 @@ class Compatibility(unittest.TestCase):
         read = lambda p: json.loads(p.read_bytes())
         current = read(DRIVER / "manifest.json")
         self.assertEqual(current["domain"], read(old / "manifest.json")["domain"])
-        self.assertEqual(current["version"], "0.6.19")
+        self.assertEqual(current["version"], "0.6.22")
         self.assertEqual((DRIVER / "LICENTIE-UPSTREAM.txt").read_bytes(),
                          (old / "LICENTIE-UPSTREAM.txt").read_bytes())
         for locale in ("en", "nl"):

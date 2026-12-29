@@ -26,12 +26,13 @@ class ManualCommands(unittest.IsolatedAsyncioTestCase):
         event = dict(event="failure", at=f.iso(self.t-.2), requested_w=-3680,
                      kind="power request superseded", substage="second_permit")
         event.update(overrides)
+        entry = self.p.entry
+        entry.domain = self.b.DRIVER
+        entry.runtime_data["driver"] = Ns(controller=Ns(recent_dispatch_events=[event]))
         self.b.er.async_get.return_value.async_get.side_effect = lambda name: (
-            Ns(config_entry_id="battery", platform=self.b.DRIVER, disabled_by=None)
+            Ns(config_entry_id=entry.entry_id, platform=entry.domain, disabled_by=None)
             if name == "number.own" else None)
-        self.hass.config_entries.async_get_entry.side_effect = lambda eid: (
-            Ns(domain=self.b.DRIVER, runtime_data=Ns(controller=Ns(recent_dispatch_events=[event])))
-            if eid == "battery" else None)
+        self.hass.config_entries.async_get_entry.side_effect = lambda eid: entry if eid == entry.entry_id else None
 
     async def test_changed_plan_keeps_original_limits_and_meter_for_each_command(self):
         for kind, sources in (("sell", ("fixed", "surplus", "max", "solar")),

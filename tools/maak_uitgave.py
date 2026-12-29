@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from installeren import PRIOR_HASHES, ROOT, files
+from installeren import PRIOR_HASHES, ROOT, files, driver_files, DRIVER_NL
+from maak_marktplaatspakket import assets, component_files
 from maak_handleiding import CHAPTERS
 from maak_installatiemap import build
 
@@ -15,13 +16,14 @@ INSTALL_NAME = "Home-Assistant-installatie.zip"
 SOURCE_NAME = f"AlphaESS-VitaPower-EMHASS-NL-{VERSION}-GitHub.zip"
 PREFIX = "vitapower-emhass-nl/"
 TOOLS = (
-    "downloadstatistieken.py", "maak_release_zip.py",
+    "downloadstatistieken.py", "maak_release_zip.py", "integratiebestanden.json",
     "installeren.py", "maak_installatiemap.py", "maak_handleiding.py", "maak_marktplaatspakket.py", "maak_uitgave.py",
     "check_emhass_upstream.py", "sync_driver_upstream.py", "upstream_releases.py", "upstream.json",
     "prepare_dependency_update.py", "prepare_upstream_release.py", "upstream_ci.py", "upstream_candidate.py", "upstream_followup.py",
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_load_steps.py", "test_panel_frontend.py", "test_embedded_driver.py", "test_resume_shadow.py", "test_queue_shadow.py", "test_plan_shadow.py",
     "test_register_entities.py", "test_register_reads.py", "test_practice.py",
     "test_downloadstatistieken.py", "test_release_zip.py", "test_ev_priority.py",
     "test_bediening.py", "test_b3_sales.py", "test_b4_bediening.py", "test_operation_limits.py", "test_p1_recovery.py",
@@ -40,6 +42,10 @@ TESTS = (
 def source_files(root):
     """Gebruik voor de bron-ZIP dezelfde publieke runtimebestanden als de installatie."""
     source = {path for path, _ in files(root, tibber=True, nordpool=True)}
+    source.update(path for path, _ in component_files(root))
+    source.update(path for path, _ in assets(root))
+    # Comparative driver sources remain available for regression tests only.
+    source.update(root / path for path in [*driver_files(root), *driver_files(root, DRIVER_NL)])
     source.update(root / name for name in ("README.md", "LICENSE", "hacs.json", ".github/FUNDING.yml", ".gitignore", ".gitattributes",
                                            ".github/BRONBEWAKING.md", ".github/workflows/controle.yml", ".github/workflows/upstream.yml",
                                            ".github/workflows/downloads.yml"))

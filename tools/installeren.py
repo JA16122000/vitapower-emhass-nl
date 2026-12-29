@@ -37,36 +37,23 @@ def driver_files(root, driver=DRIVER):
 
 
 def files(root, tibber=False, nordpool=False):
-    """Publieke distributiebestanden met hun pad ten opzichte van /config."""
+    """Optional, manual YAML/planner files. HACS alone installs the component."""
     assets = {
         "packages": ("vitapower_control.yaml", "vitapower_meters.yaml", "vitapower_planner.yaml", "vitapower_prices.yaml"),
         "custom_templates": ("vitapower_control.jinja", "vp_market.jinja", "vp_meter.jinja", "vp_prices.jinja"),
         "vitapower": ("hardware.yaml", "leveranciers.yaml", "marktcontract.yaml", "meters.yaml", "prijsbronnen.yaml", "tibber.yaml"),
-        "planner": ("emhass_plan.py", "appliance_forecast.py", "apparaten.example.json", "config.example.json"),
+        "planner": ("emhass_plan.py", "appliance_forecast.py", "resume_shadow.py", "queue_shadow.py",
+                    "plan_shadow.py", "apparaten.example.json", "config.example.json"),
         "blueprints/automation/vitapower": ("cyclusstart.yaml",),
-        COMPONENT: ("__init__.py", "config_flow.py", "const.py", "diagnose.py", "emhass_app.py", "statistics_resource.py", "sensor.py", "setup_files.py",
-                    "bediening.py", "ev_priority.py", "reserve.py", "services.yaml", "cycle.py", "cycle_entity.py", "observations.py", "observation_entities.py", "phase_meter.py", "release_files.py", "release_update.py", "switch.py", "update.py",
-                    "marketplace_bundle.py", "marketplace_config.py", "bundle.zip", "brand/icon.png",
-                    "manifest.json", "strings.json", "translations/en.json", "translations/nl.json"),
     }
-    relative = [Path(folder) / name for folder, names in assets.items() for name in names]
-    relative.extend(driver_files(root))
-    copies = [(root / path, path) for path in relative]
-    # Both trees are staged outside the active integration domain. The wizard
-    # or the reviewed update transaction performs the single, reversible swap.
-    copies.extend((root / path, Path("driver/nl") / path.relative_to(DRIVER_NL.parent))
-                  for path in driver_files(root, DRIVER_NL))
+    copies = [(root / folder / name, Path(folder) / name) for folder, names in assets.items() for name in names]
     copies.extend([
+        (root / COMPONENT / "manifest.json", Path("vitapower-pakket.json")),
         (root / "LICENSE", Path("vitapower-LICENSE.txt")),
         (root / "dashboard/vitapower-monitor.yaml", Path("vitapower-monitor.yaml")),
         (root / "dashboard/vitapower-dashboard.yaml", Path("vitapower-dashboard.yaml")),
-        (root / "dashboard/vitapower-plan-card.js", Path("www/vitapower-plan-card.js")),
-        (root / "handleiding/index.html", Path("www/vitapower-hulp/index.html")),
         (root / "handleiding/LEES-MIJ-EERST.txt", Path("LEES-MIJ-EERST-VITAPOWER.txt")),
     ])
-    for name in ("bediening", "dagtellers", "installatiestatus", "meters", "planning", "prijs-en-status"):
-        card = name + ".yaml"
-        copies.append((root / "dashboard/kaarten" / card, Path("www/vitapower-hulp/kaarten") / card))
     if tibber:
         copies.append((root / "optional/vitapower_tibber.yaml", Path("packages/vitapower_tibber.yaml")))
     if nordpool:

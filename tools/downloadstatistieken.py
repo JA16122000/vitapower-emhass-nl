@@ -27,7 +27,7 @@ class Release(NamedTuple):
 
 def version_key(tag):
     """Use the VitaPower version, independent of upload or backfill order."""
-    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:(b|rc)([1-9][0-9]*)|-beta)?", tag)
+    match = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:(b|rc)([1-9][0-9]*)|-beta)?", tag)
     if not match:
         return ()
     first, second, third, kind, sequence = match.groups()
@@ -130,7 +130,7 @@ def generate(output, require_version=None):
         raise ValueError(f"Geen gepubliceerde {ASSET} voor {require_version}.")
     total = number(sum(row.downloads for row in counted) if counted else None)
     latest = next((row for row in rows if not row.beta and version_key(row.tag)), None)
-    label = f"downloads {latest.tag}" if latest else "downloads stabiel"
+    label = f"downloads {latest.tag.removeprefix('v')}" if latest else "downloads stabiel"
     body = [
         "# Downloads van VitaPower met EMHASS",
         "",
@@ -163,7 +163,7 @@ def generate(output, require_version=None):
     (output / "README.md").write_text("\n".join(body) + "\n", encoding="utf-8")
     (output / "totaal.svg").write_text(badge("downloads", total), encoding="utf-8")
     (output / "stabiel.svg").write_text(
-        badge("stabiel", f"v{latest.tag}" if latest else UNKNOWN), encoding="utf-8"
+        badge("stabiel", f"v{latest.tag.removeprefix('v')}" if latest else UNKNOWN), encoding="utf-8"
     )
     (output / "tikkie.svg").write_text(TIKKIE_BADGE, encoding="utf-8")
     (output / "laatste.svg").write_text(

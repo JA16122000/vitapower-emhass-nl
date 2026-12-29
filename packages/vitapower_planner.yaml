@@ -50,6 +50,7 @@ command_line:
         - candidate_reason
         - candidate_generated_at
         - activation_reason
+        - plan_shadow
 
 # Keep the small decision snapshot recordable even when the full horizon is
 # larger than Recorder's attribute limit. This observer never writes a command.
@@ -59,7 +60,10 @@ template:
         event_type: vitapower_plan_refresh_requested
         id: plan_request
       - trigger: state
-        entity_id: sensor.vp_plan
+        entity_id:
+          - sensor.vp_plan
+          - sensor.vp_prices
+          - binary_sensor.vp_idle_import
       - trigger: state
         entity_id:
           - sensor.vp_control_advice
@@ -89,6 +93,8 @@ template:
         state: '{{ snapshot.activity }}'
         attributes:
           reason: '{{ snapshot.reason }}'
+          plan_check: '{{ snapshot.plan_check }}'
+          idle_evidence: '{{ snapshot.idle_evidence }}'
           mode: '{{ snapshot.mode }}'
           planned_intent: '{{ snapshot.planned_intent }}'
           plan_revision: '{{ snapshot.plan_revision }}'
@@ -96,13 +102,14 @@ template:
           candidate_reason: '{{ snapshot.candidate_reason }}'
           candidate_generated_at: '{{ snapshot.candidate_generated_at }}'
           activation_reason: '{{ snapshot.activation_reason }}'
+          plan_shadow: "{{ state_attr('sensor.vp_plan','plan_shadow') }}"
           # Keep the request separate from the result. A queued call may start
           # later than its trigger, and a failed solve can retain the old plan.
           last_plan_request: >-
             {% if trigger is defined and trigger.id|default('') == 'plan_request' %}
               {% set d = trigger.event.data %}
               {% set info = dict(reason=d.get('reason'), requested_at=d.get('requested_at'),
-                                 source=d.get('source')) %}
+                                 triggered_at=d.get('triggered_at'), source=d.get('source')) %}
               {% if info.reason == 'gewijzigde_vraag' %}
                 {# Evidence at dispatch, not a claim about the entire 20 s window.
                    Use the corrected load of the active slot, not forecast_net_w. #}
@@ -325,6 +332,11 @@ automation:
           reason: "{{ trigger.id | default('handmatig') if trigger is defined else 'handmatig' }}"
           source: "{{ trigger.entity_id | default(none) if trigger is defined else none }}"
           requested_at: "{{ now().isoformat() }}"
+          triggered_at: >-
+            {% if trigger is defined and trigger.now is defined %}{{ trigger.now.isoformat() }}
+            {% elif trigger is defined and trigger.to_state is defined and trigger.to_state is not none %}
+              {{ trigger.to_state.last_updated.isoformat() }}
+            {% else %}{{ none }}{% endif %}
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.vp_plan

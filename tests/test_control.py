@@ -77,6 +77,134 @@ class ControlTest(unittest.TestCase):
         cls.charge = staticmethod(as_function(module.charge_request))
         cls.peak = staticmethod(as_function(module.peak_watts))
 
+    def test_nom_ignores_plan_export_and_reserve_recovery(self):
+        # Base is the demand without the battery. The meter is already
+        # affected by the AC power, so the AC reading must be added once.
+        for base in (-4600, -960, -75, -74, -25, -1, 0, 49, 50, 803, 4600):
+            for ac in (-2400, -15, 0, 760, 3200):
+                for soc in (9.6, 15.2, 15.6, 20, 74, 95, 100):
+                    for plan in (-3680, 0, 3680):
+                        for cap in (0, 80, 2531, 3680):
+                            actual = self.advice("nom", plan_w=plan, grid_w=base-ac,
+                                ac_w=ac, minimum=15.2, soc=soc, charge_cap=cap,
+                                discharge_cap=cap, export_w=3000, recovery=True, peak_w=2000)
+                            expected = 0
+                            if soc > 15.2 and base >= 50:
+                                expected = -(min(cap, base)//10 * 10)
+                            if soc < 95 and base <= -75:
+                                expected = min(cap, -base-25, 3000)//10 * 10
+                            self.assertEqual(actual, expected, (base, ac, soc, plan, cap))
+        for grid in (-3000, 3000):
+            for restriction in (dict(ev_limit_w=0), dict(ev_limit_w=3000), dict(amps=40)):
+                self.assertEqual(self.advice("nom", grid_w=grid, **restriction), 0)
+            self.assertEqual(abs(self.advice("nom", grid_w=grid, branch_amps=6)), 1380)
+        self.assertEqual(self.advice("nom", grid_w=-800, inverter_volts=None), 0)
+        self.assertEqual(self.advice("nom", grid_w=-800, charge_setting=535), 530)
+
+    def test_nom_requires_fresh_own_zero_then_tracks_without_integral_windup(self):
+        def request(grid, ac=0, prev=0, **changes):
+            fb = dict(previous=prev, accepted=prev, meter_at=99, ac_at=99.5, ack_at=99, matched_at=95,
+                      command_at=89, accepted_at=90, nom_since=85)
+            return self.advice("nom", grid_w=grid, ac_w=ac, feedback=self.feedback(**{**fb, **changes}))
+        for grid in (-800, 600):
+            for fail in (dict(remote=False), dict(ack_at=91), dict(ack_at=101), dict(matched_at=None),
+                         dict(matched_at=99), dict(matched_at=99.4), dict(matched_at=90),
+                         dict(ac_at=97.4), dict(meter_at=97.4), dict(ac_at=97.5, meter_at=99.9),
+                         dict(accepted_at=99), dict(nom_since=99.1), dict(accepted=60),
+                         dict(accepted=-60), dict(ac=46), dict(ac=-46)):
+                self.assertEqual(request(grid, **fail), 0, fail)
+        self.assertEqual(request(-800), 770)
+        self.assertEqual(request(600), -600)
+        self.assertEqual(request(-30, -770, 770), 770)
+        self.assertEqual(request(0, 600, -600), -600)
+        self.assertEqual(request(260, -770, 770), 480)
+        self.assertEqual(request(-270, 600, -600), -330)
+        self.assertEqual(request(1300, -770, 770), 0)
+        self.assertEqual(request(-1300, 600, -600), 0)
+        self.assertEqual(request(200, 600, -600, nom_since=93), 0)
+        self.assertEqual(request(200, 600, -600, accepted_at=98), -600)
+        self.assertEqual(request(200, 600, -600, accepted=0), 0)
+        self.assertEqual(request(200, 600, -600, accepted=0, command_at=99), -600)
+        self.assertEqual(request(200, 600, -600), -800)
+        self.assertEqual(request(600, 600, -600, matched_at=99.5), -600)
+        self.assertEqual(request(-795, -770, 770, matched_at=99.5), 770)
+        self.assertEqual(request(600, 600, -600, matched_at=None), -600)
+        self.assertEqual(request(-700, -10, 700), 680)
+        self.assertEqual(request(810, 50, -600), -600)
+        self.assertEqual(request(12, 0, -500), -10)
+        self.assertEqual(request(12), 0)
+
+    def test_nom_replay_with_delayed_inverter_and_sun_breaks(self):
+        # A one-second controller with three seconds of physical latency.
+        demands = [-800, 600, 1200, 0, -2000, -80, 380, 15, -450, 0]
+        history, prev, changed = [0]*3, 0, 50
+        for step, base in enumerate(demands):
+            for i in range(18):
+                now = 100 + step*18 + i
+                ac = -history[-3]
+                grid = base-ac
+                fb = self.feedback(previous=prev, accepted=prev, now_s=now, command_at=changed,
+                    accepted_at=changed+0.2, ack_at=now-0.2, meter_at=now-0.3, ac_at=now-0.4,
+                    matched_at=changed+3.5)
+                cmd = self.advice("nom", grid_w=grid, ac_w=ac, feedback=fb)
+                self.assertGreaterEqual(cmd * prev, 0)
+                if cmd and not prev:
+                    self.assertLessEqual(abs(ac), 45)
+                self.assertLessEqual(cmd*base, 0)
+                if prev != cmd:
+                    changed = now
+                prev = cmd
+                history.append(cmd)
+            if abs(base) >= 75:
+                self.assertLessEqual(abs(grid), 34, (base, history[-18:]))
+            if not base:
+                self.assertEqual(cmd, 0)
+
+    def test_nom_asynchronous_meter_and_ac_do_not_restart_or_count_old_power_twice(self):
+        # Sweep sub-second poll offsets. The inverter responds after a delay,
+        # AC polling is every 900 ms and the P1 telegram arrives every second.
+        for delay in (1, 2.6, 3.2, 3.4, 3.8, 4.3, 4.8, 5.4):
+            for p_lag in (0.05, 0.2, 0.5, 0.9):
+                for a_lag in (0.05, 0.2, 0.5, 0.9):
+                    for goal in (770, -800):
+                        for initial in (0, -800 if goal == 770 else 770):
+                            base = -800 if goal == 770 else 800
+                            timeline = [(50, initial)]
+                            matched = None if initial else 51
+
+                            def measured(t):
+                                return -next(v for start, v in reversed(timeline) if start+delay <= t)
+
+                            for now in range(100, 125):
+                                changed, prev = timeline[-1]
+                                actime = now-((now-a_lag) % 0.9)
+                                grid = base-measured(now-p_lag)
+                                ac = measured(actime)
+                                if abs(prev+ac) > 45:
+                                    matched = None
+                                elif matched is None:
+                                    matched = actime
+                                fb = self.feedback(previous=prev, accepted=prev, now_s=now, command_at=changed,
+                                    accepted_at=changed+0.1, ack_at=now-0.2, meter_at=now-p_lag,
+                                    ac_at=actime, matched_at=matched)
+                                cmd = self.advice("nom", grid_w=grid, ac_w=ac, feedback=fb)
+                                if cmd != prev:
+                                    timeline.append((now, cmd))
+                                    matched = None
+                            self.assertEqual([v for _,v in timeline[1:]], [0, goal] if initial else [goal],
+                                             (delay, p_lag, a_lag, initial, goal, timeline))
+
+    def test_nom_never_extends_mixed_pair_on_loss_of_limits_or_real_reversal(self):
+        for prev, grid in ((-800, 0), (770, -30)):
+            fb = self.feedback(previous=prev, accepted=prev, now_s=100, command_at=96,
+                               accepted_at=96.2, ac_at=99.2, meter_at=99.8, ack_at=99)
+            self.assertEqual(self.advice("nom", grid_w=grid, feedback=fb), prev)
+            for stop in (dict(charge_cap=0,discharge_cap=0), dict(ev_limit_w=300),
+                         dict(soc=95 if prev>0 else 10)):
+                self.assertEqual(self.advice("nom", grid_w=grid, feedback=fb, **stop), 0)
+            self.assertEqual(self.advice("nom", grid_w=600 if prev>0 else -600, feedback=fb), 0)
+            self.assertEqual(self.advice("nom", grid_w=grid, feedback=dict(fb,now_s=103,ac_at=102.2,meter_at=102.8)), 0)
+
     def test_idle_peak_follows_only_the_extra_demand(self):
         row = dict(power_w=0, lookahead=True, forecast_net_w=300)
         def watts(grid, ac, active=False, offset=0, slot=row):
@@ -668,6 +796,7 @@ class CommissioningTest(unittest.TestCase):
             config_entry_attr=lambda entry, key: self.entry_info[key] if entry == "setup_entry" else None,
         )
         self.current = as_function(module.current)
+        self.nom_tracking = as_function(module.nom_tracking)
         self.neutral = as_function(module.neutral)
         self.permitted = as_function(module.permitted)
         self.manual_intent = as_function(module.manual_intent)
@@ -901,6 +1030,124 @@ class CommissioningTest(unittest.TestCase):
         self.add("sensor.vp_bediening", "Automatisch", minimum_pct=15, recovery_w=0, active=False,
                  ev_enabled=True, ev_limit_w=1387, peak_floor_pct=20, peak_resume_pct=21, peak_allowed=True)
         return row, self.states["sensor.vp_bediening"].attributes
+
+    def prepare_nom(self):
+        row, op = self.prepare_ev()
+        op.update(nom_supported=True, ev_limit_w=None, recovery_w=800)
+        self.add("input_boolean.vp_remote_owned", "on")
+        self.states[self.hw["writer_number"]].attributes.update(nom_supported=True)
+        self.states["input_select.vp_mode"].state = "NOM"
+        for key in ("input_select.vp_mode", "input_boolean.vp_remote_owned"):
+            self.states[key].last_changed = datetime.fromtimestamp(self.now_s-11, timezone.utc)
+        self.add("sensor.vp_p1_status", "ok")
+        self.states["sensor.vp_battery_power"].attributes["source_reported_ts"] = self.now_s-2
+        status = self.states["sensor.vp_p1_status"]
+        status.attributes["nom_tracking"] = self.nom_tracking(self.hw,self.now_s,status)
+        self.states["sensor.vp_battery_power"].attributes["source_reported_ts"] = self.now_s-1
+        return row, op
+
+    def test_nom_requires_p1_strictly_after_first_physical_zero(self):
+        self.prepare_nom()
+        status = self.states["sensor.vp_p1_status"]
+        actual = lambda: self.current(self.hw,self.now_s,physical=True)
+        self.assertEqual(actual(), -800)
+        status.attributes["nom_tracking"] = None
+        self.states["sensor.vp_battery_power"].attributes["source_reported_ts"] = self.now_s-0.5
+        self.assertEqual(actual(), 0)
+        proof = self.nom_tracking(self.hw,self.now_s,status)
+        self.assertEqual(proof["first"], self.now_s-0.5)
+        status.attributes["nom_tracking"] = proof
+        for key in ("grid_current", "grid_power", "voltage"):
+            self.states["sensor.vp_"+key].attributes["source_reported_ts"] = self.now_s-0.2
+        self.assertEqual(actual(), -800)
+        self.states["sensor.vp_battery_power"].state = "46"
+        self.assertIsNone(self.nom_tracking(self.hw,self.now_s,status))
+        self.assertEqual(actual(), 0)
+
+    def test_nom_ignores_price_and_replan_but_requires_live_permits(self):
+        row, op = self.prepare_nom()
+        actual = lambda: self.current(self.hw, self.now_s, physical=True)
+        self.assertEqual(actual(), -800)
+        intent = self.manual_intent("NOM")
+        self.assertTrue(intent.startswith("manual:"))
+        def allowed():
+            return self.permitted(self.hw, self.now_s-1, "NOM", "expired", -800, self.now_s, intent=intent)
+        row.update(power_w=3200, sale=dict(floor_pct=15))
+        self.states["sensor.vp_plan"].state = "unavailable"
+        self.assertTrue(allowed())
+        self.states["sensor.vp_grid_power"].state = "-800"
+        self.assertFalse(allowed())
+        self.assertEqual(actual(), 770)
+        self.add("input_number.vp_app_charge_limit_w", 275)
+        self.assertEqual(actual(), 270)
+        self.states["sensor.vp_soc"].state = "95"
+        self.assertEqual(actual(), 0)
+        self.states["sensor.vp_grid_power"].state = "800"
+        self.add("input_number.vp_app_discharge_limit_w", 357)
+        self.assertEqual(actual(), -350)
+        self.states["sensor.vp_soc"].state = "15.2"
+        self.assertEqual(actual(), 0)
+        self.states["sensor.vp_soc"].state = "14.8"
+        self.assertEqual(actual(), 0)
+        self.states["sensor.vp_grid_power"].state = "-800"
+        self.assertEqual(actual(), 270)
+        op.update(ev_limit_w=700)
+        self.assertEqual(actual(), 0)
+        op.update(ev_limit_w=None)
+        self.states["input_select.vp_mode"].last_changed = datetime.fromtimestamp(self.now_s-0.1, timezone.utc)
+        self.assertEqual(actual(), 0)
+        self.assertNotEqual(self.manual_intent("NOM"), intent)
+
+    def test_nom_return_can_only_hold_owned_zero_until_a_fresh_plan(self):
+        row, op = self.prepare_nom()
+        actual = lambda: self.current(self.hw, self.now_s, physical=True)
+        mode = self.states["input_select.vp_mode"]
+        start = mode.last_changed.timestamp()
+        self.assertEqual(actual(), -800)
+        mode.state = "Automatisch"
+        mode.last_changed = datetime.fromtimestamp(self.now_s-2, timezone.utc)
+        self.assertIsNone(actual())
+        op.update(return_to_auto_ts=self.now_s-2, nom_return_from_ts=start)
+        self.assertEqual(actual(), 0)
+        for key, val in (("nom_supported",False), ("nom_return_from_ts",self.now_s-2),
+                         ("nom_return_from_ts",self.now_s-50), ("return_to_auto_ts",self.now_s-3)):
+            old, op[key] = op[key], val
+            self.assertIsNone(actual())
+            op[key] = old
+        for key, value in (("input_boolean.vp_remote_owned","off"),
+                           (self.hw["battery_fault"],"on"), ("sensor.vp_grid_current","unavailable")):
+            state = self.states[key]
+            old, state.state = state.state, value
+            self.assertIsNone(actual())
+            state.state = old
+        mode.last_changed = datetime.fromtimestamp(self.now_s-5, timezone.utc)
+        op["return_to_auto_ts"] = self.now_s-5
+        self.assertIsNone(actual())
+        dt = datetime.fromtimestamp(self.now_s-1, timezone.utc).isoformat()
+        self.states["sensor.vp_plan"].attributes.update(solve_started_at=dt, generated_at=dt)
+        self.assertGreater(actual(), 0)
+
+    def test_nom_refuses_mixed_versions_stale_data_and_unowned_control(self):
+        row, op = self.prepare_nom()
+        actual = lambda: self.current(self.hw, self.now_s, physical=True)
+        self.assertEqual(actual(), -800)
+        for key in ("input_boolean.vp_remote_owned", self.hw["remote_active"], self.hw["writer_select"],
+                    "sensor.vp_voltage", "sensor.vp_battery_power", "sensor.vp_confirmed_setpoint",
+                    "sensor.vp_bediening", self.hw["battery_fault"], self.hw["inverter_voltage"]):
+            s = self.states[key]
+            value, s.state = s.state, "unavailable"
+            self.assertIn(actual(), (0, None), key)
+            s.state = value
+        for attrs in (op, self.states[self.hw["writer_number"]].attributes):
+            del attrs["nom_supported"]
+            self.assertIsNone(actual())
+            attrs["nom_supported"] = "true"
+            self.assertIsNone(actual())
+            attrs["nom_supported"] = True
+        self.states["sensor.vp_battery_power"].attributes["source_reported_ts"] = self.now_s-2.6
+        self.assertEqual(actual(), 0)
+        del self.states["sensor.vp_bediening"]
+        self.assertIsNone(actual())
 
     def test_manual_requests_survive_only_a_safe_replan(self):
         row, op = self.prepare_ev()
@@ -1610,7 +1857,12 @@ class PackageTest(unittest.TestCase):
         ))
         check = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(dispatch["if"][0]["value_template"])
         args = dict(hw={"remote_option":"on","writer_select":"select.mode","writer_number":"number.command"},
-                    is_state=lambda *args: True, states=lambda *args: "1000", desired=1000)
+                    is_state=lambda *args: True, states=lambda *args: "1000", desired=1000, mode="Automatisch")
+        writer = StateMap()
+        writer["number.command"] = SimpleNamespace(last_changed=100, state="1000")
+        nom = dict(args, mode="NOM", states=writer, as_timestamp=lambda v,default: v)
+        for t, expected in ((104.9, "false"), (106.9, "false"), (107, "true")):
+            self.assertEqual(check.render(**nom, now_s=t, retry_age=5).strip().lower(), expected)
         for age, required in [(0,False),(4.9,False),(5,True),(8.7,True),(16.3,True),(-2,True)]:
             self.assertEqual(check.render(**args,retry_age=age).strip().lower(), str(required).lower())
         self.assertEqual(check.render(**(args | {"desired": 600}),retry_age=1).strip().lower(), "true")

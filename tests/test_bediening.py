@@ -578,7 +578,8 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             self.b=load("bediening")
         self.hass = Mock()
         entry=types.SimpleNamespace(entry_id="test",data={},runtime_data={})
-        self.p=self.b.Panel(self.hass,entry)
+        self.report = Mock()
+        self.p=self.b.Panel(self.hass,entry,self.report)
         self.b.time=lambda:self.t
         self.b.dt_util.now=lambda:datetime.fromtimestamp(self.t,UTC)
         self.t=NOW
@@ -602,7 +603,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.p.entity = self.b.Panel.entity.__get__(self.p)
         def read():
             self.p.publish(self.t, self.v)
-            return self.hass.states.async_set.call_args.args[2].get("driver")
+            return self.report.call_args.args[1].get("driver")
         self.assertIsNone(read())
         self.p.hw["writer_number"] = "number.linked"
         self.assertEqual(read(), "VitaPower NL 0.6.14")
@@ -619,6 +620,368 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
     async def call(self,action="start",**data):
         await self.p.handle(types.SimpleNamespace(data=dict(action=action,**data),context=self.context))
 
+    def nom_writer(self):
+        writer = types.SimpleNamespace(state="0", attributes={"driver": "VitaPower NL 0.6.22", "nom_supported": True})
+        self.hass.states.get.side_effect = lambda name: writer if name == "number.linked" else None
+        self.p.entity = self.b.Panel.entity.__get__(self.p)
+        self.p.hw["writer_number"] = "number.linked"
+        self.states["sensor.vp_p1_status"] = "ok"
+        return writer
+
+    def test_nom_support_requires_the_linked_live_driver_and_an_explicit_capability(self):
+        writer = self.nom_writer()
+        def read():
+            self.p.publish(self.t, self.v)
+            return self.report.call_args.args[1]
+        self.assertIs(read()["nom_supported"], True)
+        self.assertEqual(read()["nom_block"], "")
+        self.p.hw["writer_number"] = "number.other"
+        self.assertIs(read()["nom_supported"], False)
+        self.p.hw["writer_number"] = "number.linked"
+        for flag in (None, False, 1, "true"):
+            writer.attributes["nom_supported"] = flag
+            self.assertIs(read()["nom_supported"], False)
+        writer.attributes["nom_supported"] = True
+        for state in ("unknown", "unavailable", "nan"):
+            writer.state = state
+            self.assertIs(read()["nom_supported"], False)
+        writer.state = "-700"
+        writer.attributes["restored"] = True
+        self.assertIs(read()["nom_supported"], False)
+        del writer.attributes["restored"]
+        writer.attributes["driver"] = "ander"
+        self.assertIs(read()["nom_supported"], False)
+        writer.attributes["driver"] = "VitaPower NL 2027.1.0b1"
+        self.assertIs(read()["nom_supported"], True)
+        self.states["sensor.vp_p1_status"] = "unknown"
+        self.assertIn("P1", read()["nom_block"])
+        self.v.update(healthy=False, problem="Waarschuwing")
+        self.assertEqual(read()["nom_block"], "Waarschuwing")
+
+    async def test_nom_remains_manual_across_plan_refresh_and_ev_hold(self):
+        self.nom_writer()
+        self.mode = "NOM"
+        self.p.notice = "Eindtijd bereikt"
+        self.p.return_to_auto_ts = self.t
+        self.p.cfg["enabled"] = True
+        self.v["soc"] = 11
+        for plan in (rows(), [], rows()):
+            self.v["rows"] = plan
+            await self.p.tick(None)
+            state, attrs = self.report.call_args.args
+            self.assertEqual(state, "Nul op de meter")
+            self.assertEqual(attrs["status_text"], state)
+            self.assertFalse(attrs["active"])
+            self.assertEqual(attrs["recovery_w"], 0)
+            self.assertIsNone(attrs["return_to_auto_ts"])
+        self.p.ev = Mock()
+        for limit in (0, 1380):
+            self.p.ev_status = lambda now, v: (limit, "Laadsessie actief")
+            await self.p.tick(None)
+            state, attrs = self.report.call_args.args
+            self.assertEqual(state, "Thuisaccu wacht")
+            self.assertEqual(attrs["nom_block"], self.b.EV_BLOCK)
+            self.assertFalse(attrs["peak_allowed"])
+        self.p.ev_status = lambda now, v: (None, "Vrij")
+        await self.call(action="settings", peak_floor_pct=22)
+        self.assertEqual(self.mode, "NOM")
+        self.assertEqual(self.report.call_args.args[1]["nom_block"], "")
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_nom_and_timed_jobs_do_not_restore_each_other(self):
+        self.nom_writer()
+        for request in (dict(kind="charge", source="mixed", minutes=1),
+                        dict(kind="sell", source="fixed", power_w=500, minutes=2, override=True)):
+            self.mode = "NOM"
+            await self.call(**request)
+            self.assertEqual(self.mode, "Laden" if request["kind"] == "charge" else "Verkopen")
+            self.assertTrue(self.report.call_args.args[1]["nom_block"])
+            await self.call(action="stop")
+            self.assertEqual(self.mode, "Automatisch")
+            await self.call(**request)
+            self.mode = "NOM"
+            await self.p.tick(None)
+            self.assertEqual(self.mode, "NOM")
+            self.assertIsNone(self.p.job)
+            self.assertEqual(self.report.call_args.args[0], "Nul op de meter")
+
+    def probe_event(self, previous="Ontladen"):
+        self.mode = "Automatisch"
+        now = self.t
+        session = iso(now-60)
+        def entity(value, changed=now-30, **attrs):
+            return types.SimpleNamespace(state=str(value), attributes=attrs,
+                last_changed=datetime.fromtimestamp(changed, UTC), last_reported=datetime.fromtimestamp(now, UTC))
+        self.entities = e = {
+            self.b.MODE: entity(self.mode, now-.2),
+            "sensor.vp_regelstatus": entity("Rust", last_plan_request=dict(reason="automatisch",
+                requested_at=iso(now-.1), triggered_at=iso(now-.2), source="private")),
+            "sensor.vp_installatiestatus": entity("gereed", confirmed_profile="fixed_8@single-25"),
+            "sensor.vp_voltage": entity(230, unit_of_measurement="V", source_reported_ts=now),
+            "sensor.vp_grid_current": entity(4, unit_of_measurement="A", source_reported_ts=now),
+            "number.linked": entity(0, driver="VitaPower NL 0.6.22", min=-3680, max=3680,
+                unit_of_measurement="W", step=1, opstartbeveiliging=1, nom_supported=True),
+            "select.linked": entity("on", options=["on", "auto"]),
+        }
+        self.b.er.async_get.return_value.async_get_entity_id.return_value = "sensor.vp_installatiestatus"
+        self.p.hw.update(installation_profile="fixed_8@single-25", writer_number="number.linked",
+                         writer_select="select.linked", remote_option="on", release_option="auto")
+        self.states.update({"input_text.vp_plan_session":session, "input_text.vp_release_session":session,
+            "input_boolean.vp_remote_owned":"on", "input_boolean.vp_control_enabled":"on",
+            "input_boolean.vp_control_paused":"off", "input_boolean.vp_calibration_hold":"off",
+            "automation.vp_regulate":"on", "sensor.vp_p1_status":"ok", "select.linked":"on",
+            "binary_sensor.vp_netverkoop_vrijgegeven":"off"})
+        for name, value in (("main_limit_a", 25), ("branch_limit_a", 16), ("charge_limit_w", 3200),
+                            ("discharge_limit_w", 3680), ("app_charge_limit_w", 3100),
+                            ("app_discharge_limit_w", 0)):
+            self.states["input_number.vp_"+name] = str(value)
+        for key, value, unit in (("soc_min", 10, "%"), ("soc_max", 100, "%"),
+                                 ("inverter_voltage", 229, "V"), ("charge_limit", 3400, "W"),
+                                 ("charge_ac_limit", 3500, "W"), ("discharge_limit", 3600, "W"),
+                                 ("discharge_ac_limit", 3500, "W")):
+            self.p.hw[key] = "sensor."+key
+            e[self.p.hw[key]] = entity(value, unit_of_measurement=unit)
+        for key in ("battery_fault", "battery_warning", "inverter_fault", "system_fault", "remote_active"):
+            self.p.hw[key] = "binary_sensor."+key
+            state = "on" if key == "remote_active" else "off"
+            e[self.p.hw[key]] = entity(state)
+            self.states[self.p.hw[key]] = state
+        self.p.entity = self.b.Panel.entity.__get__(self.p)
+        self.hass.states.get.side_effect = e.get
+        self.v.update(ts=now, tc=now, ack=0, ac=0, grid=800)
+        return types.SimpleNamespace(data=dict(old_state=entity(previous), new_state=e[self.b.MODE]))
+
+    def read_probe(self):
+        self.p.publish(self.t, self.v)
+        return self.report.call_args.args[1]["plan_probe"]
+
+    async def test_probe_records_all_manual_returns_even_inside_finish_lock(self):
+        for mode in ("NOM", "Stand-by", "Laden", "Verkopen", "Ontladen"):
+            with self.subTest(mode=mode):
+                event = self.probe_event(mode)
+                self.report.reset_mock()
+                async with self.p.lock:
+                    self.p.job = {"kind":"charge"} if mode=="Laden" else None
+                    self.p.on_mode_change(event)
+                    self.p.job = None
+                self.report.assert_not_called()
+                before = self.read_probe()
+                self.report.assert_called_once()
+                self.assertEqual(before["request"], dict(reason="automatisch", requested_at=iso(NOW-.1),
+                                                        triggered_at=iso(NOW-.2)))
+                evidence = before["transition"]
+                self.assertEqual(evidence["changed"], NOW-.2)
+                self.assertEqual(evidence["sampled_at"], NOW)
+                live = evidence["live"]
+                self.assertTrue(live["healthy"])
+                self.assertEqual(live["previous_mode"], mode)
+                self.assertEqual(live["previous_changed"], NOW-30)
+                self.assertEqual((live["charge_limit_w"], live["discharge_limit_w"]), (3100,3500))
+                self.assertEqual(live["minimum_pct"], 15)
+                self.assertNotIn("private", str(before))
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_probe_retains_first_valid_sample_and_clears_it_on_session_or_mode_change(self):
+        event = self.probe_event()
+        self.p.on_mode_change(event)
+        self.v["ta"] = self.t-1
+        first = self.read_probe()["transition"]
+        self.assertFalse(first["live"]["healthy"])
+        self.assertTrue(first["live"]["waiting_for_meters"])
+        self.t += .8
+        self.v["ta"] = self.t
+        second = self.read_probe()["transition"]
+        self.assertTrue(second["live"]["healthy"])
+        self.assertFalse(first["live"]["healthy"])
+        self.v["ac"] = 1000
+        self.assertEqual(self.read_probe()["transition"]["live"]["ac_w"], 0)
+        self.t += 12
+        self.assertEqual(self.read_probe()["transition"], second)
+        self.states["input_text.vp_plan_session"] = iso(self.t)
+        self.assertIsNone(self.read_probe()["transition"])
+        event = self.probe_event()
+        self.p.on_mode_change(event)
+        self.assertIsNotNone(self.read_probe()["transition"])
+        self.mode = self.entities[self.b.MODE].state = "Laden"
+        self.assertIsNone(self.read_probe()["transition"])
+
+    def test_probe_refuses_bad_inputs_and_cannot_repair_its_sample_after_five_seconds(self):
+        for key, value in (("sensor.vp_voltage", "201"), ("sensor.vp_grid_current", "0"),
+                           ("sensor.inverter_voltage", "254"), ("sensor.charge_ac_limit", "-1"),
+                           ("sensor.discharge_limit", "unavailable"), ("binary_sensor.remote_active", "off"),
+                           ("binary_sensor.battery_warning", "on"), ("sensor.soc_min", "101"),
+                           ("sensor.soc_max", "0"), ("select.linked", "auto"), ("number.linked", "unknown")):
+            with self.subTest(entity=key):
+                event = self.probe_event()
+                self.p.on_mode_change(event)
+                self.entities[key].state = value
+                sample = self.read_probe()["transition"]
+                self.assertFalse(sample["live"]["healthy"])
+        self.t += 4.8
+        self.entities["number.linked"].state = "0"
+        self.assertEqual(self.read_probe()["transition"], sample)
+        self.assertIsNone(self.p.return_to_auto_ts)
+        self.assertIsNone(self.p.nom_return_from_ts)
+
+    def test_probe_applies_zero_limit_only_in_its_own_direction(self):
+        for key, allowed, blocked in (
+                ("charge_ac_limit", "discharge_limit_w", "charge_limit_w"),
+                ("discharge_limit", "charge_limit_w", "discharge_limit_w")):
+            self.p.on_mode_change(self.probe_event())
+            self.entities["sensor."+key].state = "0"
+            live = self.read_probe()["transition"]["live"]
+            self.assertTrue(live["healthy"])
+            self.assertEqual(live[blocked], 0)
+            self.assertGreater(live[allowed], 0)
+        self.p.on_mode_change(self.probe_event())
+        self.entities["sensor.charge_limit"].state = self.entities["sensor.discharge_limit"].state = "0"
+        self.assertFalse(self.read_probe()["transition"]["live"]["healthy"])
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_probe_optional_ac_limits_never_replace_bms_or_a_linked_limit(self):
+        self.p.on_mode_change(self.probe_event())
+        self.p.hw.pop("discharge_ac_limit")
+        self.p.hw["charge_ac_limit"] = None
+        live = self.read_probe()["transition"]["live"]
+        self.assertTrue(live["healthy"])
+        self.assertEqual((live["charge_limit_w"], live["discharge_limit_w"]), (3100, 3600))
+        for key in ("charge_limit", "discharge_limit", "charge_ac_limit", "discharge_ac_limit"):
+            self.p.on_mode_change(self.probe_event())
+            self.entities["sensor."+key].state = "unavailable"
+            self.assertFalse(self.read_probe()["transition"]["live"]["healthy"], key)
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_probe_respects_phase_settings_fuse_and_real_measured_headroom(self):
+        event = self.probe_event()
+        self.p.on_mode_change(event)
+        self.states["input_number.vp_main_limit_a"] = "40"
+        self.v.update(grid=5000, ac=0)
+        self.entities["sensor.vp_grid_current"].state = str(5000/230)
+        sample = self.read_probe()["transition"]["live"]
+        self.assertTrue(sample["healthy"])
+        self.assertEqual(sample["charge_limit_w"], 630)  # (25 - 0.5) * 230 - 5000, in 10 W steps
+        event = self.probe_event()
+        self.p.on_mode_change(event)
+        self.states["input_number.vp_branch_limit_a"] = "6"
+        sample = self.read_probe()["transition"]["live"]
+        self.assertEqual(sample["discharge_limit_w"], 1370)
+        for blocked in ("input_boolean.vp_calibration_hold", "input_boolean.vp_control_paused",
+                        "binary_sensor.vp_netverkoop_vrijgegeven"):
+            self.p.on_mode_change(self.probe_event())
+            self.states[blocked] = "on"
+            self.assertFalse(self.read_probe()["transition"]["live"]["healthy"])
+        self.p.on_mode_change(self.probe_event())
+        self.entities["number.linked"].attributes["opstartbeveiliging"] = True
+        self.assertFalse(self.read_probe()["transition"]["live"]["healthy"])
+        self.p.on_mode_change(self.probe_event())
+        self.entities["number.linked"].attributes["step"] = True
+        self.assertFalse(self.read_probe()["transition"]["live"]["healthy"])
+        self.p.on_mode_change(self.probe_event())
+        self.p.ev_status = lambda now, v: (400, "EV")
+        self.assertTrue(self.read_probe()["transition"]["live"]["ev_hold"])
+        self.assertFalse(self.read_probe()["transition"]["live"]["healthy"])
+
+    def test_probe_cannot_refresh_real_operation_on_diagnostic_error(self):
+        event = self.probe_event()
+        self.p.on_mode_change(event)
+        self.entities["sensor.vp_voltage"].attributes["source_reported_ts"] = NOW-5
+        self.assertFalse(self.read_probe()["transition"]["live"]["healthy"])
+        self.entities["sensor.vp_regelstatus"].attributes["last_plan_request"]["reason"] = "secret"
+        self.assertIsNone(self.read_probe()["request"])
+        with patch.object(self.p, "_plan_probe", side_effect=RuntimeError("diagnostic")):
+            self.p.publish(self.t, self.v)
+        a = self.report.call_args.args[1]
+        self.assertNotIn("plan_probe", a)
+        self.assertFalse(a["active"])
+        self.assertIsNone(a["return_to_auto_ts"])
+        self.hass.services.async_call.assert_not_awaited()
+
+    def nom_exit_event(self):
+        self.nom_writer()
+        self.p.hw.update(remote_active="binary_sensor.remote", writer_select="select.linked", remote_option="on")
+        self.states.update({"input_boolean.vp_remote_owned": "on", "binary_sensor.remote": "on", "select.linked": "on"})
+        def state(mode, when):
+            return types.SimpleNamespace(state=mode, attributes={}, last_changed=datetime.fromtimestamp(when, UTC))
+        old, new = state("NOM", self.t-30.375), state("Automatisch", self.t-.125)
+        self.mode = new.state
+        original = self.p.entity
+        self.p.entity = lambda entity: new if entity == self.b.MODE and not new.attributes.get("restored") else (
+            None if entity == self.b.MODE else original(entity))
+        return types.SimpleNamespace(data={"old_state": old, "new_state": new})
+
+    def nom_markers(self):
+        attrs = self.report.call_args.args[1]
+        return attrs["nom_return_from_ts"], attrs["return_to_auto_ts"]
+
+    async def test_nom_exit_publishes_immediately_and_expires_from_event_not_heartbeat(self):
+        event = self.nom_exit_event()
+        expected = (self.t-30.375, self.t-.125)
+        self.p.on_mode_change(event)
+        self.assertEqual(self.nom_markers(), expected)
+        self.assertFalse(self.report.call_args.args[1]["active"])
+        self.t += 4.874
+        await self.p.tick(None)
+        self.assertEqual(self.nom_markers(), expected)
+        self.t = expected[1]+5
+        await self.p.tick(None)
+        self.assertEqual(self.nom_markers(), (None, None))
+        self.p.on_mode_change(event)
+        self.assertEqual(self.nom_markers(), (None, None))
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_nom_exit_rejects_restored_stale_and_indirect_events(self):
+        event = self.nom_exit_event()
+        old, new = event.data["old_state"], event.data["new_state"]
+        for prior in (None, types.SimpleNamespace(**{**vars(old), "state": "Ontladen"}),
+                      types.SimpleNamespace(**{**vars(old), "attributes": {"restored": True}}),
+                      types.SimpleNamespace(**{**vars(old), "last_changed": new.last_changed})):
+            self.p.on_mode_change(types.SimpleNamespace(data={"old_state": prior, "new_state": new}))
+        for current in (None, types.SimpleNamespace(**vars(new))):
+            self.p.on_mode_change(types.SimpleNamespace(data={"old_state": old, "new_state": current}))
+        new.attributes["restored"] = True
+        self.p.on_mode_change(event)
+        del new.attributes["restored"]
+        self.t -= 1
+        self.p.on_mode_change(event)
+        self.report.assert_not_called()
+        self.assertIsNone(self.p.nom_return_from_ts)
+        self.assertIsNone(self.p.return_to_auto_ts)
+
+    async def test_nom_exit_forgets_both_markers_on_safety_or_ownership_loss(self):
+        for key, broken in (("input_boolean.vp_remote_owned", "off"), ("binary_sensor.remote", "off"),
+                            ("select.linked", "auto"), ("sensor.vp_p1_status", "unknown"), (None, False)):
+            with self.subTest(key=key):
+                event = self.nom_exit_event()
+                self.p.on_mode_change(event)
+                self.assertEqual(self.nom_markers(), (self.t-30.375, self.t-.125))
+                if key:
+                    self.states[key] = broken
+                else:
+                    self.v["healthy"] = broken
+                await self.p.tick(None)
+                self.assertEqual(self.nom_markers(), (None, None))
+                self.p.on_mode_change(event)
+                self.assertEqual(self.nom_markers(), (None, None))
+                self.v["healthy"] = True
+                self.t += .25
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_nom_exit_never_survives_another_mode_or_job(self):
+        event = self.nom_exit_event()
+        self.p.on_mode_change(event)
+        self.mode = "Stand-by"
+        self.p.on_mode_change(types.SimpleNamespace(data={"old_state": event.data["new_state"],
+                                                       "new_state": types.SimpleNamespace(state=self.mode)}))
+        self.assertEqual(self.nom_markers(), (None, None))
+        event = self.nom_exit_event()
+        self.p.on_mode_change(event)
+        await self.call(kind="charge", source="mixed", minutes=1)
+        self.assertEqual(self.nom_markers(), (None, None))
+        self.p.on_mode_change(event)
+        self.assertEqual(self.nom_markers(), (None, None))
+        await self.call(action="stop")
+        self.assertEqual(self.nom_markers(), (None, self.t))
+
     def boot_panel(self):
         self.hass.is_running = False
         entry = self.p.entry
@@ -627,7 +990,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             "soc_min", "soc_max", "remote_active", "battery_fault", "battery_warning", "inverter_fault", "system_fault")}
         self.hass.config_entries.async_get_entry.return_value = entry
         self.hass.config_entries.async_update_entry.side_effect = lambda e,data:setattr(e,"data",data)
-        p = self.b.Panel(self.hass, entry)
+        p = self.b.Panel(self.hass, entry, self.report)
         self.b.er.async_get.return_value.async_get_entity_id.return_value = "status"
         self.states.update({"soc_min":"10", "soc_max":"100", "status":"gereed", "remote_active":"on",
                             "input_boolean.vp_control_enabled":"on", "input_boolean.vp_control_paused":"off",
@@ -652,7 +1015,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         p.sample = lambda k,*args: (self.readings[k], self.t-1)
         self.assertFalse(p.snapshot(self.t)["idle"])
         self.hass.is_running = True
-        self.assertIsNone(self.b.Panel(self.hass, p.entry).recovery.startup_at)
+        self.assertIsNone(self.b.Panel(self.hass, p.entry, self.report).recovery.startup_at)
 
     async def test_boot_persists_only_deadline_after_setup_until_recovered(self):
         p = self.boot_panel()
@@ -673,7 +1036,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             await p.tick(None)
         self.assertEqual(p.entry.data, {**initial, self.b.WAIT_LIMIT:Q+1800})
         update.assert_called_once()
-        fresh = self.b.Panel(self.hass, p.entry)
+        fresh = self.b.Panel(self.hass, p.entry, self.report)
         self.assertIsNone(fresh.job)
         self.assertIsNone(fresh.recovery.deadline)
         self.assertEqual(fresh.recovery.wait_limit, Q+1800)
@@ -689,14 +1052,14 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.t += 1
         self.v.update(soc=20.4, rows=[])
         await self.p.tick(None)
-        attrs = self.hass.states.async_set.call_args.args[2]
+        attrs = self.report.call_args.args[1]
         self.assertIs(attrs["peak_allowed"], True)
         self.assertFalse(attrs["enabled"])
         self.assertEqual((attrs["peak_floor_pct"], attrs["peak_resume_pct"]), (20, 21))
         self.t += 1
         self.v.update(soc=20, rows=rows())
         await self.p.tick(None)
-        attrs = self.hass.states.async_set.call_args.args[2]
+        attrs = self.report.call_args.args[1]
         self.assertIs(attrs["peak_allowed"], False)
         self.assertIn("21%", attrs["peak_reason"])
         self.assertEqual(attrs["minimum_pct"], 15)
@@ -711,7 +1074,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         await self.p.tick(None)
         self.v.update(soc=14.4)
         await self.call(action="settings", peak_floor_pct=24)
-        attrs = self.hass.states.async_set.call_args.args[2]
+        attrs = self.report.call_args.args[1]
         self.assertEqual(attrs["recovery_w"], 620)
         self.assertEqual(attrs["peak_resume_pct"], 25)
         self.assertIs(attrs["peak_allowed"], False)
@@ -731,7 +1094,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.p.job)
         self.assertEqual(self.mode, "Automatisch")
         self.assertIn("laadpaalvoorrang", self.p.final["reason"])
-        status = self.hass.states.async_set.call_args.args[-1]
+        status = self.report.call_args.args[-1]
         self.assertEqual(status["ev_limit_w"], 1380)
         self.assertEqual(status["return_to_auto_ts"], self.t)
         self.assertFalse(status["peak_allowed"])
@@ -753,7 +1116,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.mode,"Automatisch")
         self.assertFalse(self.p.job)
         self.assertEqual(self.p.final["reason"],"Laaddoel bereikt")
-        self.assertIsNone(self.b.Panel(self.hass,self.p.entry).job)
+        self.assertIsNone(self.b.Panel(self.hass,self.p.entry,self.report).job)
 
     async def test_change_stop_deadline_and_interruption(self):
         await self.call(kind="charge",source="solar",minutes=4)
@@ -788,7 +1151,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.mode,"Automatisch")
 
     async def test_sale_option_is_added_only_for_an_accepted_request(self):
-        options = ["Automatisch", "Laden", "Ontladen", "Stand-by"]
+        options = ["Automatisch", "Laden", "Ontladen", "Stand-by", "NOM"]
         selector = types.SimpleNamespace(state=self.mode, attributes={"options":options})
         self.p.entity = lambda name: selector if name == self.b.MODE else None
         data = dict(kind="sell", source="fixed", power_w=500, minutes=2, override=True)
@@ -814,6 +1177,23 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.services.async_call.await_count, 2)
         self.assertEqual(self.p.sale_attempts["accepted"], 1)
 
+    async def test_sale_preserves_previous_yaml_options_until_restart_and_rejects_unknown_options(self):
+        old = ["Automatisch", "Laden", "Ontladen", "Stand-by"]
+        selector = types.SimpleNamespace(state=self.mode, attributes={"options": old + ["Unknown"]})
+        self.p.entity = lambda name: selector if name == self.b.MODE else None
+        with self.assertRaises(RuntimeError):
+            await self.p.mode("Verkopen")
+        self.hass.services.async_call.assert_not_awaited()
+        selector.attributes["options"] = old
+        def handle(domain, service, payload, **kwargs):
+            if service == "set_options":
+                self.assertEqual(payload["options"], old + ["Verkopen"])
+            else:
+                self.change(domain, service, payload)
+        self.hass.services.async_call.side_effect = handle
+        await self.p.mode("Verkopen")
+        self.assertEqual(self.mode, "Verkopen")
+
     async def test_sale_waits_only_through_bounded_handover(self):
         await self.call(kind="sell",source="fixed",power_w=1000,minutes=25,override=True)
         self.p.last_progress=Q+899
@@ -836,7 +1216,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             self.t=NOW+n
             self.v.update(ta=self.t)
             await self.p.tick(None)
-        attrs=lambda:self.hass.states.async_set.call_args.args[2]
+        attrs=lambda:self.report.call_args.args[1]
         self.assertEqual(attrs()["recovery_w"],800)
         self.states["sensor.vp_p1_status"]="ok"
         self.v.update(soc=14.8,ack=800,ack_target=15.2)
@@ -892,7 +1272,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         await self.call(**base)
         self.assertEqual(self.p.job["target_pct"],16)
         self.assertEqual(self.p.job["stop_pct"],15.6)
-        attrs = self.hass.states.async_set.call_args.args[2]
+        attrs = self.report.call_args.args[1]
         self.assertEqual(attrs["status_text"], "Laden tot 15,6%")
         self.assertEqual((attrs["stop_pct"],attrs["target_pct"]), (15.6,16))
         for n in range(1,13):
@@ -938,7 +1318,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("doel bevestigd" in self.p.notice,expected=="exact")
 
     async def test_manual_pair_respects_maximum_source_and_earliest_limit(self):
-        attrs = lambda: self.hass.states.async_set.call_args.args[2]
+        attrs = lambda: self.report.call_args.args[1]
         args = dict(kind="charge", power_w=3200, minutes=15, stop_pct=79.6, target_pct=80,
                     quarter_end=True, energy_kwh=.01)
         for high in (None, 101, 15, True, float("nan")):
@@ -1185,7 +1565,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             previous = measured
             if delta == 46:
                 break
-            a = self.hass.states.async_set.call_args.args[2]
+            a = self.report.call_args.args[1]
             self.assertTrue(a["active"])
             self.assertEqual(a["capacity_kwh"], 8)
             self.assertEqual(a["session_started_ts"], Q-158)
@@ -1236,7 +1616,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         await self.call(kind="charge", source="mixed", minutes=5)
         self.assertEqual(self.p.job["session_count"], 1)
         self.assertEqual(self.p.job["session_kwh"], 0)
-        self.assertFalse(self.b.Panel(self.hass,self.p.entry).final)
+        self.assertFalse(self.b.Panel(self.hass,self.p.entry,self.report).final)
 
     async def test_pending_cost_can_be_completed_after_stop_without_restarting(self):
         self.states["input_select.vp_price_source"] = "A"
@@ -1256,10 +1636,10 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
     async def test_short_return_marker_before_and_after_stop(self):
         for cmd in (dict(kind="charge",source="mixed"),dict(kind="sell",source="solar")):
             await self.call(**cmd,minutes=5)
-            attrs = lambda:self.hass.states.async_set.call_args.args[2]
+            attrs = lambda:self.report.call_args.args[1]
             self.assertIsNone(attrs()["return_to_auto_ts"])
             await self.call(action="stop")
-            before = self.hass.states.async_set.call_args_list[-2].args[2]
+            before = self.report.call_args_list[-2].args[1]
             self.assertTrue(before["active"])
             self.assertEqual(before["until_ts"],0)
             self.assertEqual(before["return_to_auto_ts"],self.t)
@@ -1304,12 +1684,12 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.target=types.SimpleNamespace(state="15.2", last_reported=datetime.fromtimestamp(NOW,UTC),
                                           attributes={"unit_of_measurement":"%"})
         self.p.entity=lambda eid: self.target if eid == "sensor.renamed" else None
-        return lambda:self.hass.states.async_set.call_args.args[2]
+        return lambda:self.report.call_args.args[1]
 
     async def test_shadow_diagnostics_do_not_mutate_manual_request_or_meter(self):
         status=self.setup_diagnostics()
         await self.call(kind="charge",source="mixed",power_w=800,target_pct=15.2,minutes=10)
-        self.hass.states.async_set.reset_mock()
+        self.report.reset_mock()
         for n, level in enumerate((-798, -16, -15, -780),1):
             await self.sample(NOW+n, ac=level)
             attrs = status()
@@ -1319,7 +1699,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attrs["charge_dips"]["resumed"],1)
         self.assertEqual(attrs["actual_w"],780)
         self.assertAlmostEqual(self.p.meter.energy,(798+780)/7200000)
-        self.assertEqual(self.hass.states.async_set.call_count,4)
+        self.assertEqual(self.report.call_count,4)
         self.assertEqual(self.hass.services.async_call.await_count,1)
         self.assertEqual(self.mode,"Laden")
         await self.sample(NOW+5, ac=-12)
@@ -1560,7 +1940,7 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((dips["count"], dips["resumed"]), (1, 1))
         self.assertEqual(dips["last"]["duration_s"], 2)
         self.assertEqual(dips["last"]["context"], "planned")
-        self.assertEqual(self.hass.states.async_set.call_count, 7)
+        self.assertEqual(self.report.call_count, 7)
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_shadow_rejects_crossed_targets_then_observes_new_recovery(self):

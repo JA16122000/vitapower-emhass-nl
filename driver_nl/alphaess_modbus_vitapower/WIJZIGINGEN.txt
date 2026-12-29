@@ -1,5 +1,5 @@
-VitaPower NL 0.6.19 voor Home Assistant
-28 december 2026
+VitaPower NL 0.6.22 voor Home Assistant
+December 2026
 
 Deze lokale driver is een door VitaPower met EMHASS NL onderhouden
 afgeleide van de AlphaESS VitaPower Modbus-integratie. De eigen en de
@@ -12,6 +12,13 @@ Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d
 Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
 de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
 ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Aanpassingen in 0.6.22
+- De handmatige stand NOM volgt de huisvraag en het gemeten overschot.
+  De driver controleert vóór het schrijven opnieuw de beschikbare ruimte,
+  de laadgrenzen en de meettijden. Bij een wisseling van richting wacht hij
+  eerst op een bevestigde nulstand en nieuwe metingen van fysieke rust.
+- Het attribuut nom_supported geeft aan dat de driver NOM ondersteunt.
 
 Aanpassingen in 0.6.19
 - De diagnose van extra registermetingen onderscheidt leesproblemen,

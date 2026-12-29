@@ -110,21 +110,19 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
     def setUpClass(cls):
         cls.package, cls.flow = _load_component()
 
+
     async def test_active_profile_is_revoked_synchronously_on_renamed_status_sensor(self):
         hass = Mock()
-        entry = types.SimpleNamespace(entry_id="instance", data={"installation_mode": "guided"})
-        registry = Mock()
-        registry.async_get_entity_id.return_value = "sensor.renamed_status"
-        hass.states.get.return_value = types.SimpleNamespace(state="gereed", attributes={
-            "confirmed_profile": "fixed_8", "summary": "installatie"})
+        entity = Mock()
+        entry = types.SimpleNamespace(entry_id="instance", data={"installation_mode":"guided"},
+                runtime_data={"confirmed_profile":"fixed_8", "status_entity":entity})
         hass.config_entries.async_update_entry.side_effect = lambda old, *, data: setattr(old, "data", data)
-        with patch.object(self.package.er, "async_get", return_value=registry):
-            revision = self.package.async_invalidate_profile(hass, entry)
+        revision = self.package.async_invalidate_profile(hass, entry)
         self.assertTrue(entry.data["profile_change_pending"])
         self.assertEqual(entry.data["profile_revision"], revision)
-        registry.async_get_entity_id.assert_called_once_with("sensor", "vitapower_setup", "instance_installation_status")
-        hass.states.async_set.assert_called_once_with("sensor.renamed_status", "wachten",
-            {"confirmed_profile": None, "summary": "De installatiehulp verwerkt de profielwijziging."})
+        self.assertIsNone(entry.runtime_data["confirmed_profile"])
+        entity.async_write_ha_state.assert_called_once()
+        hass.states.async_set.assert_not_called()
 
     async def test_queued_sensor_write_cannot_republish_a_profile_from_an_older_snapshot(self):
         if HAS_CORE:
@@ -170,12 +168,12 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
                 hass.states.is_state.side_effect = lambda name, value: (
                     "off" if name.endswith("vp_control_enabled") else owned) == value
                 with patch.object(self.package, "async_track_state_change_event", return_value=lambda: None):
-                    await self.package.async_setup_entry(hass, entry)
+                    await self.package._async_sync_settings(hass, entry)
                 hass.services.async_call.assert_not_awaited()
                 hass.config_entries.async_update_entry.assert_not_called()
         hass.states.is_state.side_effect = lambda _name, value: value == "off"
         with patch.object(self.package, "async_track_state_change_event", return_value=lambda: None):
-            await self.package.async_setup_entry(hass, entry)
+            await self.package._async_sync_settings(hass, entry)
         hass.services.async_call.assert_awaited_once_with(
             "input_select", "select_option", {"entity_id": "input_select.vp_price_source", "option": "Tibber (EUR)"},
             blocking=True)
@@ -217,111 +215,113 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.wiz._abort_if_unique_id_configured = Mock()
         self.enterContext(patch.object(self.flow.er, "async_get", return_value=self.hass.registry))
 
-    async def test_new_setup_requests_beta_visibility_without_enabling_beta_installation(self):
-        form = await self.wiz.async_step_user()
-        fields = form["data_schema"].schema
-        default = next(k.default for k in fields if str(k) == "auto_update_enabled")
-        self.assertIs(default() if callable(default) else default, True)
-        self.assertEqual(fields["show_beta_releases"].config["options"], ["yes", "no"])
-        for params in ({}, {"show_beta_releases": True}, {"show_beta_releases": "maybe"}):
-            result = await self.wiz.async_step_user({"route": "status", **params})
-            self.assertEqual(result["errors"], {"show_beta_releases": "choose_beta_visibility"})
-        for auto in (True, False):
-            for visible in ("yes", "no"):
-                result = await self.wiz.async_step_user(
-                    {"route": "status", "auto_update_enabled": auto, "show_beta_releases": visible})
-                self.assertEqual(result["data"], {
-                    "auto_update_enabled": auto, "show_beta_releases": visible == "yes"})
+
+    def _manual(self, values=None):
+        """The test, acting as owner, merges only the settings the wizard displayed."""
+        import re
+        import yaml
+        if values is None:
+            text = self.wiz.review["instructions"]
+        else:
+            text = self.flow.preview_settings(self.root,values)["instructions"]
+
+        def merge(old, new):
+            for key, value in new.items():
+                if isinstance(value,dict) and isinstance(old.get(key),dict) and key not in ("export_price",):
+                    merge(old[key],value)
+                else:
+                    old[key]=value
+        for path,lang,part in re.findall(r"\*\*([^*]+)\*\*\n\n```(json|yaml)\n(.*?)\n```",text,flags=re.S):
+            target = self.root/path
+            template = target if target.exists() else self.root / "planner/config.example.json"
+            contents = json.loads(template.read_bytes()) if lang=="json" else yaml.safe_load(template.read_bytes())
+            patch_data = json.loads(part) if lang=="json" else yaml.safe_load(part)
+            if target.name=="prijsbronnen.yaml":
+                contents.update(patch_data)
+            else:
+                merge(contents,patch_data)
+            target.write_bytes((json.dumps(contents) if lang=="json" else yaml.safe_dump(contents)).encode())
+
+    def _guided(self):
+        data={"driver":{"read_only":False}, "installation_mode":"guided", "read_only":False}
+        entry=types.SimpleNamespace(data=data)
+        self.wiz.context["source"]="reconfigure"
+        self.wiz._get_reconfigure_entry=Mock(return_value=entry)
+        self.wiz.async_update_reload_and_abort=Mock(side_effect=lambda entry,data:dict(data=data))
+        return entry
+
+    def _snapshot(self):
+        return {p.relative_to(self.root):p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    async def test_hacs_controls_updates_and_review_has_no_installer(self):
+        menu=await self.wiz.async_step_user()
+        self.assertEqual(list(menu["data_schema"].schema),["route"])
+        self.assertFalse(hasattr(self.wiz,"async_step_install_beta"))
+        self.assertFalse(hasattr(self.wiz,"async_step_legacy_update"))
+        self.assertFalse(hasattr(self.flow,"async_install_emhass"))
+        result=await self.wiz.async_step_user({"route":"status"})
+        self.assertEqual(result["data"],{})
         self.hass.services.async_call.assert_not_awaited()
 
-    async def test_reconfigure_preserves_update_choices_and_absent_legacy_keys(self):
-        self.wiz.context["source"] = "reconfigure"
-        entry = types.SimpleNamespace(data={})
-        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
-        self.wiz.async_update_reload_and_abort = Mock()
-        for prefs in ({}, {"auto_update_prereleases": True},
-                      {"auto_update_enabled": False, "show_beta_releases": True}):
-            entry.data = prefs
-            form = await self.wiz.async_step_reconfigure()
-            self.assertEqual(set(form["data_schema"].schema), {"route"})
-            self.assertNotIn("install_beta", form["data_schema"].schema["route"].config["options"])
-            self.wiz._finish({"supplier": "test"})
-            self.assertEqual(self.wiz.async_update_reload_and_abort.call_args.kwargs["data"],
-                             {**prefs, "supplier": "test"})
-
-    @unittest.skipUnless(HAS_CORE, "Requires the Home Assistant config entry states")
-    async def test_legacy_guard_understands_real_core_entry_states(self):
-        from homeassistant.config_entries import ConfigEntryState
-        from custom_components.vitapower_setup.release_update import _driver_loaded
-        for state in ConfigEntryState:
-            entry = types.SimpleNamespace(state=state, disabled_by=None)
-            self.assertEqual(_driver_loaded(entry), state is ConfigEntryState.LOADED)
-            entry.disabled_by = "user"
-            self.assertFalse(_driver_loaded(entry))
-
-    async def test_legacy_action_requires_reconfiguration_review_and_fresh_confirmation(self):
-        self.wiz.context["source"] = "reconfigure"
-        manager = types.SimpleNamespace(busy=False, pending=None, restart_requested=False)
-        entry = types.SimpleNamespace(data={}, runtime_data={"release_updater": manager})
-        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
-        step = self.wiz.async_step_legacy_update
-        key = "update.original_driver"
-        with patch.object(self.wiz, "_legacy_candidate", AsyncMock(return_value=key)) as verify:
-            menu = await self.wiz.async_step_reconfigure()
-            self.assertIn("legacy_update", menu["data_schema"].schema["route"].config["options"])
-            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_changed")
-            form = await self.wiz.async_step_reconfigure({"route": "legacy_update"})
-            self.assertEqual(form["description_placeholders"]["entity_id"], key)
-            self.assertEqual((await step({"confirm": False}))["reason"], "legacy_cancelled")
-            await step()
-            manager.busy = True
-            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_changed")
-            manager.busy = False
-            await step()
-            verify.reset_mock()
-            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_disabled")
-            verify.assert_awaited_once_with(disable=key)
-            self.assertEqual((await step({"confirm": True}))["reason"], "legacy_changed")
-            verify.assert_awaited_once_with(disable=key)
+    async def test_read_only_is_integration_native_and_has_no_side_effects(self):
+        before = self._snapshot()
+        await self.wiz.async_step_user()
+        self.assertEqual((await self.wiz.async_step_user({"route":"read_only"}))["step_id"],"read_only")
+        probe = AsyncMock(return_value={"host":"192.168.1.10","read_only":True,"serial":"sample"})
+        active = Mock()
+        driver = _module(self.package.__name__+".driver", async_probe=probe, check_available=active)
+        with patch.dict(sys.modules,{driver.__name__:driver}):
+            for host in ("127.0.0.1","8.8.8.8","host","::1"):
+                result=await self.wiz.async_step_read_only({"host":host,"confirm":True})
+                self.assertIn("host",result["errors"])
+            await self.wiz.async_step_read_only({"host":"192.168.1.10","confirm":False})
+            probe.assert_not_awaited()
+            result=await self.wiz.async_step_read_only({"host":"192.168.1.10","confirm":True})
+            probe.assert_awaited_once_with(self.hass,"192.168.1.10",read_only=True,entry=None)
+            self.assertEqual(result["data"]["driver"],probe.return_value)
+            self.assertTrue(result["data"]["read_only"])
+            self.assertIsNone(result["data"]["confirmed_profile"])
+            active.side_effect=self.flow.HomeAssistantError("driver_conflict")
+            rejected=await self.wiz.async_step_driver({"host":"192.168.1.10","confirm":True})
+            self.assertEqual(rejected["errors"]["base"],"driver_conflict")
+            active.side_effect=None
+            probe.side_effect=self.flow.HomeAssistantError("private details")
+            failed=await self.wiz.async_step_driver({"host":"192.168.1.10","confirm":True})
+            self.assertEqual(failed["errors"]["base"],"cannot_connect")
+            self.assertNotIn("private details",repr(failed))
+        self.assertEqual(self._snapshot(),before)
         self.hass.services.async_call.assert_not_awaited()
-        self.assertEqual(entry.data, {})
 
-    async def test_beta_confirmation_is_bound_to_version_and_manager(self):
-        self.wiz.context["source"] = "reconfigure"
-        manager = types.SimpleNamespace(beta_offer={"tag_name": "2027.1.0b1"}, install_beta=AsyncMock(return_value=True))
-        entry = types.SimpleNamespace(data={}, runtime_data={"release_updater": manager})
-        self.wiz._get_reconfigure_entry = Mock(return_value=entry)
-        menu = await self.wiz.async_step_reconfigure()
-        self.assertIn("install_beta", menu["data_schema"].schema["route"].config["options"])
-        step = self.wiz.async_step_install_beta
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
-        with patch.object(self.wiz, "_installation_busy", return_value=True):
-            form = await self.wiz.async_step_reconfigure({"route": "install_beta"})
-        self.assertEqual(form["step_id"], "install_beta")
-        self.assertTrue(form["description_placeholders"]["release_url"].endswith("/2027.1.0b1"))
-        key, = form["data_schema"].schema
-        self.assertIs(key.default() if callable(key.default) else key.default, False)
-        self.assertEqual((await step({"confirm": False}))["reason"], "beta_cancelled")
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
-        await step()
-        manager.beta_offer["tag_name"] = "2027.1.0b2"
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
-        await step()
-        entry.runtime_data["release_updater"] = types.SimpleNamespace(beta_offer=manager.beta_offer)
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
-        entry.runtime_data["release_updater"] = manager
-        manager.install_beta.assert_not_awaited()
-        await step()
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_started")
-        manager.install_beta.assert_awaited_once_with("2027.1.0b2")
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_changed")
-        manager.install_beta.return_value = False
-        await step()
-        self.assertEqual((await step({"confirm": True}))["reason"], "beta_failed")
-        for missing in (None, {}, {"tag_name": "2027.1.0"}, {"tag_name": "other"}):
-            manager.beta_offer = missing
-            self.assertEqual((await step())["reason"], "beta_unavailable")
+    async def test_manual_configuration_examples_and_driver_consent_are_separate(self):
+        config=self.root/"configuration.yaml"
+        config.write_text("default_config: # keep",encoding="utf8")
+        before=self._snapshot()
+        await self.wiz.async_step_user()
+        guided=await self.wiz.async_step_user({"route":"guided"})
+        self.assertIn("packages:",guided["description_placeholders"]["yaml"])
+        self.assertNotIn("extra_module_url",guided["description_placeholders"]["yaml"])
+        self.assertEqual((await self.wiz.async_step_install({"confirm":True}))["step_id"],"driver")
+        probe=AsyncMock(return_value={"host":"192.168.1.10","read_only":False,"serial":"device"})
+        driver=_module(self.package.__name__+".driver",async_probe=probe,check_available=Mock())
+        with patch.dict(sys.modules,{driver.__name__:driver}):
+            result=await self.wiz.async_step_driver({"host":"192.168.1.10","confirm":False})
+            self.assertIn("confirm", result["errors"])
+            probe.assert_not_awaited()
+            result=await self.wiz.async_step_driver({"host":"192.168.1.10","confirm":True})
+            self.assertEqual(result["data"]["installation_mode"],"guided")
+            self.assertIsNone(result["data"]["confirmed_profile"])
+        self.assertEqual(self._snapshot(),before)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_readonly_emhass_availability_check(self):
+        self.hass.config.components={"hassio"}
+        with patch.object(self.flow, "async_emhass_status", AsyncMock(side_effect=["repository_missing","installed"])):
+            self.assertEqual((await self.wiz.async_step_planner())["step_id"], "emhass_source")
+            form=await self.wiz.async_step_emhass_source({"route":"inspect"})
+            self.assertEqual(form["step_id"],"emhass_retry")
+            ready=await self.wiz.async_step_emhass_retry({"route":"retry"})
+            self.assertEqual(ready["step_id"],"emhass_result")
+            self.assertEqual((await self.wiz.async_step_emhass_result({"route":"continue"}))["step_id"],"planner")
 
     async def test_peak_floor_default_edit_validation_and_monitor_only(self):
         self.wiz.edits["installation_profile"] = "fixed_8"
@@ -383,6 +383,8 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("session", rejected["errors"])
         samples[params["session"]].state = "on"
         await self.wiz.async_step_ev_priority(params)
+        self._guided()
+        self._manual()
         result = await self.wiz.async_step_review({"save": True})
         cfg = result["data"]["ev_priority"]
         self.assertEqual(cfg, {"session": params["session"], "power": params["power"],
@@ -430,8 +432,8 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_ev_shortcut_preserves_settings_and_checks_control_on_submit(self):
-        self.flow.apply_settings(self.root, {"installation_profile": "fixed_8"})
-        entry = types.SimpleNamespace(data={"installation_mode": "guided", "reserve": {"minimum_pct": 15}})
+        self._manual({"installation_profile": "fixed_8"})
+        entry = types.SimpleNamespace(data={"driver":{"read_only":False},"confirmed_profile":"fixed_8","installation_mode": "guided", "reserve": {"minimum_pct": 15}})
         self.wiz.context["source"] = "reconfigure"
         self.wiz._get_reconfigure_entry = Mock(return_value=entry)
         self.wiz.async_update_reload_and_abort = Mock()
@@ -472,7 +474,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
     async def test_planning_alongside_an_external_controller(self):
         await self.wiz.async_step_user()
         with patch.object(self.wiz, "_driver_busy", return_value=True):
-            step = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "shadow"})
+            step = await self.wiz.async_step_user({"route": "shadow"})
             self.assertEqual(step["step_id"], "monitor_meters")
             self.assertNotIn("confirmed", step["data_schema"].schema)
             self.assertNotIn("installation_profile", self.wiz.edits)
@@ -484,7 +486,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             self.hass.services.async_call.assert_not_awaited()
 
     async def test_observations_configure_without_physical_commands(self):
-        step = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "observations"})
+        step = await self.wiz.async_step_user({"route": "observations"})
         self.assertEqual(step["step_id"], "observations")
         chosen = {"battery": "sensor.selected_battery", "soh": "sensor.health", "limit_a": 11,
                   "charge_w": 800, "discharge_w": 800, "low_pct": 35, "high_pct": 70,
@@ -495,97 +497,8 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("soh", (await self.wiz.async_step_observations(chosen))["errors"])
         self.hass.registry.async_get.return_value = None
         result = await self.wiz.async_step_observations(chosen)
-        self.assertEqual(result["data"], {"observations": chosen,
-                                          "auto_update_enabled": True, "show_beta_releases": False})
+        self.assertEqual(result["data"], {"observations": chosen})
         self.hass.services.async_call.assert_not_awaited()
-
-    async def test_emhass_progress_and_consent(self):
-        self.hass.config.components = {"hassio"}
-        self.hass.async_create_task = asyncio.create_task
-        ready = asyncio.Event()
-
-        async def install(hass, *, confirmed):
-            self.assertIs(hass, self.hass)
-            self.assertIs(confirmed, True)
-            await ready.wait()
-            return "installed"
-
-        with patch.object(self.flow, "async_emhass_status", AsyncMock(return_value="repository_missing")) as status, \
-                patch.object(self.flow, "async_install_emhass", AsyncMock(side_effect=install)) as installer:
-            await self.wiz.async_step_user()
-            self.assertEqual((await self.wiz.async_step_user({"show_beta_releases": "no", "route": "status"}))["type"], "create_entry")
-            self.wiz.install_mode = "guided"
-            self.wiz.install_result = {"driver_backup": "backup-one"}
-            select = await self.wiz.async_step_installed({"next": "emhass"})
-            self.assertEqual(select["step_id"], "emhass_source")
-            status.assert_not_awaited()
-            self.assertEqual((await self.wiz.async_step_emhass_source({"route": "inspect"}))["step_id"], "emhass_confirm")
-            refused = await self.wiz.async_step_emhass_confirm({"confirm": False})
-            self.assertEqual(refused["errors"]["base"], "install_confirm")
-            installer.assert_not_awaited()
-            progress = await self.wiz.async_step_emhass_confirm({"confirm": True})
-            self.assertEqual(progress["step_id"], "emhass_install")
-            same = await self.wiz.async_step_emhass_confirm({"confirm": True})
-            self.assertIs(progress["progress_task"], same["progress_task"])
-            self.assertIs((await self.wiz.async_step_emhass_install())["progress_task"], progress["progress_task"])
-            ready.set()
-            await progress["progress_task"]
-            self.assertEqual((await self.wiz.async_step_emhass_install())["step_id"], "emhass_result")
-            result = await self.wiz.async_step_emhass_result()
-            self.assertEqual(result["description_placeholders"]["app"], "/hassio/addon/5b918bf2_emhass/info")
-            self.assertEqual((await self.wiz.async_step_emhass_result({"route": "continue"}))["step_id"], "installed")
-            entry = await self.wiz.async_step_installed({"next": "finish"})
-            self.assertEqual(entry["data"]["driver_backup"], "backup-one")
-            self.assertEqual(entry["data"]["installation_mode"], "guided")
-            installer.assert_awaited_once_with(self.hass, confirmed=True)
-            self.hass.services.async_call.assert_not_awaited()
-
-    async def test_emhass_retries_reinspect_and_keep_the_planner_context(self):
-        self.hass.config.components = {"hassio"}
-        self.hass.async_create_task = asyncio.create_task
-        with patch.object(self.flow, "async_emhass_status", AsyncMock(side_effect=[
-            "unsupported", "available", "alternative"])) as status, patch.object(
-                self.flow, "async_install_emhass", AsyncMock(return_value="unavailable")) as install:
-            self.wiz.edits = {"installation_profile": "fixed_8"}
-            self.assertEqual((await self.wiz.async_step_planner())["step_id"], "emhass_source")
-            retry = await self.wiz.async_step_emhass_source({"route": "inspect"})
-            self.assertEqual(retry["errors"]["base"], "emhass_unsupported")
-            confirm = await self.wiz.async_step_emhass_retry({"route": "retry"})
-            self.assertEqual(confirm["step_id"], "emhass_confirm")
-            install.assert_not_awaited()
-            result = await self.wiz.async_step_emhass_confirm({"confirm": True})
-            await result["progress_task"]
-            await self.wiz.async_step_emhass_install()
-            self.assertEqual((await self.wiz.async_step_emhass_result())["errors"]["base"], "emhass_unavailable")
-            already = await self.wiz.async_step_emhass_retry({"route": "retry"})
-            self.assertEqual(already["description_placeholders"]["app"], "/hassio/dashboard")
-            self.assertEqual((await self.wiz.async_step_emhass_result({"route": "continue"}))["step_id"], "planner")
-            self.assertEqual(self.wiz.edits["installation_profile"], "fixed_8")
-            self.assertEqual(status.await_count, 3)
-            self.assertEqual(install.await_count, 1)
-
-    async def test_external_emhass_skips_supervisor_and_preserves_existing_setup(self):
-        with patch.object(self.flow, "async_emhass_status", AsyncMock()) as status, \
-                patch.object(self.flow, "async_install_emhass", AsyncMock()) as install:
-            self.assertEqual((await self.wiz.async_step_planner())["step_id"], "planner")
-            self.hass.config.components = {"hassio"}
-            self.wiz.install_mode = "guided"
-            self.wiz.context["source"] = "reconfigure"
-            self.wiz._get_reconfigure_entry = Mock(return_value=types.SimpleNamespace(data={
-                "driver_backup": "keep", "supplier": "Tibber (EUR)"}))
-            self.wiz.async_update_reload_and_abort = Mock()
-            await self.wiz.async_step_installed({"next": "emhass"})
-            self.assertEqual((await self.wiz.async_step_emhass_source({"route": "existing"}))["step_id"], "installed")
-            await self.wiz.async_step_installed({"next": "finish"})
-            saved = self.wiz.async_update_reload_and_abort.call_args.kwargs["data"]
-            self.assertEqual(saved["driver_backup"], "keep")
-            self.assertEqual(saved["supplier"], "Tibber (EUR)")
-            self.assertEqual(saved["installation_mode"], "guided")
-            self.assertEqual((await self.wiz.async_step_planner())["step_id"], "emhass_source")
-            self.assertEqual((await self.wiz.async_step_emhass_source({"route": "existing"}))["step_id"], "planner")
-            install.assert_not_awaited()
-            status.assert_not_awaited()
-
 
     async def test_existing_package_shows_checks_and_status_only_entry(self):
         page = await self.wiz.async_step_user()
@@ -593,257 +506,26 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         text = page["description_placeholders"]["checks"].lower()
         for expected in ("emhass", "p1", "modbus"):
             self.assertIn(expected, text)
-        result = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "status"})
+        result = await self.wiz.async_step_user({"route": "status"})
         self.assertEqual(result["type"], "create_entry")
-        self.assertEqual(result["data"], {"auto_update_enabled": True, "show_beta_releases": False})
+        self.assertEqual(result["data"], {})
         self.hass.services.async_call.assert_not_awaited()
         self.assertFalse((self.root / "planner/config.json").exists())
 
     async def test_missing_release_can_still_add_status_without_writes(self):
         (self.root / "vitapower/leveranciers.yaml").unlink()
         await self.wiz.async_step_user()
-        page = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
+        page = await self.wiz.async_step_user({"route": "guided"})
         self.assertEqual(page["step_id"], "install")
         self.assertFalse((self.root / "vitapower/leveranciers.yaml").exists())
-        result = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "status"})
+        result = await self.wiz.async_step_user({"route": "status"})
         self.assertEqual(result["type"], "create_entry")
         self.hass.services.async_call.assert_not_awaited()
 
-    async def _fresh_marketplace(self, route):
-        shutil.rmtree(self.root / "vitapower")
-        shutil.rmtree(self.root / "planner")
-        (self.root / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
-        await self.wiz.async_step_user()
-        return await self.wiz.async_step_user({"show_beta_releases": "no", "route": route})
-
-    async def test_reader_places_only_dashboard_and_driver_and_pairs_once(self):
-        form = await self._fresh_marketplace("read_only")
-        self.assertEqual(form["step_id"], "read_only")
-        self.assertEqual(set(form["data_schema"].schema), {"host", "confirm"})
-        driver = self.root / "custom_components" / self.flow.DRIVER
-        self.assertFalse(driver.exists())
-        for address in ("127.0.0.1", "https://u:secret@host", "8.8.8.8", "10.0.0.5:502", ""):
-            invalid = await self.wiz.async_step_read_only({"host": address, "confirm": True})
-            self.assertEqual(invalid["errors"]["host"], "read_only_address")
-            self.assertNotIn("secret", repr(invalid))
-        host = "10.10.10.20"
-        invalid = await self.wiz.async_step_read_only({"host": host, "confirm": False})
-        self.assertIn("confirm", invalid["errors"])
-        self.assertFalse(driver.exists())
-        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
-        result = await self.wiz.async_step_read_only({"host": host, "confirm": True})
-        self.assertEqual(result["type"], "create_entry", result)
-        self.assertTrue(result["data"]["read_only"])
-        self.assertEqual(result["data"]["installation_mode"], "monitor")
-        self.assertTrue((driver / "manifest.json").is_file())
-        self.assertTrue((self.root / "vitapower-monitor.yaml").exists())
-        for directory in ("planner", "packages", "vitapower", "www"):
-            self.assertFalse((self.root / directory).exists())
-        self.assertNotIn("packages:", (self.root / "configuration.yaml").read_text())
-        entry = types.SimpleNamespace(data=result["data"])
-        entries = self.hass.config_entries
-        entries.async_update_entry.side_effect = lambda old, *, data: setattr(old, "data", data)
-        entries.flow.async_init = AsyncMock(return_value={"type": "create_entry"})
-        await self.package._async_pair_reader(self.hass, entry)
-        await self.package._async_pair_reader(self.hass, entry)
-        entries.flow.async_init.assert_awaited_once_with(
-            self.flow.DRIVER, context={"source": "import"},
-            data={"host": host, "port": 502, "unit_id": 85, "read_only": True})
-        self.assertNotIn("read_only_pending", entry.data)
-        self.assertIsNone(entry.data["read_only_error"])
-        self.hass.services.async_call.assert_not_awaited()
-
-    async def test_reader_respects_existing_entries_including_disabled_ones(self):
-        await self._fresh_marketplace("read_only")
-        self.hass.config_entries.async_entries.return_value = [types.SimpleNamespace(disabled_by="user")]
-        result = await self.wiz.async_step_read_only({"host": "10.10.10.10", "confirm": True})
-        self.assertEqual(result["reason"], "read_only_existing")
-        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
-        self.assertFalse((self.root / "custom_components").exists())
-
-    async def test_reader_declines_changed_or_unrecognised_driver(self):
-        await self._fresh_marketplace("read_only")
-        driver = self.root / "custom_components" / self.flow.DRIVER
-        driver.mkdir(parents=True)
-        (driver / "custom.py").write_bytes(b"preserve")
-        result = await self.wiz.async_step_read_only({"host": "10.10.10.10", "confirm": True})
-        self.assertEqual(result["reason"], "read_only_conflict")
-        self.assertEqual((driver / "custom.py").read_bytes(), b"preserve")
-        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
-        self.assertEqual((self.root / "configuration.yaml").read_bytes().splitlines(), [b"default_config:"])
-
-    async def test_reader_failure_is_actionable_and_never_downgrades_existing_control(self):
-        await self._fresh_marketplace("read_only")
-        result = await self.wiz.async_step_read_only({"host": "10.10.10.20", "confirm": True})
-        entry = types.SimpleNamespace(data=result["data"])
-        entries = self.hass.config_entries
-        entries.async_update_entry.side_effect = lambda old, *, data: setattr(old, "data", data)
-        entries.flow.async_init = AsyncMock(return_value={"type": "abort", "reason": "cannot_connect"})
-        await self.package._async_pair_reader(self.hass, entry)
-        report = self.flow.check_installation(self.hass, installation_mode="monitor", reader=entry.data)
-        self.assertIn("Opnieuw configureren", report["next_step"])
-        self.assertNotIn("10.10.10.20", repr(report))
-        self.assertNotIn("read_only_pending", entry.data)
-        entry.data["read_only_pending"] = "10.10.10.20"
-        entries.async_entries.return_value = [types.SimpleNamespace(data={}, state=types.SimpleNamespace(value="loaded"))]
-        await self.package._async_pair_reader(self.hass, entry)
-        entries.flow.async_init.assert_awaited_once()
-        self.assertEqual(entry.data["read_only_error"], "already_configured")
-        report = self.flow.check_installation(self.hass, installation_mode="monitor", reader=entry.data)
-        self.assertEqual(report["checks"][0]["status"], "wachten")
-        self.assertIsNone(report["confirmed_profile"])
-        self.hass.services.async_call.assert_not_awaited()
-
-    async def test_monitor_route_has_its_own_confirmation_and_only_installs_status_dashboard(self):
-        form = await self._fresh_marketplace("monitor")
-        self.assertEqual(form["errors"], {})
-        self.assertEqual(form["step_id"], "install")
-        self.assertIn("vitapower-monitor.yaml", form["description_placeholders"]["files"])
-        self.assertFalse((self.root / "vitapower-monitor.yaml").exists())
-        form = await self.wiz.async_step_install({"confirm": False})
-        self.assertEqual(form["errors"]["base"], "install_confirm")
-        completed = await self.wiz.async_step_install({"confirm": True})
-        self.assertEqual(completed["step_id"], "installed")
-        self.assertTrue((self.root / "vitapower-monitor.yaml").exists())
-        self.assertFalse((self.root / "packages").exists())
-        self.assertFalse((self.root / "planner").exists())
-        self.assertFalse((self.root / "custom_components" / self.flow.DRIVER).exists())
-        self.assertNotIn("packages:", (self.root / "configuration.yaml").read_text())
-        self.assertIn("vitapower-accu", (self.root / "configuration.yaml").read_text())
-        self.assertEqual((await self.wiz.async_step_installed({"next": "finish"}))["data"]["installation_mode"], "monitor")
-        self.hass.services.async_call.assert_not_awaited()
-
-    async def test_confirmed_full_install_gets_official_card_once(self):
-        form = await self._fresh_marketplace("guided")
-        self.assertIn("Statistics Graph", form["description_placeholders"]["scope"])
-        self.hass.config.components = {"marketplace"}
-        self.hass.data = {}
-        repo = types.SimpleNamespace(data=types.SimpleNamespace(
-            full_name="cataseven/Statistics-Graph-Chart-Card", installed=False), can_install=True)
-
-        async def complete_install():
-            repo.data.installed = True
-
-        repo.async_install_repository = AsyncMock(side_effect=complete_install)
-        manager = types.SimpleNamespace(repositories=types.SimpleNamespace(get_by_id=Mock(return_value=repo)),
-                                        warning_acceptances={})
-        self.hass.config_entries.async_entries.return_value = [types.SimpleNamespace(runtime_data=manager)]
-        dispatch = Mock()
-        modules = {
-            "homeassistant.components.marketplace.const": types.SimpleNamespace(SIGNAL_REPOSITORY_INSTALLED="installed"),
-            "homeassistant.components.marketplace.exceptions": types.SimpleNamespace(MarketplaceError=RuntimeError),
-            "homeassistant.helpers.dispatcher": types.SimpleNamespace(async_dispatcher_send=dispatch),
-        }
-        with patch.dict(sys.modules, modules):
-            self.assertFalse(await self.flow.async_prepare_statistics(self.hass))
-            repo.async_install_repository.assert_not_awaited()
-            manager.warning_acceptances = {"owner": True}
-            step = await self.wiz.async_step_install({"confirm": True})
-            self.assertEqual(step["step_id"], "installed")
-            self.assertTrue(await self.flow.async_prepare_statistics(self.hass))
-            repo.async_install_repository.assert_awaited_once()
-            dispatch.assert_called_once_with(self.hass, "installed", repo)
-            manager.repositories.get_by_id.assert_called_with("1034932856")
-
-    async def test_graph_dependency_preserves_existing_and_handles_missing_catalog(self):
-        self.hass.config.components = {"marketplace"}
-        self.hass.data = {}
-        repo = types.SimpleNamespace(data=types.SimpleNamespace(
-            full_name="cataseven/Statistics-Graph-Chart-Card", installed=True), can_install=False,
-            async_install_repository=AsyncMock())
-        lookup = Mock(return_value=repo)
-        manager = types.SimpleNamespace(repositories=types.SimpleNamespace(get_by_id=lookup), warning_acceptances={})
-        self.hass.config_entries.async_entries.return_value = [types.SimpleNamespace(runtime_data=manager)]
-        modules = {
-            "homeassistant.components.marketplace.const": types.SimpleNamespace(SIGNAL_REPOSITORY_INSTALLED="installed"),
-            "homeassistant.components.marketplace.exceptions": types.SimpleNamespace(MarketplaceError=RuntimeError),
-            "homeassistant.helpers.dispatcher": types.SimpleNamespace(async_dispatcher_send=Mock()),
-        }
-        with patch.dict(sys.modules, modules):
-            self.assertTrue(await self.flow.async_prepare_statistics(self.hass))
-            repo.async_install_repository.assert_not_awaited()
-            lookup.return_value = None
-            self.assertFalse(await self.flow.async_prepare_statistics(self.hass))
-            lookup.return_value = repo
-            repo.data.full_name = "another/card"
-            self.assertFalse(await self.flow.async_prepare_statistics(self.hass))
-            repo.async_install_repository.assert_not_awaited()
-
-    async def test_registration_conflict_leaves_fresh_configuration_and_assets_untouched(self):
-        form = await self._fresh_marketplace("guided")
-        self.assertEqual(form["errors"], {})
-        changed = "default_config:\n# local edit\n"
-        (self.root / "configuration.yaml").write_text(changed, encoding="utf-8")
-        rejected = await self.wiz.async_step_install({"confirm": True})
-        self.assertEqual(rejected["errors"]["base"], "install_conflict")
-        self.assertEqual((self.root / "configuration.yaml").read_text(), changed)
-        self.assertFalse((self.root / "vitapower-dashboard.yaml").exists())
-        self.assertFalse((self.root / "packages").exists())
-        self.hass.services.async_call.assert_not_awaited()
-
-    async def test_guided_install_driver_confirmation_recovery_and_preservation_of_entry_settings(self):
-        form = await self._fresh_marketplace("guided")
-        self.assertEqual(form["errors"], {})
-        self.assertIn("vitapower-dashboard.yaml", form["description_placeholders"]["files"])
-        completed = await self.wiz.async_step_install({"confirm": True})
-        self.assertEqual(completed["step_id"], "installed")
-        driver = self.root / "custom_components" / self.flow.DRIVER
-        self.assertFalse(driver.exists())
-        self.assertTrue((self.root / "vitapower-dashboard.yaml").exists())
-        # The payload may be placed first. A driver can only be installed after the site is confirmed.
-        self.assertEqual((await self.wiz.async_step_installed({"next": "driver"}))["step_id"], "installed")
-        self.flow.apply_settings(self.root, {"installation_profile": "fixed_8"})
-        self.wiz.before = self.flow.read_settings(self.root)
-        old = {"custom_setting": "preserved", "pending_helpers": {"input_number.vp_charge_limit_w": 300}}
-        for _ in range(2):
-            preview = await self.wiz.async_step_installed({"next": "driver"})
-            self.assertEqual(preview["step_id"], "driver")
-            self.assertEqual(preview["description_placeholders"]["state"], "afwezig")
-            self.assertFalse(driver.exists())
-            self.assertIn("base", (await self.wiz.async_step_driver({"confirm": False}))["errors"])
-            self.assertEqual((await self.wiz.async_step_driver({"back": True}))["step_id"], "installed")
-        await self.wiz.async_step_installed({"next": "driver"})
-        self.hass.states.is_state.side_effect = lambda key, value: key.endswith("remote_owned") and value == "on"
-        self.assertEqual((await self.wiz.async_step_driver({"confirm": True}))["errors"]["base"], "driver_busy")
-        self.assertFalse(driver.exists())
-        self.hass.states.is_state.side_effect = lambda *args: False
-        done = await self.wiz.async_step_driver({"confirm": True})
-        self.assertEqual(done["step_id"], "installed")
-        self.assertTrue((driver / "manifest.json").exists())
-        self.assertEqual((driver / "limits.py").read_bytes(),
-                         (ROOT / "driver_nl" / self.flow.DRIVER / "limits.py").read_bytes())
-        self.assertRegex(done["description_placeholders"]["recovery"], r"^[0-9a-f]{32}$")
-        restore = await self.wiz.async_step_installed({"next": "restore"})
-        self.assertEqual(restore["step_id"], "driver_restore")
-        await self.wiz.async_step_driver_restore({"confirm": True})
-        self.assertFalse(driver.exists())
-        self.wiz.context["source"] = "reconfigure"
-        self.wiz._get_reconfigure_entry = Mock(return_value=types.SimpleNamespace(data=old))
-        self.wiz.async_update_reload_and_abort = Mock()
-        await self.wiz.async_step_installed({"next": "finish"})
-        saved = self.wiz.async_update_reload_and_abort.call_args.kwargs["data"]
-        self.assertEqual(saved["installation_mode"], "guided")
-        self.assertEqual(saved["pending_helpers"], old["pending_helpers"])
-        self.assertEqual(saved["custom_setting"], "preserved")
-        self.hass.services.async_call.assert_not_awaited()
-
-    async def test_active_command_on_an_existing_driver_blocks_replacement(self):
-        self.wiz.install_mode = "guided"
-        eid = "binary_sensor.custom_dispatch_feedback"
-        self.hass.registry.entities = {eid: types.SimpleNamespace(
-            entity_id=eid, domain="binary_sensor", platform=self.flow.DRIVER, translation_key="dispatch_active",
-            unique_id="tower_dispatch_active", disabled_by=None)}
-        self.hass.states.get.side_effect = lambda key: types.SimpleNamespace(state="on", attributes={}) if key == eid else None
-        with patch.object(self.flow, "check_guarded_driver", return_value="0.4.0 standaard"), \
-                patch.object(self.flow, "install_guarded_driver") as install:
-            await self.wiz.async_step_installed({"next": "driver"})
-            form = await self.wiz.async_step_driver({"confirm": True})
-            self.assertEqual(form["errors"]["base"], "driver_busy")
-            install.assert_not_called()
-
     async def test_prevents_self_referential_meter_and_mixing_up_power(self):
+        self._guided()
         await self.wiz.async_step_user()
-        form = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
+        form = await self.wiz.async_step_user({"route": "guided"})
         self.assertEqual(form["step_id"], "installation_profile")
         meters = await self.wiz.async_step_installation_profile({
             "phases": "1", "inverters": "1", "modules": "0", "connection": "fixed"})
@@ -859,13 +541,13 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(guard=guard):
                 await self.wiz.async_step_user()
                 self.hass.states.is_state.side_effect = lambda key, value: key == guard and value == "on"
-                page = await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
+                page = await self.wiz.async_step_user({"route": "guided"})
                 self.assertEqual(page["errors"]["base"], "busy")
                 self.hass.services.async_call.assert_not_awaited()
 
     async def _to_review(self):
         await self.wiz.async_step_user()
-        await self.wiz.async_step_user({"show_beta_releases": "no", "route": "guided"})
+        await self.wiz.async_step_user({"route": "guided"})
         await self.wiz.async_step_installation_profile({
             "phases": "1", "inverters": "1", "modules": "1", "connection": "fixed"})
         self.assertEqual((await self.wiz.async_step_meters({}))["step_id"], "price")
@@ -925,36 +607,22 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.wiz.async_step_export(settings))["step_id"], "power")
             self.assertEqual(self.wiz.edits["planner"]["export_price"], {"mode": mode, **settings})
 
-    async def test_guided_hour_contract_waits_for_consent_and_writes_private_config(self):
-        review = await self._to_review()
-        self.assertEqual(review["step_id"], "review")
-        path = self.root / "planner/config.json"
-        original = (self.root / "vitapower/prijsbronnen.yaml").read_bytes()
-        self.assertFalse(path.exists())
-        self.assertNotIn("fake-private-token", str(review))
-        decline = await self.wiz.async_step_review({"save": False})
-        self.assertIn("base", decline["errors"])
-        self.assertFalse(path.exists())
-        self.assertEqual((self.root / "vitapower/prijsbronnen.yaml").read_bytes(), original)
-        self.hass.states.is_state.side_effect = lambda key, value: key.endswith("vp_remote_owned") and value == "on"
-        self.assertEqual((await self.wiz.async_step_review({"save": True}))["errors"]["base"], "busy")
-        self.assertFalse(path.exists())
-        self.hass.states.is_state.side_effect = lambda key, value: False
-        entry = await self.wiz.async_step_review({"save": True})
-        self.assertEqual(entry["type"], "create_entry")
-        self.assertNotIn("fake-private-token", repr(entry))
-        self.assertNotIn("fake-emhass-key", repr(entry))
-        cfg = json.loads(path.read_text())
-        self.assertEqual(cfg["model"]["installation_profile"], "fixed_8")
-        self.assertEqual(cfg["ha_token"], "fake-private-token")
-        self.assertEqual(cfg["load"]["hourly_w"], [450]*24)
-        self.assertEqual(cfg["pv"]["mode"], "no_pv")
-        self.assertEqual(path.stat().st_mode & 0o077, 0)
-        import yaml
-        profiles = yaml.safe_load((self.root / "vitapower/prijsbronnen.yaml").read_bytes())
-        self.assertIn("Zonneplan", profiles)
-        self.assertEqual(profiles["ANWB Energie"]["interval_minutes"], 60)
-        self.assertEqual(entry["data"]["pending_helpers"]["input_select.vp_price_source"], "ANWB Energie")
+
+    async def test_manual_guided_check_must_match_and_never_writes_files(self):
+        self._guided()
+        before=self._snapshot()
+        review=await self._to_review()
+        self.assertEqual(review["step_id"],"review")
+        self.assertNotIn("fake-private-token",str(review))
+        self.assertNotIn("fake-emhass-key",str(review))
+        self.assertEqual((await self.wiz.async_step_review({"save":True}))["errors"]["base"],"manual_changes")
+        self.assertEqual(before,self._snapshot())
+        self._manual()
+        after=self._snapshot()
+        done=await self.wiz.async_step_review({"save":True})
+        self.assertEqual(done["data"]["confirmed_profile"],"fixed_8")
+        self.assertEqual(done["data"]["pending_helpers"]["input_number.vp_charge_limit_w"],300)
+        self.assertEqual(after,self._snapshot())
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_unsupported_or_unknown_topology_offers_review_to_disable_control(self):
@@ -969,12 +637,11 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("0 W", review["description_placeholders"]["selections"])
                 self.assertEqual(self.wiz.edits["installation_profile"], "monitor_only")
         self.assertFalse((self.root / "planner/config.json").exists())
+        self._manual()
         await self.wiz.async_step_review({"save": True})
         self.wiz.before = self.flow.read_settings(self.root)
         self.assertEqual(self.wiz._stored_profile(), "monitor_only")
-        with patch.object(self.flow, "install_guarded_driver") as install:
-            self.assertEqual((await self.wiz.async_step_driver({"confirm": True}))["errors"]["base"], "profile_required")
-            install.assert_not_called()
+        self.assertEqual(self.flow.read_settings(self.root)["hardware"]["installation_profile"],"monitor_only")
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_solcast_forecasts_require_enabled_detail_sensors(self):
@@ -1129,6 +796,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
             await self.wiz.async_step_price({"supplier": "Zonneplan", "kind": "keep"})
             form = await self.wiz.async_step_planner({"pv_mode": "no_pv"})
             self.assertEqual(form["step_id"], "review")
+            self._manual()
             await self.wiz.async_step_review({"save": True})
         saved = self.flow.read_settings(self.root)
         self.assertEqual(saved["hardware"]["installation_profile"], "monitor_only")
@@ -1136,23 +804,6 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["planner"]["model"]["capacity_wh"], 4000)
         self.assertEqual(saved["planner"]["pv"]["mode"], "no_pv")
         self.hass.services.async_call.assert_not_awaited()
-
-    async def test_global_driver_change_veto_checks_enabled_entries_before_confirm(self):
-        self.flow.apply_settings(self.root, {"installation_profile": "fixed_8"})
-        self.wiz.before = self.flow.read_settings(self.root)
-        self.wiz.driver_state = "afwezig"
-        entries = [types.SimpleNamespace(entry_id=f"tower_{i}", source="user", disabled_by=None) for i in range(2)]
-        self.hass.config_entries.async_entries.return_value = entries
-        with patch.object(self.flow, "install_guarded_driver") as install:
-            result = await self.wiz.async_step_driver({"confirm": True})
-            self.assertEqual(result["errors"]["base"], "driver_multiple")
-            install.assert_not_called()
-        entries[1].disabled_by = "user"
-        self.assertFalse(self.wiz._multiple_driver_towers())
-        self.hass.registry.entities = {key: types.SimpleNamespace(
-            platform=self.flow.DRIVER, config_entry_id=entries[0].entry_id, device_id=key)
-            for key in ("device_a", "device_b")}
-        self.assertTrue(self.wiz._multiple_driver_towers())
 
     async def test_multiphase_evidence_is_live_and_belongs_to_selected_meter(self):
         from datetime import UTC, datetime, timedelta
@@ -1188,7 +839,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         later = path.read_bytes() + b"\n# Newly saved local changes\n"
         path.write_bytes(later)
         result = await self.wiz.async_step_review({"save": True})
-        self.assertEqual(result["errors"]["base"], "conflict")
+        self.assertEqual(result["errors"]["base"], "manual_changes")
         self.assertEqual(path.read_bytes(), later)
         self.assertFalse((self.root / "planner/config.json").exists())
 
@@ -1199,13 +850,13 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         path.write_text(json.dumps(cfg))
         await self.wiz.async_step_user()
         page = await self.wiz.async_step_planner({"emhass_url": "http://other-emhass.test:5000"})
-        self.assertEqual(page["errors"].get("emhass_token"), "new_token_required")
+        self.assertEqual(page["errors"].get("emhass_url"), "new_token_required")
         self.assertNotIn("previous-emhass-token", repr(page))
         self.assertEqual(json.loads(path.read_bytes()), cfg)
 
     async def test_meter_autosuggestions_require_one_unambiguous_tower(self):
         def device(eid, owner):
-            return types.SimpleNamespace(entity_id=eid, domain="sensor", platform="alphaess_modbus_vitapower",
+            return types.SimpleNamespace(entity_id=eid, domain="sensor", platform="vitapower_setup",
                     unique_id=owner + "_dispatch_power", translation_key="dispatch_power",
                     device_id=owner, config_entry_id=owner, disabled_by=None)
         items = {"sensor.renamed_power": device("sensor.renamed_power", "tower1")}
@@ -1226,7 +877,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         eid = "sensor.renamed_ac_voltage"
         battery = "sensor.battery_pack_voltage"
         def device(entity_id, key):
-            return types.SimpleNamespace(entity_id=entity_id, domain="sensor", platform="alphaess_modbus_vitapower",
+            return types.SimpleNamespace(entity_id=entity_id, domain="sensor", platform="vitapower_setup",
                                          translation_key=key, unique_id="tower_" + key, device_id="tower",
                                          config_entry_id="entry", disabled_by=None)
         items = {eid: device(eid, "grid_voltage"), battery: device(battery, "battery_voltage")}
@@ -1241,6 +892,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
                             for k in page["data_schema"].schema))
         page = await self.wiz.async_step_power({"inverter_voltage": eid})
         self.assertEqual(page["step_id"], "review")
+        self._manual()
         result = await self.wiz.async_step_review({"save": True})
         self.assertEqual(result["data"]["pending_helpers"], {})
         self.assertEqual(yaml.safe_load(path.read_bytes()), {**previous, "inverter_voltage": eid})
@@ -1285,3 +937,54 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         for secret in ("sample-password", "sample-token", "sample-query-key"):
             self.assertNotIn(secret, repr(suggestions))
             self.assertNotIn(secret, repr(result["description_placeholders"]))
+
+
+    async def test_driver_tower_check_excludes_local_cycle_and_observation_devices(self):
+        entry=types.SimpleNamespace(entry_id="tower", source="user",disabled_by=None)
+        self.hass.config_entries.async_entries.return_value=[entry]
+        def device(key, device_id):
+            return types.SimpleNamespace(platform=self.flow.DOMAIN,config_entry_id="tower",device_id=device_id,
+                         translation_key=key,domain="sensor",disabled_by=None,unique_id="abc_"+key)
+        self.hass.registry.entities={"sensor.one":device("state_of_charge","one"),
+            "sensor.cycle":device("ac_cycle_efficiency","cycle"),
+            "sensor.soc":device("soc_pct","observations")}
+        self.assertFalse(self.wiz._multiple_driver_towers())
+        self.hass.registry.entities["sensor.two"]=device("state_of_charge","two")
+        self.assertTrue(self.wiz._multiple_driver_towers())
+
+    async def test_monitor_route_never_edits_an_existing_configuration(self):
+        p=self.root/"configuration.yaml"
+        p.write_bytes(b"homeassistant: !include local.yaml\n")
+        before=self._snapshot()
+        await self.wiz.async_step_user()
+        preview=await self.wiz.async_step_user({"route":"monitor"})
+        self.assertNotIn("packages:",preview["description_placeholders"]["yaml"])
+        self.assertEqual((await self.wiz.async_step_install({"confirm": True}))["data"],{"installation_mode":"monitor"})
+        self.assertEqual(self._snapshot(),before)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_only_explicit_repairing_clears_legacy_hold_and_stale_helpers(self):
+        entry=self._guided()
+        existing={"release_update_pending":{"resume":True},"release_update_resume":True,
+                  "auto_update_enabled":True,"auto_update_prereleases":True,"show_beta_releases":True,
+                  "legacy_update_guard":"old","pending_helpers":{"input_number.vp_charge_limit_w":3000}}
+        entry.data.update(existing)
+        self.assertFalse(self.wiz._writable_driver())
+        observed=self.wiz._finish({"observations":{"grid":"sensor.meter"}})["data"]
+        for key,value in existing.items():
+            self.assertEqual(observed[key],value)
+        await self.wiz.async_step_user()
+        probe=AsyncMock(return_value={"host":"192.168.1.10","port":502,"unit_id":85,
+                                     "read_only":False,"serial":"device"})
+        driver=_module(self.package.__name__+".driver",async_probe=probe,check_available=Mock())
+        with patch.dict(sys.modules,{driver.__name__:driver}):
+            rejected=await self.wiz.async_step_driver({"host":"192.168.1.10","confirm":False})
+            self.assertIn("confirm",rejected["errors"])
+            self.assertTrue(entry.data["release_update_pending"])
+            saved=(await self.wiz.async_step_driver({"host":"192.168.1.10","confirm":True}))["data"]
+            probe.assert_awaited_once_with(self.hass,"192.168.1.10",read_only=False,entry=entry)
+        for key in existing.keys()-{"pending_helpers"}:
+            self.assertNotIn(key,saved)
+        self.assertEqual(saved["pending_helpers"],{})
+        self.assertIsNone(saved["confirmed_profile"])
+        self.hass.services.async_call.assert_not_awaited()

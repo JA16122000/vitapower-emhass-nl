@@ -1,0 +1,148 @@
+VitaPower NL 0.6.24 voor Home Assistant
+December 2026
+
+Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
+AlphaESS VitaPower Modbus-integratie. De code draait als onderdeel van
+vitapower_setup. Deze versie gebruikt één configuratie en eigen apparaten
+en entiteiten. De bestaande variant wordt niet geïnstalleerd, bijgewerkt
+of uitgeschakeld. Gebruik steeds één driver en één regelaar voor dezelfde
+accu. De keuze verandert de instellingen van de fabrikant niet.
+
+Oorspronkelijke bron: https://github.com/onsmam/HA-Alphaess-vitapower
+Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d5c987135a730438b934509ab3d1
+Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
+de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
+ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Aanpassingen in 0.6.22
+- De handmatige stand NOM volgt de huisvraag en het gemeten overschot.
+  De driver controleert vóór het schrijven opnieuw de beschikbare ruimte,
+  de laadgrenzen en de meettijden. Bij een wisseling van richting wacht hij
+  eerst op een bevestigde nulstand en nieuwe metingen van fysieke rust.
+- Het attribuut nom_supported geeft aan dat de driver NOM ondersteunt.
+
+Aanpassingen in 0.6.19
+- De diagnose van extra registermetingen onderscheidt leesproblemen,
+  onbruikbare waarden en interne fouten. Per opgevraagd registerblok
+  zie je de aantallen in de huidige sessie. De bestaande foutenteller
+  telt deze drie groepen nog steeds samen.
+- De laatste zestien fouten en herstelmomenten vermelden tijd (UTC),
+  waar mogelijk het registeradres, de meetduur en de wachttijd voor
+  een volgende poging. Bij herstel zie je de tijd sinds de laatste
+  fout bij dat blok. Antwoorden, serienummers en foutteksten blijven
+  buiten dit overzicht. De uitleesfrequentie en sturing blijven gelijk.
+
+Aanpassingen in 0.6.19b4
+- De driver beoordeelt een lopende handmatige opdracht opnieuw als het
+  achtergrondplan tijdens de vermogenscontrole wijzigt. Bij verkoop
+  blijven de actuele grenzen en de identiteit van de opdracht bepalend.
+  Beide controles vóór het schrijven blijven van kracht.
+
+Aanpassingen in 0.6.19b1
+- Deze bèta voegt aanvullende registermetingen en diagnose toe aan
+  de eigen driver. De nieuwe registers worden alleen uitgelezen.
+  Een onbekende meetwaarde is geen toestemming om te laden of te ontladen.
+
+Aanpassingen in 0.6.18
+- Bij automatisch laden uit het net kan de driver een gewijzigd
+  laadplan volgen zonder eerst 0 W te vragen. Bij de overgang blijven
+  het oude vermogen en de nieuwe grens allebei een bovengrens.
+  Beide controles vóór het schrijven blijven van kracht.
+
+Aanpassingen in 0.6.14
+- De optionele laadpaalvoorrang staat standaard uit. Bij een actieve
+  sessie mag alleen gepland bijladen binnen de resterende faseruimte.
+  De driver controleert dit ook vlak voor de Modbus-schrijfactie. Bij
+  ontbrekende toestemming mag er geen nieuwe vermogensopdracht door.
+
+Aanpassingen in 0.6.12
+- Bij een geweigerde laadopdracht meldt de driver waar mogelijk de
+  beslissende grens, het vermogen en in welke controle de weigering viel.
+  Beide controles en de vrijgave bij een onveilige opdracht blijven gelden.
+
+Aanpassingen in 0.6.11
+- Bij handmatig laden bepaalt de kaart standaard de omvormergrens,
+  waar mogelijk één stap boven het gekozen doel. De driver controleert
+  beide waarden en staat na doelbereik geen hervatting van die opdracht toe.
+
+- De P1-waarden worden samen verwerkt vóór de accustand. De snelle
+  doelstop behoudt de normale controles op geldigheid en actualiteit.
+- De diagnose vergelijkt bestaande registermetingen rond laadpauzes.
+  De vermogensafbouw blijft uitsluitend een berekening.
+- Na de doelstop controleert de bediening de gemeten eindstand in rust.
+
+Aanpassingen in 0.6.10
+- Bij normale terugkeer uit een tijdelijke opdracht mag de eigen driver
+  maximaal vijf seconden een actieve nulopdracht gebruiken terwijl het
+  automatische plan wordt vernieuwd. Alleen de moduswissel mag nieuwer zijn
+  dan het overigens geldige plan. De metingen en beveiligingen blijven gelden.
+- De driver controleert opnieuw of dezelfde eigen opdracht nog actief is.
+  De uitzondering kan geen laad- of ontlaadvermogen toestaan.
+
+Aanpassingen in 0.6.9
+- De driver meldt de versie van de volledige uitgave. Het Modbus-protocol,
+  de vermogensgrenzen en de vrijgave bij het stoppen blijven ongewijzigd.
+- De voorbereiding van updates en de afweging voor bijladen na een herstart
+  zitten in de installatiehulp.
+
+Aanpassingen in 0.6.8
+- De driver toetst de aparte grens voor het opvangen van onverwachte
+  huispieken. De gewone reserve blijft gelden voor geplande ontlading.
+- De controle van laadruimte en de bestaande vermogenslimieten blijven gelden.
+
+Aanpassingen in 0.6.7
+- Versienummer gelijk aan de installatiehulp. Vermogensgrenzen en protocol blijven gelijk.
+
+Aanpassingen in 0.6.6
+- De beheerde driver controleert reserve, tijdslimiet en doel ook voor het schrijven.
+- Een tijdelijke verkoopopdracht kan de elektrische grenzen niet verruimen.
+
+Aanpassingen in 0.6.5
+- Een gewijzigd planningsgetal kan bij aantoonbaar gelijkblijvende
+  huisondersteuning de geldige opdracht behouden. Alle controles blijven gelden.
+- De driver registreert recente overdrachten en meetvertragingen in de
+  diagnose en bewaakt de resterende opdrachtduur ook bij traag verkeer.
+
+Wijzigingen ten opzichte van de oorspronkelijke 0.4.0
+
+- Bij het toevoegen kun je voor alleen uitlezen kiezen, ook via de
+  installatiewizard. In deze modus gebruikt de driver uitsluitend
+  leesopdrachten en voegt hij alleen sensoren toe. De bedrijfsmodus
+  en eventuele lopende opdrachten van de accu blijven ongemoeid.
+  Een adreswijziging verandert deze keuze niet.
+- De configuratie en bestaande unieke entiteitsnamen blijven bruikbaar.
+  De opstart controleert het serienummer en twee neutrale terugmeldingen
+  vóór de bediening beschikbaar komt. Een onbekende externe opdracht
+  blijft ongemoeid. De controller hergebruikt geen eerdere opdrachten.
+- Eén gedeelde Modbus-verbinding leest tijdens normaal bedrijf het
+  omvormervermogen met een streefinterval van 900 ms. Elke vijfde ronde
+  komen de overige meetgroepen aan de beurt. Een onvolledige meting
+  vervalt. Een ontvangsttijd is geen door de accu opgegeven meettijd.
+- De regelaar controleert het bevestigde installatieprofiel, de gekozen
+  accufase, de actuele grenswaarden en de toestand van de accu.
+  Bij een stekker geldt maximaal 800 W. Bij een geschikte vaste
+  aansluiting geldt voor 4 kWh maximaal 2.000 W en vanaf 8 kWh
+  maximaal 3.680 W. Dit geldt in beide richtingen. Lagere ingestelde
+  grenzen blijven gelden. De app-limieten zijn onbekend.
+- Alleen een recente, expliciete vermogensaanvraag kan een opdracht
+  geven. De looptijd op de accu is maximaal 21 seconden. De watchdog
+  kan een opdracht intrekken en nooit zelf vermogen bijvragen.
+  De driver toetst de machtiging opnieuw voor het schrijven, controleert
+  de terugmelding en geeft uitsluitend eigen opdrachten vrij.
+- Extra diagnostiek toont firmware, celverschillen, leesintervallen,
+  meetkwaliteit en fouten zonder ruwe registers of lokale identificatie
+  in het diagnostiekbestand. De dagtellers kunnen een ontbrekende
+  beginstand terugvinden in bruikbare plaatselijke historie.
+- Het laatste stabiele omvormerrendement vergelijkt AC- en DC-energie in
+  een meetvenster van 30 seconden. De optionele meting van een hele
+  AC-cyclus blijft in de installatiehulp.
+
+Gewijzigde onderdelen omvatten onder meer __init__.py, control.py,
+coordinator.py, entity.py, sensor.py, binary_sensor.py, number.py,
+select.py, diagnostics.py, vertalingen, pictogrammen en de ingesloten
+device.py en dispatch.py. Nieuwe modules verzorgen onder meer de
+verbinding, profielbewaking, firmwarecontrole en meetdiagnostiek.
+Meld problemen met deze variant bij JA16122000/vitapower-emhass-nl.
+
+0.6.2 biedt bij het koppelen de keuze om de accu alleen uit te lezen.
+In die modus ontbreken de bediening en de schrijfacties via Modbus.

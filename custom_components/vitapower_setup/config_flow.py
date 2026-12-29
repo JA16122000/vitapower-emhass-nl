@@ -5,7 +5,6 @@ import math
 import re
 from ipaddress import IPv4Address, IPv4Network
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,32 +15,26 @@ from homeassistant.helpers import entity_registry as er, selector as sel
 
 from . import async_invalidate_profile
 from .reserve import RANGES, settings, validated
-from .release_files import install_read_only, preview_read_only
-from .statistics_resource import async_prepare_statistics
 from .const import DOMAIN, DRIVER, GUARDS, HARDWARE, LIMITS, METER_DRIVER_KEYS, METER_UNITS, TITLE
 from .diagnose import check_installation, daily_energy_entities
 from .phase_meter import phase_choices, phase_sources
-from .emhass_app import APP_SLUG, async_emhass_status, async_install_emhass
-from .marketplace_bundle import check_guarded_driver, install_bundle, install_guarded_driver, preview_bundle
-from .marketplace_config import ConfigConflict as MarketplaceConfigError, apply_config, prepare_config
-from .setup_files import FUSE_RATINGS, INSTALLATION_PROFILES, ConfigConflict, apply_settings, preview_settings, read_settings
+from .emhass_app import APP_SLUG, async_emhass_status
+from .marketplace_config import REPOSITORY, manual_yaml
+from .setup_files import FUSE_RATINGS, INSTALLATION_PROFILES, ConfigConflict, preview_settings, read_settings
 
 
 FORM_LINKS = {
-    "user": {
-        "guide_url": "https://github.com/JA16122000/vitapower-emhass-nl#readme"
+    "user": {"guide_url": REPOSITORY+"#readme"},
+    "install": {
+        "files_url": REPOSITORY+"/releases/download/v0.6.24/Home-Assistant-installatie.zip",
+        "tools_url": "https://my.home-assistant.io/redirect/tools_yaml/",
+        "card_url": "https://github.com/cataseven/Statistics-Graph-Chart-Card",
     },
-    "read_only": {"tools_url": "https://my.home-assistant.io/redirect/tools_yaml/"},
     "forecasts": {
         "solcast_url": "https://my.home-assistant.io/redirect/marketplace_repository/?owner=BJReplay&repository=ha-solcast-solar&category=integration",
         "solcast_account_url": "https://toolkit.solcast.com.au/account"
     },
-    "installed": {
-        "tools_url": "https://my.home-assistant.io/redirect/tools_yaml/"
-    },
-    "emhass_confirm": {
-        "emhass_url": "https://github.com/davidusb-geek/emhass-add-on"
-    }
+    "emhass_retry": {"emhass_url": "https://github.com/davidusb-geek/emhass-add-on"},
 }
 
 
@@ -52,24 +45,6 @@ def choice(options):
 
 def translated_choice(key, options):
     return sel.SelectSelector({"options": options, "translation_key": key, "mode": "dropdown"})
-
-
-def marketplace_preview(root, mode):
-    return preview_bundle(root, mode=mode), prepare_config(root, mode=mode)
-
-
-def commit_marketplace(root, mode, assets, registration):
-    """Validate both previews before the first write. Register only a complete bundle."""
-    if prepare_config(root, mode=mode) != registration:
-        raise MarketplaceConfigError("De configuratie is sinds het overzicht gewijzigd.")
-    config_result = {}
-
-    def register():
-        config_result.update(apply_config(root, registration))
-
-    files = install_bundle(root, mode=mode, expected=assets["versions"], after_install=register)
-    return {"changed": files["changed"] + config_result["changed"], "backups": config_result["backups"],
-            "warnings": config_result.get("warnings", [])}
 
 
 def entity(domain="sensor", driver=False):
@@ -96,8 +71,10 @@ def valid_url(value):
 
 
 def matches_source(item, domain, key):
-    return (item is not None and item.platform == DRIVER and item.domain == domain and not item.disabled_by
-            and (item.translation_key == key or item.unique_id.endswith("_" + key)))
+    return (item is not None and getattr(item,"platform",None) == DRIVER
+            and getattr(item,"domain",None) == domain and not getattr(item,"disabled_by",True)
+            and (getattr(item,"translation_key",None) == key
+                 or (getattr(item,"unique_id",None) or "").endswith("_" + key)))
 
 
 def state_value(hass, entity_id, unit=None):
@@ -120,19 +97,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         self.review = None
         self.load_error = False
         self.install_mode = None
-        self.update_preferences = {}
-        self.beta_version = None
-        self.beta_manager = None
-        self.legacy_review = None
-        self.read_only_preview = None
-        self.install_preview = None
-        self.install_result = {}
-        self.driver_state = None
-        self.restore_driver = False
         self.emhass_origin = None
         self.emhass_source_chosen = False
-        self.emhass_reviewed = False
-        self.emhass_task = None
         self.emhass_status = None
         self.phase_conflict_meter = None
         self.shadow_capacity = None
@@ -151,9 +117,6 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         return any(self.hass.states.is_state(key, "on") for key in GUARDS)
 
     def _installation_busy(self):
-        editing = self._editing()
-        if editing and editing.data.get("release_update_pending"):
-            return True
         if self._busy():
             return True
         # Absence is normal on a first installation. An existing controller in an
@@ -164,8 +127,7 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
     def _driver_busy(self):
         if self._installation_busy():
             return True
-        # A separately installed driver can already own a remote command before
-        # the VitaPower package exists. Its code serves every configured tower.
+        # Never reconfigure while dispatch is active or unknown.
         for item in er.async_get(self.hass).entities.values():
             if matches_source(item, "binary_sensor", "dispatch_active"):
                 state = self.hass.states.get(item.entity_id)
@@ -177,49 +139,49 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id=step, data_schema=vol.Schema(fields),
                                     errors=errors or {}, description_placeholders={**FORM_LINKS.get(step, {}), **notes})
 
+
     def _finish(self, entry_data=None):
         editing = self._editing()
         if editing:
             if entry_data is None:
                 return self.async_abort(reason="status_saved")
             data = {**editing.data, **entry_data}
-            if entry_data.get("installation_mode") == "guided" and editing.data.get("read_only"):
-                # The separate battery entry retains its access mode until explicitly re-paired.
-                for key in ("read_only", "read_only_pending", "read_only_error"):
+            if "driver" in entry_data:
+                # Only an explicitly paired replacement can retire old transaction
+                # markers. A settings-only edit must preserve an interrupted hold.
+                for key in ("auto_update_enabled", "show_beta_releases", "auto_update_prereleases",
+                            "release_update_pending", "release_update_resume", "release_update_applied",
+                            "legacy_update_guard", "read_only_pending", "read_only_error"):
                     data.pop(key, None)
-            if "pending_helpers" in entry_data:
+                data["pending_helpers"] = {}
+            if "pending_helpers" in entry_data and "driver" not in entry_data:
                 data["pending_helpers"] = {**editing.data.get("pending_helpers", {}), **entry_data["pending_helpers"]}
             return self.async_update_reload_and_abort(editing, data=data)
-        # Only new entries use the choices on the first page. Reconfiguration
-        # above preserves existing settings, including absent legacy keys.
-        entry_data = {**(entry_data or {}), **self.update_preferences}
-        if entry_data.get("read_only"):
-            return self.async_create_entry(title=TITLE, data=entry_data, description="read_only")
-        return self.async_create_entry(title=TITLE, data=entry_data)
+        data = entry_data or {}
+        if data.get("read_only"):
+            return self.async_create_entry(title=TITLE, data=data, description="read_only")
+        return self.async_create_entry(title=TITLE, data=data)
+
+    def _writable_driver(self):
+        entry = self._editing()
+        return bool(entry and (entry.data.get("driver") or {}).get("read_only") is False
+                    and not entry.data.get("release_update_pending") and not entry.data.get("release_update_resume")
+                    and not entry.data.get("read_only") and entry.data.get("installation_mode") == "guided")
 
     async def async_step_user(self, user_input=None):
         if not self._editing():
             await self.async_set_unique_id(DOMAIN)
             self._abort_if_unique_id_configured()
+        editing = self._editing()
         if user_input is None:
             try:
-                self.before = await self.hass.async_add_executor_job(read_settings, self._path())
+                self.before = await self.hass.async_add_executor_job(
+                    read_settings, self._path(), editing.data if editing else {})
             except (OSError, ValueError):
                 self.load_error = True
         route = user_input and user_input["route"]
         configured = bool(self.before.get("suppliers")) and not self.load_error
-        editing = self._editing()
         err = {}
-        if not editing and user_input is not None:
-            beta = user_input.get("show_beta_releases")
-            if beta not in ("yes", "no"):
-                err["show_beta_releases"] = "choose_beta_visibility"
-                route = None
-            else:
-                self.update_preferences = {
-                    "auto_update_enabled": user_input.get("auto_update_enabled", True) is True,
-                    "show_beta_releases": beta == "yes",
-                }
         can_ev = (configured and editing and editing.data.get("installation_mode") == "guided"
                   and not editing.data.get("read_only") and not editing.data.get("profile_change_pending")
                   and self.before.get("confirmed_profile") in INSTALLATION_PROFILES)
@@ -228,14 +190,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                       and self.before.get("planner", {}).get("model", {}).get("installation_profile") in (None, "monitor_only"))
         if route == "status":
             return self._finish()
-        if route == "install_beta" and editing:
-            return await self.async_step_install_beta()
-        if route == "legacy_update" and editing:
-            return await self.async_step_legacy_update()
         if route and self._installation_busy():
             err = {"base": "busy"}
-        elif route == "read_only":
+        elif route == "read_only" and not self._writable_driver():
             return await self.async_step_read_only()
+        elif route == "driver" and configured:
+            return await self.async_step_driver()
         elif route == "observations":
             return await self.async_step_observations()
         elif route == "ev_priority" and can_ev:
@@ -244,11 +204,11 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             self.planning_only = True
             self.edits["planning_only"] = True
             return await self.async_step_monitor_meters()
-        elif route == "guided" and configured:
+        elif route == "guided" and configured and self._writable_driver():
+            self.install_mode = "guided"
             return await self.async_step_installation_profile()
         elif route in ("guided", "manage", "monitor"):
             self.install_mode = "monitor" if route == "monitor" else "guided"
-            self.install_preview = None
             return await self.async_step_install()
         counters = daily_energy_entities(er.async_get(self.hass), self.before)
         checks = check_installation(self.hass, config=self.before, daily_energy=counters,
@@ -258,115 +218,41 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         # Include actionable items; do not dump HA states or credentials into the form.
         issues = [item for item in checks["checks"] if item["status"] not in ("ok", "optioneel")]
         findings = "\n".join(f"- **{i['label']}** — {i['action']} [Open]({i['url']})" for i in issues) or checks["summary"]
-        routes = ["guided", "manage", "status"] if configured else ["monitor", "guided", "status"]
-        if not configured and not self.load_error and not self.hass.config_entries.async_entries(DRIVER):
+        routes = ["guided", "monitor", "status", "observations"]
+        if not self._writable_driver():
             routes.insert(0, "read_only")
-            if not editing:
-                findings = ""
         if can_shadow:
             routes.insert(1, "shadow")
         if can_ev:
             routes.insert(1, "ev_priority")
-        routes.append("observations")
-        if editing and self._beta_offer()[1]:
-            routes.append("install_beta")
-        if editing and await self._legacy_candidate():
-            routes.append("legacy_update")
+        if configured:
+            routes.extend(["driver", "manage"])
         fields = {vol.Required("route", default=routes[0]): translated_choice(
             "existing_route" if configured else "new_route", routes)}
-        if not editing:
-            fields[vol.Required("auto_update_enabled", default=True)] = sel.BooleanSelector()
-            fields[vol.Required("show_beta_releases")] = translated_choice("beta_visibility", ["yes", "no"])
         return self._form("user", fields, err, checks=findings)
 
     async def async_step_reconfigure(self, user_input=None):
         return await self.async_step_user(user_input)
 
-    def _legacy_manager(self):
-        entry = self._editing()
-        runtime = getattr(entry, "runtime_data", None)
-        manager = runtime.get("release_updater") if isinstance(runtime, dict) else None
-        if (getattr(manager, "busy", None) is not False or manager.pending
-                or manager.restart_requested or entry.data.get("release_update_pending")):
-            return None
-        return manager
-
-    async def _legacy_candidate(self, *, disable=None):
-        manager = self._legacy_manager()
-        if manager is None:
-            return None
-        from .release_update import legacy_driver_update
-        return await legacy_driver_update(
-            self.hass, disable=disable, ready=lambda: self._legacy_manager() is manager)
-
-    async def async_step_legacy_update(self, user_input=None):
-        """Disable one reviewed update entity. Do not reload the installation."""
-        review, self.legacy_review = self.legacy_review, None
-        manager = self._legacy_manager()
-        if user_input is None:
-            entity_id = await self._legacy_candidate()
-            if not entity_id or manager is None or manager is not self._legacy_manager():
-                return self.async_abort(reason="legacy_changed")
-            self.legacy_review = (manager, entity_id)
-            return self._form("legacy_update", {
-                vol.Required("confirm", default=False): sel.BooleanSelector(),
-            }, entity_id=entity_id)
-        if user_input.get("confirm") is not True:
-            return self.async_abort(reason="legacy_cancelled")
-        if not review or manager is None or manager is not review[0]:
-            return self.async_abort(reason="legacy_changed")
-        result = await self._legacy_candidate(disable=review[1])
-        return self.async_abort(reason="legacy_disabled" if result == review[1] else "legacy_changed")
-
-    def _beta_offer(self):
-        entry = self._editing()
-        runtime = getattr(entry, "runtime_data", None)
-        manager = runtime.get("release_updater") if isinstance(runtime, dict) else None
-        offer = getattr(manager, "beta_offer", None)
-        version = offer.get("tag_name") if isinstance(offer, dict) else None
-        if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+b[0-9]+", version):
-            return None, None
-        return manager, version
-
-    async def async_step_install_beta(self, user_input=None):
-        """Only the exact version shown in this flow may be confirmed."""
-        if user_input is not None and user_input.get("confirm") is not True:
-            self.beta_manager = None
-            return self.async_abort(reason="beta_cancelled")
-        manager, version = self._beta_offer()
-        if not version:
-            return self.async_abort(reason="beta_unavailable")
-        if user_input is None:
-            self.beta_manager, self.beta_version = manager, version
-            return self._form("install_beta", {
-                vol.Required("confirm", default=False): sel.BooleanSelector(),
-            }, version=version,
-                release_url=f"https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/{version}")
-        if manager is not self.beta_manager or version != self.beta_version:
-            return self.async_abort(reason="beta_changed")
-        # Consume this confirmation before awaiting the installation.
-        self.beta_manager = None
-        try:
-            accepted = await manager.install_beta(self.beta_version)
-        except (HomeAssistantError, OSError, ValueError, RuntimeError):
-            accepted = False
-        return self.async_abort(reason="beta_started" if accepted is True else "beta_failed")
-
-    def _read_only_blocked(self):
-        # A disabled driver, a pending guided install or a controller with missing
-        # telemetry is not an invitation to create a second Modbus client.
-        entry = self._editing()
-        return (self._driver_busy() or self.load_error or self.before.get("suppliers")
-                or self.hass.config_entries.async_entries(DRIVER)
-                or (entry and (entry.data.get("installation_mode") == "guided"
-                               or entry.data.get("pending_helpers") or entry.data.get("release_update_resume"))))
-
     async def async_step_read_only(self, user_input=None):
-        """Install only the local reader and dashboard after one explicit confirmation."""
-        errors = {}
-        host = ""
-        if self._read_only_blocked():
+        return await self._pair(True, user_input)
+
+    async def async_step_driver(self, user_input=None):
+        return await self._pair(False, user_input)
+
+    async def _pair(self, read_only, user_input):
+        """One explicit probe. No package install, registry changes or remote command."""
+        editing = self._editing()
+        if self.load_error or self._driver_busy():
+            return self.async_abort(reason="driver_busy")
+        if read_only and self._writable_driver():
             return self.async_abort(reason="read_only_existing")
+        if not read_only and not self.before.get("suppliers"):
+            self.install_mode = "guided"
+            return await self.async_step_install()
+        driver = (editing.data.get("driver") or {}) if editing else {}
+        host = driver.get("host", "")
+        errors = {}
         if user_input is not None:
             try:
                 address = IPv4Address(str(user_input.get("host", "")).strip())
@@ -378,28 +264,47 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 errors["host"] = "read_only_address"
             if user_input.get("confirm") is not True:
                 errors["confirm"] = "read_only_confirm"
-            if not errors and self.read_only_preview is not None:
+            if not errors:
+                from .driver import async_probe, check_available
+
                 try:
-                    await self.hass.async_add_executor_job(install_read_only, self._path(), self.read_only_preview)
-                except (OSError, ValueError):
-                    self.read_only_preview = None
-                    errors["base"] = "driver_changed"
+                    paired = await async_probe(self.hass, host, read_only=read_only, entry=editing)
+                    check_available(self.hass, entry=editing)
+                except HomeAssistantError as exc:
+                    errors["base"] = str(exc) if str(exc) in {
+                        "driver_conflict", "not_a_vitapower", "invalid_endpoint", "identity_mismatch"
+                    } else "cannot_connect"
                 else:
-                    if self._read_only_blocked():
-                        return self.async_abort(reason="read_only_existing")
-                    return self._finish({"installation_mode": "monitor", "read_only": True,
-                                         "read_only_pending": host, "read_only_error": None})
-        if self.read_only_preview is None:
-            try:
-                self.read_only_preview = await self.hass.async_add_executor_job(preview_read_only, self._path())
-            except (OSError, ValueError):
-                return self.async_abort(reason="read_only_conflict")
-        assets, registration, _ = self.read_only_preview
-        files = [*assets["changed"], *registration["changed"], f"custom_components/{DRIVER}"]
-        return self._form("read_only", {
+                    if self._driver_busy():
+                        return self.async_abort(reason="driver_busy")
+                    return self._finish({"driver": paired, "installation_mode": "monitor" if read_only else "guided",
+                                         "read_only": read_only, "confirmed_profile": None,
+                                         "pending_helpers": {}, "profile_change_pending": False})
+        return self._form("read_only" if read_only else "driver", {
             vol.Required("host", description={"suggested_value": host} if host else {}): sel.TextSelector(),
             vol.Required("confirm", default=False): sel.BooleanSelector(),
-        }, errors, files=", ".join(files))
+        }, errors)
+
+    async def async_step_install(self, user_input=None):
+        """Offer manual merge examples. The wizard never edits the owner's configuration."""
+        if self._installation_busy():
+            return self.async_abort(reason="driver_busy")
+        if user_input and user_input.get("confirm") is True:
+            if self.install_mode == "monitor":
+                return self._finish(None if self._editing() else {"installation_mode": "monitor"})
+            try:
+                self.before = await self.hass.async_add_executor_job(read_settings, self._path())
+            except (OSError, ValueError):
+                return self.async_abort(reason="cannot_read")
+            if self.before.get("suppliers") and not self.before.get("missing_files"):
+                if self._writable_driver():
+                    return await self.async_step_installation_profile()
+                return await self.async_step_driver()
+            errors = {"base": "manual_files"}
+        else:
+            errors = {"base": "confirm"} if user_input else {}
+        return self._form("install", {vol.Required("confirm", default=False): sel.BooleanSelector()},
+                          errors, yaml=manual_yaml(self.install_mode))
 
     async def async_step_observations(self, user_input=None):
         """Explicit inputs for virtual readouts, separate from any physical controller."""
@@ -422,138 +327,14 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             for key in sources:
                 selected = values.get(key)
                 row = registry.async_get(selected) if selected else None
-                if row is not None and row.platform == DOMAIN:
+                if (row is not None and row.platform == DOMAIN and
+                        not any(matches_source(row, "sensor", k) for k in ("ac_power", "state_of_charge", "state_of_health"))):
                     errors[key] = "observation_loop"
             if values["low_pct"] + values["high_pct"] > 100:
                 errors["high_pct"] = "observation_percentages"
             if not errors:
                 return self._finish({"observations": dict(values)})
         return self._form("observations", fields, errors)
-
-    async def async_step_install(self, user_input=None):
-        errors = {}
-        problem = ""
-        if self._installation_busy():
-            errors["base"] = "busy"
-        elif user_input and not user_input.get("confirm"):
-            errors["base"] = "install_confirm"
-        elif user_input and self.install_preview and not self.install_preview[0]["conflicts"]:
-            try:
-                self.install_result = await self.hass.async_add_executor_job(
-                    commit_marketplace, self._path(), self.install_mode, *self.install_preview)
-            except MarketplaceConfigError as exc:
-                errors["base"] = "install_conflict"
-                problem = str(exc)
-            except (OSError, ValueError):
-                errors["base"] = "install_failed"
-            else:
-                if self.install_mode == "guided" and not await async_prepare_statistics(self.hass):
-                    self.install_result.setdefault("warnings", []).append(
-                        "Statistics Graph is nog niet beschikbaar. Controleer de Marktplaats en open het VitaPower-dashboard.")
-                return await self.async_step_installed()
-            self.install_preview = None
-        if self.install_preview is None:
-            try:
-                self.install_preview = await self.hass.async_add_executor_job(
-                    marketplace_preview, self._path(), self.install_mode)
-            except MarketplaceConfigError as exc:
-                problem = str(exc)
-                errors["base"] = "install_conflict"
-            except (OSError, ValueError):
-                errors["base"] = "install_failed"
-        assets, registration = self.install_preview or ({}, {})
-        if assets.get("conflicts"):
-            errors["base"] = "install_conflict"
-            problem = ", ".join(assets["conflicts"])
-            self.install_preview = None  # A retry must preview again before saving.
-        names = [*assets.get("changed", []), *registration.get("changed", [])]
-        return self._form("install", {vol.Required("confirm", default=False): sel.BooleanSelector()},
-                          errors, files=", ".join(names) or "—", details=problem or "—",
-                          scope="VitaPower statusdashboard" if self.install_mode == "monitor"
-                                else "VitaPower dashboard + Statistics Graph (Marktplaats) + EMHASS + packages")
-
-    def _driver_backup(self):
-        entry = self._editing()
-        return self.install_result.get("driver_backup") or (entry.data.get("driver_backup") if entry else None)
-
-    async def async_step_installed(self, user_input=None):
-        if user_input and user_input["next"] == "finish":
-            data = {"installation_mode": self.install_mode}
-            if self.install_result.get("driver_backup"):
-                data["driver_backup"] = self.install_result["driver_backup"]
-            return self._finish(data)
-        options = ["finish"]
-        if self.install_mode == "guided":
-            options.append("configure")
-            if "hassio" in self.hass.config.components:
-                options.append("emhass")
-            if self._stored_profile() in INSTALLATION_PROFILES:
-                options.append("driver")
-            if self._driver_backup():
-                options.append("restore")
-        if user_input and user_input["next"] in options:
-            if user_input["next"] == "emhass":
-                self.emhass_origin = "installed"
-                return await self.async_step_emhass_source()
-            if user_input["next"] == "configure":
-                try:
-                    self.before = await self.hass.async_add_executor_job(read_settings, self._path())
-                except (OSError, ValueError):
-                    return self.async_abort(reason="cannot_read")
-                return await self.async_step_installation_profile()
-            self.restore_driver = user_input["next"] == "restore"
-            self.driver_state = None
-            return await self.async_step_driver()
-        return self._form("installed", {vol.Required("next", default="finish"):
-                          translated_choice("after_install", options)},
-                          changed=str(len(self.install_result.get("changed", []))),
-                          backups=", ".join(self.install_result.get("backups", [])) or "—",
-                          warnings=" ".join(self.install_result.get("warnings", [])) or "—",
-                          driver=self.install_result.get("driver") or "—",
-                          recovery=self._driver_backup() or "—")
-
-    async def async_step_driver(self, user_input=None):
-        errors = {}
-        if user_input and user_input.get("back"):
-            return await self.async_step_installed()
-        if self._driver_busy():
-            errors["base"] = "driver_busy"
-        elif not self.restore_driver and self._multiple_driver_towers():
-            errors["base"] = "driver_multiple"
-        elif not self.restore_driver and not await self._driver_profile_confirmed():
-            errors["base"] = "profile_required"
-        elif user_input and not user_input.get("confirm"):
-            errors["base"] = "install_confirm"
-        elif user_input and self.driver_state is not None:
-            try:
-                restore = self._driver_backup() if self.restore_driver else None
-                state, backup, _ = await self.hass.async_add_executor_job(partial(
-                    install_guarded_driver, self._path(), expected=self.driver_state, restore_token=restore))
-            except (OSError, ValueError):
-                errors["base"] = "driver_changed"
-                self.driver_state = None
-            else:
-                self.install_result["driver"] = state
-                if backup:
-                    self.install_result["driver_backup"] = backup
-                return await self.async_step_installed()
-        if self.driver_state is None and not errors:
-            try:
-                self.driver_state = await self.hass.async_add_executor_job(check_guarded_driver, self._path())
-            except (OSError, ValueError):
-                errors["base"] = "driver_unrecognised"
-        fields = {vol.Required("confirm", default=False): sel.BooleanSelector(),
-                  vol.Optional("back"): sel.BooleanSelector()}
-        if self.restore_driver:
-            return self._form("driver_restore", fields, errors, state=self.driver_state or "—",
-                              recovery=self._driver_backup() or "—")
-        profile = self._stored_profile()
-        ceiling = INSTALLATION_PROFILES.get(profile, (0, 0))[1]
-        return self._form("driver", fields, errors, state=self.driver_state or "—",
-                          profile=profile or "—", ceiling=str(ceiling))
-
-    async def async_step_driver_restore(self, user_input=None):
-        return await self.async_step_driver(user_input)
 
     def _stored_profile(self):
         hardware_profile = self.before.get("hardware", {}).get("installation_profile")
@@ -566,7 +347,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         if len(entries) != 1:
             return len(entries) > 1
         devices = {row.device_id for row in er.async_get(self.hass).entities.values()
-                   if row.platform == DRIVER and row.config_entry_id in entries and row.device_id}
+                   if row.platform == DRIVER and row.config_entry_id in entries and row.device_id
+                   and matches_source(row, "sensor", "state_of_charge")}
         return len(devices) > 1
 
     async def _driver_profile_confirmed(self):
@@ -577,7 +359,8 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             return False
         profile = latest.get("hardware", {}).get("installation_profile")
         entry = self._editing()
-        return (profile in INSTALLATION_PROFILES and profile == self._stored_profile()
+        return (self._writable_driver() and entry.data.get("confirmed_profile") == profile
+                and profile in INSTALLATION_PROFILES and profile == self._stored_profile()
                 and profile == latest.get("confirmed_profile") and not latest.get("profile_change_pending")
                 and not (entry and entry.data.get("profile_change_pending"))
                 and profile == latest.get("planner", {}).get("model", {}).get("installation_profile")
@@ -896,54 +679,13 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             vol.Required("route", default="existing"): translated_choice("emhass_source", ["existing", "inspect"])})
 
     async def _continue_emhass_setup(self):
-        origin = self.emhass_origin
         self.emhass_origin = None
-        self.emhass_reviewed = False
-        if origin == "installed":
-            return await self.async_step_installed()
         self.emhass_source_chosen = True
         return await self.async_step_planner()
 
     async def _check_emhass_app(self):
         self.emhass_status = await async_emhass_status(self.hass)
-        if self.emhass_status in ("available", "repository_missing"):
-            self.emhass_reviewed = True
-            return await self.async_step_emhass_confirm()
         return await self.async_step_emhass_result()
-
-    async def async_step_emhass_confirm(self, user_input=None):
-        if self.emhass_task is not None:
-            return self.async_show_progress(step_id="emhass_install", progress_action="install_emhass",
-                                            progress_task=self.emhass_task)
-        if user_input and user_input.get("back"):
-            self.emhass_reviewed = False
-            return await self.async_step_emhass_source()
-        if not self.emhass_reviewed or self.emhass_origin is None:
-            return await self.async_step_emhass_source()
-        errors = {}
-        if user_input and user_input.get("confirm") is True:
-            self.emhass_reviewed = False
-            self.emhass_task = self.hass.async_create_task(async_install_emhass(self.hass, confirmed=True))
-            # Always return a progress step first, even if the install task completes eagerly.
-            return self.async_show_progress(step_id="emhass_install", progress_action="install_emhass",
-                                            progress_task=self.emhass_task)
-        if user_input:
-            errors["base"] = "install_confirm"
-        return self._form("emhass_confirm", {
-            vol.Required("confirm", default=False): sel.BooleanSelector(),
-            vol.Optional("back"): sel.BooleanSelector()}, errors)
-
-    async def async_step_emhass_install(self, user_input=None):
-        task = self.emhass_task
-        if task is not None and not task.done():
-            return self.async_show_progress(step_id="emhass_install", progress_action="install_emhass",
-                                            progress_task=task)
-        self.emhass_task = None
-        try:
-            self.emhass_status = task.result() if task is not None and not task.cancelled() else "unavailable"
-        except (HomeAssistantError, OSError):
-            self.emhass_status = "unavailable"
-        return self.async_show_progress_done(next_step_id="emhass_result")
 
     async def async_step_emhass_result(self, user_input=None):
         if user_input and user_input.get("route") == "continue":
@@ -971,9 +713,6 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
         fields = {}
         for key in ("ha_url", "emhass_url"):
             fields[opt(key, old.get(key))] = sel.TextSelector({"type": "url"})
-        password = sel.TextSelector({"type": "password", "autocomplete": "new-password"})
-        fields[opt("ha_token")] = password
-        fields[opt("emhass_token")] = password
         profile = "monitor_only" if self.planning_only else self.edits.get("installation_profile")
         ceiling = INSTALLATION_PROFILES.get(profile, (None, 3680))[1]
         if profile == "monitor_only":
@@ -1009,15 +748,12 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
             patch = {}
             for server in ("ha", "emhass"):
                 url = server + "_url"
-                token = server + "_token"
                 if value:=user_input.get(url):
                     if not valid_url(value):
                         errors[url] = "invalid_url"
-                    elif old.get(url) and value.rstrip("/") != old[url].rstrip("/") and self.before.get("has_" + token) and not user_input.get(token):
-                        errors[token] = "new_token_required"
+                    elif old.get(url) and value.rstrip("/") != old[url].rstrip("/") and self.before.get("has_" + server + "_token"):
+                        errors[url] = "new_token_required"
                     patch[url] = value.rstrip("/")
-                if value:=user_input.get(token, "").strip():
-                    patch[token] = value
             bounds = {key: user_input.get(key, old.get("model", {}).get(key)) for key in ("soc_min", "soc_max")}
             if (("soc_min" in user_input or "soc_max" in user_input)
                     and all(isinstance(value, (int, float)) for value in bounds.values())
@@ -1328,55 +1064,41 @@ class VitaPowerFlow(ConfigFlow, domain=DOMAIN):
                 self.ev_config, self.edits["installation_profile"]):
             self.review = None
             return await self.async_step_ev_priority({**self.ev_config, "confirm": False})
-        elif user_input and self.review is not None and user_input.get("save"):
-            entry = self._editing()
-            update_profile = "installation_profile" in self.edits and (
-                self.edits["installation_profile"] != self._stored_profile()
-                or (self.edits["installation_profile"] in INSTALLATION_PROFILES
-                    and self.edits["installation_profile"] != self.before.get("confirmed_profile"))
-                or self.before.get("profile_change_pending")
-                or (entry is not None and entry.data.get("profile_change_pending"))
-            )
-            revision = async_invalidate_profile(self.hass, entry) if update_profile else None
-            if update_profile:
-                self.before["profile_change_pending"] = True
-            try:
-                result = await self.hass.async_add_executor_job(partial(apply_settings, self._path(), self.edits,
-                                                                      expected=self.review["versions"],
-                                                                      confirm_profile_change=bool(update_profile)))
-            except ConfigConflict as err:
-                file_problem = str(err)
-                self.review = None
-                errors["base"] = "conflict"
-            except (OSError, ValueError):
-                errors["base"] = "cannot_save"
-            else:
-                data = {"changed_files": result["changed"], "pending_helpers": self.helpers}
-                if self.reserve_config is not None and not self.planning_only:
-                    data["reserve"] = self.reserve_config
-                if self.ev_config is not None and self.edits.get("installation_profile") in INSTALLATION_PROFILES:
-                    data["ev_priority"] = self.ev_config
-                if revision is not None and revision == entry.data.get("profile_revision"):
-                    data["profile_change_pending"] = False
-                if self.install_result.get("driver_backup"):
-                    data["driver_backup"] = self.install_result["driver_backup"]
-                if "supplier" in self.edits:
-                    data["supplier"] = self.edits["supplier"]
-                if self.install_mode:
-                    data["installation_mode"] = self.install_mode
-                return self._finish(data)
-        elif user_input and not user_input.get("save"):
-            errors["base"] = "confirm"
-        if self.review is None and not busy:
+        else:
+            reviewed = self.review is not None
             try:
                 self.review = await self.hass.async_add_executor_job(preview_settings, self._path(), self.edits)
             except ConfigConflict as err:
+                self.review = None
                 file_problem = str(err)
-                errors["base"] = "cannot_save"
+                errors["base"] = "conflict"
             except (OSError, ValueError):
+                self.review = None
                 errors["base"] = "cannot_save"
-        changed = self.review.get("changed", []) if self.review else []
-        files = file_problem or ", ".join(changed) or "Geen gewijzigde bestanden"
+            if not errors and user_input:
+                if not reviewed or user_input.get("save") is not True:
+                    errors["base"] = "confirm"
+                elif self.review["changed"]:
+                    errors["base"] = "manual_changes"
+                elif (self._driver_busy() if "installation_profile" in self.edits else self._installation_busy()):
+                    errors["base"] = "busy"
+                else:
+                    profile = self.edits.get("installation_profile")
+                    if profile in INSTALLATION_PROFILES and not self._writable_driver():
+                        return self.async_abort(reason="profile_required")
+                    data = {"pending_helpers": dict(self.helpers)}
+                    if profile:
+                        revision = async_invalidate_profile(self.hass, self._editing())
+                        data.update(confirmed_profile=profile if profile in INSTALLATION_PROFILES else None,
+                                    profile_revision=revision, profile_change_pending=False)
+                    if self.reserve_config is not None and not self.planning_only:
+                        data["reserve"] = self.reserve_config
+                    if self.ev_config is not None and profile in INSTALLATION_PROFILES:
+                        data["ev_priority"] = self.ev_config
+                    if "supplier" in self.edits:
+                        data["supplier"] = self.edits["supplier"]
+                    return self._finish(data)
+        files = file_problem or (self.review or {}).get("instructions") or "✓"
         profile = self.edits.get("installation_profile")
         choices = []
         if profile in INSTALLATION_PROFILES:

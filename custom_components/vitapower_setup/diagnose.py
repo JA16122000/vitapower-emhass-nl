@@ -87,7 +87,7 @@ def daily_energy_entities(registry, config):
     result = dict.fromkeys(DAILY_ENERGY)
     eid = _map(_map(config).get("hardware")).get("writer_number")
     writer = registry.async_get(eid) if isinstance(eid, str) and eid.startswith("number.") else None
-    if (not writer or writer.platform != "alphaess_modbus_vitapower" or writer.disabled_by
+    if (not writer or writer.platform != "vitapower_setup" or writer.disabled_by
             or not writer.device_id or not writer.config_entry_id or not writer.unique_id.endswith("_power_setpoint")):
         return result
     serial = writer.unique_id.removesuffix("_power_setpoint")
@@ -293,30 +293,31 @@ def _forecast_check(hass, planner, plan_ok):
     return check("forecasts", "Verbruik en zon", "ok", "De prognosebronnen zijn ingericht. Het eerstvolgende plan toetst de dekking.")
 
 
+def _driver_entries(hass):
+    """A loaded wizard without an embedded driver never proves a Modbus connection."""
+    return [entry for entry in hass.config_entries.async_entries("vitapower_setup")
+            if getattr(entry, "source", None) != "ignore" and
+            _map(getattr(entry, "data", {})).get("driver")]
+
+
 def _monitor_report(hass, daily_energy, reader=None):
-    entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
-               if getattr(entry, "source", None) != "ignore"]
+    entries = _driver_entries(hass)
     loaded = any(entry.state.value == "loaded" for entry in entries)
     summary = "Je hebt het statusdashboard gekozen."
     if reader:
         summary = "Alleen uitlezen zonder EMHASS"
-    if reader and any(entry.data.get("read_only") is not True for entry in entries):
+    if reader and any(entry.data["driver"].get("read_only") is not True for entry in entries):
         item = check("driver", "Controleer de bestaande koppeling", "wachten",
                      "De bestaande koppeling is niet ingesteld voor alleen uitlezen. De wizard heeft die niet gewijzigd.",
-                     f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower")
+                     DRIVER)
     elif reader and not entries:
-        if reader.get("read_only_pending"):
-            action = "Controleer de configuratie en herstart Home Assistant. De accu wordt bij het opstarten gekoppeld."
-        elif reader.get("read_only_error") == "not_a_vitapower":
-            action = "Op dit adres is geen VitaPower gevonden. Kies Opnieuw configureren en controleer het IP-adres."
-        else:
-            action = ("Koppelen is niet gelukt. Controleer het IP-adres en de vrije Modbus-verbinding. "
-                      "Kies Opnieuw configureren in de installatiehulp.")
+        action = ("Kies Opnieuw configureren en koppel de ingebouwde driver voor alleen uitlezen. "
+                  "Laat nooit twee koppelingen tegelijk met dezelfde accu verbinden.")
         item = check("driver", "VitaPower installatiehulp", "wachten", action)
     elif entries and not loaded:
         item = check("driver", "Bestaande VitaPower-koppeling", "wachten",
                      "Open je bestaande VitaPower-koppeling en controleer de verbindingsstatus.",
-                     f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower")
+                     DRIVER)
     else:
         item = check("driver", "VitaPower-metingen", "ok" if loaded else "optioneel",
                      "De lokale VitaPower-koppeling is geladen. Beschikbare metingen verschijnen op je dashboard."
@@ -435,14 +436,13 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     profile_check = check("installation_profile", "Installatieprofiel", state, action)
     checks.append(profile_check)
 
-    entries = [entry for entry in hass.config_entries.async_entries("alphaess_modbus_vitapower")
-               if getattr(entry, "source", None) != "ignore"]
-    driver_ok = any(e.state.value == "loaded" for e in entries)
+    entries = _driver_entries(hass)
+    driver_ok = any(e.state.value == "loaded" and e.data["driver"].get("read_only") is False for e in entries)
     checks.append(check("driver", "AlphaESS VitaPower (Modbus)", "ok" if driver_ok else "ontbreekt",
                         "De lokale Modbus-integratie is geladen." if driver_ok else
                         ("Controleer de bestaande VitaPower-koppeling bij Apparaten & diensten."
                          if entries else "Open de installatiehulp en kies de beveiligde Modbus-driver als je de accubediening wilt overdragen."),
-                        f"{INTEGRATIONS}/integration/alphaess_modbus_vitapower" if entries else DRIVER))
+                        DRIVER))
     writer_id = hardware.get("writer_number")
     writer = get(writer_id) if isinstance(writer_id, str) and writer_id else None
     driver = writer.attributes.get("driver") if writer is not None else None
@@ -471,7 +471,7 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
         p1_ids = [_map(mapped.get(key)).get("entity") for key in ("grid", "current", "voltage")]
         if not any(isinstance(eid, str) and get(eid) is not None for eid in p1_ids):
             action += " Gebruik je bestaande P1-lezer of open de keuzelijst voor jouw type meter."
-            meter_url = "/local/vitapower-hulp/index.html#onderdelen" if packages else METER_HELP
+            meter_url = "/vitapower_setup/static/vitapower-hulp/index.html#onderdelen" if packages else METER_HELP
     checks.append(check("p1", "P1 op de accufase", state, action, meter_url))
     state, action = _meter_problem(hass, ["battery", "confirmed", "soc"], now, since=start)
     checks.append(check("battery", "Accuvermogen en terugmelding", state, action))

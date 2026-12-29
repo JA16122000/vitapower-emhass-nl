@@ -33,10 +33,8 @@ class Install(unittest.TestCase):
         self.assertEqual(len(paths), len(set(paths)))
         self.assertTrue(all(s.is_file() for s, _ in files(ROOT, tibber=True)))
         self.assertIn("packages/vitapower_tibber.yaml", paths)
-        self.assertIn("www/vitapower-plan-card.js", paths)
-        self.assertIn("www/vitapower-hulp/index.html", paths)
-        for name in ("bediening", "dagtellers", "installatiestatus", "meters", "planning", "prijs-en-status"):
-            self.assertIn(f"www/vitapower-hulp/kaarten/{name}.yaml", paths)
+        self.assertFalse(any(x.startswith(("www/", "driver/", "custom_components/")) for x in paths))
+        self.assertIn("vitapower-pakket.json", paths)
         self.assertIn("LEES-MIJ-EERST-VITAPOWER.txt", paths)
         self.assertIn("planner/config.example.json", paths)
         self.assertNotIn("planner/config.json", paths)
@@ -128,8 +126,9 @@ class Install(unittest.TestCase):
         target.write_bytes(manifest("0.6.14"))
         hashes = prior_hashes()
         self.assertIn(digest(target), hashes[rel.as_posix()])
-        predecessors = ("0.6.15", "0.6.16", "0.6.17", "0.6.18", "0.6.19b1", "0.6.19b2", "0.6.19b3", "0.6.19b4", "0.6.19")
-        for version in (*predecessors, "0.6.20", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
+        predecessors = ("0.6.15", "0.6.16", "0.6.17", "0.6.18", "0.6.19b1", "0.6.19b2",
+                        "0.6.19b3", "0.6.19b4", "0.6.19", "0.6.20", "0.6.21")
+        for version in (*predecessors, "0.6.23", "2027.1.0b1", "2027.1.0", "2027.12.4", "2028.1.0"):
             self.src.write_bytes(manifest(version))
             install(self.dst, [(self.src, rel)], update=True, old=hashes)
             self.assertEqual(target.read_bytes(), manifest(version))
@@ -169,7 +168,8 @@ class Install(unittest.TestCase):
         self.assertEqual(json.loads(manifest.read_text())["version"], "0.2.0b1")
         install(self.dst, copies, update=True)
         install(self.dst, copies, update=True)
-        self.assertEqual(json.loads(manifest.read_text()), data)
+        self.assertEqual(json.loads(manifest.read_text())["version"], "0.2.0b1")
+        self.assertEqual(json.loads((self.dst / "vitapower-pakket.json").read_bytes()), data)
         for path, contents in saved.items():
             self.assertEqual(path.read_bytes(), contents, str(path))
 
@@ -192,13 +192,13 @@ class Install(unittest.TestCase):
 
     def test_build_installer_is_self_contained(self):
         build(self.dst)
-        self.assertTrue((self.dst / "custom_components/vitapower_setup/config_flow.py").is_file())
-        self.assertTrue((self.dst / "custom_components/vitapower_setup/translations/nl.json").is_file())
+        self.assertFalse((self.dst / "custom_components").exists())
+        self.assertFalse((self.dst / "www").exists())
         self.assertTrue((self.dst / "packages/vitapower_tibber.yaml").is_file())
         self.assertTrue((self.dst / "packages/vitapower_nordpool.yaml").is_file())
-        self.assertTrue((self.dst / "driver/beheer.py").is_file())
-        self.assertTrue((self.dst / "driver/alphaess_modbus_vitapower/brand/icon.png").is_file())
-        self.assertTrue((self.dst / "driver/alphaess_modbus_vitapower/vendor/alphaess_modbus_vitapower/py.typed").is_file())
+        for name in ("resume_shadow.py", "queue_shadow.py", "plan_shadow.py"):
+            self.assertEqual((self.dst / "planner" / name).read_bytes(), (ROOT / "planner" / name).read_bytes())
+        self.assertFalse((self.dst / "driver").exists())
         self.assertFalse((self.dst / "custom_components/alphaess_modbus_vitapower").exists())
         self.assertFalse((self.dst / "configuration.yaml").exists())
         self.assertFalse((self.dst / "planner/config.json").exists())
@@ -222,7 +222,10 @@ class Install(unittest.TestCase):
             self.assertEqual(archive.read(PREFIX + INSTALL_NAME), (output / INSTALL_NAME).read_bytes())
             for name in (".gitattributes", ".github/workflows/controle.yml", "docs/driver.md", "tests/core_smoke.py",
                          "tools/distributie-0.6.18.json", "tools/distributie-0.6.19b3.json",
-                         "tools/distributie-0.6.19b4.json",
+                         "tools/distributie-0.6.19b4.json", "tools/distributie-0.6.19.json",
+                         "tools/distributie-0.6.20.json", "tools/distributie-0.6.21.json",
+                         "planner/resume_shadow.py", "planner/queue_shadow.py", "planner/plan_shadow.py",
+                         "tests/test_resume_shadow.py", "tests/test_queue_shadow.py", "tests/test_plan_shadow.py",
                          "tests/test_b4_bediening.py", "tests/test_register_entities.py",
                          "tests/test_register_reads.py", "tests/test_practice.py",
                          "tools/distributie-0.2.0-beta.json", "driver/alphaess_modbus_vitapower/LICENTIE-UPSTREAM.txt"):

@@ -11,22 +11,9 @@
       },
       "user": {
         "title": "Set up VitaPower",
-        "description": "To connect a new battery for monitoring, choose **Read only without EMHASS**. If already connected, choose the status dashboard. Guided setup prepares planning and control. [Installation guide]({guide_url})\n\n{checks}",
+        "description": "Choose **Read only without EMHASS** to use the built-in driver. Planning and control require additional files. Setup shows you what to add manually. [Guide]({guide_url})\n\n{checks}",
         "data": {
-          "route": "Setup route",
-          "auto_update_enabled": "Install stable updates automatically",
-          "show_beta_releases": "Would you like to receive beta releases?"
-        },
-        "data_description": {
-          "auto_update_enabled": "VitaPower checks for updates every five minutes. Installing an update may restart Home Assistant.",
-          "show_beta_releases": "Choosing Yes shows available betas. Each beta requires separate manual confirmation before installation."
-        }
-      },
-      "install_beta": {
-        "title": "Install a beta release",
-        "description": "You are about to install **{version}**. A beta may contain bugs. Home Assistant may restart and temporarily interrupt battery control. Read [the release notes]({release_url}) first. Confirmation applies only to this version.",
-        "data": {
-          "confirm": "I want to install this beta now"
+          "route": "Setup route"
         }
       },
       "meters": {
@@ -98,12 +85,10 @@
       },
       "planner": {
         "title": "3 · EMHASS and forecasts",
-        "description": "Use the direct EMHASS server address and enter your tokens, if available. Leave token fields empty to keep the existing credentials. The chosen installation determines capacity and maximum power. Smaller model limits are retained. Physical limits follow in the last step. You can enter optional app limits for planning later on the dashboard under Prijsbron en regeling → Energy Life. [Setup guide](/local/vitapower-hulp/index.html#installatie)\n\nToken status: {tokens}. [Find your API tokens](/local/vitapower-hulp/index.html#start)",
+        "description": "The local planner reads server addresses and tokens from planner/config.json. Enter tokens only in that file. When changing an address with a stored token, replace both manually before reopening the wizard. Check the power limits in Energy Life too.\n\nToken status · {tokens}",
         "data": {
           "ha_url": "Home Assistant URL reachable from Core",
-          "ha_token": "New Home Assistant access token",
           "emhass_url": "Direct EMHASS URL",
-          "emhass_token": "New EMHASS API token",
           "charge_w": "Model charging power",
           "discharge_w": "Model discharging power",
           "grid_w": "Model grid import limit",
@@ -139,7 +124,7 @@
       },
       "power": {
         "title": "4 · Prepare local battery control",
-        "description": "Check each suggestion against the same VitaPower 3600 AC. The guided installation offers a separate driver with startup protection. Link its writable setpoint and the inverter’s own AC voltage. Leave missing fields empty for planning only. In Energy Life select Eigen gebruik (Self-use). Set the current limits of your own main connection and dedicated battery circuit. Both local power limits start at 0 W. Use the lower limit of your confirmed profile, battery and installation in each direction. [Driver installation and upgrade](/local/vitapower-hulp/index.html#driver)",
+        "description": "Check each suggested source against the same VitaPower using the built-in driver. Choose Self-use in Energy Life. Verify the main current, battery circuit and both power limits. New installations start at 0 W. Stay within the limits of your installation.",
         "data": {
           "writer_number": "Writable power setpoint",
           "writer_select": "Control mode select",
@@ -173,40 +158,25 @@
         }
       },
       "review": {
-        "title": "5 · Review and save",
-        "description": "Local files to change: {files}.\n\nSupplier and package helpers: {selections}. Check the configuration and restart Core after editing YAML. Open the setup status sensor to see remaining tasks. Keep physical control off until Core has restarted with the saved profile.",
+        "title": "Review your choices",
+        "description": "Selected settings · {selections}\n\nMerge the changes below into the named files yourself. For a new planner, first copy planner/config.example.json to planner/config.json and enter your tokens there. Replace the entire affected price profile when changing adapters. A check mark means no manual changes are outstanding.\n\n{files}\n\nConfirm to verify again and save integration preferences. Keep control off until you have checked the configuration and restarted Home Assistant yourself.",
         "data": {
-          "save": "Save these settings"
+          "save": "Verify and save preferences"
         }
       },
       "install": {
-        "title": "Review the installation",
-        "description": "**{scope}**\n\nFiles to add or update: {files}\n\nItems to review: {details}\n\nHome Assistant will register the sidebar dashboard. Where required it first saves a local copy of configuration.yaml. An existing control switch must be off. Driver installation has its own confirmation.",
+        "title": "Add manually",
+        "description": "Make a backup. Download the [optional files]({files_url}) and copy only the required files to your configuration directory. Preserve personal settings. Monitoring only needs the dashboard file. Install [Statistics Graph Chart Card]({card_url}) yourself for the full chart.\n\nMerge this example into configuration.yaml, avoiding duplicate sections and package entries. If your packages directory is already included, use just the missing dashboard section. Remove any old reference to /local/vitapower-plan-card.js.\n\n```yaml\n{yaml}\n```\n\n[Check the configuration]({tools_url}) before restarting Home Assistant yourself.",
         "data": {
-          "confirm": "Install the reviewed files and sidebar dashboard"
-        }
-      },
-      "installed": {
-        "title": "Finish the installation",
-        "description": "Changed files: {changed}. Configuration backups: {backups}. Storage notices: {warnings}. Driver action result: {driver}. Driver recovery reference: {recovery}.\n\nWhen you have finished, open [Settings → Tools → YAML]({tools_url}) and select **Check configuration**. If the check succeeds after any file changes, open [Settings → System](/config/system), select the power menu, then **Restart Home Assistant**. Refresh your browser and open [VitaPower](/vitapower-accu).\n\nFor guided setup, use **Settings → Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure** to select meters, tariffs and limits. Local control starts off with 0 W limits on a new installation.",
-        "data": {
-          "next": "Next step"
+          "confirm": "I checked the files. Continue."
         }
       },
       "driver": {
-        "title": "VitaPower NL local driver",
-        "description": "The current driver is **{state}**. Profile **{profile}** supports up to **{ceiling} W**. Lower settings and current limits still apply. Check your limits in Home Assistant. The driver cannot verify the power limits chosen in the manufacturer's app.\n\nVitaPower NL reads AC power about every 0.9 seconds and other measurement groups about every 4.5 seconds. Turn off physical control and wait for confirmed release. After confirmation, the wizard saves a recovery copy and installs the driver. Check the configuration and restart Home Assistant. Add the battery only if it is not already connected. Check measurements and release before enabling control.",
+        "title": "Prepare control",
+        "description": "The built-in driver uses the local VitaPower IP address, port 502 and unit 85. Disable any previous driver or other Modbus client first. The driver provides control entities. The wizard does not enable physical control. Reconfigure after pairing to select your profile, meters and limits.",
         "data": {
-          "confirm": "Install VitaPower NL and keep a recovery copy",
-          "back": "Return without changing the driver"
-        }
-      },
-      "driver_restore": {
-        "title": "Restore the previous driver",
-        "description": "The current driver is **{state}**. Confirm to restore its previous state from local recovery reference **{recovery}**. If your earlier installation had no driver, restoration removes the currently installed driver. Restart Home Assistant after the configuration check.",
-        "data": {
-          "confirm": "Restore this previous state",
-          "back": "Return without restoring"
+          "host": "VitaPower local IP address",
+          "confirm": "The connection is free. Pair the control-capable driver."
         }
       },
       "installation_profile": {
@@ -230,24 +200,16 @@
           "route": "Next step"
         }
       },
-      "emhass_confirm": {
-        "title": "Install EMHASS here?",
-        "description": "After you confirm, Home Assistant will add the [official EMHASS app repository]({emhass_url}) if needed and install the stable app. This can take a few minutes. You then configure and start the app yourself.",
-        "data": {
-          "confirm": "Yes, add the official app repository if needed and install the stable EMHASS app",
-          "back": "Return to the options"
-        }
-      },
       "emhass_result": {
         "title": "An EMHASS app is installed",
-        "description": "[Open the app in Home Assistant]({app}). Select your edition of EMHASS if necessary. Check the configuration and start the app when it is ready for your home. Enter your own server address and tokens in the planner settings.",
+        "description": "[Open the app]({app}). Check the configuration and start the app when ready. Store your tokens only in planner/config.json.",
         "data": {
           "route": "Next step"
         }
       },
       "emhass_retry": {
         "title": "EMHASS is not available yet",
-        "description": "Check [Settings → Apps](/hassio/dashboard) if needed. You can check again, use your own server or return later.",
+        "description": "If needed, install the [EMHASS app]({emhass_url}) yourself. You can recheck, use your own server or return later.",
         "data": {
           "route": "Next step"
         }
@@ -303,23 +265,15 @@
         }
       },
       "read_only": {
-        "title": "Read only without EMHASS",
-        "description": "Find the VitaPower IP address in your router. The wizard installs the local driver and status dashboard. The battery stays in control. No P1 meter, tariffs or tokens are needed.\n\nOnly one Modbus client can connect to the battery. Check whether another app such as evcc already connects directly. The wizard uses port 502 and unit 85.\n\n**After saving**, [check the configuration]({tools_url}) and restart Home Assistant to pair automatically.\n\nFiles and folders checked or installed · {files}",
+        "title": "Read only",
+        "description": "The built-in driver uses the local VitaPower IP address, port 502 and unit 85. Disable any previous driver or other Modbus client first. The battery keeps control. No P1 meter or tokens are required.",
         "data": {
           "host": "VitaPower local IP address",
-          "confirm": "The Modbus connection is free. Install the read-only driver and dashboard."
-        }
-      },
-      "legacy_update": {
-        "title": "Disable the old driver update",
-        "description": "VitaPower NL manages your battery driver. The separate update from **onsmam/HA-Alphaess-vitapower** can overwrite the same files.\n\nHome Assistant will disable only `{entity_id}`, including future versions. Battery control and **VitaPower volledige installatie** will keep working. The repository may remain visible in Marketplace. Do not install or remove it there.\n\nIf you switch back to the original driver, enable this entity again in **Settings → Devices & services → Entities**.",
-        "data": {
-          "confirm": "Disable only this old update entity"
+          "confirm": "The connection is free. Pair for monitoring only."
         }
       }
     },
     "error": {
-      "choose_beta_visibility": "Choose Yes or No to indicate whether to show available betas.",
       "busy": "Release battery control and wait until both controller guards are off.",
       "meter_invalid": "Choose a current external source with the correct unit.",
       "different_measurements": "Use different physical sources for AC power and dispatch readback.",
@@ -329,27 +283,19 @@
       "required_for_contract": "This value is needed to confirm a contract.",
       "invalid_period": "The end date precedes the start date.",
       "invalid_url": "Use a full HTTP(S) URL without credentials or queries.",
-      "new_token_required": "Enter a new token when changing the server of an existing credential.",
+      "new_token_required": "Change the address and token together in planner/config.json and reopen setup.",
       "load_invalid": "Choose a household power measurement in W or an external forecast.",
       "hourly_invalid": "Provide exactly 24 finite, non-negative watt values.",
       "source_invalid": "Choose an external input entity.",
       "driver_source": "Select the enabled native Modbus entity for this specific function on your VitaPower.",
       "duplicate_mapping": "Use a distinct entity for each physical function.",
-      "conflict": "The configuration changed during review. Verify the new preview and confirm again.",
-      "cannot_save": "Check local file permissions, configuration syntax and package installation.",
+      "conflict": "Check the manually managed files.",
+      "cannot_save": "Could not verify the files.",
       "confirm": "Confirm to save the settings.",
       "voltage_unit": "Select the inverter grid-voltage sensor with unit V.",
-      "install_confirm": "Select the confirmation to apply the displayed change.",
-      "install_conflict": "A local file conflicts with this installation. Review the details and open a new preview, or use the installation check only.",
-      "install_failed": "The installation could not be completed. Check file access and open a new preview before restarting Home Assistant.",
-      "driver_changed": "The driver could not be changed. Check its current state and review the operation again.",
-      "driver_unrecognised": "The driver could not be verified. Leave the current driver in place and choose Return.",
-      "driver_busy": "Release any existing battery control and wait until the control switch and all active Modbus dispatch commands are off. Check that driver feedback is available.",
-      "profile_required": "First save a supported, confirmed profile for one inverter on a metered phase.",
       "profile_limit": "Enter a power within the selected installation's limit.",
       "emhass_unsupported": "The official EMHASS app is unavailable for this system.",
-      "emhass_unavailable": "Home Assistant could not confirm the installation or status of the EMHASS app.",
-      "driver_multiple": "Several VitaPower inverters are configured. Replacing this driver can affect all of them. Use the monitoring route.",
+      "emhass_unavailable": "The app is not installed or not reachable.",
       "invalid_soc_bounds": "The upper charge limit must exceed the lower limit.",
       "invalid_peak_floor": "Choose a whole percentage from 10 to 95 for unexpected peak support.",
       "invalid_annual_additions": "Use one line per year with year=amount in €/kWh, for example 2030=0.02.",
@@ -357,46 +303,37 @@
       "observation_percentages": "The two price bands cannot exceed 100% in total.",
       "solcast_details": "Select daily sensors containing half-hour details.",
       "read_only_address": "Enter the private IPv4 address of the battery without a port or URL.",
-      "read_only_confirm": "Check that the Modbus connection is free and confirm installation.",
+      "read_only_confirm": "Confirm the connection is free.",
       "ev_session": "Choose a separate on/off sensor for the charging session that reported in the last 60 seconds.",
       "ev_power": "Choose a separate EV power reading in W or kW on the battery phase, no older than 60 seconds and within the maximum charging current.",
       "ev_max_a": "Choose a whole number of amps from 1 to 63.",
       "ev_margin_a": "Choose 0 to 20 whole amps, below the main fuse rating per phase.",
       "ev_confirm": "Check and confirm the battery phase and session signal.",
-      "ev_mismatch": "The EV session is off while charging power exceeds 10 W. Check both sources."
+      "ev_mismatch": "The EV session is off while charging power exceeds 10 W. Check both sources.",
+      "driver_conflict": "Disable the previous VitaPower integration and check that Modbus is available.",
+      "not_a_vitapower": "This device was not identified as a VitaPower.",
+      "cannot_connect": "Cannot reach the VitaPower. Check the address and connection.",
+      "invalid_endpoint": "Check the local address.",
+      "identity_mismatch": "The device differs from the paired VitaPower.",
+      "manual_files": "Some optional package files are still missing.",
+      "manual_changes": "Apply the changes shown and verify again."
     },
     "abort": {
-      "beta_cancelled": "Cancelled. No beta will be installed.",
-      "beta_unavailable": "This beta is unavailable. Check whether beta releases are visible and wait for the next update check.",
-      "beta_changed": "The offered version or installation has changed. Reopen setup and check the version.",
-      "beta_started": "Installation of the confirmed beta has started. Follow its progress in VitaPower volledige installatie.",
-      "beta_failed": "VitaPower could not install the confirmed beta. Check VitaPower volledige installatie before trying again.",
       "already_configured": "Already installed. Use Reconfigure to continue.",
       "status_saved": "The installation check remains available.",
       "reconfigure_successful": "Settings saved. Check your YAML configuration and restart Core after YAML changes.",
       "cannot_read": "Could not read the local settings. Reopen the installation check to see the next step.",
-      "read_only_existing": "An existing connection or controller was left unchanged. Choose the status dashboard to view existing readings.",
-      "read_only_conflict": "The driver or dashboard could not be installed safely. Check your existing installation and dashboard configuration.",
+      "read_only_existing": "The existing connection is already configured for control.",
       "ev_profile": "Check the installation profile and P1 sources in the guided wizard first. The EV settings were left unchanged.",
-      "legacy_changed": "The installation or update changed or could not be verified. Open setup again.",
-      "legacy_cancelled": "No changes were made.",
-      "legacy_disabled": "The old update entity is disabled. Use VitaPower volledige installatie for future updates."
+      "driver_busy": "Release battery control and wait until both controller guards are off.",
+      "profile_required": "Pair the built-in driver for control first."
     },
     "create_entry": {
-      "default": "Open the VP installatiestatus sensor for your checklist. After file changes, use **Check configuration** before restarting Home Assistant in Settings → System. You can resume under Devices & services → VitaPower installatiehulp → ⋮ → Reconfigure.",
-      "read_only": "The driver and dashboard are ready. Choose **Developer tools → YAML → Check configuration**. If successful, restart Home Assistant under **Settings → System**. Then open **VitaPower** in the sidebar. If pairing fails, retry through the setup wizard."
-    },
-    "progress": {
-      "install_emhass": "Home Assistant is installing the official EMHASS app. This can take a few minutes."
+      "default": "Open the VP installation status for remaining steps. Choose Reconfigure for your profile, meters and limits. HACS manages updates.",
+      "read_only": "View the readings on the device. Choose Reconfigure for the optional dashboard."
     }
   },
   "selector": {
-    "beta_visibility": {
-      "options": {
-        "yes": "Yes",
-        "no": "No"
-      }
-    },
     "phase_mismatch": {
       "options": {
         "monitor": "Save monitoring only",
@@ -406,34 +343,24 @@
     },
     "new_route": {
       "options": {
-        "install_beta": "Review and install the available beta",
         "read_only": "Read only without EMHASS",
-        "monitor": "Monitor with a status dashboard",
+        "monitor": "Add the status dashboard manually",
         "guided": "Set up planning and prepare local control",
         "status": "Add the installation check only",
-        "observations": "Measurements and virtual advice",
-        "legacy_update": "Disable the old driver update"
+        "observations": "Measurements and virtual advice"
       }
     },
     "existing_route": {
       "options": {
-        "install_beta": "Review and install the available beta",
         "guided": "Configure my installation, meters and planner",
         "shadow": "Compare plans alongside my existing controller",
-        "manage": "Install or update the package and dashboard",
+        "manage": "View manual installation steps",
         "status": "Keep the installation check only",
         "observations": "Measurements and virtual advice",
         "ev_priority": "Configure EV charger priority",
-        "legacy_update": "Disable the old driver update"
-      }
-    },
-    "after_install": {
-      "options": {
-        "finish": "Finish setup",
-        "driver": "Install or update VitaPower NL",
-        "restore": "Review restoring the previous driver",
-        "configure": "Configure my installation profile, meters and planner",
-        "emhass": "Check or install the EMHASS app"
+        "read_only": "Read only without EMHASS",
+        "monitor": "Add the status dashboard manually",
+        "driver": "Pair the built-in driver for control"
       }
     },
     "phases": {
@@ -540,7 +467,419 @@
           "normal": "Normal",
           "high": "High"
         }
+      },
+      "charge_state": {
+        "name": "Charge permission (0x0103)",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled",
+          "forced": "Forced charge"
+        }
+      },
+      "discharge_state": {
+        "name": "Discharge permission (0x0103)",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "relay_charge": {
+        "name": "Charge relay (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Closed"
+        }
+      },
+      "relay_discharge": {
+        "name": "Discharge relay (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Closed"
+        }
+      },
+      "bms_firmware": {
+        "name": "BMS firmware"
+      },
+      "lmu_version": {
+        "name": "LMU version"
+      },
+      "iso_version": {
+        "name": "ISO version"
+      },
+      "soc_calibration": {
+        "name": "Possible SOC calibration status (0x012F, raw code)"
+      },
+      "soc_calibration_shadow": {
+        "name": "SOC calibration (0x012F, observation only)",
+        "state": {
+          "zero": "Zero",
+          "nonzero": "Nonzero"
+        }
+      },
+      "backup_voltage": {
+        "name": "Backup voltage"
+      },
+      "backup_current": {
+        "name": "Backup current"
+      },
+      "backup_power": {
+        "name": "Backup power"
+      },
+      "inverter_warning_1": {
+        "name": "Inverter warnings (mask 1)"
+      },
+      "inverter_warning_2": {
+        "name": "Inverter warnings (mask 2)"
+      },
+      "inverter_fault_2": {
+        "name": "Inverter faults (mask 2)"
+      },
+      "inverter_extended_fault_1": {
+        "name": "Extended inverter faults (mask 1)"
+      },
+      "inverter_extended_fault_2": {
+        "name": "Extended inverter faults (mask 2)"
+      },
+      "reactive_power": {
+        "name": "Reactive power"
+      },
+      "apparent_power": {
+        "name": "Apparent power"
+      },
+      "ems_firmware_full": {
+        "name": "EMS firmware with full suffix"
+      },
+      "arm_firmware": {
+        "name": "Possible ARM firmware (0x0654)"
+      },
+      "inverter_serial": {
+        "name": "Inverter serial number (masked)"
+      },
+      "wifi_serial": {
+        "name": "Wi-Fi serial number (masked)"
+      },
+      "module_1_serial": {
+        "name": "Battery module 1 serial number (masked)"
+      },
+      "module_2_serial": {
+        "name": "Battery module 2 serial number (masked)"
+      },
+      "module_3_serial": {
+        "name": "Battery module 3 serial number (masked)"
+      },
+      "module_4_serial": {
+        "name": "Battery module 4 serial number (masked)"
+      },
+      "module_5_serial": {
+        "name": "Battery module 5 serial number (masked)"
+      },
+      "module_6_serial": {
+        "name": "Battery module 6 serial number (masked)"
+      },
+      "module_7_serial": {
+        "name": "Battery module 7 serial number (masked)"
+      },
+      "module_8_serial": {
+        "name": "Battery module 8 serial number (masked)"
+      },
+      "module_9_serial": {
+        "name": "Battery module 9 serial number (masked)"
+      },
+      "module_10_serial": {
+        "name": "Battery module 10 serial number (masked)"
+      },
+      "module_11_serial": {
+        "name": "Battery module 11 serial number (masked)"
+      },
+      "module_12_serial": {
+        "name": "Battery module 12 serial number (masked)"
+      },
+      "ac_current": {
+        "name": "AC current"
+      },
+      "ac_power": {
+        "name": "AC power"
+      },
+      "battery_current": {
+        "name": "Battery current"
+      },
+      "battery_power": {
+        "name": "Battery power"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "capacity": {
+        "name": "Capacity"
+      },
+      "charge_cutoff_soc": {
+        "name": "Charge cut-off state of charge"
+      },
+      "discharge_cutoff_soc": {
+        "name": "Discharge cut-off state of charge"
+      },
+      "dispatch_duration": {
+        "name": "Dispatch duration"
+      },
+      "dispatch_power": {
+        "name": "Dispatch power"
+      },
+      "dispatch_soc_target": {
+        "name": "Dispatch state of charge target"
+      },
+      "stable_efficiency": {
+        "name": "Last stable conversion efficiency"
+      },
+      "efficiency": {
+        "name": "Conversion efficiency"
+      },
+      "energy_charged": {
+        "name": "Energy charged"
+      },
+      "energy_charged_from_grid": {
+        "name": "Energy charged from grid"
+      },
+      "energy_charged_from_grid_today": {
+        "name": "Energy charged from grid today"
+      },
+      "energy_discharged": {
+        "name": "Energy discharged"
+      },
+      "energy_discharged_today": {
+        "name": "Energy discharged today"
+      },
+      "grid_frequency": {
+        "name": "Grid frequency"
+      },
+      "grid_voltage": {
+        "name": "Grid voltage"
+      },
+      "inverter_temperature": {
+        "name": "Inverter temperature"
+      },
+      "max_cell_temperature": {
+        "name": "Highest cell temperature"
+      },
+      "max_cell_voltage": {
+        "name": "Highest cell voltage"
+      },
+      "max_charge_current": {
+        "name": "Maximum charge current"
+      },
+      "max_charge_power": {
+        "name": "Maximum charge power"
+      },
+      "max_discharge_current": {
+        "name": "Maximum discharge current"
+      },
+      "max_discharge_power": {
+        "name": "Maximum discharge power"
+      },
+      "max_feed_in": {
+        "name": "Maximum feed-in"
+      },
+      "min_cell_temperature": {
+        "name": "Lowest cell temperature"
+      },
+      "min_cell_voltage": {
+        "name": "Lowest cell voltage"
+      },
+      "state_of_health": {
+        "name": "State of health"
+      },
+      "battery_status_raw": {
+        "name": "Battery status (raw code)"
+      },
+      "bms_version_raw": {
+        "name": "BMS version (raw code)"
+      },
+      "cell_spread_mv": {
+        "name": "Cell voltage spread"
+      },
+      "cell_temperature_spread": {
+        "name": "Cell temperature spread"
+      },
+      "fault_mask": {
+        "name": "Battery faults (bit mask)"
+      },
+      "max_cell_temperature_location": {
+        "name": "Highest temperature (module / index)"
+      },
+      "max_cell_voltage_location": {
+        "name": "Highest voltage (module / cell)"
+      },
+      "max_charge_voltage": {
+        "name": "BMS maximum charge voltage"
+      },
+      "min_cell_temperature_location": {
+        "name": "Lowest temperature (module / index)"
+      },
+      "min_cell_voltage_location": {
+        "name": "Lowest voltage (module / cell)"
+      },
+      "min_discharge_voltage": {
+        "name": "BMS minimum discharge voltage"
+      },
+      "module_count": {
+        "name": "Battery module count"
+      },
+      "relay_status_raw": {
+        "name": "Relay status (raw code)"
+      },
+      "warning_mask": {
+        "name": "Battery warnings (bit mask)"
+      },
+      "inverter_work_mode": {
+        "name": "Inverter operating mode",
+        "state": {
+          "waiting": "Waiting",
+          "online": "Online",
+          "ups": "UPS",
+          "bypass": "Bypass",
+          "fault": "Fault",
+          "dc": "DC",
+          "self_test": "Self-test",
+          "checking": "Checking",
+          "update_master": "Master update",
+          "update_slave": "Slave update",
+          "update_arm": "ARM update"
+        }
+      },
+      "dispatch_mode_raw": {
+        "name": "Dispatch mode (code)"
+      },
+      "inverter_fault_mask": {
+        "name": "Inverter faults (mask 1)"
+      },
+      "system_fault_mask": {
+        "name": "System faults (mask)"
+      },
+      "inverter_version_0640": {
+        "name": "Inverter firmware (0x0640)"
+      },
+      "inverter_version_0645": {
+        "name": "Second firmware field (0x0645)"
+      },
+      "ems_version_core": {
+        "name": "EMS version without suffix"
+      },
+      "dc_vi_power": {
+        "name": "DC estimate from voltage and current"
+      },
+      "dc_vi_delta": {
+        "name": "Calculated minus reported DC power"
+      },
+      "dc_power_direction": {
+        "name": "Battery power direction (DC)",
+        "state": {
+          "charging": "Charging",
+          "discharging": "Discharging",
+          "idle": "Idle"
+        }
+      },
+      "dc_time_to_limit": {
+        "name": "Estimated time to the selected SOC limit"
+      },
+      "energy_charged_today": {
+        "name": "Energy charged today"
+      },
+      "mid_status": {
+        "name": "MID comparison status"
+      },
+      "mid_ac_power": {
+        "name": "MID AC power"
+      },
+      "mid_delta_w": {
+        "name": "MID power difference"
+      },
+      "mid_delta_pct": {
+        "name": "MID relative difference"
+      },
+      "mid_import_wh": {
+        "name": "MID branch import"
+      },
+      "mid_export_wh": {
+        "name": "MID branch export"
+      },
+      "charge_ac_limit_w": {
+        "name": "Applied AC charge limit"
+      },
+      "discharge_ac_limit_w": {
+        "name": "Applied AC discharge limit"
+      },
+      "ac_limit_status": {
+        "name": "AC limits check",
+        "state": {
+          "no_source": "No confirmed source",
+          "firmware_unknown": "Unverified firmware",
+          "review_firmware": "Firmware changed, review required",
+          "review_increase": "Higher limit awaiting review",
+          "invalid": "Invalid limit",
+          "stale": "Expired reading",
+          "verified": "Confirmed in simulator",
+          "local_only": "Local limits · app limits unknown"
+        }
+      },
+      "firmware_status": {
+        "name": "Firmware check",
+        "state": {
+          "unknown": "Unconfirmed",
+          "verified": "Verified",
+          "changed": "Changed"
+        }
       }
+    },
+    "binary_sensor": {
+      "inverter_warning": {
+        "name": "Inverter warning"
+      },
+      "inverter_extra_fault": {
+        "name": "Additional inverter fault"
+      },
+      "battery_fault": {
+        "name": "Battery fault"
+      },
+      "battery_warning": {
+        "name": "Battery warning"
+      },
+      "dispatch_active": {
+        "name": "Remote dispatch"
+      },
+      "inverter_fault": {
+        "name": "Inverter fault"
+      },
+      "system_fault": {
+        "name": "System fault"
+      }
+    },
+    "number": {
+      "power_setpoint": {
+        "name": "Power setpoint"
+      }
+    },
+    "select": {
+      "control_mode": {
+        "name": "Control mode",
+        "state": {
+          "on": "On: follow the power setpoint",
+          "off": "Off: hold idle at 0 W",
+          "auto": "Battery's own mode"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "modbus_error": {
+      "message": "Error communicating with the battery."
+    },
+    "no_component_answered": {
+      "message": "No component answered."
+    },
+    "write_failed": {
+      "message": "The battery did not take the command: {error}"
+    },
+    "wrong_device": {
+      "message": "A different battery now answers at this address."
     }
   }
 }

@@ -156,6 +156,199 @@ class Fixture:
                       recovery_w=0, ev_enabled=True, ev_limit_w=panel_limit)
         return guard, op.attributes
 
+    def nom_sample(self, grid, ac=0):
+        self.states["sensor.vp_grid_power"].state = str(grid)
+        self.states["sensor.vp_grid_current"].state = str(abs(grid) / 230)
+        self.device.inverter.ac_power = ac
+        self.readings.data.captured_s = {"inverter": 998.8}
+
+
+class NomLimits(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(limits, "time", return_value=NOW))
+        self.enterContext(patch.object(limits, "monotonic", return_value=1000))
+
+    def ready(self, grid=800, ac=0, previous=0, name="fixed_8@single-25"):
+        f = Fixture(name, "NOM")
+        f.nom_sample(grid, ac)
+        f.ctrl.mode = "on"
+        f.config.update(vp_bediening=True)
+        f.add("sensor.vp_bediening", "NOM", active=False, minimum_pct=15, recovery_w=800)
+        command = NS(power=-previous, duration=21)
+        f.device.dispatch_command = command
+        f.device.modbus_unit = NS(failures=0, owned=(1,), pending=None, last_ack_power=previous,
+                                  last_ack_command=command, last_seen=(998, {}),
+                                  nom_mode_since=f.states["input_select.vp_mode"].last_changed,
+                                  power_since=998, nom_match_at=None, nom_last_ac=None)
+        return f
+
+    def test_live_balance_not_prices_forecast_sale_or_reserve_top_up(self):
+        for grid, ac, previous, requested, approved, end in (
+                (838, 0, 0, -900, -830, 15.2), (-838, 0, 0, 900, 810, 100),
+                (-60, 489, -500, -600, -420, 15.2), (60, -489, 500, 600, 400, 100),
+                (10, 0, -100, -20, -10, 15.2), (-35, 0, 100, 20, 10, 100)):
+            with self.subTest(grid=grid, ac=ac):
+                f = self.ready(grid, ac, previous)
+                del f.states["sensor.vp_plan"]
+                del f.states["sensor.vp_prices"]
+                f.add("input_select.vp_netverkoop", "Automatisch na koken")
+                self.assertEqual(limits.permit(f.ctrl, requested), limits.NomLimit(approved, end))
+                self.assertEqual(limits.permit(f.ctrl, approved), end)
+        f = self.ready()
+        f.battery.soc = 12
+        with self.assertRaises(limits.CeasePower):
+            limits.permit(f.ctrl, 800)
+        f.nom_sample(-1000)
+        self.assertEqual(limits.permit(f.ctrl, 800), 100)
+
+    def test_direction_start_margin_and_physical_zero(self):
+        for grid, ac, previous, request in (
+                (600, 0, 0, 200), (-600, 0, 0, -200),
+                (-74, 0, 0, 50), (49, 0, 0, -50),
+                (9, 0, -100, -10), (-34, 0, 100, 10),
+                (-600, 46, 0, 100), (600, -46, 0, -100),
+                (600, 0, 100, -100), (-600, 0, -100, 100),
+                (-600, 46, 100, 100), (600, -46, -100, -100)):
+            with self.subTest(grid=grid, ac=ac, previous=previous, request=request):
+                f = self.ready(grid, ac, previous)
+                with self.assertRaisesRegex(limits.CeasePower, "nom"):
+                    limits.permit(f.ctrl, request)
+                self.assertIsNone(limits.permit(f.ctrl, 0))
+        self.assertEqual(limits.permit(self.ready(95, -45).ctrl, -50), 15.2)
+        self.assertEqual(limits.permit(self.ready(-120, 45).ctrl, 50), 100)
+
+    def test_increasing_needs_settled_ac_and_real_extra_grid_room(self):
+        for sign in (-1, 1):
+            grid = -sign * 200 - (25 if sign > 0 else 0)
+            start = self.ready(grid, -sign * 45)
+            self.assertEqual(limits.permit(start.ctrl, sign*240).watts, sign*200)
+            f = self.ready(grid, -sign * 530, sign * 500)
+            self.assertEqual(limits.permit(f.ctrl, sign*740).watts, sign*500)
+            f.device.modbus_unit.power_since = 995
+            self.assertEqual(limits.permit(f.ctrl, sign*740).watts, sign*700)
+            f.nom_sample(grid, -sign*550)
+            self.assertEqual(limits.permit(f.ctrl, sign*740).watts, sign*500)
+
+    def test_nom_setpoints_respect_all_installation_profiles(self):
+        for name, (_, ceiling) in profiles.items():
+            for sign in (-1, 1):
+                with self.subTest(profile=name, sign=sign):
+                    f = self.ready(-sign*3500, name=name)
+                    approved = limits.permit(f.ctrl, sign*3680)
+                    self.assertEqual(approved.watts, sign*min(ceiling, 3470 if sign > 0 else 3500))
+                    self.assertTrue(approved.narrows(sign*3680))
+                    self.assertFalse(approved.narrows(-sign*3680))
+
+    def test_nom_return_requires_exact_mode_edge_recent_owned_zero_and_current_plan(self):
+        def returning(age=2):
+            f = self.ready()
+            f.add("input_select.vp_mode", "Automatisch").last_changed = when(NOW-age)
+            f.states["sensor.vp_bediening"].attributes.update(
+                return_to_auto_ts=NOW-age, nom_return_from_ts=NOW-100,
+                last_result=dict(kind="charge", finished_ts=NOW))
+            return f
+        f = returning(4.999)
+        self.assertIsNone(limits.permit(f.ctrl, 0))
+        self.assertEqual(f.ctrl._holding_owned, f.device.modbus_unit.owned)
+        for power in (-100, 100):
+            with self.assertRaisesRegex(Denied, "plan superseded"):
+                limits.permit(f.ctrl, power)
+        for change in (dict(nom_return_from_ts=None), dict(nom_return_from_ts=True),
+                       dict(nom_return_from_ts=NOW-99), dict(return_to_auto_ts=NOW-2.1),
+                       dict(return_to_auto_ts=NOW-1.99), dict(active=0), dict(active=True),
+                       dict(restored=True)):
+            f = returning()
+            f.states["sensor.vp_bediening"].attributes.update(change)
+            with self.subTest(change=change), self.assertRaises(Denied):
+                limits.permit(f.ctrl, 0)
+        for invalid in (NOW-301, NOW-2):
+            f = returning()
+            f.states["sensor.vp_bediening"].attributes["nom_return_from_ts"] = invalid
+            f.device.modbus_unit.nom_mode_since = when(invalid)
+            with self.assertRaises(Denied):
+                limits.permit(f.ctrl, 0)
+        with self.assertRaises(Denied):
+            limits.permit(returning(5).ctrl, 0)
+        for change in (lambda f: setattr(f.device.modbus_unit, "nom_mode_since", None),
+                       lambda f: setattr(f.device.modbus_unit, "pending", (1,)),
+                       lambda f: setattr(f.device.modbus_unit, "owned", None),
+                       lambda f: setattr(f.device, "dispatch_command", None),
+                       lambda f: f.plan.attributes.update(valid=False),
+                       lambda f: setattr(f.battery, "fault", 1),
+                       lambda f: f.add("input_boolean.vp_calibration_hold", "on"),
+                       lambda f: f.states["sensor.vp_grid_power"].attributes.update(source_reported_ts=NOW-6)):
+            f = returning()
+            change(f)
+            with self.assertRaises(Denied):
+                limits.permit(f.ctrl, 0)
+
+    def test_stale_skewed_and_pre_zero_samples_are_never_permission(self):
+        for p1, ac, zero in ((2.501, 1, 3), (1, 2.501, 3), (2.5, 0.49, 3),
+                             (0.49, 2.5, 3), (1, 1, 1), (1.1, 0.9, 1), (0.9, 1.1, 1),
+                             (1, -0.01, 3), (-0.01, 1, 3), (1, 1, None)):
+            for sign in (-1, 1):
+                f = self.ready(-sign * 800)
+                f.device.modbus_unit.power_since = None if zero is None else 1000-zero
+                f.readings.data.captured_s["inverter"] = 1000-ac
+                for eid, *_ in limits.P1.values():
+                    f.states[eid].attributes["source_reported_ts"] = NOW-p1
+                with self.subTest(p1=p1, ac=ac, zero=zero, sign=sign), self.assertRaises(Denied):
+                    limits.permit(f.ctrl, sign * 500)
+
+    def test_no_authority_without_own_current_zero_or_matching_intent(self):
+        for change in (lambda f: setattr(f.device.modbus_unit, "owned", None),
+                       lambda f: setattr(f.device.modbus_unit, "pending", (1,)),
+                       lambda f: setattr(f.device.modbus_unit, "last_ack_power", None),
+                       lambda f: setattr(f.device.modbus_unit, "last_ack_command", None),
+                       lambda f: setattr(f.device.modbus_unit, "last_seen", (979, {})),
+                       lambda f: setattr(f.device.modbus_unit, "nom_mode_since", when(NOW-120)),
+                       lambda f: setattr(f.device, "dispatch_command", None),
+                       lambda f: setattr(f.ctrl, "_grant_context", None),
+                       lambda f: setattr(f.ctrl, "mode", "auto"),
+                       lambda f: f.add("input_select.vp_mode", "nom"),
+                       lambda f: f.add("input_boolean.vp_calibration_hold", "on"),
+                       lambda f: f.add("input_boolean.vp_control_paused", "on"),
+                       lambda f: f.states["sensor.vp_bediening"].attributes.update(restored=True),
+                       lambda f: setattr(f.states["sensor.vp_bediening"], "last_reported", when(NOW-6)),
+                       lambda f: (f.config.pop("vp_bediening"), f.states.pop("sensor.vp_bediening"))):
+            f = self.ready()
+            change(f)
+            with self.assertRaises(Denied):
+                limits.permit(f.ctrl, -500)
+        for kind, source in (("charge", "solar"), ("sell", "surplus")):
+            f = self.ready()
+            f.states["sensor.vp_bediening"].attributes.update(
+                active=True, kind=kind, source=source, started_ts=NOW-10, until_ts=NOW+60,
+                power_w=500, override=False, id="job", target_pct=40)
+            with self.assertRaisesRegex(Denied, "invalid operation"):
+                limits.permit(f.ctrl, -500)
+
+    def test_soc_ev_and_power_restrictions_both_ways(self):
+        for sign, direction, target in ((1, "charge", 100), (-1, "discharge", 15.2)):
+            for panel, live in ((1000, None), (None, 1000), (None, 0)):
+                f = self.ready(-sign * 1400)
+                f.ev_priority(panel, live)
+                with self.assertRaisesRegex(limits.CeasePower, "ev"):
+                    limits.permit(f.ctrl, sign * 600)
+            f = self.ready(-sign * 1400)
+            f.ev_priority()
+            f.device.settings.charge_cutoff_soc = 93.1
+            f.device.settings.discharge_cutoff_soc = 16.3
+            end = 92.8 if sign > 0 else 16.4
+            self.assertEqual(limits.permit(f.ctrl, sign * 600), end)
+            f.battery.soc = end
+            with self.assertRaises(limits.CeasePower):
+                limits.permit(f.ctrl, sign * 600)
+            for cap, watts in (
+                    (lambda f: setattr(f.battery, f"max_{direction}_power", 627), 620),
+                    (lambda f: f.add(f"input_number.vp_app_{direction}_limit_w", 283), 280),
+                    (lambda f: f.add(f"input_number.vp_{direction}_limit_w", 459), 450),
+                    (lambda f: f.add("input_number.vp_branch_limit_a", 3), 690),
+                    (lambda f: None, 800)):
+                f = self.ready(-sign * 1400, name="plug_8@single-25")
+                cap(f)
+                self.assertEqual(limits.permit(f.ctrl, sign * 1200), limits.NomLimit(sign * watts, target))
+
 
 class TestLimits(unittest.TestCase):
     def setUp(self):

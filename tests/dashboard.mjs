@@ -35,7 +35,7 @@ const world = { HTMLElement: Element, Date: TestDate, Intl, queueMicrotask,
 vm.createContext(world);
 // Only import.meta is supplied by this VM boundary; the actual shipped code runs below.
 const testRevision = "1234567890abcdef";
-vm.runInContext(code.replaceAll("import.meta.url", JSON.stringify("https://ha.example.test/local/vitapower-plan-card.js?vp_rev="+testRevision)), world);
+vm.runInContext(code.replaceAll("import.meta.url", JSON.stringify("https://ha.example.test/vitapower_setup/static/vitapower-plan-card.js?vp_rev="+testRevision)), world);
 const clock = vm.runInContext('createClock("Europe/Amsterdam")', world);
 for (const [day, count] of [["2026-03-29",92],["2026-11-30",96],["2026-10-25",100]]) {
   assert.equal(clock.quarters(day).length, count);
@@ -239,26 +239,28 @@ card.dayMode=1;
 card.render();
 assert.equal(card.$(".plot").hidden,true);
 
-// Resource lookup preserves the installed version, rejects a different origin and tolerates bad entries.
-world.URL=URL;
-world.location={origin:'https://ha.example.test'};
-const resource = vm.runInContext('chartResource',world);
-const installed={url:'/local/community/Statistics-Graph-Chart-Card/statistics-graph-chart-card.js?v=4.09'};
-assert.equal(resource([{url:'https://other.example.test'+installed.url},installed]),installed);
-assert.equal(resource([{url:'https://['}]),undefined);
-assert.equal(resource([{url:'/local/community/apexcharts-card/apexcharts-card.js'}]),undefined);
+// Opening the dashboard or retrying as an admin must never install a dependency.
+let requested = 0;
+card.state = {...card.state, user:{is_admin:true},callWS:async()=>{requested++;}};
+card.isConnected = true;
+card.$(".chart-retry").onclick();
+await Promise.resolve();
+assert.equal(requested,0);
+assert.equal(card.$(".chart-retry").hidden,false);
+assert.doesNotMatch(code,/marketplace\/repository|async_install_repository|\bimport\s*\(/);
+card.isConnected = false;
 
 // A tab left open across a release reloads only after verified installed bytes
 // change. Editing, conflicting reporters and denied storage must not lose work
 // or cause repeated reloads. No battery service is involved in this UI update.
 const updateRevision = vm.runInContext("graphUpdateRevision",world);
 const newerRevision = "fedcba0987654321";
-const updateState = {state:"off",attributes:{in_progress:false,update_stage:null,vitapower_graph_revision:newerRevision}};
-assert.equal(updateRevision({states:{"update.renamed_release":updateState}}),newerRevision);
-assert.equal(updateRevision({states:{"update.renamed_release":{...updateState,attributes:{...updateState.attributes,in_progress:true}}}}),null);
-assert.equal(updateRevision({states:{"update.renamed_release":{...updateState,state:"unavailable"}}}),null);
-assert.equal(updateRevision({states:{"sensor.other":updateState}}),null);
-assert.equal(updateRevision({states:{"update.a":updateState,"update.b":{...updateState,attributes:{...updateState.attributes,vitapower_graph_revision:testRevision}}}}),null);
+const updateState = {state:"gereed",attributes:{vitapower_panel:true,vitapower_graph_revision:newerRevision}};
+assert.equal(updateRevision({states:{"sensor.renamed_panel":updateState}}),newerRevision);
+assert.equal(updateRevision({states:{"sensor.renamed_panel":{...updateState,attributes:{...updateState.attributes,restored:true}}}}),null);
+assert.equal(updateRevision({states:{"sensor.renamed_panel":{...updateState,state:"unavailable"}}}),null);
+assert.equal(updateRevision({states:{"update.other":updateState}}),null);
+assert.equal(updateRevision({states:{"sensor.a":updateState,"sensor.b":{...updateState,attributes:{...updateState.attributes,vitapower_graph_revision:testRevision}}}}),null);
 const deferred = [];
 const stored = new Map();
 let reloads = 0;
@@ -301,7 +303,7 @@ const legacyDeferred = [];
 const legacyWorld = {...world,customElements:{get:name=>name==="vitapower-plan-card"?legacy:Controls,define(){assert.fail("redefinition");}},
   setTimeout:fn=>{legacyDeferred.push(fn);return 1;}};
 legacyWorld.window.sessionStorage.getItem = key=>stored.get(key);
-vm.runInNewContext(code.replaceAll("import.meta.url",JSON.stringify("https://ha.example.test/local/vitapower-plan-card.js?vp_rev="+testRevision)),legacyWorld);
+vm.runInNewContext(code.replaceAll("import.meta.url",JSON.stringify("https://ha.example.test/vitapower_setup/static/vitapower-plan-card.js?vp_rev="+testRevision)),legacyWorld);
 assert.equal(legacyDeferred.length,1);
 legacyDeferred.shift()();
 assert.equal(reloads,2);
@@ -363,47 +365,28 @@ const controlHass = extra => ({user:{id:"a"},config:{time_zone:"Europe/Amsterdam
   states:{...states,"input_text.vp_kookstatus":{state:""},"sensor.vp_bediening":{state:"gereed",attributes:{...attrs,...extra}}}});
 const controls = new Controls();
 controls.hass = controlHass();
-// Package, beta announcement and hardware driver have independent versions.
-// Use the existing panel while changing only update entities, as HA does.
+// The registered panel reports the active package independently of the driver.
 assert.match(markup, /<h2>Accubediening<\/h2><span id="package">/);
 assert.match(markup, /<details id="technical"><summary>Technische informatie<\/summary>[\s\S]*?id="driverVersion"[\s\S]*?<\/details>/);
 assert.equal(get("#package").textContent, "Pakket onbekend");
 assert.equal(get("#driverVersion").textContent, "Niet beschikbaar");
 {
-  const panel = controlHass({driver:"VitaPower NL 0.6.14"});
-  const pkg = (tag, extra={}) => ({state:"on", attributes:{
-    installed_version:tag, running_component:tag, latest_version:"2028.1.0", check_interval_minutes:5,
-    in_progress:false, update_stage:null, vitapower_graph_revision:testRevision, ...extra,
-  }});
-  const show = (updates, expected) => {
-    controls.hass = {...panel, states:{...panel.states,...updates}};
+  const show = (tag,expected,opts={}) => {
+    const h=controlHass({driver:"VitaPower NL 0.6.14",vitapower_panel:true,
+      package_version:tag, ...opts});
+    h.states["sensor.renamed_panel"] = h.states["sensor.vp_bediening"];
+    delete h.states["sensor.vp_bediening"];
+    h.states["update.shop"] = {state:"on",attributes:{installed_version:"0.6.13",latest_version:"0.6.99"}};
+    controls.hass = h;
     assert.equal(get("#package").textContent, "Pakket " + expected);
     assert.equal(get("#packageVersion").textContent, expected);
     assert.equal(get("#driverVersion").textContent, "VitaPower NL 0.6.14");
   };
-  const other = {
-    "update.winkel":{state:"off",attributes:{installed_version:"0.6.19"}},
-    "update.betas":{state:"on",attributes:{installed_version:"0.6.15",latest_version:"2027.1.0b1"}},
-    "number.vreemde_accu":{state:"0",attributes:{driver:"VitaPower NL 0.6.99"}},
-  };
-  show(other,"onbekend");
-  for (const tag of ["0.6.16","2027.1.0b1","2027.1.0","2027.10.23b105","2028.1.0"]) {
-    show({...other,"update.eigen_naam":pkg(tag)},tag);
-  }
-  show({"update.a":pkg("0.6.15",{in_progress:true,target_version:"0.6.16"})},"wordt bijgewerkt");
-  show({"update.a":pkg("0.6.15",{update_stage:"verify",running_component:"0.6.16"})},"wordt bijgewerkt");
-  show({"update.a":pkg("0.6.15",{update_stage:"activate",last_error:"fout"})},"update gestopt");
-  show({"update.a":pkg("0.6.15",{running_component:"0.6.16"})},"niet bevestigd");
-  show({"update.a":pkg("0.6.16",{vitapower_graph_revision:null})},"0.6.16");
+  for (const tag of ["0.6.24","2027.1.0b1","2027.1.0","2027.10.23b105","2028.1.0"]) show(tag,tag);
   for (const tag of ["Niet gecontroleerd","unknown","2027.13.0","2027.0.0","0.6.16b0","<b>0.6.16</b>",null,16])
-    show({"update.a":pkg(tag)},"niet bevestigd");
-  show({"update.a":pkg("0.6.16"),"update.b":pkg("0.6.16")},"onbekend");
-  show({"update.a":pkg("0.6.16"),"update.b":pkg("0.6.15")},"onbekend");
-  show({"update.a":pkg("0.6.16",{restored:true})},"onbekend");
-  for (const state of ["unknown","unavailable"])
-    show({"update.a":{...pkg("0.6.16"),state}},"onbekend");
+    show(tag,"niet bevestigd");
   get("#technical").open = true;
-  show({"update.a":{...pkg("0.6.16"),state:"off"}},"0.6.16");
+  show("0.6.24","0.6.24");
   assert.equal(get("#technical").open,true);
   get("#technical").open = false;
   for (const extra of [{driver:"VitaPower NL <img>"},{driver:"VitaPower NL 0.6.14",restored:true},{driver:""}]) {
@@ -413,7 +396,10 @@ assert.equal(get("#driverVersion").textContent, "Niet beschikbaar");
   controls.hass=controlHass();
   assert.equal(actions.length,0);
 }
-assert.deepEqual(Array.from(controls.modes.keys()),["Automatisch","charge","Ontladen","Stand-by","sell","settings"]);
+assert.deepEqual(Array.from(controls.modes.keys()),["Automatisch","charge","Ontladen","Stand-by","sell","settings","NOM"]);
+assert.equal(controls.modes.get("NOM").hidden,true);
+assert.equal(controls.modes.get("NOM").disabled,true);
+assert.equal(controls.getCardSize(),12);
 controls.modes.get("charge").onclick();
 assert.equal(get("dialog").open,true);
 assert.equal(actions.length,0);
@@ -472,6 +458,103 @@ const peakHass = extra => {
   h.states["input_boolean.vp_control_enabled"]={state:"on"};
   return h;
 };
+// Neither a cached dashboard nor the selector alone may enable NOM during
+// an update. The driver and the control panel must advertise it too.
+{
+  const select="input_select.vp_mode", panel="sensor.vp_bediening";
+  const old=["Automatisch","Laden","Ontladen","Stand-by"], options=[...old,"NOM"];
+  const nomHass=(extra={},mode="Automatisch")=>{
+    const h=peakHass({driver:"VitaPower NL 0.6.22",nom_supported:true,nom_block:"",...extra});
+    h.states[select]={state:mode,attributes:{options}};
+    return h;
+  };
+  const button=controls.modes.get("NOM"), hint=controls.captions.get("NOM");
+  const h=nomHass();
+  for (const bad of [undefined,"Automatisch,NOM",old,["NOM"],[...old,"nom"]]) {
+    h.states[select]={state:"Automatisch",attributes:{options:bad}};
+    controls.hass=h;
+    assert.equal(button.hidden,true);
+    assert.equal(button.disabled,true);
+    await button.onclick();
+  }
+  h.states[select]={state:"Automatisch",attributes:{options:[...options,"Verkopen"]}};
+  controls.hass=h;
+  assert.equal(button.hidden,false);
+  assert.equal(button.disabled,false);
+  assert.equal(button["aria-pressed"],"false");
+  assert.match(button["aria-label"],/NOM.*Nul op de meter/);
+  assert.match(hint.textContent,/Laden met zonneoverschot.*ontladen voor het huis/);
+  assert.equal(controls.captions.get("Ontladen").textContent,"Nul op de meter");
+  assert.equal(controls.getCardSize(),14);
+  // Exercise an option-only refresh and a stale click before the next render.
+  h.states[select]={state:"Automatisch",attributes:{options,restored:true}};
+  await button.onclick();
+  controls.hass=h;
+  assert.equal(button.hidden,true);
+  for(const change of [
+    {nom_supported:undefined},{nom_supported:"true"},{nom_supported:false},
+    {nom_block:undefined},{nom_block:"P1-meting verouderd"},{soc_pct:null},{soc_pct:101},{minimum_pct:null},
+    {ev_enabled:true,ev_limit_w:0},{ev_enabled:true,ev_limit_w:800},
+    {active:true,kind:"charge",source:"mixed"},{active:true,kind:"sell",source:"fixed"},
+  ]) {
+    controls.hass=nomHass(change);
+    assert.equal(button.disabled,true);
+    await button.onclick();
+  }
+  for (const change of [
+    s=>s[select].state="unavailable",
+    s=>s[panel].attributes.restored=true,
+    s=>s[panel].state="unknown",
+    s=>s["input_boolean.vp_control_enabled"]={state:"off"},
+    s=>Object.assign(s[panel].attributes,{vitapower_panel:true,package_version:"invalid"}),
+  ]) {
+    const off=nomHass();
+    change(off.states);
+    controls.hass=off;
+    assert.equal(button.disabled,true);
+    await button.onclick();
+  }
+  controls.hass=nomHass({ev_enabled:true,ev_limit_w:null});
+  assert.equal(button.disabled,false);
+  controls.choose("charge");
+  await button.onclick();
+  assert.equal(get("dialog").open,true);
+  get("#cancel").onclick();
+  assert.equal(actions.length,0);
+  // The rounded reserve blocks discharge only. No temporary job or sale
+  // action is sent, even when the user presses the button twice.
+  controls.hass=nomHass({soc_pct:15.2});
+  assert.equal(controls.modes.get("Ontladen").disabled,true);
+  assert.equal(button.disabled,false);
+  assert.match(hint.textContent,/Minimum.*zonneoverschot/);
+  await Promise.all([button.onclick(),button.onclick()]);
+  assert.deepEqual(actions.pop(),["input_select","select_option",{entity_id:select,option:"NOM"}]);
+  assert.equal(actions.length,0);
+  assert.equal(button["aria-pressed"],"false"); // wait for HA acknowledgement
+  controls.hass=nomHass({status_text:"Nul op de meter"},"NOM");
+  assert.equal(get("#mode").textContent,"NOM");
+  assert.equal(button["aria-pressed"],"true");
+  assert.equal(controls.modes.get("Ontladen")["aria-pressed"],"false");
+  assert.equal(get("#peak").hidden,true);
+  assert.equal(get("#live").hidden,true);
+  assert.equal(get("#modeInfo").hidden,false);
+  assert.match(get("#modeInfo").textContent,/zonneoverschot.*tekort.*geen netlading of verkoop.*Automatisch/);
+  controls.hass=nomHass({nom_block:"Installatie niet gereed"},"NOM");
+  assert.match(hint.textContent,/Gekozen/);
+  assert.match(get("#modeInfo").textContent,/zonder laadplan.*veiligheidscontroles/);
+  assert.equal(button.disabled,true);
+  assert.equal(button["aria-pressed"],"true");
+  controls.hass=nomHass({nom_block:"P1-meting verouderd"},"NOM");
+  assert.match(get("#modeInfo").textContent,/P1-meting verouderd.*Automatisch/);
+  assert.equal(button.disabled,true);
+  await controls.modes.get("Automatisch").onclick();
+  assert.deepEqual(actions.pop(),["input_select","select_option",{entity_id:select,option:"Automatisch"}]);
+  controls.hass=nomHass({},"Ontladen");
+  assert.match(get("#modeInfo").textContent,/alleen het tekort.*naar het net/);
+  controls.hass=nomHass();
+  assert.equal(get("#modeInfo").hidden,true);
+  assert.equal(actions.length,0);
+}
 controls.hass=peakHass({ev_enabled:true,ev_limit_w:1380,ev_reason:"Laadsessie actief"});
 assert.match(get("#state").textContent,/Laadsessie actief.*maximaal.*380 W/);
 assert.equal(get("#shortcuts").hidden,true);
@@ -1024,7 +1107,7 @@ const decisionAC=(watts, at=clockS-4)=>({state:"Laden",attributes:{measured_ac_w
     assert.equal(get("#dischargeNotice").hidden,true);
     for (const id of ["Title","Reading","Reason"]) assert.equal(get("#discharge"+id).textContent,"");
   };
-  for (const mode of ["Automatisch","Ontladen","Verkopen"]) {
+  for (const mode of ["Automatisch","Ontladen","NOM","Verkopen"]) {
     controls.hass=monitor({},mode,mode==="Verkopen"?"Verkopen":"Ontladen",-2580,mode==="Verkopen"?job:{});
     assert.equal(get("#dischargeNotice").hidden,false);
     assert.equal(get("#dischargeTitle").textContent,"Ontlading blijft uit");

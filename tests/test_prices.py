@@ -1,9 +1,11 @@
 """Run from the repository root with python -m unittest discover -s tests."""
 import ast
+from copy import deepcopy
 import math
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -48,10 +50,130 @@ class PriceSourcesTest(unittest.TestCase):
         env = Environment(loader=FileSystemLoader(TEMPLATES), undefined=StrictUndefined,
                           extensions=["jinja2.ext.do", "jinja2.ext.loopcontrols"])
         env.filters["as_function"] = as_function
-        env.globals.update(as_datetime=as_datetime, as_timestamp=lambda d: d.timestamp(), is_number=is_number)
+        env.globals.update(as_datetime=as_datetime, as_timestamp=lambda d: d.timestamp(), is_number=is_number,
+                           timedelta=timedelta)
         self.env = env
         self.normalize = as_function(env.get_template("vp_prices.jinja").module.normalize)
+        self.rollover = as_function(env.get_template("vp_prices.jinja").module.price_rollover)
         self.midnight = datetime(2026, 2, 1, tzinfo=TZ)
+
+    def price_days(self, interval=15):
+        begin = (self.midnight - timedelta(days=1)).timestamp()
+        end = (self.midnight + timedelta(days=1)).timestamp()
+        before = int((self.midnight.timestamp() - begin) / 900)
+        after = int((end - self.midnight.timestamp()) / 900)
+        cfg = dict(GENERIC, entity="sensor.markt", interval_minutes=interval)
+        step = interval // 15
+        rows = [dict(self.row(i, (i-10) / 1000), end=self.row(i+step-1)["end"])
+                for i in range(-before, after, step)]
+        old = self.normalize(rows, cfg, begin, end)
+        previous = SimpleNamespace(state=str(before+after), attributes=dict(
+            old, source="Markt", source_entity=cfg["entity"], unit="EUR/kWh", interval_minutes=interval))
+        return previous, self.result(rows, cfg), cfg
+
+    def test_exact_calendar_rollover_preserves_every_slot_including_dst(self):
+        for month, day, nprev, ncur in ((2, 1, 96, 96), (3, 29, 96, 92), (3, 30, 92, 96),
+                                      (10, 25, 96, 100), (10, 26, 100, 96)):
+            self.midnight = datetime(2026, month, day, tzinfo=TZ)
+            for interval in (15, 60):
+                with self.subTest(month=month, day=day, interval=interval):
+                    previous, fresh, cfg = self.price_days(interval)
+                    for _ in range(2):
+                        publication = self.rollover(previous, fresh, "Markt", cfg, self.midnight)
+                        self.assertEqual(publication["outcome"], "behouden")
+                        self.assertEqual(len(publication["slots"]), nprev+ncur)
+                        self.assertEqual(publication["slots"][nprev:], fresh["slots"])
+                        self.assertEqual(previous.attributes["slots"], publication["slots"])
+                        previous.attributes["slots"] = publication["slots"]
+
+    def test_new_price_or_third_day_immediately_replaces_expired_prefix(self):
+        previous, fresh, cfg = self.price_days()
+        for index in range(len(fresh["slots"])):
+            changed = deepcopy(fresh)
+            changed["slots"][index]["price"] += 1e-10
+            result = self.rollover(previous, changed, "Markt", cfg, self.midnight)
+            self.assertEqual(result["outcome"], "kwartieren_gewijzigd")
+            self.assertEqual(result["slots"], changed["slots"])
+        for future in (1, 96):
+            extended = self.result([self.row(i, (i-10)/1000) for i in range(96+future)])
+            result = self.rollover(previous, extended, "Markt", cfg, self.midnight)
+            self.assertEqual(result["outcome"], "horizon_uitgebreid")
+            self.assertEqual(result["slots"], extended["slots"])
+        truncated = dict(fresh, slots=fresh["slots"][:-1])
+        self.assertEqual(self.rollover(previous, truncated, "Markt", cfg, self.midnight)["slots"],
+                         truncated["slots"])
+
+    def test_read_only_previous_slots_and_regular_dict_list_compare_by_value(self):
+        class FrozenRows(list):
+            def __setitem__(self, key, value):
+                raise TypeError("read-only")
+        previous, fresh, cfg = self.price_days()
+        for wrapper in (FrozenRows, tuple):
+            rows = wrapper(MappingProxyType(row) for row in previous.attributes["slots"])
+            old = SimpleNamespace(state="192", attributes=MappingProxyType(dict(previous.attributes, slots=rows)))
+            result = self.rollover(old, fresh, "Markt", cfg, self.midnight)
+            self.assertEqual(result["outcome"], "behouden")
+            self.assertEqual(result["slots"], previous.attributes["slots"])
+            self.assertEqual(ast.literal_eval(str(result)), result)
+
+    def test_restored_or_unreliable_prior_state_never_authorizes_retention(self):
+        original, fresh, cfg = self.price_days()
+        for changes in (dict(source="Anders"), dict(source_entity="sensor.anders"), dict(restored=True),
+                        dict(unit="ct/kWh"), dict(interval_minutes=60), dict(status="fout"),
+                        dict(slots=None), dict(slots=original.attributes["slots"][1:])):
+            previous = SimpleNamespace(state="192", attributes=dict(original.attributes, **changes))
+            result = self.rollover(previous, fresh, "Markt", cfg, self.midnight)
+            self.assertEqual(result["slots"], fresh["slots"])
+        for previous in (None, SimpleNamespace(state="unknown", attributes=original.attributes),
+                         SimpleNamespace(state="191", attributes=original.attributes)):
+            result = self.rollover(previous, fresh, "Markt", cfg, self.midnight)
+            self.assertNotEqual(result["outcome"], "behouden")
+        invalid = self.result([])
+        self.assertEqual(self.rollover(original, invalid, "Markt", cfg, self.midnight)["slots"], [])
+
+    def test_invalid_quarters_on_either_day_cannot_be_carried(self):
+        original, fresh, cfg = self.price_days(60)
+        for i in (0, 95, 96, 191):
+            for field, value in (("price", True), ("price", float("inf")), ("price", "0.1"),
+                                 ("price", 9.0), ("start", "wrong"), ("end", None)):
+                previous = deepcopy(original)
+                previous.attributes["slots"][i][field] = value
+                # Even a malformed suffix that happens to compare equal must fail validation.
+                data = dict(fresh, slots=previous.attributes["slots"][96:])
+                result = self.rollover(previous, data, "Markt", cfg, self.midnight)
+                self.assertNotEqual(result["outcome"], "behouden")
+
+    def test_package_saves_first_minute_result_separately_and_only_once(self):
+        text = (TEMPLATES.parent / "packages/vitapower_prices.yaml").read_text()
+        block = yaml.safe_load(text.replace("!include ../vitapower/prijsbronnen.yaml", "{}")
+                              .replace("!include ../vitapower/leveranciers.yaml", "[]"))["template"][0]
+        prices, report = block["sensor"]
+        previous, fresh, cfg = self.price_days()
+        self.env.globals.update(today_at=lambda: self.midnight, state_attr=lambda *_: None,
+                                states={"sensor.vp_prices": previous})
+        action = self.env.from_string(block["actions"][-1]["variables"]["publication"])
+        values = ast.literal_eval(action.render(normalized=fresh, provider="Markt", cfg=cfg).strip())
+        self.assertEqual(values["outcome"], "behouden")
+        ctx = dict(publication=values, normalized=fresh, provider="Markt", cfg=cfg)
+        self.assertEqual(self.env.from_string(prices["state"]).render(ctx), previous.state)
+        self.assertEqual(set(prices["attributes"]), set(previous.attributes))
+        for name, template in prices["attributes"].items():
+            value = self.env.from_string(template).render(ctx)
+            self.assertEqual(value, str(previous.attributes[name]))
+        self.assertEqual(report["default_entity_id"], "sensor.vp_prijsovergang")
+        self.assertEqual(set(report["attributes"]), {"datum"})
+        day = self.env.from_string(report["attributes"]["datum"]).render()
+        status = self.env.from_string(report["state"])
+        def display(seconds, this, outcome):
+            return status.render(this=this, publication={"outcome":outcome},
+                                 now=lambda: self.midnight + timedelta(seconds=seconds)).strip()
+        yesterday = SimpleNamespace(state="ongeldig", attributes={"datum":"2026-01-31"})
+        self.assertEqual(display(0, yesterday, "behouden"), "behouden")
+        self.assertEqual(display(59, None, "bron_gewijzigd"), "bron_gewijzigd")
+        self.assertEqual(display(60, yesterday, "behouden"), "niet_gemeten")
+        first = SimpleNamespace(state="behouden", attributes={"datum":day})
+        for seconds in (1, 59, 60, 3600, 86399):
+            self.assertEqual(display(seconds, first, "horizon_uitgebreid"), "behouden")
 
     def result(self, rows, cfg=GENERIC):
         return self.normalize(rows, cfg, self.midnight.timestamp(), (self.midnight + timedelta(days=2)).timestamp())
@@ -168,7 +290,7 @@ class PriceSourcesTest(unittest.TestCase):
                    "sensor.vp_contracttarief": {"supplier": "ANWB Energie", "prices": [self.row(0, 0.20)],
                                               "interval_minutes": 15, "unit": "EUR/kWh", "status": "ok"}}
         self.env.globals.update(has_value=lambda e: e in records,
-                                state_attr=lambda e, a: records[e].get(a),
+                                state_attr=lambda e, a: records.get(e, {}).get(a),
                                 today_at=lambda: self.midnight, timedelta=timedelta)
         def data(provider):
             cfg = ast.literal_eval(self.env.from_string(actions[1]["variables"]["cfg"]).render(
@@ -178,6 +300,10 @@ class PriceSourcesTest(unittest.TestCase):
             return ast.literal_eval(output.strip())
 
         self.assertEqual(data("ANWB Energie")["slots"][0]["price"], 0.24)
+        for entity in ("sensor.anwb_voorbeeld", "input_select.vp_price_source"):
+            records.setdefault(entity, {})["restored"] = True
+            self.assertEqual(data("ANWB Energie")["slots"], [])
+            del records[entity]["restored"]
         self.assertIn("Koppeling ontbreekt", data("Overige leverancier")["status"])
         # A matching market contract can supply an unconfigured brand; an explicit supplier sensor wins.
         market = records["sensor.vp_contracttarief"]
