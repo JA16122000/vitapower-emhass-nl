@@ -236,8 +236,8 @@ class EmbeddedDriver(unittest.IsolatedAsyncioTestCase):
             f.states[eid].attributes["source_reported_ts"] = wall.return_value - .4
         f.states["sensor.renamed"].last_reported = old_limits.when(wall.return_value)
 
-    async def _house_to_nom(self, origin="Automatisch", *, grid=0, age=6, policy="Uit"):
-        """Create a real owned dispatch and then change the selector, without network I/O."""
+    async def _owned_house(self, origin, *, grid=0, age=6, policy="Uit"):
+        """Create a real owned house dispatch without network I/O."""
         limits = self._limits()
         managed = import_module(MODULE + ".managed")
         control = import_module(MODULE + ".control")
@@ -281,12 +281,66 @@ class EmbeddedDriver(unittest.IsolatedAsyncioTestCase):
         clock.return_value += age
         f.nom_sample(grid, ac=650)
         self._fresh_house_sample(f, wall, clock)
+        return f, unit, bus, wall, clock
+
+    async def _house_to_nom(self, origin="Automatisch", **kwargs):
+        f, unit, bus, wall, clock = await self._owned_house(origin, **kwargs)
+        mode = f.states["input_select.vp_mode"]
+        panel = f.states["sensor.renamed"]
         changed = wall.return_value - .2
         panel.state = "NOM"
         panel.attributes["house_transition"] = dict(from_mode=origin, from_ts=mode.last_changed.timestamp(),
                                                     to_mode="NOM", to_ts=changed)
         mode.state, mode.last_changed = "NOM", old_limits.when(changed)
         return f, unit, bus, wall, clock
+
+    async def test_return_during_an_identical_discharge_refresh_keeps_only_the_old_grant(self):
+        for case in ("same", "other_watts", "other_reserve", "missing_grant", "expired",
+                     "other_origin", "other_mode", "other_selector", "missing_edge", "late"):
+            with self.subTest(case=case):
+                f, unit, bus, wall, clock = await self._owned_house("Ontladen", policy="Alleen met knop")
+                prior = bus.house_dispatch()
+                old_power_since = bus.power_since
+                op = f.states["sensor.renamed"].attributes
+                if case == "other_reserve":
+                    op["minimum_pct"] = 20
+                elif case == "missing_grant":
+                    bus.house_grant = None
+                elif case == "expired":
+                    # The prior lease still covers the pre-read, but not the ACK.
+                    bus.last_seen = (clock.return_value - bus.last_ack_command.duration + .5, bus.last_seen[1])
+
+                def at_readback():
+                    if bus.submit_step != "readback":
+                        return
+                    unit.before_read = None
+                    self.assertEqual(len(unit.writes), 2)
+                    changed = wall.return_value
+                    selector = f.add("input_select.vp_mode", "Automatisch")
+                    selector.last_changed = selector.last_updated = selector.last_reported = old_limits.when(changed)
+                    panel = f.states["sensor.renamed"]
+                    panel.state = "Automatisch"
+                    panel.last_reported = selector.last_changed
+                    if case != "missing_edge":
+                        op["house_transition"] = dict(
+                            from_mode="NOM" if case == "other_mode" else "Ontladen",
+                            from_ts=prior["since"] - (1 if case == "other_origin" else 0),
+                            to_mode="Automatisch", to_ts=changed - (1 if case == "other_selector" else 0))
+                    delay = 1.5 if case == "late" else .68
+                    wall.return_value += delay
+                    clock.return_value += delay
+
+                unit.before_read = at_readback
+                watts = -610 if case == "other_watts" else -650
+                await f.ctrl.async_set_setpoint(watts)
+                self.assertIsNone(unit.before_read)
+                self.assertEqual([32000 - w[2] for _, w in unit.writes], [-650, watts])
+                self.assertEqual((bus.last_ack_power, bus.accepted, bus.released), (watts, 2, 0))
+                if case == "same":
+                    self.assertEqual(bus.power_since, old_power_since)
+                    self.assertEqual(bus.house_dispatch(), prior)
+                else:
+                    self.assertIsNone(bus.house_dispatch())
 
     async def test_nom_takes_over_only_the_running_house_discharge(self):
         for origin in ("Automatisch", "Ontladen"):

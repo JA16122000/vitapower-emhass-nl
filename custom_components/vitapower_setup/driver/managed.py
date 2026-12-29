@@ -258,6 +258,30 @@ class ManagedBus(ReadOnlyBus):
             return None
         return dict(mode=grant.mode, since=grant.since, watts=self.last_ack_power)
 
+    def _confirmed_house(self, mode, house, command, current, reply, pre_at, done):
+        """A late, identical ACK can preserve the old evidence, never grant Auto."""
+        selected = self.controller.hass.states.get("input_select.vp_mode")
+        if selected is mode:
+            return house
+        # A renewal can already be on the wire when the selector changes.
+        # Require the old, still unexpired command at BOTH register reads.
+        if (house is None or house.mode != "Ontladen" or house != self.house_grant
+                or not selected or selected.state != "Automatisch" or selected.attributes.get("restored")
+                or command != self.last_ack_command or self.last_ack_power != -command.power
+                or current != reply or current[0] != 1 or self.last_seen is None
+                or not 0 <= done - self.last_seen[0] < command.duration):
+            return None
+        changed = selected.last_changed.timestamp()
+        if not (house.since < changed and pre_at <= changed and 0 <= time()-changed < 1.5):
+            return None
+        panel = panel_state(self.controller.hass, self.controller.entry)
+        edge = panel.attributes.get("house_transition") if panel else None
+        if (isinstance(edge, Mapping) and edge.get("from_mode") == house.mode
+                and edge.get("from_ts") == house.since and edge.get("to_mode") == selected.state
+                and edge.get("to_ts") == changed):
+            return self.house_grant
+        return None
+
     def report(self, report, previous, identity_at):
         """Follow every AC poll during NOM, including ramps, without extra reads."""
         snapshot = super().report(report, previous, identity_at)
@@ -467,6 +491,7 @@ class ManagedBus(ReadOnlyBus):
                     raise ModbusError('Dispatch readback mismatch')
                 self.owned,self.pending=reply,None
                 self.submit_step = "publish_ack"
+                house = self._confirmed_house(mode, house, command, current, reply, pre_at, readback_done)
                 if (self.last_ack_power != -command.power or nom_mode != self.nom_mode_since
                         or self.last_seen is None or self.last_ack_command is None
                         or readback_done - self.last_seen[0] >= self.last_ack_command.duration):
@@ -480,7 +505,7 @@ class ManagedBus(ReadOnlyBus):
                 self.accepted+=1
                 self.shortened_dispatches += int(shortened)
                 self.last_ack_command = command
-                self.house_grant = house if ctrl.hass.states.get("input_select.vp_mode") is mode else None
+                self.house_grant = house
                 self.last_ack_ms=round((monotonic()-start)*1000,1)
                 self.last_ack_power=-command.power
                 self.last_ack_handover = handover
