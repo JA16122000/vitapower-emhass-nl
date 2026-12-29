@@ -1,0 +1,233 @@
+title: VitaPower
+views:
+  - title: Thuisaccu
+    path: thuisaccu
+    icon: mdi:home-battery
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: gauge
+                name: Netvermogen (+ afname)
+                entity: sensor.vp_grid_power
+                min: -6000
+                max: 6000
+                needle: true
+                segments:
+                  - {from: -6000, color: '#43a878'}
+                  - {from: 0, color: '#e4aa39'}
+                  - {from: 500, color: '#d95453'}
+              - type: vertical-stack
+                cards:
+                  - type: conditional
+                    conditions:
+                      - condition: state
+                        entity: sensor.vp_solar_power
+                        state_not: [unknown, unavailable]
+                    card:
+                      type: gauge
+                      name: Zonnevermogen
+                      entity: sensor.vp_solar_power
+                      min: 0
+                      max: 6000
+                      needle: true
+                      segments:
+                        - {from: 0, color: '#d95453'}
+                        - {from: 100, color: '#e4aa39'}
+                        - {from: 350, color: '#43a878'}
+                  - type: conditional
+                    conditions:
+                      - condition: state
+                        entity: sensor.vp_solar_power
+                        state: [unknown, unavailable]
+                    card:
+                      type: gauge
+                      name: Stroom op accufase
+                      entity: sensor.vp_grid_current
+                      min: 0
+                      max: 63
+                      needle: true
+              - type: gauge
+                name: Accuvermogen (+ ontladen)
+                entity: sensor.vp_battery_power
+                min: -3680
+                max: 3680
+                needle: true
+                segments:
+                  - {from: -3680, color: '#568bd2'}
+                  - {from: 0, color: '#28a69a'}
+              - type: gauge
+                name: Acculading
+                entity: sensor.vp_soc
+                min: 0
+                max: 100
+                needle: true
+                segments:
+                  - {from: 0, color: '#d95453'}
+                  - {from: 15, color: '#e4aa39'}
+                  - {from: 35, color: '#43a878'}
+      - type: grid
+        cards:
+          - type: custom:vitapower-plan-card
+            prices: sensor.vp_prices
+            plan: sensor.vp_plan
+      - type: grid
+        cards:
+          - type: custom:vitapower-bediening
+          - type: markdown
+            title: Accu vandaag
+            content: |-
+              {% set meters = state_attr('sensor.vp_installatiestatus', 'daily_energy') or {} %}
+              {% for key, label in [('charged_ac','Geladen (AC)'), ('discharged','Ontladen')] %}
+              {% set id = meters.get(key) if meters is mapping else none %}
+              {% if id is string and is_number(states(id)) and state_attr(id, 'unit_of_measurement') == 'kWh' %}
+              **{{ label }}** · {{ ('%.2f' | format(states(id) | float)) | replace('.', ',') }} kWh
+              {% else %}
+              **{{ label }}** · geen meting
+              {% endif %}
+
+              {% endfor %}
+      - type: grid
+        cards:
+          - type: markdown
+            title: Installatiecontrole
+            entity_id: sensor.vp_installatiestatus
+            content: |-
+              {% set sensor = 'sensor.vp_installatiestatus' %}
+              {% if has_value(sensor) %}
+              **{{ states(sensor) | capitalize }}**  
+              {{ state_attr(sensor, 'summary') or '' }}
+
+              {{ state_attr(sensor, 'next_step') or '' }}
+              {% if state_attr(sensor, 'next_url') %}
+              [Verder met {{ state_attr(sensor, 'next_title') }}]({{ state_attr(sensor, 'next_url') }})
+              {% endif %}
+              {% else %}
+              Open **Instellingen → Apparaten & diensten** en voeg de VitaPower-installatiehulp toe of controleer de bestaande koppeling.
+              {% endif %}
+          - type: entities
+            title: Prijsbron en regeling
+            show_header_toggle: false
+            entities:
+              - type: simple-entity
+                entity: input_select.vp_mode
+                name: Gekozen accustand
+                tap_action: {action: none}
+                hold_action: {action: none}
+                double_tap_action: {action: none}
+              - entity: input_select.vp_strategy
+                name: Planningsstrategie
+              - entity: input_select.vp_netverkoop
+                name: Netverkoop met bevestigd accutarief
+              - entity: input_button.vp_koken_klaar
+                name: Koken klaar voor vandaag
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state: unknown
+                row:
+                  type: button
+                  entity: input_text.vp_kookstatus
+                  name: Kooksensor nog niet ingesteld
+                  icon: mdi:stove
+                  action_name: Instellen
+                  tap_action: {action: more-info}
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state: ''
+                row:
+                  type: button
+                  entity: input_text.vp_kookstatus
+                  name: Geen kooksensor gekoppeld
+                  icon: mdi:stove
+                  action_name: Instellen
+                  tap_action: {action: more-info}
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state: unavailable
+                row:
+                  type: section
+                  label: Kooksensorinstelling tijdelijk niet beschikbaar
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: input_text.vp_kookstatus
+                    state_not: [unknown, unavailable, '']
+                row:
+                  entity: input_text.vp_kookstatus
+                  name: Gekoppelde kooksensor (binary_sensor)
+              - entity: input_number.vp_avondbuffer_kwh
+                name: Extra reserve boven verwacht verbruik
+              - entity: input_select.vp_price_source
+                name: Energiemaatschappij / prijsbron
+              - type: simple-entity
+                entity: input_boolean.vp_control_enabled
+                name: Fysieke accusturing ingeschakeld
+                tap_action: {action: none}
+                hold_action: {action: none}
+                double_tap_action: {action: none}
+              - type: conditional
+                conditions:
+                  - condition: state
+                    entity: sensor.vp_control_advice
+                    state_not: [unknown, unavailable]
+                row:
+                  entity: sensor.vp_control_advice
+                  name: Gevraagd vermogen (+ laden)
+              - entity: sensor.vp_opdrachtstatus
+                name: Externe sturing
+              - entity: sensor.vp_confirmed_setpoint
+                name: Teruggelezen waarde (ruw)
+              - entity: sensor.vp_p1_status
+                name: P1-meting
+              - type: section
+                label: Diagnose en hulp van AlphaESS
+              - entity: input_boolean.vp_extra_diagnostiek
+                name: Extra registers uitlezen
+              - entity: sensor.vp_kalibratieoverdracht
+                name: Overdracht
+              - type: conditional
+                conditions:
+                  - entity: input_boolean.vp_calibration_hold
+                    state: 'off'
+                row:
+                  type: button
+                  name: Vrijhouden voor AlphaESS
+                  action_name: Vrijgeven
+                  tap_action:
+                    action: perform-action
+                    perform_action: input_boolean.turn_on
+                    target: {entity_id: input_boolean.vp_calibration_hold}
+                    confirmation:
+                      text: HA stopt de eigen sturing. De accu kan zelfstandig laden of ontladen. Dit start geen kalibratie. Doorgaan?
+              - type: conditional
+                conditions:
+                  - entity: input_boolean.vp_calibration_hold
+                    state: 'on'
+                row:
+                  type: button
+                  name: AlphaESS is klaar
+                  action_name: Afronden
+                  tap_action:
+                    action: perform-action
+                    perform_action: script.vp_finish_calibration
+                    confirmation:
+                      text: Heeft AlphaESS de opdracht beëindigd? De fysieke sturing blijft uit tot je die zelf weer inschakelt.
+              - type: section
+                label: Energy Life · alleen voor planning
+              - entity: input_number.vp_app_charge_limit_w
+                name: Laden
+              - entity: input_number.vp_app_discharge_limit_w
+                name: Ontladen
+              - type: section
+                label: Handmatige invoer · 0 = niet ingevuld

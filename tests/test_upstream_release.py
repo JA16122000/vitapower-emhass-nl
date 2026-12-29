@@ -57,6 +57,16 @@ class UpstreamReleaseTest(unittest.TestCase):
             driver.assert_not_called()
             planner.assert_called_once()
 
+    def test_shadow_module_changes_check_the_planner_without_fetching_drivers(self):
+        lock = (ROOT / ci.LOCK).read_bytes()
+        for name in ("plan_shadow.py", "resume_shadow.py", "queue_shadow.py"):
+            result = [b"tools/upstream.json", lock, ("planner/" + name + "\0").encode()]
+            with self.subTest(name=name), patch.object(ci, "git", side_effect=result), \
+                    patch.object(ci, "verify_driver") as driver, patch.object(ci, "verify_emhass") as planner:
+                ci.verify("f" * 40)
+                driver.assert_not_called()
+                planner.assert_called_once()
+
     def test_stays_on_beta_channel(self):
         today = date(2026, 12, 31)
         self.assertEqual(release.next_beta("0.5.0b9", today), "0.5.0b10")
@@ -142,14 +152,14 @@ class UpstreamReleaseTest(unittest.TestCase):
         self.assertIn('[[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]', workflow)
         for branch in ("0.6.19b2", "0.6.19b3", "0.6.19b4"):
             self.assertNotIn(f"refs/heads/beta/{branch}", workflow)
-        self.assertEqual(release.read_json(ROOT / release.MANIFEST)["version"], "0.6.20")
-        self.assertEqual(release.read_json(ROOT / "driver_nl" / release.DOMAIN / "manifest.json")["version"], "0.6.19")
+        self.assertEqual(release.read_json(ROOT / release.MANIFEST)["version"], "0.6.24")
+        self.assertEqual(release.read_json(ROOT / "driver_nl" / release.DOMAIN / "manifest.json")["version"], "0.6.22")
         self.assertIn('flags=(--prerelease --latest=false)', workflow)
         self.assertIn('.prerelease == true and .draft == false', workflow)
-        self.assertIn('git/ref/tags/$version', workflow)
+        self.assertIn('git/ref/tags/$tag', workflow)
         self.assertIn('releases/latest', workflow)
         self.assertIn('"${flags[@]}" --title', workflow)
-        self.assertLess(workflow.index('--github-notes "$notes"'), workflow.index('gh release create "$version"'))
+        self.assertLess(workflow.index('--github-notes "$notes"'), workflow.index('gh release create "$tag"'))
         self.assertNotIn('flags+=(--latest)', workflow)
 
     def test_distribution_snapshot_uses_deployed_bytes_and_version(self):

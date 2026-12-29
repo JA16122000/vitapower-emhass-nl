@@ -48,6 +48,17 @@ class DownloadStatistics(unittest.TestCase):
         self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
         return root.attrib["aria-label"]
 
+    def test_manual_migration_tag_preserves_assets_and_does_not_double_prefix(self):
+        self.respond([release(21, 9), release(24, 7, tag_name="v0.6.24"),
+                      release(25, 3, tag_name="v2027.1.0b1", prerelease=True)])
+        stats.generate(self.out, "v0.6.24")
+        self.assertEqual(self.badge("totaal.svg"), "downloads 19")
+        self.assertEqual(self.badge("laatste.svg"), "downloads 0.6.24 7")
+        self.assertEqual(self.badge("stabiel.svg"), "stabiel v0.6.24")
+        self.assertIn("releases/tag/v0.6.24)", (self.out / "README.md").read_text(encoding="utf-8"))
+        self.assertGreater(stats.version_key("v2027.1.0"), stats.version_key("v0.6.24"))
+        self.assertFalse(stats.version_key("vv0.6.24"))
+
     def test_all_pages_and_latest_stable(self):
         self.respond(
             [release(1), release(7, 9000, draft=True)],

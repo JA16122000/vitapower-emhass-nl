@@ -101,8 +101,10 @@ def verify(base):
     # A planner-only release does not need the optional onsmam repository online.
     driver_changed = (full or old["driver"] != lock["driver"] or "tools/sync_driver_upstream.py" in paths
                       or any(p.startswith("driver/") for p in paths))
-    planner_changed = full or LOCK in paths or bool(paths & {"tools/check_emhass_upstream.py", "planner/emhass_plan.py",
-                                            "planner/appliance_forecast.py"})
+    planner_changed = full or LOCK in paths or bool(paths & {
+        "tools/check_emhass_upstream.py", "planner/emhass_plan.py", "planner/appliance_forecast.py",
+        "planner/plan_shadow.py", "planner/resume_shadow.py", "planner/queue_shadow.py",
+    })
     if not (driver_changed or planner_changed):
         print("De geteste bronversies, driver en planner zijn ongewijzigd.")
         return

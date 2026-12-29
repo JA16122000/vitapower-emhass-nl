@@ -82,6 +82,7 @@ class VitaPowerSetpointNumber(VitaPowerEntity, RestoreNumber):
         attributes = dict(super().extra_state_attributes or {})
         attributes["opstartbeveiliging"] = getattr(self._controller, "boot_guard_version", 0)
         attributes["afsluitbeveiliging"] = getattr(self._controller, "shutdown_guard_version", 0)
+        attributes["nom_supported"] = True
         attributes.update(driver=f"VitaPower NL {DRIVER_VERSION}", bron_grenzen="lokaal", app_grenzen="onbekend")
         # One attribute change per observed loss, not per periodic renewal.
         trace = self._controller.device.modbus_unit.dispatch_trace

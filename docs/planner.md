@@ -12,6 +12,34 @@ De snelle vermogensregeling draait los van EMHASS. Een bevestigde opdracht geeft
 
 Bij het opstarten geeft Home Assistant de planner een nieuwe sessie. Zodra er verse SOC-gegevens en bruikbare prijzen zijn, kan de eerste berekening slagen. De fysieke hoofdschakelaar begint uit. Inschakelen en bevestiging van de fysieke vrijgave vragen opnieuw een berekening aan. Ontbreekt een actueel plan, dan probeert Home Assistant het elke 30 seconden opnieuw zolang er ruimte is voor een berekening. Als een oud plan nog op het dashboard staat, kan alleen een geldig plan uit de huidige sessie en het huidige kwartier een automatische opdracht vrijgeven.
 
+## Schaduwproef bij terugkeer naar Automatisch
+
+In pakket 0.6.24 vergelijkt de planner twee uitkomsten. De eerste is het laatste gecontroleerde plan dat tijdens **Laden**, **Ontladen**, **Rust**, **Verkopen** of **NOM** is berekend. De tweede is de nieuwe berekening bij terugkeer naar **Automatisch**. De bestaande regeling bepaalt alle echte opdrachten. De proef start geen berekening, slaat geen aanvraag over en geeft de omvormer geen opdracht.
+
+De proef gebruikt de echte standwissel en zoekt in de eerste vijf seconden naar een bruikbare meting van de P1-meter en de omvormer. Het plan moet bij hetzelfde kwartier, dezelfde sessie, prijzen, instellingen en hetzelfde installatieprofiel horen. De actuele acculading mag hooguit 0,4 procentpunt afwijken van de verwachte lading op het meetmoment. Het verschil tussen de gemeten en de verwachte netto huisvraag moet kleiner zijn dan 500 W. De proef kijkt ook naar de vermogensgrenzen, laadpaalvoorrang, waarschuwingen en de vorige opdracht. Er wordt geen toestemming voor verkoop overgenomen.
+
+### De metingen bekijken
+
+Open **Ontwikkelaarstools → Statussen** en zoek naar `sensor.vp_regelstatus` of `sensor.vp_plan`. Open het attribuut `plan_shadow`. Kijk bij een recente terugkeer ook naar de tijd van die gebeurtenis. Een teller zegt op zichzelf niets over de laatste opdracht.
+
+| Gegeven | Betekenis |
+| --- | --- |
+| `last_return.reason` | Waarom het eerdere plan in de vergelijking wel of geen kandidaat was. Bij ontbrekende gegevens blijft het resultaat onbevestigd. |
+| `waiting_for_meters` | De nieuwe berekening was al klaar voordat er verse metingen van zowel P1 als de omvormer waren. De proef telt dit bij onvolledig bewijs. |
+| `last_return.observed_w` | Eerst het geplande vermogen tijdens de handmatige opdracht en daarna het nieuwe plan, beide in watt voor hetzelfde kwartier. Deze vergelijking kan ook bij ontbrekende metingen zichtbaar zijn en geeft geen toestemming om het oude plan te gebruiken. |
+| `last_return.direction` en `fresh_direction` | De voorgestelde richting en de richting van het nieuw berekende plan. Controleer ook `same_watts`. Dezelfde richting kan een ander vermogen betekenen. |
+| `last_return.time_to_plan_ms` | Tijd tussen terugkeer en de nieuwe uitkomst bij de planner, in milliseconden. De fysieke omvormer kan later reageren. |
+| `last_return.lead_ms` | Tijd van de vergelijkbare meting tot het nieuwe plan. Dit is hooguit potentiële tijdwinst, ook als beide plannen overeenkomen. |
+| `totals.returns`, `eligible`, `blocked`, `incomplete` en `blocks` | Aantal waargenomen overgangen, mogelijke hervattingen, blokkades, onvolledig bewijs en redenen. |
+| `totals.different_direction` | Aantal vergelijkingen waarbij het nieuwe plan een andere richting koos. |
+| `totals.background` | Hoe vaak de echte herberekening in de simulatie naast een hervatting had kunnen lopen. |
+| `totals.would_coalesce` en `unknown_queue` | Mogelijke dubbele aanvragen en aanvragen met onvoldoende gegevens voor een vergelijking. |
+| `totals.emhass_requests`, `http_429` en `recovered_429` | Werkelijke rekenpogingen, door EMHASS geweigerde pogingen en berekeningen die na een weigering alsnog zijn geaccepteerd. |
+
+Alleen een periodieke controle of inhaalpoging binnen vijf seconden na de oorspronkelijke start kan als dubbel meetellen. De invoer, instellingen en voorspellingen moeten gelijk zijn. In de laatste dertig seconden van een kwartier, bij een wijziging of na een weigering telt de proef geen besparing. Ook binnen vijf seconden loopt de resterende kwartierduur terug. Vergelijkbare invoer garandeert daarom geen identieke uitkomst. Een dubbele aanvraag is geen aangetoonde oorzaak van HTTP 429.
+
+De proef houdt lokaal één record bij in `planner/plan_schaduw.sqlite3` met het laatst bruikbare handmatige plan, de vergelijkingsgegevens en tellers. Het actieve plan blijft in `planner/plan_actief.sqlite3`. Na een nieuwe startsessie vervalt het oude vergelijkingsplan. De tellers lopen door. Bij een onleesbaar proefbestand toont `status` de waarde `observation_unavailable` en blijft de gewone planning bruikbaar.
+
 ## Automatisch laden bij een plotselinge stijging van het huisverbruik
 
 Een grootverbruiker kan inschakelen terwijl de accu volgens plan laadt. De netafname stijgt dan en er blijft minder ruimte over om de accu te laden. Vanaf 0.6.12 kan een duidelijke stijging al vóór de volgende vaste controle een nieuwe beoordeling starten. De driver toetst een laadopdracht bij de eerste beoordeling en opnieuw vlak voor het schrijven naar de omvormer.
@@ -44,6 +72,12 @@ De 3,2 seconden zijn een controle op de meetvolgorde. Als de accu al een tijd st
 **Zelf controleren.** Bekijk in Home Assistant de geschiedenis van `sensor.vp_grid_power` (netafname positief), `sensor.vp_confirmed_setpoint` (ontladen negatief) en `sensor.vp_battery_power` (werkelijke afgifte positief). `sensor.vp_peak_tracking` toont het gevolgde ontlaadvermogen in watt zodra de metingen overeenkomen. Een waarde van 0 W betekent dat de regeling op dat moment geen stabiele ontlading bevestigt. Dit is geen vermogensopdracht. Korte netafname of teruglevering blijft mogelijk tijdens het op- en afregelen.
 
 ## Wisseling van het plan en hervatten na 0 W
+
+**Om middernacht.** Als alleen de volledige vorige dag uit de prijsbron verdwijnt, controleert VitaPower de bron, het contractinterval en alle begin- en eindtijden en bedragen van de nieuwe dag. Komen die exact overeen, dan blijft de bestaande prijslijst staan. De eerdere koppeling van het plan aan die lijst blijft zo geldig. Een ontbrekend kwartier, andere prijs of gewijzigde bron krijgt de normale controle. Geen enkele plantermijn wordt verlengd.
+
+**Na vrijgave.** Bij automatisch ontladen voor het huis kan de nulopdracht al vóór de overname zijn verstuurd. De snelle hervatting telt vanaf het moment dat de sturing weer actief is en de nulopdracht opnieuw is bevestigd. De omvormer moet in rust zijn (binnen 45 W van nul) en het huis moet minstens 100 W afnemen van het net. Na het begin van de stabiele meting moeten zowel P1 als de omvormer minstens 3,2 seconden verder zijn. Eerdere metingen tellen niet mee. De tijd op de klok alleen is onvoldoende.
+
+**Terugkijken.** Bij `sensor.vp_prijsovergang` zie je de datum en de eerste vergelijking in de eerste minuut van de dag. `behouden` betekent dat alle getoetste kwartieren overeenkwamen. `niet_gemeten` betekent dat die vergelijking ontbreekt. Dit bewijst op zichzelf geen doorlopende stroomlevering. Kijk in de geschiedenis van `sensor.vp_regelstatus` ook naar `plan_check` (bijvoorbeeld `overdracht`, `prijsversie` of `geldigheidsduur`) en `idle_evidence` (bijvoorbeeld `nul_onbevestigd`, `wacht_op_p1` of `wacht_op_ac`). Dit laatste veld geeft alleen de meetvoorwaarden voor snellere hervatting weer. Vergelijk altijd de opdracht, de bevestiging en het gemeten accuvermogen.
 
 **EMHASS is even bezet.** Weigert EMHASS de planberekening met HTTP 429? De planner laat de eerste weigering nog niet als mislukt plan zien. Hij wacht eerst één seconde en bij een tweede weigering twee seconden. Vraagt EMHASS via `Retry-After` om langer te wachten, dan respecteert de planner die termijn. Alleen in de eerste zes seconden kan hij een nieuwe poging beginnen. Hij bouwt de invoer opnieuw op met actuele meetwaarden en controleert onder meer sessie, tarieven, stand en grenzen. De pogingen delen hetzelfde tijdsbudget van 45 seconden voor de berekening.
 
@@ -78,7 +112,7 @@ De vergelijking gebruikt de volgende bekende goedkope inkoopprijs en beide omzet
 ## 1. EMHASS verbinden
 
 1. Installeer EMHASS als Home Assistant-app of gebruik een bestaande EMHASS-server. Gebruik voor deze uitgave **EMHASS 0.21.0**. De parser is gecontroleerd met het antwoord van een echte berekening op deze versie. Een werkende EMHASS-basisconfiguratie met Home Assistant-verbinding is vereist. Configureer één AC-gekoppelde batterij en kies de tijdzone van Home Assistant.
-2. Open in de **VitaPower installatiehulp** de stap voor EMHASS en prognoses. De begeleide installatie plaatst de benodigde plannerbestanden en de wizard slaat de verbinding op in het lokale bestand `planner/config.json`. Vul de toegangstokens alleen in op je eigen Home Assistant. Deel ze ook niet in een screenshot of foutmelding.
+2. Download voor de planning het aanvullende pakket `Home-Assistant-installatie.zip` van dezelfde versie. Volg de [installatiehandleiding](installatie.md) om de benodigde plannerbestanden zelf te plaatsen. Controleer je keuzes in de **VitaPower installatiehulp** en verwerk de getoonde wijzigingen zelf in `planner/config.json`. Vul de toegangstokens alleen in op je eigen Home Assistant. Deel ze ook niet in een screenshot of foutmelding.
 3. Vul bij de Home Assistant-verbinding (`ha_url`) het adres van HA Core in, bereikbaar vanuit HA Core zelf. Standaard is dat `http://127.0.0.1:8123`. Gebruik het juiste HTTPS-adres wanneer je TLS op Core hebt ingesteld. Maak onder je gebruikersprofiel in Home Assistant een langlevend toegangstoken aan voor `ha_token`. Het moet de opgegeven sensoren kunnen lezen en, afhankelijk van je prognosekeuzes, de acties `recorder.get_statistics` en `forecast_solar.get_forecast` mogen gebruiken.
 4. Vul bij de EMHASS-verbinding (`emhass_url`) het directe adres van de EMHASS-webserver in. Voor de gebruikelijke Home Assistant-app is het voorbeeldadres `http://5b918bf2-emhass:5000`. Controleer de hostnaam en poort van jouw app. Vul in `emhass_token` het API-token uit EMHASS in. Een dashboard- of ingress-URL werkt hier niet.
 5. Controleer na wijziging van de pakketten in Home Assistant de configuratie en laad de pakketten volgens de hoofdhandleiding. Bij latere wijzigingen aan alleen `config.json` leest de eerstvolgende berekening de nieuwe waarden.

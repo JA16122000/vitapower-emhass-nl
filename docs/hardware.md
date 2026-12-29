@@ -1,10 +1,10 @@
 # Fysieke VitaPower-regeling instellen
 
-Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC op één bemeten accufase, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. Voor de plaatsing en versie van de lokale Modbus-integratie, zie [Compatibiliteit en herkomst](compatibiliteit.md).
+Begin in meeleesstand. De planner en het dashboard werken onafhankelijk van de fysieke hoofdschakelaar. Bevestig je installatieprofiel voor iedere eerste fysieke proef. De profielen dekken één VitaPower 3600 AC op één bemeten accufase, met nul tot drie VitaMate-uitbreidingen, volgens de voorwaarden bij de gekozen aansluiting. De lokale driver hoort bij de VitaPower-integratie. Zie [Compatibiliteit en herkomst](compatibiliteit.md).
 
 ## Meetbronnen koppelen
 
-Kies de meters in de wizard via **Mijn opstelling, meters en planner instellen**. Deze koppelingen worden lokaal vastgelegd in `vitapower/meters.yaml`. Open **Ontwikkelaarstools → Statussen** om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.
+Kies de meters in de wizard via **Mijn opstelling, meters en planner instellen**. Neem de getoonde wijzigingen zelf over in `vitapower/meters.yaml` uit het aanvullende pakket en laat de installatiehulp ze opnieuw controleren. Open **Ontwikkelaarstools → Statussen** om de richting, waarde en eenheid te controleren. De P1-hoofdmeter moet zowel de woning als de accu meten. Gebruik voor vermogen, stroom en spanning waarden uit hetzelfde telegram. Een update per seconde is geschikt voor snelle bijregeling.
 
 | Genormaliseerde entiteit | Betekenis | Voorbeeld bij stabiel laden |
 |---|---|---|
@@ -12,13 +12,13 @@ Kies de meters in de wizard via **Mijn opstelling, meters en planner instellen**
 | `sensor.vp_voltage`, `sensor.vp_grid_current` | Spanning in V en effectieve stroom in A van dezelfde netfase | De stroom stijgt bij gelijkblijvend huisverbruik |
 | `sensor.vp_battery_power` | Werkelijk AC-vermogen in W, ontladen positief | Ongeveer −300 W bij een opdracht van +300 W |
 | `sensor.vp_soc` | Laadpercentage van de batterij | 0 tot 100% |
-| `sensor.vp_confirmed_setpoint` | Fysiek teruggelezen doelvermogen in W, laden positief | +300 W. Bij de onsmam-integratie is de tekenfactor van **Dispatch-vermogen** −1 |
+| `sensor.vp_confirmed_setpoint` | Fysiek teruggelezen doelvermogen in W, laden positief | +300 W. Bij de ingebouwde driver is de tekenfactor van **Dispatch-vermogen** −1 |
 
-Controleer in Statussen dat het attribuut `source_reported_ts` doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Bij VitaPower NL mogen de P1-waarden en de bijbehorende rapporten in Home Assistant maximaal 5 seconden oud zijn. Bij de eerdere driver geldt 10 seconden voor de bron. De drie rapportagetijden mogen hoogstens 0,6 seconde uiteenliggen. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.
+Controleer in Statussen dat het attribuut `source_reported_ts` doorloopt voor alle zes, ook als de meetwaarde gelijk blijft. Bij VitaPower NL mogen de P1-waarden en de bijbehorende rapporten in Home Assistant maximaal 5 seconden oud zijn. De drie rapportagetijden mogen hoogstens 0,6 seconde uiteenliggen. De woningmeting gebruikt 207–253 V en een consistent verband tussen W, V en A. De snelle directe omkering gebruikt P1-gegevens van maximaal 3 seconden oud.
 
 ## Bedieningsentiteiten koppelen
 
-Open in de wizard de stap voor lokale accubediening. De tabel hieronder geeft ook de bijbehorende sleutels in `vitapower/hardware.yaml`. Zoek onder **Instellingen → Apparaten & diensten → AlphaESS VitaPower → Entiteiten** de functies uit de tabel. Controleer op het apparaat ook de standaard uitgeschakelde entiteiten en activeer benodigde sensoren. Kopieer de daadwerkelijke entity-ID per functie.
+Open in de wizard de stap voor lokale accubediening. Controleer de getoonde sleutels en neem de wijzigingen zelf over in `vitapower/hardware.yaml`. Zoek onder **Instellingen → Apparaten & diensten → VitaPower installatiehulp → Entiteiten** de functies uit de tabel. Controleer op het apparaat ook de standaard uitgeschakelde entiteiten en activeer benodigde sensoren. Kopieer de daadwerkelijke entity-ID per functie.
 
 | Sleutel(s) in hardware.yaml | Functie op de VitaPower |
 |---|---|

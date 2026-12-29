@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.20**.
+De huidige pakketversie is **0.6.24**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,25 +23,18 @@ De huidige pakketversie is **0.6.20**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.20 · Minder laadonderbrekingen als EMHASS bezet is
+## Nieuw in 0.6.24 · Eén integratie voor de accu en de bediening
 
-Rekenen twee planners tegelijk? Dan kan EMHASS een aanvraag tijdelijk weigeren. VitaPower probeert de berekening nu maximaal twee keer opnieuw met actuele meetwaarden. Zo kan een lopende laadopdracht bij een korte weigering doorgaan zolang alle controles slagen.
+De installatiehulp, eigen Modbus-driver en dashboardkaart zitten nu bij elkaar. Je kiest in HACS zelf wanneer je bijwerkt en herstart. Het programma laat je configuratie, andere integraties en hun updatemeldingen ongemoeid.
 
-[Wat gebeurt er als EMHASS bezet blijft?](docs/releases/0.6.20.md) · [Bijwerken](docs/bijwerken.md)
+**Stap je over van 0.6.20 of een eerdere versie?** Zet eerst de oude automatische updater uit, maak een back-up en volg het [stappenplan voor de overstap](docs/bijwerken.md). De nieuwe driver neemt de sturing pas over nadat je de oude koppeling hebt uitgeschakeld en je instellingen hebt gecontroleerd.
+
+Voor de uitgebreide grafiek is [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card) vereist. Installeer die kaart zelf via HACS. Voor alleen uitlezen heb je geen extra kaart of YAML nodig.
+
+Deze uitgave bundelt de verbeteringen uit de proefversies 0.6.21 tot en met 0.6.23. De regeling controleert rond middernacht of de prijzen voor de nieuwe dag gelijk zijn gebleven. Ook nieuw zijn [Nul op de meter](docs/dashboard.md#nul-op-de-meter) en een [schaduwproef met het hervatten van de planning](docs/planner.md#schaduwproef-bij-terugkeer-naar-automatisch).
+
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.24.md) · [Installeren](docs/installatie.md)
 <!-- vp-news:end -->
-
-<details>
-<summary><strong>Zie je ook een update voor AlphaESS VitaPower (Modbus)? Controleer eerst je driver.</strong></summary>
-
-Staat bij **Accubediening → Technische informatie → Accudriver** een versie die begint met **VitaPower NL**? Gebruik dan **VitaPower volledige installatie** voor updates. De losse driver van `onsmam/HA-Alphaess-vitapower` gebruikt dezelfde map. Apart bijwerken, opnieuw installeren of verwijderen via de Marktplaats kan je werkende driver overschrijven of wissen.
-
-1. Open de afzonderlijke update **AlphaESS VitaPower (Modbus)**. Controleer via de link naar de uitgave of die echt van `onsmam/HA-Alphaess-vitapower` komt. Twijfel je over de bron of de actieve driver? Laat dan alles staan.
-2. Zet automatisch bijwerken voor die losse driver uit als het aanstaat. Open **Instellingen → Apparaten en diensten → Marktplaats** (voorheen HACS). Kies het apparaat **AlphaESS VitaPower (Modbus)** en open de bijbehorende update-entiteit.
-3. Open het tandwiel van alleen die update-entiteit, zet **Ingeschakeld** uit en sla op. Laat de accuintegratie en **VitaPower volledige installatie** ingeschakeld.
-
-Ook bij een volgende versie blijft de losse melding uit. De oude vermelding kan in de Marktplaats zichtbaar blijven. Stap je later bewust terug naar de oorspronkelijke driver? Toon bij **Instellingen → Apparaten en diensten → Entiteiten** de uitgeschakelde entiteiten en schakel dezelfde update-entiteit weer in.
-
-</details>
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
 
@@ -94,6 +87,16 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 [Installeren via de Marktplaats](#installeren-via-de-marktplaats) · [Dashboard en losse kaarten](docs/dashboard.md)
 
+## Eerdere wijzigingen
+
+Onderstaande teksten beschrijven de toenmalige werking. Volg bij een overstap altijd de [actuele instructies](docs/bijwerken.md).
+
+## Nieuw in 0.6.20 · Minder laadonderbrekingen als EMHASS bezet is
+
+Rekenen twee planners tegelijk? Dan kan EMHASS een aanvraag tijdelijk weigeren. VitaPower probeert de berekening nu maximaal twee keer opnieuw met actuele meetwaarden. Zo kan een lopende laadopdracht bij een korte weigering doorgaan zolang alle controles slagen.
+
+[Wat gebeurt er als EMHASS bezet blijft?](docs/releases/0.6.20.md) · [Bijwerken](docs/bijwerken.md)
+
 ## Nieuw in 0.6.19 · Handmatige bediening bij een nieuw plan
 
 VitaPower controleert bij een nieuw plan of je opdracht voor laden, ontladen, rust of verkopen kan doorlopen. Je doel en eindtijd blijven staan. Bij verkoop zie je vóór de start wat een opdracht tegenhoudt. Extra diagnose laat zien welke meting is weggevallen en wanneer die terugkwam.
@@ -116,11 +119,11 @@ Blijft de levering na een bevestigde ontlaadopdracht uit? Dan waarschuwt **Accub
 
 Bij **Accubediening** zie je welke pakketversie bij jou draait. De versie van de accudriver staat apart onder **Technische informatie**. Na het laden van de installatiehulp hoeft Home Assistant niet meer opnieuw te starten voor alleen de handleiding. De updater kan ook de accukaart direct vernieuwen als alle controles slagen.
 
-[Wijzigingen en updateadvies](docs/releases/0.6.16.md) · [Zo controleer je de versie](docs/dashboard.md#accubediening-met-zes-knoppen)
+[Wijzigingen en updateadvies](docs/releases/0.6.16.md) · [Zo controleer je de versie](docs/dashboard.md#accubediening)
 
 ## Nieuw in 0.6.15 · Zelf kiezen of je bèta’s wilt zien
 
-Bij een nieuwe installatie staat automatisch bijwerken van stabiele versies **aan**. De installatiehulp vraagt of je ook bèta’s wilt zien. Iedere bèta vraagt je afzonderlijke bevestiging. Bij een bestaande installatie blijft je keuze voor automatische updates behouden.
+In 0.6.15 stond automatisch bijwerken van stabiele versies standaard aan. Vanaf 0.6.24 vervalt deze functie. De installatiehulp vraagt of je ook bèta’s wilt zien. Iedere bèta vraagt je afzonderlijke bevestiging. Bij een bestaande installatie blijft je keuze voor automatische updates behouden.
 
 [Wijzigingen en updateadvies](docs/releases/0.6.15.md) · [Bèta’s bekijken en installeren](docs/bijwerken.md#een-testversie-proberen)
 
@@ -152,7 +155,7 @@ Bij **Laden** kies je één laaddoel. De kaart berekent standaard de omvormergre
 
 De kaart controleert na de doelstop de werkelijke eindstand. De regeling verwerkt de P1-waarden vóór de accustand en herkent korte laadpauzes met hervatting. Een voorstel om het vermogen af te bouwen blijft een berekening.
 
-[Wat verandert er en waarom?](docs/releases/0.6.11.md) · [Accubediening](docs/dashboard.md#accubediening-met-zes-knoppen) · [Bijwerken](docs/bijwerken.md)
+[Wat verandert er en waarom?](docs/releases/0.6.11.md) · [Accubediening](docs/dashboard.md#accubediening) · [Bijwerken](docs/bijwerken.md)
 
 ## Nieuw in 0.6.10
 
@@ -241,7 +244,7 @@ Na een wijziging rekent de planner opnieuw. Een lagere bestaande grens blijft ge
 
 **[VitaPower installatiehulp openen](https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup)** · [Installatie stap voor stap](docs/installatie.md) · [Een eerdere versie bijwerken](docs/bijwerken.md)
 
-**VitaPower automatisch bijwerken** controleert elke vijf minuten of er een stabiele uitgave is. De volledige update omvat de installatiehulp, pakketten, grafiek en een al beheerde bewaakte driver. Je eigen instellingen blijven behouden. De fysieke regeling wordt voor de update vrijgegeven en hervat pas na de controles. [Automatische updates instellen](docs/bijwerken.md#de-volledige-installatie-automatisch-bijwerken)
+Installeer updates voortaan via HACS. Voor de optionele YAML-planner vergelijk je ook de bestanden van dezelfde release met je eigen configuratie. [Zo werk je bij](docs/bijwerken.md)
 
 Je vindt de Marktplaats sinds Home Assistant 2026.11 onder **Instellingen → Marktplaats**. Gebruik je de menu’s, kies dan **Toevoegen via link** en plak `https://github.com/JA16122000/vitapower-emhass-nl`. Kies als type **Integratie**. Gebruik de directe link zolang het project nog niet via de algemene catalogus te vinden is. [Home Assistant over de Marktplaats](https://www.home-assistant.io/integrations/marketplace/)
 
@@ -275,7 +278,7 @@ De planner kan de appinstelling niet uitlezen. Wil je dat hij ook met het lagere
 | [Leverancier of eigen prijsbron](docs/prijzen.md) | Koppel Zonneplan, Tibber, een eigen all-in-prijsreeks of je Nederlandse [tariefblad](docs/marktcontract.md). |
 | [Kwartierplanning](docs/planner.md) | Laat EMHASS rekenen met je verbruik, zon, capaciteit en het verloop van de tarieven. |
 
-Het uitgebreide dashboard wordt door de installatiehulp geplaatst met vier naaldmeters en de prijsgrafiek. De wizard installeert Statistics Graph Chart Card via de Marktplaats en hergebruikt een bestaande installatie. De grafiek toont de kwartierprijzen met kleurverloop, de gemeten en verwachte acculading en aparte stroken voor het accuplan en verkoop. Kies een lokale PV-vermogensmeter in de wizard als je ook live zonneproductie wilt zien.
+Het volledige dashboard is beschikbaar als YAML-voorbeeld met vier naaldmeters en de prijsgrafiek. Voor de uitgebreide grafiek installeer je zelf [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card). De grafiek toont de kwartierprijzen met kleurverloop, de gemeten en verwachte acculading en aparte stroken voor het accuplan en verkoop. Kies een lokale PV-vermogensmeter in de wizard als je ook live zonneproductie wilt zien.
 
 ## Wanneer doet de accu wat?
 
@@ -309,7 +312,7 @@ De [testinstructies en verificatiestatus](docs/testen.md) beschrijven wat al is 
 
 ## Accubediening op je eigen dashboard
 
-Op het volledige VitaPower-dashboard staat de bediening al. Wil je dezelfde kaart op een eigen dashboard? Kies in de bewerkstand **Kaart toevoegen → Handmatig**, plak dit blok en sla op. De kaart gebruikt dezelfde lokale module als de planningsgrafiek. [Tijdelijke opdrachten, snelkeuzes en reserve](docs/dashboard.md#accubediening-met-zes-knoppen)
+Op het volledige VitaPower-dashboard staat de bediening al. Wil je dezelfde kaart op een eigen dashboard? Kies in de bewerkstand **Kaart toevoegen → Handmatig**, plak dit blok en sla op. De kaart gebruikt dezelfde lokale module als de planningsgrafiek. [Tijdelijke opdrachten, snelkeuzes en reserve](docs/dashboard.md#accubediening)
 
 <details>
 <summary>Toon YAML voor Accubediening</summary>

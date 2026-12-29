@@ -858,7 +858,7 @@ def update_current_net_load(row, grid, battery, now):
     row["load_estimate"] = "actueel netto huisvermogen"
 
 
-def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None):
+def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None, observation=None):
     cfg = json.loads(config_path.read_text())
     ha = Client(cfg["ha_url"], cfg["ha_token"], "Home Assistant")
     emhass = Client(cfg["emhass_url"], cfg["emhass_token"], "EMHASS")
@@ -921,6 +921,11 @@ def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None
     remaining = 45 if solve_deadline is None else min(45, solve_deadline - monotonic())
     if remaining <= 0:
         raise PlanError("Tijdbudget voor de EMHASS-berekening verstreken")
+    if observation is not None:
+        # References to the original inputs. The observer only runs after
+        # the normal decision and never changes the POST or the retry policy.
+        observation.update(inputs=dict(rows=rows, model=solver_model, soc=soc),
+                           attempts=observation["attempts"] + 1)
     response = emhass.request(DRY_RUN_PATH, body, timeout=remaining)
     if solve_deadline is not None and monotonic() >= solve_deadline:
         raise PlanError("Tijdbudget voor de EMHASS-berekening verstreken")
@@ -932,6 +937,7 @@ def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None
     result = validate(response, rows, body, started, datetime.now(UTC).timestamp(), lookahead,
                       physical_model=model, first_step_fraction=fraction)
     result["slots"][0]["modeled_seconds"] = round(fraction * STEP, 3)
+    result["slots"][0]["soc_start_pct"] = soc
     if lookahead:
         slots = result["slots"]
         if reserve_available:
@@ -943,7 +949,6 @@ def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None
             slots[0]["reserve_status"] = "reserveboekhouding niet beschikbaar"
         result["slots"][0]["forecast_net_w"] = round(forecast_net)
         result["slots"][0]["peak_min_soc_pct"] = model["soc_min"]
-        result["slots"][0]["soc_start_pct"] = soc
         result["slots"][0]["solver_min_soc_pct"] = round(solver_model["soc_min"], 4)
         result["slots"][0]["reserve_credit_wh"] = round(credit, 2)
         result["slots"][0]["solar_charge_soc_limit"] = solar_charge_ceiling(result["slots"], model, soc)
@@ -973,7 +978,7 @@ def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None
     return result
 
 
-def plan_context(config_path):
+def plan_context(config_path, *, observation=None):
     """Small, secret-free binding to the inputs which authorize plan publication."""
     raw = config_path.read_bytes()
     cfg = json.loads(raw)
@@ -995,6 +1000,9 @@ def plan_context(config_path):
         attrs = panel.get("attributes", {})
         if attrs.get("restored"):
             raise PlanError("Wachten op de actuele minimale reserve")
+        if observation is not None and isinstance(attrs.get("plan_probe"), dict):
+            # Never add heartbeat data to the actual authorization context.
+            observation["probe"] = attrs["plan_probe"]
         bindings["sensor.vp_bediening"] = {
             "state": number(attrs.get("minimum_pct"), "Minimumreserve", 10, 99),
             "changed": number(attrs.get("minimum_changed_ts"), "Reservetijd", 0),
@@ -1103,7 +1111,7 @@ def invalid_plan(reason, now):
             "activation_reason": "no_valid_active_plan"}
 
 
-def published_plan(config_path):
+def _published_plan(config_path, observation):
     """Calculate a candidate independently; failure does not erase a usable active plan."""
     path = config_path.with_name("plan_actief.sqlite3")
     try:
@@ -1112,15 +1120,17 @@ def published_plan(config_path):
         started = monotonic()
         solve_deadline = started + 45
         retry_deadline = started + BUSY_WINDOW
-        context = plan_context(config_path)
+        context = plan_context(config_path, observation=observation)
+        observation["context"] = context
         retries = 0
         while True:
             reserve_updates = []
             try:
                 candidate = run(config_path, reserve_updates=reserve_updates,
-                                bindings=context["bindings"], solve_deadline=solve_deadline)
+                                bindings=context["bindings"], solve_deadline=solve_deadline, observation=observation)
                 break
             except DryRunBusy as busy:
+                observation["busy"] += 1
                 if retries >= len(BUSY_BACKOFF):
                     raise
                 wait = max(BUSY_BACKOFF[retries], busy.delay)
@@ -1129,17 +1139,18 @@ def published_plan(config_path):
                 sleep(wait)
                 # Rebuild from current SOC, grid readings and quarter. A new
                 # session, price, setting or user mode revokes the old request.
-                if plan_context(config_path) != context:
+                if plan_context(config_path, observation=observation) != context:
                     raise PlanError("Planinstellingen gewijzigd na HTTP 429") from None
                 if monotonic() >= retry_deadline:
                     raise
                 retries += 1
-        if plan_context(config_path) != context:
+        if plan_context(config_path, observation=observation) != context:
             raise PlanError("Sessie, tarieven of instellingen zijn tijdens de berekening veranderd")
         now = datetime.now(UTC).timestamp()
         candidate["plan_revision"] = sha256(json.dumps(candidate, sort_keys=True, allow_nan=False).encode()).hexdigest()[:16]
         active, adopted = activate_plan(path, candidate, context, now)
         if adopted:
+            observation["candidate"] = candidate
             for checkpoint, record in reserve_updates:
                 try:
                     reserve_record(checkpoint, record)
@@ -1155,13 +1166,32 @@ def published_plan(config_path):
         now = datetime.now(UTC).timestamp()
         try:
             # Never use the pre-solve snapshot to authorize fallback after a change.
-            context = plan_context(config_path)
+            context = plan_context(config_path, observation=observation)
+            observation["context"] = context
             now = datetime.now(UTC).timestamp()
             active, _ = activate_plan(path, None, context, now)
             return dict(active, candidate_status="rejected", candidate_reason=reason,
                         candidate_generated_at=iso(now), activation_reason="active_retained")
         except PLAN_ERRORS:
             return invalid_plan(reason, now)
+
+
+def published_plan(config_path):
+    """Run the real planner unconditionally. Append non-authoritative telemetry."""
+    observation = {"started_at": datetime.now(UTC).timestamp(), "busy": 0, "attempts": 0}
+    result = _published_plan(config_path, observation)
+    try:
+        if __package__:
+            from .plan_shadow import report
+        else:
+            from plan_shadow import report
+        shadow = report(config_path, observation, datetime.now(UTC).timestamp())
+        json.dumps(shadow, allow_nan=False)
+    except Exception:
+        # An unavailable diagnostic store or an invalid observation may
+        # never suppress the original plan, trigger a retry or extend a lease.
+        shadow = {"shadow": True, "status": "observation_unavailable"}
+    return dict(result, plan_shadow=shadow)
 
 
 def main():

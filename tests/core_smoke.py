@@ -16,7 +16,7 @@ from homeassistant.runner import RuntimeConfig, create_event_loop
 CONFIG = Path('/config')
 MARKER = CONFIG / '.vp-core-smoke'
 WIZARD = 'vitapower_setup'
-DRIVER = 'alphaess_modbus_vitapower'
+DRIVER = 'vitapower_setup.driver'
 
 
 class ShutdownProbe:
@@ -24,14 +24,16 @@ class ShutdownProbe:
 
     def __init__(self):
         self.modbus_unit = self
+        self.owned = self.pending = None
         self.dispatch_command = None
-        self.active = True
+        self.active = False
         self.closed = False
         self.actions = []
 
     async def async_stop_dispatch(self):
         assert not self.closed, 'release was attempted after Modbus closed'
         self.actions.append('release')
+        self.owned = self.pending = None
         self.active = False
 
     async def read_holding_registers(self, address, count):
@@ -54,6 +56,8 @@ async def prepare_shutdown_probe(hass):
                                            SimpleNamespace(device=device))
     controller.async_start()
     await controller.async_apply()
+    assert not device.actions, "Initial setup cannot take over an unknown dispatch"
+    device.owned = object()
     device.active = True
     device.actions.clear()
     return controller, device
@@ -92,12 +96,12 @@ async def exercise(restart):
             flow = await hass.config_entries.flow.async_init(WIZARD, context={'source': SOURCE_USER})
             assert flow['type'] == FlowResultType.FORM and flow['step_id'] == 'user'
             created = await hass.config_entries.flow.async_configure(
-                flow['flow_id'], {'route': 'status', 'show_beta_releases': 'no'})
+                flow['flow_id'], {'route': 'status'})
             assert created['type'] == FlowResultType.CREATE_ENTRY
             await hass.async_block_till_done()
 
         entry, = hass.config_entries.async_entries(WIZARD)
-        assert entry.data["auto_update_enabled"] is True and entry.data["show_beta_releases"] is False
+        assert "auto_update_enabled" not in entry.data and "show_beta_releases" not in entry.data
         assert entry.state == ConfigEntryState.LOADED, entry.state
         # On a restart the diagnostic sensor may load before the YAML helpers.
         # Wait for its normal 15-second poll to observe the completed start.
@@ -113,9 +117,7 @@ async def exercise(restart):
             assert checks[required]['status'] == 'ontbreekt' and checks[required]['action'], required
 
         if not restart:
-            flow = await hass.config_entries.flow.async_init(DRIVER, context={'source': SOURCE_USER})
-            assert flow['type'] == FlowResultType.FORM and flow['step_id'] == 'user'
-            hass.config_entries.flow.async_abort(flow['flow_id'])
+            assert not hass.config_entries.async_entries("alphaess_modbus_vitapower")
             await hass.services.async_call('input_select', 'select_option',
                                            {'entity_id': 'input_select.vp_mode', 'option': 'Laden'}, blocking=True)
             assert hass.states.is_state('input_select.vp_mode', 'Laden')

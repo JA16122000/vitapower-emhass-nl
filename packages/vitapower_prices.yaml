@@ -38,11 +38,13 @@ template:
           normalized: >-
             {% from 'vp_prices.jinja' import normalize %}
             {% set parse = normalize | as_function %}
-            {% if not cfg.entity %}
+            {% if state_attr('input_select.vp_price_source','restored') %}
+              {{ dict(status='Wachten op de actuele prijsbronkeuze', slots=[]) }}
+            {% elif not cfg.entity %}
               {{ dict(status='Koppeling ontbreekt voor ' ~ provider ~ ' in vitapower/prijsbronnen.yaml', slots=[]) }}
             {% elif cfg.entity is not string or not cfg.entity.startswith('sensor.') or cfg.attribute is not string or not cfg.attribute or cfg.extra is not string %}
               {{ dict(status='Controleer de sensorentiteit en de veldnamen attribute en extra in het profiel', slots=[]) }}
-            {% elif not has_value(cfg.entity) %}
+            {% elif not has_value(cfg.entity) or state_attr(cfg.entity, 'restored') %}
               {{ dict(status='Prijsbron niet beschikbaar: ' ~ cfg.entity, slots=[]) }}
             {% elif cfg.entity == 'sensor.vp_contracttarief' and state_attr(cfg.entity, 'supplier') != provider %}
               {{ dict(status='Leverancier van de berekende contractprijs komt niet overeen met ' ~ provider, slots=[]) }}
@@ -61,16 +63,38 @@ template:
                 {{ dict(status='Verwacht een lijst in het ingestelde attribuut', slots=[]) }}
               {% endif %}
             {% endif %}
+      - variables:
+          publication: >-
+            {% from 'vp_prices.jinja' import price_rollover %}
+            {{ (price_rollover | as_function)(states['sensor.vp_prices'], normalized, provider, cfg, today_at()) }}
     sensor:
       - name: VP prices
         default_entity_id: sensor.vp_prices
         unique_id: vp_release_prices_v1
         icon: mdi:calendar-clock
-        state: "{{ normalized.slots | count }}"
+        state: "{{ publication.slots | count }}"
         attributes:
           source: "{{ provider }}"
           source_entity: "{{ cfg.entity }}"
           interval_minutes: "{{ cfg.interval_minutes }}"
           status: "{{ normalized.status }}"
           unit: EUR/kWh
-          slots: "{{ normalized.slots }}"
+          slots: "{{ publication.slots }}"
+      # Keep diagnostics on their own entity. Changing any attribute of VP
+      # prices would invalidate a plan bound to the previous last_updated.
+      - name: VP prijsovergang
+        default_entity_id: sensor.vp_prijsovergang
+        unique_id: vp_bundle_price_rollover
+        icon: mdi:calendar-sync
+        state: >-
+          {% set day = today_at() %}
+          {% if this is defined and this is not none and this.attributes.get('datum') == day.date().isoformat()
+                and this.state not in ['unknown','unavailable'] %}
+            {{ this.state }}
+          {% elif 0 <= as_timestamp(now()) - as_timestamp(day) < 60 %}
+            {{ publication.outcome }}
+          {% else %}
+            niet_gemeten
+          {% endif %}
+        attributes:
+          datum: "{{ today_at().date().isoformat() }}"

@@ -1,0 +1,487 @@
+# Embedded under vitapower_setup, December 2026. See WIJZIGINGEN.txt.
+"""VitaPower NL transport. One HA unit, one command path, matched acknowledgements."""
+import asyncio
+from collections import Counter, deque
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import datetime, timezone
+from math import isfinite
+from time import monotonic, time
+from homeassistant.exceptions import HomeAssistantError
+from modbus_connection import ModbusError
+from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
+from .passive import ReadOnlyBus
+from .panel import panel_state
+from .vendor.protocol.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
+from .limits import CeasePower,ChargeHandover,NomLimit,SaleHandover,observe_nom_match,permit,require
+
+
+def _number(value):
+    return value if type(value) in (int, float) and isfinite(value) else None
+
+
+def _stamp(at):
+    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _snapshot(row, prefix, words):
+    """No register dumps. Convert the power to HA's sign (positive charge)."""
+    if words is None:
+        return
+    raw = (words[1] << 16) + words[2]
+    row[prefix + "_active"] = bool(words[0])
+    row[prefix + "_w"] = 32000 - raw if raw else None
+    row[prefix + "_target_pct"] = round(words[6] * 0.4, 1)
+    row[prefix + "_duration_s"] = (words[7] << 16) + words[8]
+
+
+class DispatchTrace:
+    """Observe existing pre-reads and readbacks only. Never authorize a write."""
+
+    def __init__(self):
+        self.recent = deque(maxlen=16)
+        self.anomalies = deque(maxlen=16)
+        self.counters = Counter()
+        self.last_charge_end = None
+        self._ack_at = None
+        self._pre_reads = deque(maxlen=16)
+        self._dip_windows = deque(maxlen=4)
+
+    def diagnostics(self):
+        return {"recent": [r.copy() for r in self.recent],
+                "anomalies": [r.copy() for r in self.anomalies],
+                "charge_dip_windows": [self._window_summary(w) for w in self._dip_windows],
+                "counters": dict(self.counters)}
+
+    @staticmethod
+    def _window_summary(window):
+        # Use the final AC boundaries. An end can arrive one panel tick after
+        # the pre-read. A read at either side is not evidence inside the dip.
+        report = {k: v for k, v in window.items() if k != "_reads"}
+        report["samples"] = samples = []
+        for ts, row in window["_reads"]:
+            phase = ("before" if ts < window["started_ts"] else
+                     "after" if window["end_ts"] is not None and ts >= window["end_ts"]
+                     else "during" if window["end_ts"] is not None else "open")
+            samples.append(dict(phase=phase, **{k: row[k] for k in (
+                "pre_at", "pre_active", "pre_w", "pre_target_pct", "since_ack_ms",
+                "previous_duration_s", "requested_w", "post_active", "post_w",
+                "post_target_pct", "post_duration_s", "at", "outcome", "soc_pct",
+                "measured_ac_w", "bms_charge_w", "battery_age_ms", "ac_age_ms") if k in row}))
+            if phase == "after":
+                break
+        return report
+
+    def _observe_dips(self, ctrl, now):
+        """Join existing AC observations and pre-reads, with no extra I/O."""
+        panel = panel_state(ctrl.hass, ctrl.entry)
+        if not panel or panel.attributes.get("restored"):
+            return
+        dips = panel.attributes.get("charge_dips")
+        if not isinstance(dips, Mapping):
+            return
+        for key in ("last", "active"):
+            dip = dips.get(key)
+            if not isinstance(dip, Mapping):
+                continue
+            start = _number(dip.get("started_ts"))
+            end = _number(dip.get("end_ts")) if key == "last" else None
+            if (start is None or not 0 < start <= now or
+                    (key == "last" and (end is None or not start <= end <= now))):
+                continue
+            window = next((w for w in self._dip_windows if w["started_ts"] == start), None)
+            if window is None:
+                # Do not import a stale last event from a previous session.
+                confirmed = _number(dip.get("confirmed_w"))
+                if now - start > 15 or confirmed is None or not 45 < confirmed <= 3680:
+                    continue
+                window = dict(started_ts=start, end_ts=None, result=None, confirmed_w=confirmed,
+                              target_pct=_number(dip.get("target_pct")),
+                              soc_pct=_number(dip.get("soc_pct")), omitted=0, _reads=[])
+                self._dip_windows.append(window)
+                self.counters["dip_windows"] += 1
+            reads = window["_reads"]
+            if window["end_ts"] is not None and (end is None or now - end > 15
+                                                  or (reads and reads[-1][0] >= end)):
+                continue
+            if end is not None:
+                result = dip.get("result")
+                window["end_ts"] = end
+                window["result"] = result if type(result) is str and result in (
+                    "resumed", "command_ended", "not_charging", "measurement_gap",
+                    "direction_changed", "request_changed", "confirmation_lost",
+                    "control_or_measurement_lost", "p1_invalid", "observation_error") else "other"
+            for ts, row in self._pre_reads:
+                if ts < start-15 or (reads and ts <= reads[-1][0]):
+                    continue
+                if ts < start:
+                    reads[:] = [(ts, row)]  # Just the closest preceding read.
+                    continue
+                if end is not None and ts > end+15:
+                    break
+                reads.append((ts, row))
+                if len(reads) > 6:
+                    # Preserve both edges of a long pause and disclose truncation.
+                    del reads[3]
+                    window["omitted"] += 1
+                if end is not None and ts >= end:
+                    break
+
+    def capture(self, ctrl, previous, command, start, before, pre_at, pre_clock,
+                after, wrote, outcome, stage, *, wait_started=None, write_started=None,
+                readback_started=None, readback_done=None):
+        """A lost grant is observed only at pre-read. Its end time and cause are unknown."""
+        now = monotonic()
+        elapsed = pre_clock - self._ack_at if pre_clock is not None and self._ack_at is not None else None
+        self._ack_at = now if outcome == "accepted" else None
+        dev = ctrl.device
+        battery = getattr(dev, "battery", None)
+        soc = _number(getattr(battery, "soc", None))
+        ac = _number(getattr(getattr(dev, "inverter", None), "ac_power", None))
+        captured = getattr(getattr(ctrl.readings, "data", None), "captured_s", {})
+
+        def age(group):
+            stamp = _number(captured.get(group))
+            return round(1000 * (now - stamp), 1) if stamp is not None and stamp <= now else None
+
+        def phase_ms(begin, end):
+            # Interrupted phases run until capture. Skipped phases have no duration.
+            if begin is None:
+                return None
+            return round(1000 * ((now if end is None else end) - begin), 1)
+
+        valid = type(command) is DispatchCommand
+        same = (valid and previous is not None and previous.power == command.power
+                and previous.soc_raw == command.soc_raw)
+        inactive = before is not None and not before[0] and previous is not None
+        ended = inactive and previous.power < 0
+        wall = time()
+        row = {
+            "pre_at": _stamp(pre_at) if pre_at is not None else None,
+            "at": _stamp(wall), "stage": stage, "outcome": outcome,
+            "elapsed_ms": round(1000 * (now-start), 1), "write_attempted": wrote,
+            # elapsed_ms still starts after acquiring the bus.
+            "bus_wait_ms": phase_ms(wait_started, start),
+            "pre_read_ms": phase_ms(start, pre_clock),
+            "checks_ms": phase_ms(pre_clock, write_started),
+            "write_ms": phase_ms(write_started, readback_started),
+            "readback_ms": phase_ms(readback_started, readback_done),
+            "previous_w": -previous.power if previous is not None else None,
+            "target_pct": previous.target_soc if previous is not None else None,
+            "previous_duration_s": previous.duration if previous is not None else None,
+            "since_ack_ms": round(1000 * elapsed, 1) if elapsed is not None else None,
+            "requested_w": -command.power if valid else None,
+            "requested_target_pct": command.target_soc if valid else None,
+            "requested_duration_s": command.duration if valid else None,
+            "same_power_target": same, "inactive_after_ack": inactive,
+            "soc_pct": soc, "measured_ac_w": ac, "bms_charge_w": _number(
+                getattr(battery, "max_charge_power", None)),
+            "battery_age_ms": age("battery"), "ac_age_ms": age("inverter"),
+        }
+        _snapshot(row, "pre", before)
+        _snapshot(row, "post", after)
+        # No power decision here. An inactive register alone cannot distinguish
+        # expiry, an internal stop, or another controller releasing the unit.
+        advice = "different_request"
+        if same and command.power < 0 and before is not None:
+            if outcome == "soc_stop":
+                advice = "do_not_renew_target"
+            elif outcome != "accepted":
+                advice = "unconfirmed"
+            elif not inactive:
+                advice = "active"
+            elif elapsed is None or elapsed >= previous.duration:
+                advice = "expiry_possible"
+            elif soc is None or row["battery_age_ms"] is None or row["battery_age_ms"] > 8000:
+                advice = "insufficient_data"
+            elif 0 < previous.target_soc - soc <= 0.400001:
+                advice = "check_target_stop"
+            else:
+                advice = "check_inactive"
+        row["renewal_shadow"] = advice
+        self.recent.append(row)
+        self.counters["observed"] += 1
+        if same:
+            self.counters["same_power_target"] += 1
+        if inactive or outcome in ("failed", "soc_stop"):
+            self.anomalies.append(row)
+        if ended:
+            self.counters["charge_inactive"] += 1
+            self.last_charge_end = {k: row[k] for k in (
+                "pre_at", "previous_w", "target_pct", "soc_pct", "measured_ac_w",
+                "requested_w", "outcome", "renewal_shadow", "since_ack_ms",
+                "previous_duration_s", "battery_age_ms", "ac_age_ms")}
+        if advice == "check_target_stop":
+            self.counters["check_target_stop"] += 1
+        if pre_at is not None:
+            self._pre_reads.append((pre_at, row))
+        self._observe_dips(ctrl, wall)
+
+
+class ManagedBus(ReadOnlyBus):
+    def __init__(self,unit):
+        super().__init__(unit)
+        self.extra_registers = ExtraRegisters()
+        self._writer=unit
+        self.controller=None
+        self.owned=None
+        self.pending=None
+        self.last_seen=None
+        self.dispatch_reads = 0
+        self.dispatch_writes = 0
+        self.accepted=0
+        self.released=0
+        self.rejected=0
+        self.last_ack_ms=None
+        self.last_ack_handover=False
+        self.last_ack_nom_limited=False
+        self.power_since=None
+        self.nom_mode_since=None
+        self.nom_return_at=None
+        self.nom_match_at=self.nom_last_ac=None
+        self.last_ack_power=None
+        self.last_ack_command=None
+        self.shortened_dispatches=0
+        self.submit_step=None
+        self.dispatch_trace = DispatchTrace()
+
+    def report(self, report, previous, identity_at):
+        """Follow every AC poll during NOM, including ramps, without extra reads."""
+        snapshot = super().report(report, previous, identity_at)
+        if self.nom_mode_since is not None and self.nom_return_at is None:
+            if "inverter" in snapshot.failed:
+                self.nom_match_at = self.nom_last_ac = None
+            elif "inverter" in snapshot.updated:
+                observe_nom_match(self, snapshot.captured_s.get("inverter"),
+                                  self.controller.device.inverter.ac_power)
+        return snapshot
+
+    async def read_holding_registers(self, address, count):
+        words = await super().read_holding_registers(address, count)
+        if self.extra_registers.enabled and address in (0x0100, 0x0400):
+            self.extra_registers.observe(address, words, self._received[address][1])
+        return words
+
+    async def _poll_extra(self, address, deadline):
+        """Yield the existing unit's quiet time to higher-priority traffic."""
+        ctrl = self.controller
+        if self._closed or self._io.locked() or ctrl is None or ctrl.busy:
+            return
+        previous = self.sequence, self.dispatch_reads, self.failures
+        await asyncio.sleep(0.12)
+        extra = self.extra_registers
+        if (self._io.locked() or self._closed or ctrl is not self.controller
+                or ctrl.busy or ctrl.hass.is_stopping or not ctrl._started or ctrl._stopping
+                or ctrl._release_pending or self.pending is not None
+                or previous != (self.sequence, self.dispatch_reads, self.failures)
+                or (ctrl._expires and ctrl._expires <= deadline)
+                or deadline - monotonic() < TIMEOUT_S + 0.15):
+            return
+        state = ctrl.hass.states.get(ENABLE_ENTITY)
+        if state is None or state.state != "on" or state.attributes.get("restored"):
+            extra.configure(False)
+            return
+        if (address != extra.candidate(ctrl.device.battery.module_count)
+                or not ctrl.readings.firmware.verified or ctrl.readings.firmware.checking):
+            return
+        async with self._io:
+            if (self._closed or ctrl.busy or deadline - monotonic() < TIMEOUT_S + 0.15
+                    or previous != (self.sequence, self.dispatch_reads, self.failures)):
+                return
+            await extra._read_one(self._writer, address)
+        if self._closed or ctrl.hass.states.get(ENABLE_ENTITY) is not state:
+            extra.configure(False)
+
+    def close(self):
+        self.extra_registers.configure(False)
+        super().close()
+
+    def fresh_ack(self,key):
+        if self.last_seen is None or self._closed:
+            return None
+        stamp,row=self.last_seen
+        if not 0<=monotonic()-stamp<=6 or stamp<=self._received.get(DISPATCH_ADDRESS,(0,0))[1]:
+            return None
+        return row.get(key)
+
+    def publish(self,reply):
+        if self._closed or len(reply)!=9 or reply[0] not in (0,1):
+            return
+        raw=(reply[1]<<16)+reply[2]
+        self.last_seen=(monotonic(),dict(dispatch_active=bool(reply[0]),
+            dispatch_power=raw-32000 if raw else None,
+            dispatch_duration=(reply[7]<<16)+reply[8],
+            dispatch_soc_target=round(reply[6]*0.4,1)))
+        for report in tuple(self.listeners):
+            self.controller.hass.loop.call_soon(report)
+
+    async def _readback(self):
+        self.dispatch_reads += 1
+        words=await self._writer.read_holding_registers(DISPATCH_ADDRESS,9)
+        if not isinstance(words,(list,tuple)) or len(words)!=9 or words[0] not in (0, 1) or any(
+                type(w) is not int or not 0<=w<=65535 for w in words):
+            raise ModbusError('Invalid dispatch reply')
+        return tuple(words)
+
+    async def submit(self,command):
+        """Only dispatch and releasing our own grant may reach FC16."""
+        self.submit_step = "bus_wait"
+        wait_started = monotonic()
+        async with self._io:
+            require(not self._closed and self.controller is not None, 'link closed')
+            ctrl=self.controller
+            start=monotonic()
+            previous = self.last_ack_command
+            current = reply = pre_at = pre_clock = None
+            write_started = readback_started = readback_done = None
+            writes = self.dispatch_writes
+            outcome = "failed"
+            try:
+                self.submit_step = "pre_read"
+                current=await self._readback()
+                pre_clock = monotonic()
+                pre_at = time()
+                self.submit_step = "ownership"
+                require(not self._closed, 'link closed')
+                if current[0]!=0 and current!=self.owned and current!=self.pending:
+                    self.owned=self.pending=None
+                    self.nom_mode_since = self.nom_return_at = None
+                    self.nom_match_at = self.nom_last_ac = None
+                    raise HomeAssistantError('VitaPower: another dispatch is active')
+                if command is None:
+                    if current[0]!=0:
+                        self.dispatch_writes += 1
+                        self.submit_step = "release_write"
+                        write_started = monotonic()
+                        await self._writer.write_registers(DISPATCH_ADDRESS,list(STOP_REGISTERS))
+                        self.submit_step = "release_readback"
+                        readback_started = monotonic()
+                        reply=await self._readback()
+                        readback_done = monotonic()
+                        if reply[0]!=0:
+                            raise ModbusError('Release unconfirmed')
+                    self.owned=self.pending=None
+                    self.publish(current if reply is None else reply)
+                    self.released+=1
+                    self.last_ack_power=None
+                    self.last_ack_command=None
+                    self.power_since=None
+                    self.nom_mode_since=None
+                    self.nom_return_at=None
+                    self.nom_match_at=self.nom_last_ac=None
+                    outcome = "released" if reply is not None else "already_inactive"
+                    return
+                self.submit_step = "request_check"
+                require(type(command) is DispatchCommand and 1<=command.duration<=21,
+                        'invalid command')
+                require(self.pending is None and (current[0]==0 or current==self.owned),
+                        'ownership change')
+                require(ctrl.mode in ('on','off') and
+                        -command.power==(ctrl.setpoint if ctrl.mode=='on' else 0),
+                        'request superseded')
+                if ctrl._holding_owned is not None:
+                    require(command.power==0 and current[0]==1 and
+                            current==self.owned==ctrl._holding_owned,
+                            'normal stop lost ownership')
+                if current[0] == 0 and self.pending is None:
+                    # A previously accepted grant may have ended while waiting
+                    # on the bus. It is no longer proof of an ongoing transfer.
+                    self.owned = None
+                    self.last_ack_power = None
+                    self.last_ack_command = None
+                    self.power_since = None
+                    self.nom_mode_since = None
+                    self.nom_return_at = None
+                    self.nom_match_at = self.nom_last_ac = None
+                self.submit_step = "second_permit"
+                # The hardware stop encoded before waiting for the bus must
+                # still match the current policy and the live BMS cutoffs.
+                target = permit(ctrl,-command.power)
+                handover = isinstance(target, (ChargeHandover, SaleHandover))
+                nom_limited = isinstance(target, NomLimit)
+                if nom_limited:
+                    require(target.narrows(-command.power), 'request superseded')
+                    command = replace(command, power=-target.watts)
+                    target = target.target
+                elif isinstance(target, SaleHandover):
+                    # A new row can only tighten an existing manual sale.
+                    # Do not relax the stop from the first permit or restore
+                    # higher wattage during a second replan under the lock.
+                    if not (-command.power <= target.watts < 0 and target.target >= command.target_soc):
+                        raise CeasePower("plan")
+                    command = replace(command, power=-target.watts, target_soc=target.target)
+                    target = target.target
+                elif handover:
+                    # Both permits passed. The second checked all live limits
+                    # on this smaller (or equal) value while holding the lock.
+                    # Neither the hardware target nor the lease may increase.
+                    require(0 < target.watts <= -command.power, 'request superseded')
+                    command = replace(command, power=-target.watts)
+                    target = target.target
+                require(target is None or target == command.target_soc, 'request superseded')
+                self.submit_step = "remaining_time"
+                # A slow pre-read can consume whole seconds. Narrow only the
+                # duration, after BOTH checks, without resetting either clock.
+                # Never rescue a nearly expired request or retry a write.
+                remaining = ctrl._duration()
+                shortened = command.duration > remaining
+                if shortened:
+                    require(remaining > 2, 'request expired')
+                    command = replace(command, duration=remaining)
+                words=command.registers()
+                # Bind the zero to the selected mode *before* yielding to I/O.
+                # A mode change while the write is in flight needs a new zero.
+                mode = ctrl.hass.states.get("input_select.vp_mode")
+                nom_mode = mode.last_changed if mode and mode.state == "NOM" else None
+                returning = ctrl._nom_return_at if not command.power and mode and mode.state == "Automatisch" else None
+                if returning is not None:
+                    nom_mode = self.nom_mode_since
+                self.pending=tuple(words[:9])
+                self.dispatch_writes += 1
+                self.submit_step = "write"
+                write_started = monotonic()
+                await self._writer.write_registers(DISPATCH_ADDRESS,list(words))
+                self.submit_step = "readback"
+                readback_started = monotonic()
+                reply=await self._readback()
+                readback_done = monotonic()
+                self.submit_step = "match_ack"
+                if reply!=self.pending:
+                    raise ModbusError('Dispatch readback mismatch')
+                self.owned,self.pending=reply,None
+                self.submit_step = "publish_ack"
+                if (self.last_ack_power != -command.power or nom_mode != self.nom_mode_since
+                        or self.last_seen is None or self.last_ack_command is None
+                        or readback_done - self.last_seen[0] >= self.last_ack_command.duration):
+                    self.power_since = readback_done
+                    self.nom_match_at = self.nom_last_ac = None
+                self.nom_mode_since = nom_mode
+                self.nom_return_at = returning
+                if returning is not None:
+                    self.nom_match_at = self.nom_last_ac = None
+                self.publish(reply)
+                self.accepted+=1
+                self.shortened_dispatches += int(shortened)
+                self.last_ack_command = command
+                self.last_ack_ms=round((monotonic()-start)*1000,1)
+                self.last_ack_power=-command.power
+                self.last_ack_handover = handover
+                self.last_ack_nom_limited = nom_limited
+                outcome = "accepted"
+            except BaseException as error:
+                if isinstance(error, CeasePower):
+                    outcome = {"soc": "soc_stop", "ev": "ev_stop", "nom": "nom_stop"}.get(str(error), "plan_stop")
+                else:
+                    self.rejected+=1
+                raise
+            finally:
+                try:
+                    self.dispatch_trace.capture(ctrl, previous, command, start, current,
+                                                pre_at, pre_clock, reply,
+                                                self.dispatch_writes != writes,
+                                                outcome, self.submit_step,
+                                                wait_started=wait_started, write_started=write_started,
+                                                readback_started=readback_started, readback_done=readback_done)
+                except Exception:
+                    # Never replace a transport result or cancel a valid release.
+                    self.dispatch_trace.counters["observer_errors"] += 1

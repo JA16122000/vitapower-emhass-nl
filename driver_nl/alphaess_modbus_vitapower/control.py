@@ -43,7 +43,7 @@ def _failure_kind(error: BaseException) -> str:
             "no grid headroom", "invalid AC limits", "AC supply", "identity mismatch",
             "unconfirmed profile", "invalid battery data", "invalid command", "ev",
             "sale not requested", "sale unavailable", "export restricted",
-            "cooker active", "cooker unknown", "invalid operation",
+            "cooker active", "cooker unknown", "invalid operation", "nom", "unconfirmed NOM command",
         }:
             return reason
         return "HomeAssistantError"
@@ -85,8 +85,9 @@ class VitaPowerController:
         self.last_failure_substage = None
         self.last_failure_kind = None
         self.recent_dispatch_events = deque(maxlen=32)
-        self.zero_transitions = {"soc": 0, "plan": 0, "ev": 0}
+        self.zero_transitions = {"soc": 0, "plan": 0, "ev": 0, "nom": 0}
         self._holding_owned = None
+        self._nom_return_at = None
         self._charge_owned = None
         self._sale_owned = None
         self._sale_ack = None
@@ -352,12 +353,18 @@ class VitaPowerController:
                 power=0 if self.mode==MODE_OFF else self.setpoint
                 if duration<1:
                     raise HomeAssistantError('VitaPower: grant expired')
-                from .limits import permit, CeasePower, ChargeHandover, SaleHandover
+                from .limits import permit, CeasePower, ChargeHandover, NomLimit, SaleHandover
                 try:
                     substage = "first_permit"
                     target = permit(self,power)
                     handover = isinstance(target, (ChargeHandover, SaleHandover))
-                    if handover:
+                    nom_limited = isinstance(target, NomLimit)
+                    if nom_limited:
+                        if not target.narrows(power):
+                            raise CeasePower("nom")
+                        self.setpoint = power = target.watts
+                        target = target.target
+                    elif handover:
                         if not (0 < target.watts <= power if isinstance(target, ChargeHandover)
                                 else power <= target.watts < 0):
                             raise CeasePower("plan")
@@ -385,24 +392,26 @@ class VitaPowerController:
                     grant = self._grant_context
                     self._sale_ack = (grant[:8] if epoch == self._epoch and power < 0 and grant
                                       and len(grant) == 14 and grant[0][0] == "Verkopen" else None)
-                    if handover or bus.last_ack_handover:
+                    if handover or bus.last_ack_handover or nom_limited or bus.last_ack_nom_limited:
                         # Shutdown or a concurrent release can revoke this
                         # request while the hardware write is in flight.
                         if epoch == self._epoch:
                             self.setpoint = bus.last_ack_power
-                        event = self._record_event("charge_handover" if power > 0 else "sale_handover", stage,
-                                                   "first_permit" if handover else "second_permit",
-                                                   "plan", requested, started)
+                        nom = nom_limited or bus.last_ack_nom_limited
+                        event = self._record_event(
+                            "nom_limit" if nom else "charge_handover" if power > 0 else "sale_handover",
+                            stage, "first_permit" if handover or nom_limited else "second_permit",
+                            "nom" if nom else "plan", requested, started)
                         event["confirmed_w"] = bus.last_ack_power
                 except CeasePower as end:
-                    # Only neutralise OUR active transfer. EV priority may
+                    # Only neutralise OUR active transfer. EV priority and NOM may
                     # also keep an owned zero neutral instead of releasing
                     # it to self-consumption. Both permits and the exact
                     # ownership pre-read still apply. Never retry power.
                     reason=str(end)
                     if (reason not in self.zero_transitions or self.mode!='on' or
                             not power or bus.owned is None or bus.pending is not None or
-                            bus.last_ack_power is None or (bus.last_ack_power == 0 and reason != "ev") or
+                            bus.last_ack_power is None or (bus.last_ack_power == 0 and reason not in ("ev", "nom")) or
                             self.device.dispatch_command is None):
                         raise
                     trigger_stage = stage
@@ -455,6 +464,7 @@ class VitaPowerController:
             raise
         finally:
             self._holding_owned = None
+            self._nom_return_at = None
 
     async def _watchdog(self, now: datetime) -> None:
         """Release only. A timer can never generate or extend a power request."""

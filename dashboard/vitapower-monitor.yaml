@@ -27,7 +27,7 @@ views:
         title: Metingen
         content: |-
           {% set ns = namespace(found=false) %}
-          {% for e in expand(integration_entities('alphaess_modbus_vitapower')) %}
+          {% for e in expand(integration_entities('vitapower_setup')) %}
           {% if e.domain == 'sensor' and has_value(e.entity_id)
                 and e.attributes.get('device_class') in ['battery', 'power', 'energy', 'voltage', 'current'] %}
           {% set ns.found = true %}

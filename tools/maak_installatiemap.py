@@ -12,40 +12,14 @@ def build(destination):
         raise ValueError(f"Kies voor de distributie een lege of nieuwe map: {destination}")
     copies = files(ROOT, tibber=True, nordpool=True)
     required = {
-        "custom_components/vitapower_setup/manifest.json",
-        "custom_components/vitapower_setup/config_flow.py",
-        "custom_components/vitapower_setup/__init__.py",
-        "custom_components/vitapower_setup/translations/nl.json",
-        "packages/vitapower_prices.yaml",
-        "packages/vitapower_planner.yaml",
-        "packages/vitapower_control.yaml",
-        "packages/vitapower_meters.yaml",
-        "www/vitapower-plan-card.js",
-        "planner/config.example.json",
-        "planner/appliance_forecast.py",
-        "planner/apparaten.example.json",
-        "driver/beheer.py",
-        "driver/vingerafdrukken.json",
-        "driver/alphaess_modbus_vitapower/control.py",
-        "driver/alphaess_modbus_vitapower/manifest.json",
-        "driver/alphaess_modbus_vitapower/LICENTIE-UPSTREAM.txt",
-        "driver/alphaess_modbus_vitapower/WIJZIGINGEN.txt",
-        "driver/nl/beheer.py",
-        "driver/nl/vingerafdrukken.json",
-        "driver/nl/alphaess_modbus_vitapower/control.py",
-        "driver/nl/alphaess_modbus_vitapower/managed.py",
-        "driver/nl/alphaess_modbus_vitapower/limits.py",
-        "driver/nl/alphaess_modbus_vitapower/extra_registers.py",
-        "driver/nl/alphaess_modbus_vitapower/register_codes.py",
-        "driver/nl/alphaess_modbus_vitapower/register_entities.py",
-        "driver/nl/alphaess_modbus_vitapower/practice.py",
-        "driver/nl/alphaess_modbus_vitapower/manifest.json",
-        "driver/nl/alphaess_modbus_vitapower/LICENTIE-UPSTREAM.txt",
-        "driver/nl/alphaess_modbus_vitapower/WIJZIGINGEN.txt",
-        "www/vitapower-hulp/index.html",
-        "www/vitapower-hulp/kaarten/dagtellers.yaml",
-        "LEES-MIJ-EERST-VITAPOWER.txt",
+        "packages/vitapower_prices.yaml", "packages/vitapower_planner.yaml", "packages/vitapower_control.yaml",
+        "packages/vitapower_meters.yaml", "vitapower/hardware.yaml", "vitapower/meters.yaml",
+        "planner/config.example.json", "planner/appliance_forecast.py", "planner/resume_shadow.py",
+        "planner/queue_shadow.py", "planner/plan_shadow.py", "planner/apparaten.example.json",
+        "vitapower-pakket.json", "LEES-MIJ-EERST-VITAPOWER.txt", "vitapower-dashboard.yaml",
     }
+    if any(path.parts[0] in ("www", "custom_components", "driver", "driver_nl") for _, path in copies):
+        raise ValueError("De optionele installatie bevat een integratie of een frontendbestand.")
     missing = required - {path.as_posix() for _, path in copies}
     if missing:
         raise ValueError(f"Onvolledige distributie: {', '.join(sorted(missing))}")

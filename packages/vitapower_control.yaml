@@ -39,7 +39,8 @@ input_select:
     # Een losse keuze Verkopen zou de huisregeling al stoppen voordat
     # een verkoop is goedgekeurd. Alleen de gecontroleerde routes voegen
     # deze stand tijdelijk toe. De keuzelijst geeft zelf geen toestemming.
-    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by']
+    # Ook NOM is een handmatige keuze. Herstel na een herstart geen opdracht.
+    options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'NOM']
     initial: 'Automatisch'
     icon: mdi:battery-sync
 
@@ -230,6 +231,9 @@ template:
           charge_window: >-
             {% from 'vitapower_control.jinja' import charge_window %}
             {{ (charge_window|as_function)(hw,as_timestamp(now()),this) }}
+          nom_tracking: >-
+            {% from 'vitapower_control.jinja' import nom_tracking %}
+            {{ (nom_tracking|as_function)(hw,as_timestamp(now()),this) }}
       - name: VP kalibratieoverdracht
         default_entity_id: sensor.vp_kalibratieoverdracht
         unique_id: vp_bundle_kalibratieoverdracht
@@ -303,7 +307,7 @@ script:
       - action: input_select.set_options
         target: {entity_id: input_select.vp_mode}
         data:
-          options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'Verkopen']
+          options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'NOM', 'Verkopen']
       - condition: template
         value_template: '{{ as_timestamp(now())//900 == t//900 and t % 900 < 896 }}'
       - action: input_select.select_option
@@ -430,7 +434,9 @@ script:
           - condition: template
             value_template: >-
               {{ not is_state(hw.writer_select,hw.remote_option) or states(hw.writer_number)|float != desired
-                    or retry_age < 0 or retry_age >= 5 }}
+                    or ((retry_age < 0 or retry_age >= 5) and
+                        (mode != 'NOM' or desired == 0 or now_s-as_timestamp(states[hw.writer_number].last_changed,0) >= 7
+                            or (states('sensor.vp_battery_power')|float(99999)+desired)|abs <= 45)) }}
         then:
           - action: number.set_value
             target: {entity_id: '{{ hw.writer_number }}'}
@@ -497,7 +503,7 @@ automation:
     conditions:
       - condition: state
         entity_id: input_select.vp_mode
-        state: [Automatisch, Laden, Ontladen, Stand-by]
+        state: [Automatisch, Laden, Ontladen, Stand-by, NOM]
       - condition: template
         value_template: >-
           {{ 'Verkopen' in (state_attr('input_select.vp_mode','options') or [])
@@ -507,7 +513,7 @@ automation:
       - action: input_select.set_options
         target: {entity_id: input_select.vp_mode}
         data:
-          options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by']
+          options: ['Automatisch', 'Laden', 'Ontladen', 'Stand-by', 'NOM']
 
   - id: vp_bundle_einde_koken
     alias: VP registreer einde kookprogramma
@@ -588,7 +594,7 @@ automation:
           {% from 'vitapower_control.jinja' import plan_row %}
           {% set selected = states('input_select.vp_mode') %}
           {% set row = (plan_row|as_function)(as_timestamp(now())) if selected=='Automatisch' else none %}
-          {% set fast = selected in ['Ontladen','Verkopen'] or row is mapping or
+          {% set fast = selected in ['Ontladen','Verkopen','NOM'] or row is mapping or
              (selected == 'Laden' and state_attr('sensor.vp_bediening','active') is true) %}
           {% set tick = trigger.id|default('') if trigger is defined else '' %}
           {% if tick == 'load_step' %}
@@ -652,7 +658,7 @@ automation:
             data: {timestamp: '{{ now_s }}'}
       - if:
           - condition: template
-            value_template: "{{ reason == 'disarm' and not enabled and states('input_select.vp_mode') in ['Laden','Ontladen','Stand-by','Verkopen'] }}"
+            value_template: "{{ reason == 'disarm' and not enabled and states('input_select.vp_mode') in ['Laden','Ontladen','Stand-by','NOM','Verkopen'] }}"
         then:
           - action: input_select.select_option
             target: {entity_id: input_select.vp_mode}

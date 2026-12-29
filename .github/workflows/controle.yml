@@ -60,8 +60,8 @@ jobs:
                 title: VitaPower
                 filename: vitapower-dashboard.yaml
           YAML
-          python "$testmap/driver/beheer.py" install "$testmap"
-          python "$testmap/driver/beheer.py" check "$testmap"
+          mkdir -p "$testmap/custom_components/vitapower_setup"
+          unzip -q "$RUNNER_TEMP/vp-uitgave/vitapower_setup.zip" -d "$testmap/custom_components/vitapower_setup"
           docker run --rm --network none -v "$testmap:/config" --entrypoint python \
             "$CORE_IMAGE" \
             -m homeassistant --script check_config --config /config
@@ -89,14 +89,17 @@ jobs:
           YAML
             touch "$testmap/.vp-marketplace-smoke"
             docker run --rm --network none -v "$testmap:/config" \
-              -v "$PWD/tests/marketplace_core_smoke.py:/qa/marketplace_core_smoke.py:ro" \
-              --entrypoint python "$CORE_IMAGE" /qa/marketplace_core_smoke.py "$route"
+              -v "$PWD/tests:/qa/tests:ro" \
+              --entrypoint python "$CORE_IMAGE" /qa/tests/marketplace_core_smoke.py "$route"
           done
       - name: Start VitaPower NL in een afzonderlijke Core met gesimuleerde Modbus
         shell: bash
         run: |
           set -euo pipefail
           testmap="$(mktemp -d)"
+          mkdir -p "$testmap/custom_components/vitapower_setup"
+          unzip -q "$RUNNER_TEMP/vp-uitgave/vitapower_setup.zip" -d "$testmap/custom_components/vitapower_setup"
+          echo 'default_config:' > "$testmap/configuration.yaml"
           touch "$testmap/.vp-nl-smoke"
           docker run --rm --network none -v "$testmap:/config" -v "$PWD:/qa:ro" \
             --entrypoint python "$CORE_IMAGE" /qa/tests/public_driver_core_smoke.py
@@ -166,31 +169,41 @@ jobs:
           fi
           notes="docs/releases/$version.md"
           [[ -s "$notes" ]] || { echo "Versienotities voor $version ontbreken."; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Older VitaPower updaters only accept bare numeric tags. The transition
+          # requires an explicit migration, so keep the v prefix on future tags.
+          tag="v$version"
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            tag="$version"  # pinned historic beta
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
           asset="$RUNNER_TEMP/vitapower_setup.zip"
           python3 tools/maak_release_zip.py "$RUNNER_TEMP"
+          manual="Home-Assistant-installatie.zip"
+          [[ -s "$manual" ]]
+          unzip -tq "$manual"
           echo "$ASSET_SHA  $asset" | sha256sum --check -
           verify_asset() {
             if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-              [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" --jq '.object.sha')" == "$GITHUB_SHA" ]]
+              [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')" == "$GITHUB_SHA" ]]
               [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" == "0.6.18" ]]
-              gh api "repos/$GITHUB_REPOSITORY/releases/tags/$version" |
+              gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" |
                 jq -e '.prerelease == true and .draft == false'
             fi
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$version" |
-              jq -e --arg hash "sha256:$ASSET_SHA" '
-                [.assets[] | select(.name == "vitapower_setup.zip" and .state == "uploaded" and .digest == $hash)] | length == 1'
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" |
+              jq -e --arg hash "sha256:$ASSET_SHA" --arg manual_hash "sha256:$(sha256sum "$manual" | cut -d' ' -f1)" '
+                ([.assets[] | select(.name == "Home-Assistant-installatie.zip" and .state == "uploaded" and .digest == $manual_hash)] | length == 1) and
+                ([.assets[] | select(.name == "vitapower_setup.zip" and .state == "uploaded" and .digest == $hash)] | length == 1)'
           }
-          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             verify_asset
             exit 0
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" >/dev/null 2>&1; then
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
             echo "De tag bestaat al. Controleer de bijbehorende release op GitHub."
             exit 1
           fi
           python3 tools/prepare_upstream_release.py --github-notes "$notes" --output "$RUNNER_TEMP/vp-github-release.md"
-          gh release create "$version" "$asset" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "$tag" "$asset" "$manual" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             "${flags[@]}" --title "VitaPower met EMHASS $version" --notes-file "$RUNNER_TEMP/vp-github-release.md"
           verify_asset
   statistieken:

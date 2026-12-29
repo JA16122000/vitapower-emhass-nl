@@ -205,6 +205,45 @@ class ContinuityDiagnosticsTest(unittest.TestCase):
         f.states["sensor.vp_plan"].state = "invalid"
         self.assertEqual(self.snapshot()["reason"], "geen_geldig_plan")
 
+    def test_price_binding_is_explained_without_granting_a_new_lease(self):
+        f = self.fixture
+        self.automatic_plan(-500)
+        prices = f.states["sensor.vp_prices"]
+        self.assertEqual(self.snapshot()["plan_check"], "geldig")
+        # A render with the same state and attributes does not advance
+        # last_updated. A changed publication must still invalidate the plan.
+        prices.last_reported = datetime.fromtimestamp(f.now_s, timezone.utc)
+        self.assertEqual(self.snapshot()["plan_check"], "geldig")
+        prices.last_updated = prices.last_reported
+        self.assertEqual(self.snapshot()["plan_check"], "prijsversie")
+        self.assertEqual(self.snapshot()["reason"], "geen_geldig_plan")
+        self.assertIsNone(self.snapshot()["proposed_w"])
+        prices.attributes["source"] = "Anders"
+        self.assertEqual(self.snapshot()["plan_check"], "prijsbron")
+        prices.state = "0"
+        self.assertEqual(self.snapshot()["plan_check"], "prijzen_ontbreken")
+        f.states["sensor.vp_plan"].attributes["session_id"] = "old"
+        self.assertEqual(self.snapshot()["plan_check"], "plansessie")
+
+    def test_midnight_bridge_diagnostics_agree_with_the_physical_row(self):
+        f = test_control.SampleTest()
+        f.setUp()
+        edge = f.prepare_handover()
+        f.plan["slots"][0]["power_w"] = -380
+        def verify(t, detail, power=None):
+            value = f.row(t, physical=True)
+            self.assertEqual(f.row(t, physical=True, explain=True), dict(row=value, detail=detail))
+            self.assertEqual(value["power_w"] if value else None, power)
+        verify(edge + .154, "overdracht", -380)
+        verify(edge + .379, "overdracht", -380)
+        verify(edge + .917, "overdracht", -380)
+        verify(edge + 60, "geldigheidsduur")
+        last = f.plan["slots"].pop()
+        verify(edge + .379, "volgend_kwartier")
+        f.plan["slots"].append(last)
+        f.frame["sensor.vp_prices"].last_updated = datetime.fromtimestamp(edge + .154, timezone.utc)
+        verify(edge + .379, "prijsversie")
+
     def test_bridge_has_fixed_age_and_does_not_carry_export_permission(self):
         f = test_control.SampleTest()
         f.setUp()

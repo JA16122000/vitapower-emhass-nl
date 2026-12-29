@@ -22,7 +22,7 @@ Ontbreken de stroom- of spanningssensoren in de keuzelijst? Die kunnen bij de Ho
 
 Krijg je deze melding op een bestaande installatie? Open **VitaPower installatiehulp → Opnieuw configureren → Meetbronnen** en controleer vermogen, stroom en spanning van dezelfde accufase. Bij één fase hebben de drie L1-kanalen de voorkeur. Controleer bij eigen REST-sensoren ook welke JSON-velden ze lezen: bijvoorbeeld `active_power_l1_w`, `active_voltage_l1_v` en `active_current_l1_a`. Gebruik deze L1-keuze alleen voor de bevestigde éénfaseaansluiting of de bevestigde accufase L1. Bij een driefasenaansluiting blijft de gekozen accufase L1/L2/L3 bepalend.
 
-De update herschrijft geen eigen REST-configuratie en wijzigt geen geselecteerde meetbron zonder de wizardbevestiging. De fysieke sturing blijft wachten bij verouderde, ongeldige of onderling onmogelijke waarden. Maak die controle niet ruimer om een bronprobleem te verbergen. Een meetinterval van één seconde betekent bovendien niet dat de accu iedere verbruiksverandering binnen één seconde kan compenseren.
+Wijzig je eigen REST-configuratie en meetbronbestanden zelf. De installatiehulp controleert de waarden bij de bevestiging. De fysieke sturing blijft wachten bij verouderde, ongeldige of onderling onmogelijke waarden. Maak die controle niet ruimer om een bronprobleem te verbergen. Een meetinterval van één seconde betekent bovendien niet dat de accu iedere verbruiksverandering binnen één seconde kan compenseren.
 
 Je kunt de API-velden vergelijken met het [oorspronkelijke P1-telegram](https://api-documentation.homewizard.com/docs/v1/telegram/). Dat kan helpen onderscheid te maken tussen de slimme meter en de verwerking door de P1-lezer. Gebruik voor die vergelijking ook de telegramtijd; twee opeenvolgende HTTP-verzoeken kunnen een telegramgrens passeren. De [HomeWizard-kanaalbeschrijving](https://api-documentation.homewizard.com/docs/v1/measurement/) beschrijft de afzonderlijke meetvelden.
 
@@ -40,7 +40,7 @@ Vanaf 0.6.12 kan de regeling al vóór de volgende secondecontrole reageren als 
 | W/V/A meer dan 0,6 s uiteen | Kies drie metingen uit hetzelfde telegram en van dezelfde accufase. |
 | Spanning, stroom of samenhang ongeldig | Controleer de eenheden en fasekeuze. De regeling wacht bij een spanning buiten 207–253 V of bij een onmogelijke combinatie van vermogen, spanning en stroom. |
 
-Bij **VitaPower NL** controleert de installatiehulp vanaf 0.6.6 dezelfde maximale leeftijd van vijf seconden voor de bron en de VP-sensor als de driver. Bij de eerdere driver geldt tien seconden voor de bron.
+Bij **VitaPower NL** geldt voor de bron en de VP-sensor dezelfde maximale leeftijd van vijf seconden.
 
 Tijdens een onderbreking let de regeling extra op de drie gekoppelde bronnen. Zodra alle drie een nieuwe numerieke waarde binnen één meetvenster melden, kan Home Assistant de set meteen verwerken. De gewone controle per seconde blijft actief, ook voor gelijkblijvende waarden. De regeling vraagt de meter hierbij niet vaker uit. Bij herstel voert ze alle gebruikelijke controles opnieuw uit. Tijdens een regelpauze blijft ook de wachttijd gelden.
 
@@ -74,10 +74,10 @@ Kies de prijsbron van je eigen contract. Voor Tibber opent de installatiecheck d
 
 ## EMHASS
 
-Voor het maken van een kwartierplan is een werkende EMHASS-server nodig. Als je er al een gebruikt, vul dan het serveradres en je eigen tokens in bij **EMHASS en prognoses**. De VitaPower-installatiehulp gebruikt een geslaagde berekening om de verbinding te bevestigen. Ontbrekende tokens geven alleen aan dat de koppeling nog moet worden afgemaakt.
+Voor een kwartierplan heb je de aanvullende bestanden uit `Home-Assistant-installatie.zip` en een werkende EMHASS-server nodig. Gebruik je al zo’n server? Vul het serveradres en je eigen tokens lokaal in volgens de [instructies voor de planner](planner.md). Controleer of een berekening slaagt voordat je de sturing inschakelt.
 
-- **Home Assistant OS**. Kies in de VitaPower-installatiehulp voor de optionele installatie van EMHASS. Bevestig het toevoegen van de officiële EMHASS-appbron en de installatie van de app. Open de app om je instellingen te controleren en haar te starten. Gebruik je al EMHASS op een andere computer, koppel dan die server.
-- **Via het Apps-menu**. [Voeg de EMHASS-app-repository toe](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdavidusb-geek%2Femhass-add-on) en [open de EMHASS-app](https://my.home-assistant.io/redirect/supervisor_addon/?addon=5b918bf2_emhass). Kies **Installeren**, daarna **Starten** en volg de [stappen voor de kwartierplanner](planner.md).
+- **Home Assistant OS**. Installeer EMHASS zelf via het Apps-menu, tenzij je een bestaande EMHASS-server gebruikt. De installatiehulp kan de appstatus controleren.
+  [Voeg de EMHASS-app-repository toe](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdavidusb-geek%2Femhass-add-on) en [open de EMHASS-app](https://my.home-assistant.io/redirect/supervisor_addon/?addon=5b918bf2_emhass). Kies **Installeren**, daarna **Starten** en volg de [stappen voor de kwartierplanner](planner.md).
 - **Home Assistant Container**. Verbind een bestaande EMHASS-server of richt EMHASS als aparte dienst in met de [installatiehandleiding van EMHASS](https://emhass.readthedocs.io/en/stable/installation_methods.html).
 
 Je bevestigt de installatie van een app of een externe koppeling in het eigen Home Assistant-scherm. Bij een leveranciersaccount voltooi je daar ook de aanmelding.

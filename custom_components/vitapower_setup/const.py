@@ -1,7 +1,8 @@
 """The supported VitaPower installation profile."""
 DOMAIN = "vitapower_setup"
 TITLE = "VitaPower installatiehulp"
-DRIVER = "alphaess_modbus_vitapower"
+DRIVER = DOMAIN
+LEGACY_DRIVER = "alphaess_modbus_vitapower"
 GUARDS = ("input_boolean.vp_control_enabled", "input_boolean.vp_remote_owned")
 METER_UNITS = {"grid": ("W", "kW"), "battery": ("W", "kW"), "soc": ("%",),
                "voltage": ("V",), "current": ("A",), "confirmed": ("W", "kW"), "solar": ("W", "kW")}

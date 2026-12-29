@@ -74,9 +74,9 @@ class DependencyHandoffs(unittest.TestCase):
         self.assertEqual([item["id"] for item in report["checks"]], ["driver"])
         self.assertIsNone(report["next_url"])
         self.assertIsNone(report["next_title"])
-        self.entries.append(SimpleNamespace(domain="alphaess_modbus_vitapower", state=EntryState.SETUP_RETRY))
+        self.entries.append(SimpleNamespace(domain="vitapower_setup", data={"driver": {"read_only": False}}, state=EntryState.SETUP_RETRY))
         report = diagnose.check_installation(self.hass, installation_mode="monitor")
         self.assertEqual(report["next_title"], report["checks"][0]["label"])
-        self.assertEqual(report["next_url"], "/config/integrations/integration/alphaess_modbus_vitapower")
+        self.assertEqual(report["next_url"], "/config/integrations/integration/vitapower_setup")
         self.entries[0].state = EntryState.LOADED
         self.assertIsNone(diagnose.check_installation(self.hass, installation_mode="monitor")["next_url"])

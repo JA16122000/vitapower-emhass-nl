@@ -11,13 +11,25 @@ const WATTS = new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 });
 const GRAPH_REVISION = new URL(import.meta.url).searchParams.get("vp_rev") || "unversioned";
 let graphReloadTimer, graphReloadTarget;
 
+// A renamed sensor remains discoverable through the integration marker.
+// Legacy installations have the default id but no marker yet.
+function vpPanel(states) {
+  const previous = states["sensor.vp_bediening"];
+  if (previous?.attributes?.vitapower_panel === true) return previous;
+  let found;
+  for (const id in states) {
+    if (!id.startsWith("sensor.") || states[id]?.attributes?.vitapower_panel !== true) continue;
+    if (found) return undefined;
+    found = states[id];
+  }
+  return found ?? previous;
+}
+
 function graphUpdateRevision(hass) {
-  const revisions = new Set(Object.entries(hass.states || {}).filter(([id, state]) =>
-    id.startsWith("update.") && !["unknown","unavailable"].includes(state.state) &&
-    !state.attributes?.restored && state.attributes?.in_progress === false && !state.attributes?.update_stage &&
-    /^[a-f0-9]{16}$/.test(state.attributes?.vitapower_graph_revision || "")
-  ).map(([,state]) => state.attributes.vitapower_graph_revision));
-  return revisions.size === 1 ? [...revisions][0] : null;
+  const panel = vpPanel(hass.states || {});
+  const revision = vpCurrent(panel) && panel.attributes?.vitapower_panel &&
+    panel.attributes.vitapower_graph_revision;
+  return /^[a-f0-9]{16}$/.test(revision || "") ? revision : null;
 }
 
 function graphEditing() {
@@ -118,46 +130,8 @@ function saleOpportunity(slot, startSoc) {
 
 
 const CHART_TAG = "statistics-graph-chart-card";
-const CHART_REPOSITORY_ID = "1034932856";
-const CHART_REPOSITORY = "cataseven/Statistics-Graph-Chart-Card";
-const CHART_PATH = "/local/community/Statistics-Graph-Chart-Card/statistics-graph-chart-card.js";
-const CHART_HACS_PATH = "/hacsfiles/Statistics-Graph-Chart-Card/statistics-graph-chart-card.js";
-let chartLoading;
-
-function chartResource(resources) {
-  return (Array.isArray(resources) ? resources : []).find(resource => {
-    try {
-      const url = new URL(resource.url, location.origin);
-      return url.origin === location.origin && [CHART_PATH, CHART_HACS_PATH].includes(url.pathname);
-    } catch { return false; }
-  });
-}
-
-// The confirmed wizard provisions the card. Reuse Marketplace's exact versioned URL.
-async function loadChartResource(hass) {
-  if (customElements.get(CHART_TAG)) return;
-  let resources;
-  try { resources = await hass.callWS({type:"lovelace/resources"}); } catch { resources = []; }
-  const existing = chartResource(resources);
-  if (customElements.get(CHART_TAG)) return;
-  if (existing) { await import(existing.url); return; }
-  if (!hass.user?.is_admin) { await import(CHART_PATH); return; }
-  const info = await hass.callWS({type:"marketplace/repository/info", repository_id:CHART_REPOSITORY_ID});
-  if (info.full_name?.toLowerCase() !== CHART_REPOSITORY.toLowerCase()) throw Error("Statistics Graph ontbreekt in de catalogus");
-  if (!info.installed) {
-    await hass.callWS({type:"marketplace/repository/install", repository:CHART_REPOSITORY_ID});
-    try { resources = await hass.callWS({type:"lovelace/resources"}); } catch { resources = []; }
-    const saved = chartResource(resources);
-    if (saved) { await import(saved.url); return; }
-  }
-  if (!customElements.get(CHART_TAG)) await import(CHART_PATH);
-}
-
-function ensureChart(hass) {
-  if (!chartLoading) chartLoading = loadChartResource(hass).finally(() => { chartLoading = null; });
-  return chartLoading;
-}
-
+// Home Assistant loads the separate chart resource when the user installs it.
+// The local canvas also works while it is absent or loading.
 const PRICE_BANDS = [[0.20,"#36cf83"],[0.27,"#9ad65b"],[0.34,"#f2d35c"],
   [0.41,"#f49a4e"],[0.48,"#ec5b64"]];
 const PLAN_COLORS = {idle:"#82919b", charge:"#36cf83", discharge:"#f4cf48", offer:"#ad88d8", sale:"#b45fff"};
@@ -295,12 +269,12 @@ class VitaPowerPlanCard extends HTMLElement {
           <span><i class="soc-line"></i>Verwachte acculading</span>
         </div>
         <p class="full"></p><p class="export"></p>
-        <button class="chart-retry" type="button" hidden>Grafiek opnieuw laden</button>
+        <button class="chart-retry" type="button" hidden>Statistics Graph Chart Card opnieuw controleren</button>
         <input type="range" min="0" step="1" aria-label="Kies een kwartier">
         <p class="detail" aria-live="polite"></p>
       </ha-card>`;
     this.$ = (selector) => this.shadowRoot.querySelector(selector);
-    this.$(".chart-retry").onclick = () => { this.triedChart = false; this.render(); };
+    this.$(".chart-retry").onclick = () => { this.render(); };
     this.dayMode = 0;
     this.selected = null;
     this.zone = "";
@@ -376,7 +350,7 @@ class VitaPowerPlanCard extends HTMLElement {
     const session = hass.states["input_text.vp_plan_session"];
     const status = ["input_select.vp_netverkoop","input_select.vp_strategy","input_boolean.vp_control_enabled",
       "binary_sensor.vp_netverkoop_vrijgegeven","sensor.vp_soc"].map(id => hass.states[id]?.state || "");
-    const panel = hass.states["sensor.vp_bediening"];
+    const panel = vpPanel(hass.states);
     const block = vpCurrent(panel) && panel.attributes?.sale_block;
     const saleBlock = typeof block === "string" ? block : "";
     const extra = [...status,saleBlock].join("|");
@@ -516,14 +490,7 @@ class VitaPowerPlanCard extends HTMLElement {
 
   renderStatistics(currentPlan, canSell, firstDay, today) {
     if (!customElements.get(CHART_TAG)) {
-      if (this.isConnected && !this.triedChart && this.state.callWS) {
-        this.triedChart = true;
-        this.$(".chart-retry").hidden = true;
-        ensureChart(this.state).then(() => {
-          if (!customElements.get(CHART_TAG)) throw Error("Grafiekkaart is nog niet geladen");
-          if (this.isConnected) this.render();
-        }).catch(() => { this.$(".chart-retry").hidden = false; });
-      }
+      this.$(".chart-retry").hidden = false;
       return false;
     }
     this.$(".chart-retry").hidden = true;
@@ -772,6 +739,7 @@ const VP_MODES = [
   ["Stand-by", "Rust", "pause-circle-outline"],
   ["sell", "Verkopen", "transmission-tower-export"],
   ["settings", "Reserve", "battery-heart-outline"],
+  ["NOM", "NOM · Nul op de meter", "swap-horizontal"],
 ];
 const VP_SHORTCUTS = [
   ["Bijladen tot 15%", {kind:"charge", source:"mixed", power_w:800, target_pct:15}],
@@ -813,23 +781,33 @@ function vpVersion(value) {
 }
 
 function vpPackage(states) {
-  // The complete-installation entity can be renamed. Neither Marketplace,
-  // the beta announcement nor the driver identifies the installed package.
-  let selected;
-  for (const id in states) {
-    if (!id.startsWith("update.")) continue;
-    const state = states[id], a = state?.attributes;
-    if (!["on","off"].includes(vpCurrent(state)) || !a ||
-        !Object.hasOwn(a,"vitapower_graph_revision") || !Object.hasOwn(a,"running_component")) continue;
-    if (selected) return "onbekend";
-    selected = a;
-  }
-  if (!selected) return "onbekend";
-  if (selected.update_stage || selected.in_progress === true)
-    return selected.last_error ? "update gestopt" : "wordt bijgewerkt";
-  const installed = selected.installed_version;
-  return selected.in_progress === false && vpVersion(installed) && installed === selected.running_component
-    ? installed : "niet bevestigd";
+  const panel = vpPanel(states);
+  if (!vpCurrent(panel) || panel.attributes?.vitapower_panel !== true) return "onbekend";
+  const installed = panel.attributes.package_version;
+  return vpVersion(installed) ? installed : "niet bevestigd";
+}
+
+// NOM is a persistent selector mode, never a temporary charge or sale.
+// A cached card or an upgraded selector alone cannot authorise this choice.
+// null hides the extra row on older installs, a reason keeps it disabled.
+function vpNomBlock(states, installed) {
+  const selector = states["input_select.vp_mode"], mode = vpCurrent(selector);
+  const options = selector?.attributes?.options;
+  if (!mode || !Array.isArray(options) || !options.includes(mode) ||
+      !options.includes("NOM") || !options.includes("Automatisch")) return null;
+  const panel = vpPanel(states);
+  const a = vpCurrent(panel) && panel.attributes;
+  if (a?.nom_supported !== true) return "NOM niet beschikbaar bij deze accudriver";
+  if (installed !== "onbekend" && !vpVersion(installed)) return "Controleer de pakketupdate";
+  if (vpCurrent(states["input_boolean.vp_control_enabled"]) !== "on") return "Sturing uit";
+  if (a.active !== false) return "Stop eerst de tijdelijke opdracht via Automatisch";
+  if (a.ev_enabled === true && a.ev_limit_w !== null) return "Laadpaalvoorrang";
+  if (typeof a.nom_block !== "string") return "Wacht op de regeling";
+  if (a.nom_block) return a.nom_block;
+  if (!Number.isFinite(a.soc_pct) || !Number.isFinite(a.minimum_pct) ||
+      a.soc_pct < 0 || a.soc_pct > 100 || a.minimum_pct < 0 || a.minimum_pct >= 100) return "Meting ontbreekt";
+  // At the reserve, solar charging must remain possible.
+  return "";
 }
 
 function vpRequest(kind, fields) {
@@ -996,6 +974,8 @@ const VP_FORM = `
   .modes button:nth-child(4) { --ink:#a18af4 }
   .modes button:nth-child(5) { --ink:#fd905d }
   .modes button:nth-child(6) { --ink:#599fe8 }
+  .modes button.nom { --ink:#13b6a7; grid-column:1 / -1; grid-template-columns:auto minmax(0,1fr) }
+  .modes button.nom ha-icon { grid-row:1 / 3; margin-bottom:0 }
   .modes button[aria-pressed=true] { border-color:var(--primary-color); background:color-mix(in srgb,var(--primary-color) 13%,transparent) }
   .modes small { color:var(--secondary-text-color); font-size:.81rem; line-height:1.35; font-weight:400 }
   .modes button:disabled { opacity:1; background:var(--secondary-background-color); border-style:dashed }
@@ -1058,6 +1038,7 @@ const VP_FORM = `
   <div id="summary">
     <p id="peak" hidden></p>
     <p id="state" class="small"></p>
+    <p id="modeInfo" class="small" hidden></p>
   </div>
   <section id="dischargeNotice" class="note" hidden>
     <strong id="dischargeTitle" role="status"></strong>
@@ -1208,7 +1189,7 @@ function vpLiveAC(meter, status, start = 0) {
 // During a deliberate recovery pause the current request may already be 0 W.
 function vpDischargeTitle(a, master, mode, actual, confirmed) {
   const watch = a?.discharge_watch;
-  if (!watch || master !== "on" || !["Automatisch","Ontladen","Verkopen"].includes(mode) ||
+  if (!watch || master !== "on" || !["Automatisch","Ontladen","NOM","Verkopen"].includes(mode) ||
       (a.active && a.kind === "charge") || actual === "Laden" || confirmed > 0) return "";
   if (mode === "Automatisch" && !a.active) {
     if (watch.status === "near_floor" && watch.fault === true) return "Geen afgifte vlak boven de ontlaadgrens";
@@ -1223,7 +1204,7 @@ function vpDischargeTitle(a, master, mode, actual, confirmed) {
 
 class VitaPowerBediening extends HTMLElement {
   setConfig() {}
-  getCardSize() { return this.data?.active ? 16 : 12; }
+  getCardSize() { return (this.data?.active ? 16 : 12) + (this.nomBlock != null ? 2 : 0); }
   getGridOptions() { return {columns:12, rows:"auto"}; }
   find(selector) { return this.shadowRoot.querySelector(selector); }
   put(id, text) {
@@ -1266,6 +1247,10 @@ class VitaPowerBediening extends HTMLElement {
     this.captions = new Map();
     for (const [mode, label, icon] of VP_MODES) {
       const button = this.button(label, () => this.choose(mode));
+      if (mode === "NOM") {
+        button.setAttribute("class", "nom");
+        button.hidden = button.disabled = true;
+      }
       const caption = document.createElement("small");
       caption.id = "hint-" + mode;
       button.setAttribute("aria-label", label);
@@ -1298,6 +1283,8 @@ class VitaPowerBediening extends HTMLElement {
   }
   async send(payload, mode) {
     if (this.busy || mode === "Verkopen") return;
+    if (mode === "NOM" && (this.dialog.open || this.nomBlock !== "" ||
+        vpNomBlock(this.ha.states, vpPackage(this.ha.states)) !== "")) return;
     this.busy = true;
     this.find("#submit").disabled = true;
     this.put("error", "");
@@ -1321,7 +1308,7 @@ class VitaPowerBediening extends HTMLElement {
       this.storageKey = key;
       this.loadPresets();
     }
-    const state = hass.states["sensor.vp_bediening"];
+    const state = vpPanel(hass.states);
     const mode = vpCurrent(hass.states["input_select.vp_mode"]);
     const master = vpCurrent(hass.states["input_boolean.vp_control_enabled"]);
     const net = vpCurrent(hass.states["input_select.vp_netverkoop"]);
@@ -1334,6 +1321,7 @@ class VitaPowerBediening extends HTMLElement {
     // A package status change may be the only change in this HA update.
     // Refresh the labels without resetting the dialog or opening the details.
     const installed = vpPackage(hass.states);
+    const nomBlock = vpNomBlock(hass.states, installed);
     this.put("package", "Pakket " + installed);
     this.put("packageVersion", installed);
     const driver = a?.driver;
@@ -1358,9 +1346,9 @@ class VitaPowerBediening extends HTMLElement {
     if (this.stateRef === state && this.mode === mode && this.master === master &&
         this.zone === zone && this.net === net && this.cooker === cooker && this.strategy === strategy &&
         this.statusRef === status && this.dispatchRef === dispatch && this.chargeLimit === chargeLimit &&
-        this.measured === measured && this.idle === idle) return;
+        this.measured === measured && this.idle === idle && this.nomBlock === nomBlock) return;
     Object.assign(this, {stateRef:state, mode, master, net, cooker, strategy, zone, statusRef:status,
-      dispatchRef:dispatch, chargeLimit, measured, idle});
+      dispatchRef:dispatch, chargeLimit, measured, idle, nomBlock});
     this.data = a;
     this.put("soc", vpFmt(a?.soc_pct,"%"));
     this.put("mode", mode === "Stand-by" ? "Rust" : mode || "Stand onbekend");
@@ -1402,7 +1390,7 @@ class VitaPowerBediening extends HTMLElement {
     const hold = !evHold && a?.wait_until_ts && Number.isFinite(a.predicted_pct)
       ? "tot " + createClock(zone).time.format(a.wait_until_ts * 1000) + " (verwacht " + vpFmt(a.predicted_pct,"%") + ")" : "";
     this.put("state", a ? [a.status_text, evInfo, hold, a.recovery_w > 0 && "tot " + vpFmt(a.recovery_w," W",0)].filter(Boolean).join(" · ")
-      : "Tijdelijke opdrachten zijn niet beschikbaar. Controleer de installatie en sensor.vp_bediening.");
+      : "Tijdelijke opdrachten zijn niet beschikbaar. Controleer de installatie en de sensor VP bediening.");
     // SoC permission is not evidence that the inverter is discharging.
     const showPeak = hasPeak && !a.active && master === "on" &&
       mode === "Automatisch" && strategy === "Vooruit plannen";
@@ -1441,10 +1429,21 @@ class VitaPowerBediening extends HTMLElement {
     ].filter(Boolean).join(" · "));
     const activeMode = {Laden:"charge", Verkopen:"sell"}[mode] || mode;
     const discharge = this.dischargeBlock();
+    const checkNom = mode === "NOM" && nomBlock === "Installatie niet gereed";
+    const modeInfo = mode === "NOM"
+      ? [checkNom ? "Controleer de installatiestatus en het gemeten vermogen. NOM kan zonder laadplan doorgaan zolang de veiligheidscontroles slagen."
+          : nomBlock === "" ? "De accu laadt alleen met zonneoverschot en levert bij een tekort in huis. De regeling vraagt geen netlading of verkoop."
+          : nomBlock || "NOM is niet beschikbaar.", "Kies Automatisch om de planning te hervatten."].join(" ")
+      : mode === "Ontladen" && !discharge && !evHold ? "De accu vult alleen het tekort in huis aan. Zonneoverschot gaat naar het net." : "";
+    this.find("#modeInfo").hidden = !modeInfo;
+    this.put("modeInfo", modeInfo);
+    this.modes.get("NOM").hidden = nomBlock === null;
     const hints = {
       Automatisch:a?.active ? "Stop opdracht" : "Volg planning",
       charge:master !== "on" ? "Sturing uit" : "Kies W en duur",
-      Ontladen:discharge || "Volg huisvraag",
+      Ontladen:discharge || "Nul op de meter",
+      NOM:checkNom ? "Gekozen · controleer de regeling" : nomBlock || (discharge ? "Minimum bereikt · laden met zonneoverschot blijft mogelijk"
+        : "Laden met zonneoverschot en ontladen voor het huis"),
       "Stand-by":"Vraag 0 W",
       sell:net === "Uit" ? "Netverkoop uit" : !vpNetEnabled(net) ? "Instelling onbekend" :
         cooker === "unset" ? "Kies kooksensor" : a?.sale_block ? "Bekijk blokkade" : "Kies verkoopwijze",
@@ -1452,7 +1451,8 @@ class VitaPowerBediening extends HTMLElement {
     };
     for (const [key, button] of this.modes) {
       button.setAttribute("aria-pressed", String(activeMode === key));
-      button.disabled = (key === "Ontladen" && !!discharge) || (!a && ["charge","sell","settings"].includes(key));
+      button.disabled = (key === "NOM" && nomBlock !== "") ||
+        (key === "Ontladen" && !!discharge) || (!a && ["charge","sell","settings"].includes(key));
       const reserved = evHold && ["charge","Ontladen","sell"].includes(key);
       if (reserved) button.disabled = true;
       this.captions.get(key).textContent = reserved ? "Laadpaalvoorrang" : hints[key];
@@ -1606,7 +1606,7 @@ class VitaPowerBediening extends HTMLElement {
     return this.kind === "charge" ? vpLimitChoice(this.fields.target_pct.value,this.data) : null;
   }
   canChooseNoCooker() {
-    const states = this.ha.states, panel = states["sensor.vp_bediening"];
+    const states = this.ha.states, panel = vpPanel(states);
     const a = vpCurrent(panel) && panel.attributes;
     return this.kind === "sell" && this.editId === null && a?.active === false &&
       typeof a.sale_block === "string" && typeof a.sale_solar_block === "string" &&

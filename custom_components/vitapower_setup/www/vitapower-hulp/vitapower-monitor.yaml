@@ -1,0 +1,39 @@
+title: VitaPower
+views:
+  - title: Thuisaccu
+    path: monitor
+    icon: mdi:home-battery
+    cards:
+      - type: markdown
+        title: Installatie
+        content: |-
+          {% set ns = namespace(items=[]) %}
+          {% for id in integration_entities('vitapower_setup') if device_id(id) is none and state_attr(id, 'checks') is not none %}
+          {% set ns.items = ns.items + [id] %}
+          {% endfor %}
+          {% set e = ns.items[0] if ns.items|count == 1 else '' %}
+          {% if e and has_value(e) %}
+          **{{ states(e) | capitalize }}**
+          {{ state_attr(e, 'summary') or '' }}
+
+          {{ state_attr(e, 'next_step') or '' }}
+          {% if state_attr(e, 'next_url') %}
+          [Verder met {{ state_attr(e, 'next_title') }}]({{ state_attr(e, 'next_url') }})
+          {% endif %}
+          {% else %}
+          De installatiecontrole verzamelt de eerste gegevens.
+          {% endif %}
+      - type: markdown
+        title: Metingen
+        content: |-
+          {% set ns = namespace(found=false) %}
+          {% for e in expand(integration_entities('vitapower_setup')) %}
+          {% if e.domain == 'sensor' and has_value(e.entity_id)
+                and e.attributes.get('device_class') in ['battery', 'power', 'energy', 'voltage', 'current'] %}
+          {% set ns.found = true %}
+          - {{ e.name | e }} · {{ e.state | e }} {{ e.attributes.unit_of_measurement | default('') | e }}
+          {% endif %}
+          {% endfor %}
+          {% if not ns.found %}
+          Hier verschijnen metingen zodra de lokale VitaPower-koppeling gegevens levert.
+          {% endif %}

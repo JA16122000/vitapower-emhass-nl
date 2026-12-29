@@ -1,5 +1,7 @@
 # Je energiemaatschappij of prijsbron kiezen
 
+Voor planning en de prijskeuze op het dashboard heb je de aanvullende bestanden uit `Home-Assistant-installatie.zip` nodig. Volg de [installatiehandleiding](installatie.md). De installatiehulp toont welke wijzigingen je zelf in de vermelde bestanden moet overnemen. Laat de hulp ze daarna controleren.
+
 Kies je maatschappij op het dashboard onder **VP energiemaatschappij / prijsbron**. De keuze bepaalt uit welke Home Assistant-entiteit de planner jouw tarieven haalt. Bij een overstap geef je het nieuwe merk een eigen koppeling. Tot die werkt, toont de prijssensor **Koppeling ontbreekt** en levert hij nul kwartieren.
 
 | Jouw contract | Zo verkrijg je de prijzen | Waar stel je het in? |
@@ -22,14 +24,14 @@ Controleer je **contractproduct**, afrekeninterval en inkooptarief in de leveran
 
 1. Koppel Tibber aan Home Assistant en zoek de huidige stroomprijssensor van de woning waarvan je de accu regelt. De eenheid moet `EUR/kWh` of `€/kWh` zijn. [Tibber-integratie](https://www.home-assistant.io/integrations/tibber/)
 2. Open **Hulpmiddelen → Acties** en voer `tibber.get_prices` uit. In het antwoord staat onder `prices` de exacte sleutel voor jouw woning. Controleer dat opeenvolgende `start_time`-waarden vijftien minuten verschillen. [Voorbeeld van het antwoord](https://www.home-assistant.io/actions/tibber.get_prices/)
-3. Vul in de installatiewizard de woningsleutel en bijbehorende stroomprijssensor in. Handmatig kan dit in `vitapower/tibber.yaml` via `home_name` en `price_sensor`. Het pakket `packages/vitapower_tibber.yaml` leest deze gegevens na het laden van de pakketten in.
+3. Controleer in de installatiehulp de woningsleutel en de bijbehorende stroomprijssensor. Vul `home_name` en `price_sensor` in `vitapower/tibber.yaml` in. Het pakket `packages/vitapower_tibber.yaml` leest deze gegevens na het laden van de pakketten in.
 4. Kies **Tibber (EUR)**. De adapter vraagt bij deze keuze en daarna elk half uur de gepubliceerde prijzen voor vandaag en morgen op. De algemene prijssensor neemt ze binnen een minuut over. Bij een leeg antwoord, verkeerde woningsleutel, onbekende valuta of uurprijzen verschijnt geen geldige reeks.
 
 De Tibber-adapter is gecontroleerd aan de hand van het antwoordformaat van de standaardintegratie en met gesimuleerde kwartierprijzen. Een praktijktest met een persoonlijk Tibber-contract staat nog open.
 
 ## Andere leverancier met eigen prijssensor
 
-Open de toestanden in Home Assistant en zoek de bron die de **inkoopprijs van jouw contract** voor vandaag en eventueel morgen bevat. Een sensor die alleen de huidige prijs toont, geeft EMHASS geen vooruitblik. Selecteer in de installatiewizard jouw merk, de eigen prijssensor, de lijst met tarieven en de bijbehorende velden. Voor wie de lokale configuratie wil inzien, staat dit profiel in `vitapower/prijsbronnen.yaml`. Zo kun je voor een contract met uurprijzen bijvoorbeeld het volgende profiel gebruiken. De entiteit en veldnamen hieronder zijn voorbeelden.
+Open de toestanden in Home Assistant en zoek de bron die de **inkoopprijs van jouw contract** voor vandaag en eventueel morgen bevat. Een sensor die alleen de huidige prijs toont, geeft EMHASS geen vooruitblik. Selecteer in de installatiewizard jouw merk, de eigen prijssensor, de lijst met tarieven en de bijbehorende velden. Neem het profiel over in `vitapower/prijsbronnen.yaml`. Zo kun je voor een contract met uurprijzen bijvoorbeeld het volgende profiel gebruiken. De entiteit en veldnamen hieronder zijn voorbeelden.
 
 ```yaml
 ANWB Energie:
@@ -64,7 +66,9 @@ Kies daarna je leverancier op het dashboard. Zonder expliciet gekoppelde prijsse
 
 ## Controle en foutzoeken
 
-De attributen `source`, `source_entity` en `interval_minutes` laten zien welke leverancier, bron en interval gekozen zijn. De toestand van `sensor.vp_prices` toont het aantal beschikbare kwartieren voor vandaag en morgen. Onder `slots` staan de gesorteerde kwartieren in UTC met `start`, `end` en `price` in EUR/kWh. In Nederland heeft een complete kalenderdag normaal 96 kwartieren, bij het ingaan van de zomertijd 92 en bij het ingaan van de wintertijd 100. Prijzen van morgen verschijnen zodra jouw bron ze publiceert.
+De attributen `source`, `source_entity` en `interval_minutes` laten zien welke leverancier, bron en interval gekozen zijn. De toestand van `sensor.vp_prices` toont het aantal kwartieren in de gepubliceerde lijst. Onder `slots` staan de gesorteerde kwartieren in UTC met `start`, `end` en `price` in EUR/kWh. In Nederland heeft een complete kalenderdag normaal 96 kwartieren, bij het ingaan van de zomertijd 92 en bij het ingaan van de wintertijd 100. Prijzen van morgen verschijnen zodra jouw bron ze publiceert.
+
+Na middernacht kan de lijst tijdelijk **gisteren en vandaag** bevatten. Dat gebeurt alleen als de volledige nieuwe dag exact gelijk blijft en uitsluitend de vorige dag uit de aangeleverde reeks verdwijnt. Zodra er nieuwe prijzen komen, ververst VitaPower de lijst. Een eigen automatisering die wil weten of morgen beschikbaar is, moet de lokale datum van `start` controleren. Aan het aantal kwartieren alleen kun je dat niet zien.
 
 - **0 kwartieren** — open het attribuut `status` voor de reden. Controleer eerst of de gekozen bron beschikbaar is en of het lijstattribuut bestaat.
 - **Dubbel tijdstip of verkeerde intervalduur** — controleer of vandaag en morgen overlappen, of je profiel 15 dan wel 60 minuten verwacht en of de UTC-offset bij een klokwissel beschikbaar blijft.

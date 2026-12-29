@@ -235,6 +235,9 @@ def main():
         "--mount", f"type=bind,src={script},dst=/vitapower/check.py,readonly",
         "--mount", f"type=bind,src={planner},dst=/vitapower/emhass_plan.py,readonly",
         "--mount", f"type=bind,src={planner.with_name('appliance_forecast.py')},dst=/vitapower/appliance_forecast.py,readonly",
+        "--mount", f"type=bind,src={planner.with_name('plan_shadow.py')},dst=/vitapower/plan_shadow.py,readonly",
+        "--mount", f"type=bind,src={planner.with_name('resume_shadow.py')},dst=/vitapower/resume_shadow.py,readonly",
+        "--mount", f"type=bind,src={planner.with_name('queue_shadow.py')},dst=/vitapower/queue_shadow.py,readonly",
         "--entrypoint", "/app/.venv/bin/python", f"ghcr.io/davidusb-geek/emhass:v{args.version}",
         "/vitapower/check.py", args.version, "--inside",
     ], check=True)

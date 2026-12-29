@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-from installeren import COMPONENT, ROOT, files
-from maak_marktplaatspakket import build as bundle
+from installeren import COMPONENT, ROOT
+from maak_marktplaatspakket import component_files
 
 ASSET = "vitapower_setup.zip"
 
@@ -17,7 +17,7 @@ def build(root=ROOT):
     if config.get("zip_release") is not True or config.get("filename") != ASSET:
         raise ValueError("De bestandsnaam in hacs.json hoort bij de Marktplaats-ZIP.")
     entries = {}
-    for path, target in files(root, tibber=True, nordpool=True):
+    for path, target in component_files(root):
         if not target.is_relative_to(COMPONENT):
             continue
         name = target.relative_to(COMPONENT)
@@ -27,8 +27,6 @@ def build(root=ROOT):
         entries[name.as_posix()] = path.read_bytes()
     if json.loads(entries["manifest.json"])["domain"] != COMPONENT.name:
         raise ValueError("Onjuist domein in de installatiehulp.")
-    if entries["bundle.zip"] != bundle(root):
-        raise ValueError("De bundel wijkt af van de geteste bronnen.")
     # Ongecomprimeerd zodat de controlesom ook bij een andere zlib-versie gelijk blijft.
     data = BytesIO()
     with ZipFile(data, "w") as archive:

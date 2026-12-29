@@ -26,7 +26,7 @@ class Sales(unittest.IsolatedAsyncioTestCase):
 
     def publish(self):
         self.p.publish(self.t, self.v)
-        return self.hass.states.async_set.call_args.args[2]
+        return self.report.call_args.args[1]
 
     def cooker(self, state, age=300, restored=False):
         self.states[COOK] = SENSOR
@@ -42,11 +42,11 @@ class Sales(unittest.IsolatedAsyncioTestCase):
         for index, source in enumerate(("surplus", "solar", "fixed", "max"), start=1):
             self.t += 1
             data = dict(SELL, source=source, override=source in ("fixed","max"))
-            publications = self.hass.states.async_set.call_count
+            publications = self.report.call_count
             with self.assertRaises(RuntimeError) as caught:
                 await self.call(**data)
             self.assertEqual(str(caught.exception), before["sale_block"])
-            self.assertEqual(self.hass.states.async_set.call_count, publications)
+            self.assertEqual(self.report.call_count, publications)
             self.assertEqual(self.mode, "Automatisch")
             self.assertIsNone(self.p.job)
             attrs = self.publish()
@@ -80,7 +80,7 @@ class Sales(unittest.IsolatedAsyncioTestCase):
         await self.call(action="stop")
         self.assertEqual(self.mode, "Automatisch")
         self.assertEqual(self.publish()["sale_attempts"], stats)
-        fresh = self.b.Panel(self.hass, self.p.entry)
+        fresh = self.b.Panel(self.hass, self.p.entry, self.report)
         self.assertEqual(fresh.sale_attempts["count"], 0)
         self.assertIsNone(fresh.job)
 
@@ -148,14 +148,14 @@ class Sales(unittest.IsolatedAsyncioTestCase):
         self.v.update(soc=50)
         await self.call(kind="charge", source="mixed", minutes=5)
         original = dict(self.p.job)
-        self.hass.states.async_set.reset_mock()
+        self.report.reset_mock()
         with self.assertRaisesRegex(RuntimeError, "gewijzigd"):
             await self.call(**SELL, command_id="other")
         with self.assertRaisesRegex(RuntimeError, "rendabele"):
             await self.call(**SELL, command_id=original["id"])
         self.assertEqual(self.mode, "Laden")
         self.assertEqual(self.p.job, original)
-        self.hass.states.async_set.assert_not_called()
+        self.report.assert_not_called()
         self.hass.services.async_call.assert_awaited_once()
         self.assertEqual(self.publish()["sale_attempts"]["rejected"], 2)
 

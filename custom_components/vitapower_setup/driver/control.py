@@ -1,0 +1,503 @@
+# Embedded under vitapower_setup, December 2026. See WIJZIGINGEN.txt.
+# Modified for VitaPower EMHASS: guarded startup and expiring dispatch. See WIJZIGINGEN.txt.
+"""Local VitaPower control. A fresh HA setpoint authorizes a short dispatch."""
+
+import asyncio
+from collections import deque
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+import logging
+from math import floor,ceil
+from time import monotonic, time
+
+from modbus_connection import ModbusError
+
+from homeassistant.core import HassJob, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_time_interval
+
+from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
+from .panel import panel_state
+from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
+from .limits import ChargeRestriction
+from .vendor.protocol import DispatchCommand, VitaPower
+from .vendor.protocol.dispatch import DISPATCH_ADDRESS
+
+_LOGGER = logging.getLogger(__name__)
+
+# The HA regulator reaffirms unchanged requests at least every ten seconds.
+LEASE_SECONDS = 25
+WRITE_TIMEOUT = 3
+
+
+def _failure_kind(error: BaseException) -> str:
+    """Expose only fixed codes. Exception text can contain HA IDs or addresses."""
+    if isinstance(error, HomeAssistantError):
+        reason = str(error).removeprefix("VitaPower: ")
+        if reason in {
+            "power request superseded", "charge restricted", "discharge restricted",
+            "incomplete or old readings", "another dispatch is active", "plan",
+            "soc", "plan expired", "ownership change", "normal stop lost ownership",
+            "regulator not available", "hardware or alarm", "AC limits unavailable",
+            "grant expired", "request expired", "request superseded", "link closed",
+            "stale P1 sample", "inconsistent P1 sample", "invalid P1 timestamp",
+            "profile changed", "price source changed", "plan superseded", "no release",
+            "no grid headroom", "invalid AC limits", "AC supply", "identity mismatch",
+            "unconfirmed profile", "invalid battery data", "invalid command", "ev",
+            "sale not requested", "sale unavailable", "export restricted",
+            "cooker active", "cooker unknown", "invalid operation", "nom", "unconfirmed NOM command",
+        }:
+            return reason
+        return "HomeAssistantError"
+    if isinstance(error, ModbusError):
+        return "ModbusError"
+    if isinstance(error, TimeoutError):
+        return "TimeoutError"
+    if isinstance(error, asyncio.CancelledError):
+        return "CancelledError"
+    if isinstance(error, ValueError):
+        return "ValueError"
+    return "unexpected"
+
+
+class VitaPowerController:
+    """Apply short explicit grants independently of planner quarter boundaries."""
+
+    boot_guard_version = 1
+    shutdown_guard_version = 1
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: VitaPowerConfigEntry,
+        readings: VitaPowerDataUpdateCoordinator,
+    ) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.readings = readings
+        self.device: VitaPower = readings.device
+        self.mode = MODE_AUTO
+        self.setpoint = 0
+        self._lock = asyncio.Lock()
+        self._grant_context = None
+        self._identity_wait = None
+        self.identity_waits = 0
+        self.dispatch_failures = 0
+        self.last_failure_stage = None
+        self.last_failure_substage = None
+        self.last_failure_kind = None
+        self.recent_dispatch_events = deque(maxlen=32)
+        self.zero_transitions = {"soc": 0, "plan": 0, "ev": 0, "nom": 0}
+        self._holding_owned = None
+        self._nom_return_at = None
+        self._charge_owned = None
+        self._sale_owned = None
+        self._sale_ack = None
+        self._started = False
+        self._stopping = False
+        self._release_pending = True
+        self._epoch = 0
+        self._expires = 0.0
+        self._operation_end = None
+        self._issued_wall = 0.0
+        self._listeners: list[Callable[[], None]] = []
+
+    @callback
+    def async_start(self) -> None:
+        """Discard values independently restored by HA's number and select."""
+        self._clear()
+        self._started = True
+        self.entry.async_on_unload(
+            async_track_time_interval(self.hass, self._watchdog, timedelta(seconds=5))
+        )
+        self.entry.async_on_unload(
+            self.hass.async_add_shutdown_job(HassJob(self._shutdown))
+        )
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def _clear(self) -> None:
+        """Invalidate queued service calls as well as the last power request."""
+        self._epoch += 1
+        self._grant_context = None
+        self._sale_ack = None
+        self.identity_finished()
+        self._expires = 0.0
+        self._operation_end = None
+        self._issued_wall = 0.0
+        self.mode = MODE_AUTO
+        self.setpoint = 0
+        self._notify()
+
+    @property
+    def busy(self) -> bool:
+        return self._lock.locked()
+
+    def identity_finished(self) -> None:
+        # A wake-up is never permission. The caller rechecks its epoch and
+        # validates the whole grant, including firmware, after every wait.
+        if self._identity_wait is not None:
+            self._identity_wait.set()
+
+    def _request_context(self):
+        """Freeze only the operative intent, never a speculative future slot.
+
+        The live HA writer selects the row that ends at valid_until, including
+        its bounded handover. Plan revisions with the same intent can continue.
+        """
+        from collections.abc import Mapping
+        from homeassistant.util.dt import parse_datetime
+        from .limits import profile_context
+
+        def marker(key):
+            item = self.hass.states.get(key)
+            return (getattr(item, "state", None), getattr(item, "last_changed", None))
+
+        mode = marker("input_select.vp_mode")
+        # Freeze only the authorization. Progress counters, prices shown in
+        # the card and the one-second heartbeat are not new requests.
+        operation = panel_state(self.hass, self.entry)
+        intent = None if operation is None else tuple(operation.attributes.get(k) for k in (
+            "active", "id", "started_ts", "until_ts", "kind", "source", "power_w",
+            "target_pct", "override", "minimum_pct", "recovery_w", "stop_pct"))
+        base = (mode, marker("input_text.vp_plan_session"),
+                marker("input_text.vp_release_session"),
+                (marker("input_select.vp_strategy"), profile_context(self.hass), intent))
+        if mode[0] not in ("Automatisch", "Verkopen"):
+            return base
+        if mode[0] == "Verkopen":
+            # A changed forecast is not a changed user request. Pin the
+            # authorisation, including the separate legacy quarter button.
+            button = None if intent and intent[0] is True else marker("input_button.vp_netexport_kwartier")
+            sale = (marker("input_select.vp_netverkoop"), marker("input_text.vp_kookstatus"), button,
+                    operation.attributes.get("energy_kwh") if operation else None)
+            base = base[:3] + (base[3] + (sale,),)
+        plan = self.hass.states.get("sensor.vp_plan")
+        attrs = getattr(plan, "attributes", {})
+        # No copying of price series or full plans. An unusual plan shape can
+        # only match the same plan instance, never an unverified replacement.
+        fallback = base + (id(plan), attrs.get("plan_revision"),
+                           attrs.get("solve_started_at"), attrs.get("valid_until"))
+        def stamp(value):
+            if not isinstance(value, str):
+                return None
+            try:
+                dt = parse_datetime(value)
+                return dt.timestamp() if dt is not None and dt.tzinfo else None
+            except (TypeError, ValueError, OverflowError, OSError):
+                return None
+        until = stamp(attrs.get("valid_until"))
+        slots = attrs.get("slots")
+        if until is None or not isinstance(slots, (list, tuple)):
+            return fallback
+        end = attrs.get("valid_until")
+        rows = [s for s in slots if isinstance(s, Mapping) and s.get("end") == end]
+        if len(rows) != 1 or stamp(rows[0].get("start")) != until - 900:
+            return fallback
+        row = rows[0]
+        economic = row.get("lookahead") is True
+        watts = row.get("power_w")
+        context = base + (attrs.get("session_id"), attrs.get("installation_profile"),
+                       attrs.get("price_source"), economic, watts,
+                       None if economic else row.get("band"),
+                       row.get("solar_charge_soc_limit") if watts == 0 else None,
+                       row.get("solver_min_soc_pct"), row.get("peak_min_soc_pct"))
+        if mode[0] == "Verkopen":
+            # A changed reserve is significant even at identical plan watts.
+            offer = row.get("sale")
+            keys = ("floor_pct", "house_reserve_pct", "ac_wh_per_pct")
+            terms = tuple(offer.get(k) for k in keys) if isinstance(offer, Mapping) else None
+            return context + ((end, terms),)
+        return context
+
+    def _duration(self) -> int:
+        wall = time()
+        # Plan validity is checked by the sole HA writer before every refresh.
+        # A calendar boundary must not interrupt an otherwise healthy request.
+        # Both clocks bound the original grant; timers can never renew it.
+        age = wall - self._issued_wall
+        if not 0 <= age < LEASE_SECONDS:
+            return 0
+        remaining = min(self._expires - monotonic(), LEASE_SECONDS - age)
+        if self._operation_end is not None:
+            remaining = min(remaining, self._operation_end - wall)
+        return floor(remaining - WRITE_TIMEOUT)
+
+    async def _release(self) -> None:
+        """Only release an owned or in-flight command, never an unknown one."""
+        self._release_pending = True
+        bus=self.device.modbus_unit
+        if bus.owned is None and bus.pending is None and self.device.dispatch_command is None:
+            self._release_pending=False
+            return
+        try:
+            async with asyncio.timeout(WRITE_TIMEOUT * 2):
+                await self.device.async_stop_dispatch()
+                active = await self.device.modbus_unit.read_holding_registers(
+                    DISPATCH_ADDRESS, 1
+                )
+            if list(active) != [0]:
+                raise HomeAssistantError("VitaPower has not confirmed release")
+        except (ModbusError, TimeoutError) as err:
+            raise HomeAssistantError("VitaPower release could not be verified") from err
+        self._release_pending = False
+
+    async def async_apply(self) -> None:
+        """Integration setup performs only a release, even after an unclean stop."""
+        async with self._lock:
+            if self._release_pending:
+                await self._release()
+
+    def _check_ready(self, epoch: int) -> None:
+        if not self._started or self._stopping or self._release_pending or epoch != self._epoch:
+            raise HomeAssistantError("VitaPower is waiting for a confirmed release")
+
+    async def async_set_setpoint(self, setpoint: int) -> None:
+        """Only a fresh number action can grant power for at most 25 seconds."""
+        if type(setpoint) is not int or not -3680 <= setpoint <= MAX_CHARGE_W:
+            raise HomeAssistantError("VitaPower: setpoint outside local limits")
+        epoch = self._epoch
+        context = self._request_context() if setpoint else None
+        issued = time()
+        # A timed operation may narrow, never extend, a single short lease.
+        # Capture both clocks before any wait for the controller or the bus.
+        intent = context[3][2] if context else None
+        deadline = intent[3] if intent and intent[0] is True else None
+        if deadline is not None and (type(deadline) not in (int, float) or not 0 < deadline < 1e15):
+            raise HomeAssistantError("VitaPower: invalid operation deadline")
+        if deadline is not None and intent[4] == "sell":
+            # The next quarter must independently reauthorize net export.
+            deadline = min(deadline, (issued // 900 + 1) * 900)
+        elif context and context[0][0] == "Verkopen":
+            deadline = (issued // 900 + 1) * 900
+        expires = monotonic() + (min(LEASE_SECONDS, deadline - issued) if deadline else LEASE_SECONDS)
+        async with self._lock:
+            self._check_ready(epoch)
+            if setpoint and (context[3][1] is None or context[3] != self._request_context()[3]):
+                # A missing or changed profile invalidates the existing grant too.
+                self._clear()
+                await self._release()
+                raise HomeAssistantError("VitaPower: installation profile unavailable or changed")
+            self._expires = expires
+            self._operation_end = deadline
+            self._issued_wall = issued
+            self._grant_context = context
+            self.setpoint = setpoint
+            if self.mode != MODE_AUTO:
+                await self._dispatch()
+            self._notify()
+
+    async def async_set_mode(self, mode: str) -> None:
+        if mode not in CONTROL_MODES:
+            raise HomeAssistantError("VitaPower: unsupported mode")
+        if mode == MODE_AUTO:
+            # Synchronously revoke grants already waiting on the I/O lock.
+            needs_stop = self._release_pending or self.mode != MODE_AUTO or self.device.dispatch_command is not None
+            self._clear()
+            if needs_stop:
+                self._release_pending = True
+                async with self._lock:
+                    if self._release_pending:
+                        await self._release()
+            return
+
+        epoch = self._epoch
+        async with self._lock:
+            self._check_ready(epoch)
+            self.mode = mode
+            await self._dispatch()
+            self._notify()
+
+    async def _submit(self, command: DispatchCommand) -> None:
+        """Keep the vendor cache consistent with the actual, verified duration."""
+        await self.device.async_dispatch(command)
+        # The vendor API caches the input immediately after submit returns.
+        # There is no intervening await between a matching ACK and this update.
+        self.device.dispatch_command = self.device.modbus_unit.last_ack_command
+
+    def _record_event(self, event, stage, substage, kind, watts, started):
+        row = {
+            "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "event": event, "stage": stage, "substage": substage,
+            "kind": kind, "requested_w": watts,
+            "elapsed_ms": round((monotonic() - started) * 1000, 1),
+        }
+        self.recent_dispatch_events.append(row)
+        return row
+
+    async def _dispatch(self) -> None:
+        """Only a live, validated HA grant may cross the common bus lock."""
+        epoch = self._epoch
+        started = monotonic()
+        requested = 0 if self.mode == MODE_OFF else self.setpoint
+        bus = self.device.modbus_unit
+        stage = "identity"
+        substage = "identity_wait"
+        try:
+            # One deadline for waiting, both permit checks, the write and ACK.
+            # The controller lock prevents a second refresh from starting.
+            async with asyncio.timeout(WRITE_TIMEOUT):
+                if self.readings.firmware.checking:
+                    self.identity_waits += 1
+                    self._identity_wait = asyncio.Event()
+                    try:
+                        await self._identity_wait.wait()
+                    finally:
+                        self._identity_wait = None
+                stage = "validation"
+                substage = "grant"
+                self._check_ready(epoch)
+                duration=min(21,self._duration())
+                power=0 if self.mode==MODE_OFF else self.setpoint
+                if duration<1:
+                    raise HomeAssistantError('VitaPower: grant expired')
+                from .limits import permit, CeasePower, ChargeHandover, NomLimit, SaleHandover
+                try:
+                    substage = "first_permit"
+                    target = permit(self,power)
+                    handover = isinstance(target, (ChargeHandover, SaleHandover))
+                    nom_limited = isinstance(target, NomLimit)
+                    if nom_limited:
+                        if not target.narrows(power):
+                            raise CeasePower("nom")
+                        self.setpoint = power = target.watts
+                        target = target.target
+                    elif handover:
+                        if not (0 < target.watts <= power if isinstance(target, ChargeHandover)
+                                else power <= target.watts < 0):
+                            raise CeasePower("plan")
+                        self.setpoint = power = target.watts
+                        target = target.target
+                    substage = "build_command"
+                    if target is None:
+                        if power > 0:
+                            target = floor(self.device.settings.charge_cutoff_soc*2.5)/2.5
+                        elif power < 0:
+                            target = ceil(max(10,self.device.settings.discharge_cutoff_soc)*2.5)/2.5
+                        else:
+                            target = self.device.battery.soc
+                    command=DispatchCommand(power=-power,target_soc=target,duration=duration)
+                    stage = "submission"
+                    # A second replan during the pre-read can restore the old
+                    # watts. Still require the same live transfer at the lock.
+                    self._charge_owned = bus.owned if handover and power > 0 else None
+                    self._sale_owned = (bus.owned, target) if handover and power < 0 else None
+                    try:
+                        await self._submit(command)
+                    finally:
+                        self._charge_owned = None
+                        self._sale_owned = None
+                    grant = self._grant_context
+                    self._sale_ack = (grant[:8] if epoch == self._epoch and power < 0 and grant
+                                      and len(grant) == 14 and grant[0][0] == "Verkopen" else None)
+                    if handover or bus.last_ack_handover or nom_limited or bus.last_ack_nom_limited:
+                        # Shutdown or a concurrent release can revoke this
+                        # request while the hardware write is in flight.
+                        if epoch == self._epoch:
+                            self.setpoint = bus.last_ack_power
+                        nom = nom_limited or bus.last_ack_nom_limited
+                        event = self._record_event(
+                            "nom_limit" if nom else "charge_handover" if power > 0 else "sale_handover",
+                            stage, "first_permit" if handover or nom_limited else "second_permit",
+                            "nom" if nom else "plan", requested, started)
+                        event["confirmed_w"] = bus.last_ack_power
+                except CeasePower as end:
+                    # Only neutralise OUR active transfer. EV priority and NOM may
+                    # also keep an owned zero neutral instead of releasing
+                    # it to self-consumption. Both permits and the exact
+                    # ownership pre-read still apply. Never retry power.
+                    reason=str(end)
+                    if (reason not in self.zero_transitions or self.mode!='on' or
+                            not power or bus.owned is None or bus.pending is not None or
+                            bus.last_ack_power is None or (bus.last_ack_power == 0 and reason not in ("ev", "nom")) or
+                            self.device.dispatch_command is None):
+                        raise
+                    trigger_stage = stage
+                    trigger_step = bus.submit_step if stage == "submission" else substage
+                    stage="zero_check"
+                    substage="grant"
+                    self._check_ready(epoch)
+                    self._holding_owned=bus.owned
+                    self.setpoint=0
+                    self._grant_context=None
+                    try:
+                        substage="first_permit"
+                        permit(self,0)
+                        substage="build_command"
+                        zero=DispatchCommand(power=0,target_soc=self.device.battery.soc,
+                                             duration=min(duration,self._duration()))
+                        stage="zero_submit"
+                        await self._submit(zero)
+                        self._sale_ack = None
+                        self.zero_transitions[reason]+=1
+                        self._record_event("zero_confirmed", trigger_stage, trigger_step,
+                                           reason, requested, started)
+                    finally:
+                        self._holding_owned=None
+        except BaseException as err:
+            self.dispatch_failures += 1
+            self.last_failure_stage = stage
+            if stage in ("submission", "zero_submit"):
+                substage = bus.submit_step
+            self.last_failure_substage = substage
+            self.last_failure_kind = _failure_kind(err)
+            row = self._record_event("failure", stage, substage, self.last_failure_kind,
+                                     requested, started)
+            if isinstance(err, ChargeRestriction):
+                row.update(charge_limiter=err.limiter, charge_limit_w=err.limits_w[err.limiter],
+                           charge_limits_w=err.limits_w.copy())
+            needs_release = (bus.owned is not None or bus.pending is not None
+                             or self.device.dispatch_command is not None)
+            row["release"] = "pending" if needs_release else "not_required"
+            self._release_pending=True
+            self._clear()
+            if isinstance(err,Exception):
+                try:
+                    await self._release()
+                    if needs_release:
+                        row["release"] = "confirmed"
+                except (HomeAssistantError, ModbusError, TimeoutError):
+                    _LOGGER.warning('VitaPower: release still pending')
+                raise HomeAssistantError('VitaPower: dispatch refused or unconfirmed') from err
+            raise
+        finally:
+            self._holding_owned = None
+            self._nom_return_at = None
+
+    async def _watchdog(self, now: datetime) -> None:
+        """Release only. A timer can never generate or extend a power request."""
+        async with self._lock:
+            if self.mode != MODE_AUTO and self._duration() < 1:
+                self._release_pending = True
+                self._clear()
+            if self._release_pending:
+                try:
+                    await self._release()
+                except HomeAssistantError as err:
+                    _LOGGER.warning("VitaPower release pending: %s", err)
+
+    async def _shutdown(self) -> None:
+        """Confirm release before Core's STOP listeners close shared Modbus IO."""
+        try:
+            await self.async_shutdown()
+        except HomeAssistantError as err:
+            _LOGGER.warning("VitaPower release could not be confirmed during shutdown: %s", err)
+
+    async def async_shutdown(self) -> None:
+        """Fence out queued commands on shutdown and on config entry unload."""
+        if not self._stopping:
+            self._stopping = True
+            self._clear()
+            self._release_pending = True
+        async with self._lock:
+            if self._release_pending:
+                await self._release()
+
+    @callback
+    def _notify(self) -> None:
+        for listener in self._listeners:
+            listener()

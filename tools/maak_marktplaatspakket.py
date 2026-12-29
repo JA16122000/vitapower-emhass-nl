@@ -1,55 +1,71 @@
-"""Bouw en controleer de zelfstandige payload voor de Home Assistant Marktplaats."""
+"""Synchronise public assets at build time and audit the single HACS domain."""
 import argparse
-from io import BytesIO
 import json
 from pathlib import Path
-from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-from installeren import COMPONENT, ROOT, files, prior_hashes
+from installeren import COMPONENT, ROOT
+
+INDEX = "tools/integratiebestanden.json"
+CARDS = ("bediening", "dagtellers", "installatiestatus", "meters", "planning", "prijs-en-status")
 
 
-TARGET = COMPONENT / "bundle.zip"
-
-
-def build(root=ROOT):
+def assets(root):
     root = Path(root).resolve(strict=True)
-    copies = files(root, tibber=True, nordpool=True)
-    public = {target.as_posix(): source for source, target in copies if not target.is_relative_to(COMPONENT)}
-    public["vitapower-monitor.yaml"] = root / "dashboard/vitapower-monitor.yaml"
-    members = {"payload/" + name: path for name, path in public.items()}
-    members["internal/installeren.py"] = root / "tools/installeren.py"
-    previous = {k: sorted(v) for k, v in prior_hashes(root).items() if k in public}
-    stream = BytesIO()
-    with ZipFile(stream, "w") as archive:
-        for name in sorted([*members, "internal/previous.json"]):
-            if name == "internal/previous.json":
-                content = (json.dumps(previous, sort_keys=True, indent=2) + "\n").encode()
-            else:
-                path = members[name]
-                if path.resolve(strict=True) != path or not path.is_file():
-                    raise ValueError(f"Omgeleid of ontbrekend bronbestand: {name}")
-                content = path.read_bytes()
-            info = ZipInfo(name, date_time=(2026, 12, 1, 0, 0, 0))
-            # Published bytes stay identical across Python/zlib versions.
-            info.compress_type = ZIP_STORED
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, content)
-    return stream.getvalue()
+    targets = {"vitapower-plan-card.js": "dashboard/vitapower-plan-card.js",
+               "vitapower-hulp/index.html": "handleiding/index.html"}
+    for name in CARDS:
+        targets[f"vitapower-hulp/kaarten/{name}.yaml"] = f"dashboard/kaarten/{name}.yaml"
+    for name in ("vitapower-monitor.yaml", "vitapower-dashboard.yaml"):
+        targets["vitapower-hulp/" + name] = "dashboard/" + name
+    for dest, src in targets.items():
+        source = root / src
+        target = root / COMPONENT / "www" / dest
+        if source.resolve(strict=True) != source or target.resolve() != target:
+            raise ValueError("Omgeleid dashboardbestand")
+        yield source, target
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Controleer de ingecheckte bundel zonder deze te wijzigen")
-    args = parser.parse_args()
-    content = build()
-    path = ROOT / TARGET
-    if args.check:
-        if not path.is_file() or path.read_bytes() != content:
-            parser.exit(1, "De publieke bundel wijkt af. Voer tools/maak_marktplaatspakket.py uit.\n")
-    else:
-        path.write_bytes(content)
+def component_files(root=ROOT):
+    """Use only explicit, reviewed paths. No bundle, cache or hidden files."""
+    root = Path(root).resolve(strict=True)
+    index = root / INDEX
+    if index.resolve(strict=True) != index:
+        raise ValueError("Omgeleide bestandslijst")
+    names = json.loads(index.read_bytes())
+    mandatory = {"manifest.json", "__init__.py", "driver/__init__.py", "driver/LICENTIE-UPSTREAM.txt",
+                 "sensor.py", "frontend.py", "config_flow.py", "translations/nl.json", "translations/en.json",
+                 "bediening.py", "number.py", "select.py", "binary_sensor.py"}
+    if names != sorted(set(names)) or not mandatory.issubset(names):
+        raise ValueError("Onvolledige of dubbele bestandslijst")
+    for source, target in assets(root):
+        if (target.relative_to(root / COMPONENT).as_posix() not in names
+                or not target.is_file() or target.read_bytes() != source.read_bytes()):
+            raise ValueError(f"Verouderde kaart of handleiding: {source.name}")
+    result = []
+    for name in names:
+        relative = Path(name)
+        target = COMPONENT / relative
+        path = root / target
+        if (not target.is_relative_to(COMPONENT) or relative.as_posix() != name or "\\" in name
+                or any(part.startswith(".") or ":" in part or part == "__pycache__" for part in relative.parts)
+                or relative.suffix in {".zip", ".pyc"} or relative.name in {"secrets.yaml", "configuration.yaml"}
+                or (relative.name == "manifest.json" and name != "manifest.json")
+                or path.resolve(strict=True) != path or not path.is_file()):
+            raise ValueError(f"Ongeldig bestand: {name}")
+        result.append((path, target))
+    return result
+
+
+def sync(root=ROOT, check=False):
+    if not check:
+        for source, target in assets(root):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists() or source.read_bytes() != target.read_bytes():
+                target.write_bytes(source.read_bytes())
+    component_files(root)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    sync(check=parser.parse_args().check)

@@ -53,6 +53,7 @@ class IdleImportTest(unittest.TestCase):
         cls.initial = copy.deepcopy(cls.states)
         env = test_control.control_environment(states=cls.states, state_attr=cls.states.attr)
         cls.observer = env.from_string(cls.block["binary_sensor"][0]["state"])
+        cls.evidence = staticmethod(test_control.as_function(env.get_template("vitapower_control.jinja").module.idle_evidence))
 
     @classmethod
     def dt(cls, offset):
@@ -95,6 +96,59 @@ class IdleImportTest(unittest.TestCase):
     def establish(self):
         for t in (0, 1, 2, 3):
             self.assertEqual(self.frame(t), 0)
+
+    def test_midnight_zero_before_takeover_requires_new_ack_and_two_live_clocks(self):
+        # Observed order in seconds from midnight. The first 0 W confirmation
+        # preceded ownership and cannot prove that the new session is idle.
+        for key, changed in ((self.hw["writer_number"], 0.379), (self.ack, 1.099),
+                             ("input_boolean.vp_remote_owned", 1.379),
+                             (self.hw["writer_select"], 2.811), (self.hw["remote_active"], 2.812)):
+            self.states[key].last_changed = self.dt(changed)
+        load = dict(grid=389, ac=-9)
+        self.assertEqual(self.frame(2.9, ack_at=1.099, **load), 0)
+        self.assertEqual(self.states(self.observer_id), "off")
+        for t in (3.1, 4, 5, 6):
+            self.assertEqual(self.frame(t, ack_at=3.08, **load), 0)
+        self.assertEqual(self.states(self.observer_id), "on")
+        self.assertEqual(self.states[self.observer_id].last_changed, self.dt(3.1))
+        self.assertEqual(self.frame(6.3, ac_at=6.29, **load), 0)
+        self.assertEqual(self.evidence(self.hw, self.origin + 6.3), "wacht_op_ac")
+        self.assertEqual(self.frame(6.31, grid_at=6.29, **load), 0)
+        self.assertEqual(self.evidence(self.hw, self.origin + 6.31), "wacht_op_p1")
+        self.assertEqual(self.frame(6.32, grid_at=6.31, **load), -380)
+        self.assertEqual(self.evidence(self.hw, self.origin + 6.32), "meetvenster_compleet")
+
+    def test_each_takeover_timestamp_invalidates_earlier_proof_and_samples(self):
+        for key in ("input_boolean.vp_remote_owned", self.hw["writer_select"], self.hw["remote_active"]):
+            with self.subTest(key=key):
+                self.setUp()
+                self.establish()
+                self.assertEqual(self.frame(4), -780)
+                # The observer missed the interruption, but the actor rechecks
+                # ownership even before the next sensor event.
+                self.states[key].last_changed = self.dt(4.1)
+                self.assertEqual(self.desired(4.2), 0)
+                self.assertEqual(self.frame(4.3), 0)
+                self.assertEqual(self.states(self.observer_id), "off")
+                for field in ("ac_at", "grid_at", "ack_at"):
+                    self.assertEqual(self.frame(4.5, **{field: 4.09}), 0)
+                    self.assertEqual(self.states(self.observer_id), "off")
+                for t in (5, 6, 7, 8, 8.19):
+                    self.assertEqual(self.frame(t), 0)
+                self.assertEqual(self.frame(8.2), -780)
+
+    def test_later_takeover_cannot_cancel_other_interlocks_since_zero(self):
+        for key in ("input_boolean.vp_control_paused", "input_boolean.vp_control_enabled",
+                    "input_select.vp_mode", "input_select.vp_strategy", "input_text.vp_release_session",
+                    self.hw["battery_warning"], self.hw["battery_fault"],
+                    self.hw["inverter_fault"], self.hw["system_fault"]):
+            with self.subTest(key=key):
+                self.setUp()
+                self.states[key].last_changed = self.dt(-0.9)
+                self.states[self.hw["remote_active"]].last_changed = self.dt(-0.1)
+                for t in (0, 1, 2, 3, 4):
+                    self.assertIn(self.frame(t), (None, 0))
+                    self.assertEqual(self.states(self.observer_id), "off")
 
     def test_import_needs_later_independent_samples_and_exact_ack(self):
         observed = self.block["triggers"][0]["entity_id"]

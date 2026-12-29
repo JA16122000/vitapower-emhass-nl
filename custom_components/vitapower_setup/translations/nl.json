@@ -11,27 +11,14 @@
       },
       "user": {
         "title": "VitaPower instellen",
-        "description": "Wil je alleen de accu volgen? Kies **Alleen uitlezen zonder EMHASS** voor een nieuwe koppeling. Heb je al een koppeling, kies dan het statusdashboard. De begeleide installatie is voor planning en sturing. [Installatiehandleiding]({guide_url})\n\n{checks}",
+        "description": "Kies **Alleen uitlezen zonder EMHASS** voor de ingebouwde driver. Voor planning en bediening zijn aanvullende bestanden nodig. De hulp laat zien wat je zelf moet toevoegen. [Handleiding]({guide_url})\n\n{checks}",
         "data": {
-          "route": "Wat wil je nu doen?",
-          "auto_update_enabled": "Stabiele updates automatisch installeren",
-          "show_beta_releases": "Wil je bètaversies ontvangen?"
-        },
-        "data_description": {
-          "auto_update_enabled": "VitaPower controleert elke vijf minuten op updates. Bij installatie kan Home Assistant opnieuw starten.",
-          "show_beta_releases": "Bij Ja zie je beschikbare bèta’s. Je moet elke bètaversie afzonderlijk bevestigen om die te installeren."
-        }
-      },
-      "install_beta": {
-        "title": "Bètaversie installeren",
-        "description": "Je staat op het punt om **{version}** te installeren. Een testversie kan fouten bevatten. Home Assistant kan opnieuw starten en de accusturing tijdelijk onderbreken. Lees eerst [de wijzigingen van deze versie]({release_url}). Je keuze geldt alleen voor deze versie.",
-        "data": {
-          "confirm": "Ik wil deze bètaversie nu installeren"
+          "route": "Wat wil je nu doen?"
         }
       },
       "meters": {
         "title": "1 · Netmeter en accu herkennen",
-        "description": "Kies de werkelijke bronentiteiten onder Apparaten & diensten. Controleer elk voorstel bij jouw eigen meter en accutoren. Laat ontbrekende bronnen leeg en vul ze later aan. P1-netvermogen, spanning en stroom moeten van dezelfde netfase komen. Bij één fase hebben de drie L1-kanalen de voorkeur. Ontbreken HomeWizard-stroom of -spanning? Schakel die entiteiten in op het P1-apparaat bij Apparaten & diensten. De bevestiging is een meting uit de accu zelf. Voor de onsmam-driver is omkeren van de bevestiging normaal. [Meetbronnen](/local/vitapower-hulp/index.html)",
+        "description": "Kies de werkelijke bronentiteiten onder Apparaten & diensten. Controleer elk voorstel bij jouw eigen meter en accutoren. Laat ontbrekende bronnen leeg en vul ze later aan. P1-netvermogen, spanning en stroom moeten van dezelfde netfase komen. Bij één fase hebben de drie L1-kanalen de voorkeur. Ontbreken HomeWizard-stroom of -spanning? Schakel die entiteiten in op het P1-apparaat bij Apparaten & diensten. De bevestiging is een meting uit de accu zelf. Voor de onsmam-driver is omkeren van de bevestiging normaal. [Meetbronnen](/vitapower_setup/static/vitapower-hulp/index.html)",
         "data": {
           "solar": "Zonneproductie voor het dashboard (optioneel, W of kW)",
           "grid": "Netvermogen P1 (afname positief)",
@@ -98,12 +85,10 @@
       },
       "planner": {
         "title": "3 · EMHASS en je huisprofiel",
-        "description": "Vul het rechtstreekse EMHASS-adres en eventueel je tokens in. Laat tokenvelden leeg om je bestaande gegevens te behouden. Je opstelling bepaalt de capaciteit en het maximale vermogen. Kleinere plannerlimieten blijven behouden. De fysieke grenzen volgen in de laatste stap. Appgrenzen voor de planning kun je later op het dashboard invullen onder Prijsbron en regeling → Energy Life. [Handleiding](/local/vitapower-hulp/index.html#installatie)\n\nTokenstatus: {tokens}. [Waar vind ik mijn tokens?](/local/vitapower-hulp/index.html#start)",
+        "description": "De lokale planner leest adressen en tokens uit planner/config.json. Vul de tokens alleen in dat bestand in. Bij een adreswijziging met een bestaand token vervang je beide zelf voordat je de hulp opent. Controleer de vermogensgrenzen later ook in Energy Life.\n\nTokenstatus · {tokens}",
         "data": {
           "ha_url": "Home Assistant-URL bereikbaar vanuit Core",
-          "ha_token": "Nieuw Home Assistant-toegangstoken",
           "emhass_url": "Rechtstreekse EMHASS-URL",
-          "emhass_token": "Nieuw EMHASS-API-token",
           "charge_w": "Maximaal laden in het rekenmodel",
           "discharge_w": "Maximaal ontladen in het rekenmodel",
           "grid_w": "Maximale netafname in het rekenmodel",
@@ -139,7 +124,7 @@
       },
       "power": {
         "title": "4 · Lokale accubediening voorbereiden",
-        "description": "Controleer de suggesties voor dezelfde VitaPower 3600 AC. Koppel het schrijfbare setpoint van de meegeleverde driver met opstartbeveiliging en de AC-spanning van de omvormer. Laat ontbrekende velden leeg voor proefbedrijf. Kies in Energy Life de stand Eigen gebruik. Neem de stroomgrenzen van je eigen aansluiting en aparte accugroep over. Beide vermogensgrenzen beginnen op 0 W. Kies voor laden en ontladen de laagste grens van je opstelling, accu en aansluiting. [Driver installeren of bijwerken](/local/vitapower-hulp/index.html#driver)",
+        "description": "Controleer elke voorgestelde bron met dezelfde VitaPower en de ingebouwde driver. Kies in Energy Life Eigen gebruik. Controleer de hoofdstroom, accugroep en beide vermogensgrenzen. Nieuwe installaties beginnen bij 0 W. Stel alleen lagere of gelijke waarden in dan je opstelling toelaat.",
         "data": {
           "writer_number": "Schrijfbaar Vermogen setpoint",
           "writer_select": "Keuzelijst Sturing",
@@ -173,40 +158,25 @@
         }
       },
       "review": {
-        "title": "5 · Controleren en opslaan",
-        "description": "Te wijzigen lokale configuratiebestanden: {files}.\n\nLeverancier en pakkethelpers: {selections}. De wizard zet de fysieke sturing nooit aan. Na een wijziging van YAML controleer je de configuratie en herstart je Home Assistant Core. Na de herstart toont **VP installatiestatus** wat al werkt en wat er ontbreekt. Laat de fysieke regeling uit tot Core opnieuw is gestart met het opgeslagen profiel.",
+        "title": "Controleer je keuzes",
+        "description": "Gekozen instellingen · {selections}\n\nVoeg de onderstaande wijzigingen zelf samen met de genoemde bestanden. Gebruik voor een nieuwe planner eerst een kopie van planner/config.example.json als planner/config.json en vul daar je tokens in. Vervang bij een andere prijsbron het hele betreffende prijsprofiel. Een vinkje betekent dat er geen bestandswijzigingen meer nodig zijn.\n\n{files}\n\nBevestig om opnieuw te controleren en de keuzes voor de integratie op te slaan. Houd de sturing uit totdat je de configuratie hebt gecontroleerd en Home Assistant zelf hebt herstart.",
         "data": {
-          "save": "Deze instellingen opslaan"
+          "save": "Opnieuw controleren en keuzes bewaren"
         }
       },
       "install": {
-        "title": "Installatie controleren",
-        "description": "**{scope}**\n\nDeze bestanden worden geplaatst of bijgewerkt: {files}\n\nAandachtspunten: {details}\n\nHome Assistant registreert het dashboard voor de zijbalk. Bij wijziging van configuration.yaml bewaart de wizard eerst een lokale kopie. Een bestaande stuurschakelaar moet uit staan. Voor de driver volgt een aparte keuze.",
+        "title": "Zelf toevoegen",
+        "description": "Maak eerst een back-up. Download de [aanvullende bestanden]({files_url}). Plaats alleen de benodigde bestanden in je configuratiemap en bewaar je eigen instellingen. Voor het statusdashboard volstaat het dashboardbestand. Installeer voor de uitgebreide grafiek zelf [Statistics Graph Chart Card]({card_url}).\n\nVoeg dit voorbeeld samen met je bestaande configuration.yaml. Behoud bestaande secties en voeg elk pakket maar één keer toe. Gebruik bij een bestaande pakketmap alleen het ontbrekende dashboardgedeelte. Verwijder een oude specifieke verwijzing naar /local/vitapower-plan-card.js.\n\n```yaml\n{yaml}\n```\n\n[Controleer de configuratie]({tools_url}) voordat je Home Assistant zelf herstart.",
         "data": {
-          "confirm": "Deze bestanden en het zijbalkdashboard installeren"
-        }
-      },
-      "installed": {
-        "title": "Installatie afronden",
-        "description": "Gewijzigde bestanden: {changed}. Kopieën van de configuratie: {backups}. Opslagmeldingen: {warnings}. Resultaat driveractie: {driver}. Herstelnummer driver: {recovery}.\n\nOpen na het afronden [Instellingen → Hulpmiddelen → YAML]({tools_url}) en kies **Configuratie controleren**. Zijn er bestanden gewijzigd en slaagt de controle? Ga naar [Instellingen → Systeem](/config/system), open rechtsboven het aan/uitmenu en kies **Home Assistant opnieuw starten**. Vernieuw je browser en open [VitaPower](/vitapower-accu).\n\nVoor begeleid instellen ga je daarna naar **Instellingen → Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren**. Daar kies je meters, tarieven en limieten. Op een nieuwe installatie start de lokale sturing uit en staan beide vermogenslimieten op 0 W.",
-        "data": {
-          "next": "Volgende stap"
+          "confirm": "Ik heb de bestanden gecontroleerd. Ga verder."
         }
       },
       "driver": {
-        "title": "Lokale driver VitaPower NL",
-        "description": "De huidige driver is **{state}**. Het profiel **{profile}** ondersteunt maximaal **{ceiling} W**. Lagere instellingen en actuele grenzen blijven gelden. Controleer de limieten in Home Assistant. De driver kan de gekozen vermogenslimieten in de fabrikantapp niet controleren.\n\nVitaPower NL leest het AC-vermogen ongeveer elke 0,9 seconde uit en de overige meetgroepen ongeveer elke 4,5 seconden. Schakel de fysieke regeling uit en wacht op bevestigde vrijgave. Na bevestiging bewaart de wizard een herstelkopie en plaatst hij de driver. Controleer de configuratie en herstart Home Assistant. Koppel de accu alleen als deze nog niet is gekoppeld. Controleer de metingen en vrijgave voordat je de bediening inschakelt.",
+        "title": "Bediening voorbereiden",
+        "description": "De ingebouwde driver gebruikt het lokale IP-adres van de VitaPower, poort 502 en unit 85. Schakel een eerdere driver of andere Modbus-client eerst zelf uit. De driver stelt bediening beschikbaar. De installatiehulp schakelt fysieke sturing niet in. Kies na koppeling **Opnieuw configureren** voor profiel, meters en grenzen.",
         "data": {
-          "confirm": "VitaPower NL plaatsen en een herstelkopie bewaren",
-          "back": "Terug naar afronden"
-        }
-      },
-      "driver_restore": {
-        "title": "Vorige driver herstellen",
-        "description": "De huidige driver is **{state}**. Bevestig om de vorige toestand uit lokale herstelkopie **{recovery}** terug te zetten. Was er toen nog geen driver aanwezig, dan verwijdert herstel de nu geïnstalleerde driver. Herstart Home Assistant na de configuratiecontrole.",
-        "data": {
-          "confirm": "Deze vorige toestand herstellen",
-          "back": "Terug naar afronden"
+          "host": "Lokaal IP-adres van de VitaPower",
+          "confirm": "De verbinding is vrij. Koppel de driver met bedieningsmogelijkheid."
         }
       },
       "installation_profile": {
@@ -230,24 +200,16 @@
           "route": "Volgende stap"
         }
       },
-      "emhass_confirm": {
-        "title": "EMHASS hier installeren?",
-        "description": "Na je bevestiging voegt Home Assistant zo nodig de [officiële EMHASS-appbron]({emhass_url}) toe en installeert de stabiele app. Dit kan enkele minuten duren. Je configureert en start de app vervolgens zelf.",
-        "data": {
-          "confirm": "Ja, voeg de officiële bron zo nodig toe en installeer de stabiele EMHASS-app",
-          "back": "Terug naar de keuze"
-        }
-      },
       "emhass_result": {
         "title": "Je EMHASS-app is aanwezig",
-        "description": "[Open de app in Home Assistant]({app}). Selecteer zo nodig jouw EMHASS-versie. Controleer de configuratie en start de app zodra die klaar is voor jouw woning. Koppel je eigen serveradres en tokens bij het instellen van de planner.",
+        "description": "[Open de app]({app}). Controleer zelf de configuratie en start de app als deze klaar is. Bewaar je tokens uitsluitend in planner/config.json.",
         "data": {
           "route": "Volgende stap"
         }
       },
       "emhass_retry": {
         "title": "EMHASS nog niet beschikbaar",
-        "description": "Controleer zo nodig [Instellingen → Apps](/hassio/dashboard). Je kunt de status opnieuw opvragen, een eigen server gebruiken of later terugkomen.",
+        "description": "Installeer zo nodig de [EMHASS-app]({emhass_url}) zelf. Je kunt opnieuw controleren, een eigen server gebruiken of later terugkomen.",
         "data": {
           "route": "Volgende stap"
         }
@@ -303,23 +265,15 @@
         }
       },
       "read_only": {
-        "title": "Alleen uitlezen zonder EMHASS",
-        "description": "Zoek het IP-adres van de VitaPower in je router. De wizard plaatst de lokale driver en het statusdashboard. De accu blijft zelf laden en ontladen. Je hebt geen P1-meter, contractprijzen of tokens nodig.\n\nDe accu ondersteunt één Modbus-verbinding tegelijk. Controleer of bijvoorbeeld evcc de accu al rechtstreeks uitleest. De wizard gebruikt poort 502 en unit 85.\n\n**Na het opslaan** [controleer je de configuratie]({tools_url}) en herstart je Home Assistant. De accu wordt dan automatisch gekoppeld.\n\nBestanden en mappen die de wizard controleert of plaatst · {files}",
+        "title": "Alleen uitlezen",
+        "description": "De ingebouwde driver gebruikt het lokale IP-adres van de VitaPower, poort 502 en unit 85. Schakel een eerdere driver of andere Modbus-client eerst zelf uit. De accu behoudt de regie. Je hebt geen P1-meter of tokens nodig.",
         "data": {
           "host": "Lokaal IP-adres van de VitaPower",
-          "confirm": "De Modbus-verbinding is vrij. Installeer de driver en het dashboard voor alleen uitlezen."
-        }
-      },
-      "legacy_update": {
-        "title": "Oude drivermelding uitschakelen",
-        "description": "VitaPower NL beheert je accudriver. De afzonderlijke update van **onsmam/HA-Alphaess-vitapower** kan dezelfde bestanden overschrijven.\n\nHome Assistant schakelt alleen `{entity_id}` uit, ook voor toekomstige versies. De accusturing en **VitaPower volledige installatie** blijven werken. De vermelding kan in de Marktplaats blijven staan. Installeer of verwijder die daar niet.\n\nGa je later terug naar de oorspronkelijke driver? Schakel de entiteit dan weer in via **Instellingen → Apparaten en diensten → Entiteiten**.",
-        "data": {
-          "confirm": "Alleen deze oude update-entiteit uitschakelen"
+          "confirm": "De verbinding is vrij. Koppel alleen voor uitlezen."
         }
       }
     },
     "error": {
-      "choose_beta_visibility": "Kies Ja of Nee om aan te geven of je beschikbare bèta’s wilt zien.",
       "busy": "Geef de fysieke bediening vrij en wacht totdat de hoofdschakelaar én de interne opdracht in beheer uit staan.",
       "meter_invalid": "Kies een actuele fysieke bron met de juiste eenheid. Een pakketsensor kan niet zijn eigen bron zijn.",
       "different_measurements": "Gebruik een afzonderlijke fysieke AC-meting en een teruggelezen dispatchopdracht.",
@@ -329,27 +283,19 @@
       "required_for_contract": "Vul dit veld in om het tariefblad te bevestigen.",
       "invalid_period": "De einddatum moet op of na de begindatum liggen.",
       "invalid_url": "Geef een volledig HTTP(S)-adres zonder token, gebruikersnaam of query.",
-      "new_token_required": "Vul bij een gewijzigd serveradres het token van die server opnieuw in.",
+      "new_token_required": "Pas adres en token samen aan in planner/config.json en open de hulp opnieuw.",
       "load_invalid": "Kies een actuele huismeter in W of een externe prognose zoals aangegeven.",
       "hourly_invalid": "Geef precies 24 eindige, positieve of nul uurwaarden in watt.",
       "source_invalid": "Gebruik een externe bronsensor voor deze gegevens.",
       "driver_source": "Kies de ingeschakelde Modbus-entiteit van je VitaPower die bij deze functie hoort.",
       "duplicate_mapping": "Elke fysieke functie vereist een eigen bron.",
-      "conflict": "De configuratie is tijdens de wizard gewijzigd. Controleer het nieuwe overzicht en bevestig opnieuw.",
-      "cannot_save": "Controleer bestandsrechten, YAML/JSON en de aanwezigheid van de installatiebestanden. Persoonlijke gegevens staan niet in deze melding.",
+      "conflict": "Controleer de handmatige bestanden.",
+      "cannot_save": "De bestanden konden niet worden gecontroleerd.",
       "confirm": "Vink Opslaan aan om de getoonde instellingen toe te passen.",
       "voltage_unit": "Kies de netspanningssensor van de omvormer met eenheid V.",
-      "install_confirm": "Vink de bevestiging aan om de getoonde wijziging toe te passen.",
-      "install_conflict": "Een lokaal bestand wijkt af. Bekijk de aandachtspunten en open opnieuw een overzicht, of kies de losse installatiecheck.",
-      "install_failed": "De installatie is niet afgerond. Controleer de bestandstoegang en open opnieuw het overzicht voordat je Home Assistant herstart.",
-      "driver_changed": "De driver kon niet worden gewijzigd. Controleer de huidige toestand en bekijk de wijziging opnieuw.",
-      "driver_unrecognised": "De driver kon niet worden herkend. Laat de bestaande driver staan en kies Terug naar afronden.",
-      "driver_busy": "Geef de bestaande accubediening vrij en wacht tot de stuurschakelaar en alle actieve Modbus-opdrachten uit staan. Controleer of de terugmelding van de driver bereikbaar is.",
-      "profile_required": "Sla eerst een ondersteund en bevestigd profiel op voor één hoofdunit op een bemeten fase.",
       "profile_limit": "Kies een vermogen binnen de grens van je opstelling.",
       "emhass_unsupported": "De officiële EMHASS-app is niet beschikbaar voor dit systeem.",
-      "emhass_unavailable": "Home Assistant kon de installatie of de status van de EMHASS-app niet bevestigen.",
-      "driver_multiple": "Er zijn meerdere VitaPower-hoofdunits ingesteld. Vervangen van deze driver kan ze allemaal beïnvloeden. Gebruik de route voor meekijken.",
+      "emhass_unavailable": "De app is nog niet geïnstalleerd of niet bereikbaar.",
       "invalid_soc_bounds": "De bovengrens moet hoger zijn dan de ondergrens.",
       "invalid_peak_floor": "Kies voor piekopvang een heel percentage van 10 tot en met 95.",
       "invalid_annual_additions": "Gebruik één regel per jaar met jaar=bedrag in €/kWh, bijvoorbeeld 2030=0,02.",
@@ -357,46 +303,37 @@
       "observation_percentages": "De twee prijsbanden mogen samen hooguit 100% beslaan.",
       "solcast_details": "Kies dagsensoren met gevulde halfuurdetails.",
       "read_only_address": "Vul het lokale IPv4-adres van de accu in, zonder poort of webadres.",
-      "read_only_confirm": "Controleer eerst of de Modbus-verbinding vrij is en bevestig de installatie.",
+      "read_only_confirm": "Bevestig dat de verbinding vrij is.",
       "ev_session": "Kies een aparte aan/uit-sensor voor de laadsessie die de afgelopen 60 seconden heeft gerapporteerd.",
       "ev_power": "Kies een aparte meting van de auto in W of kW op de accufase, hooguit 60 seconden oud en passend bij de maximale laadstroom.",
       "ev_max_a": "Kies een heel aantal ampère van 1 tot en met 63.",
       "ev_margin_a": "Kies 0 tot en met 20 hele ampères, lager dan de hoofdzekering per fase.",
       "ev_confirm": "Controleer en bevestig de accufase en het sessiesignaal.",
-      "ev_mismatch": "De sessie staat uit terwijl de auto meer dan 10 W afneemt. Controleer beide bronnen."
+      "ev_mismatch": "De sessie staat uit terwijl de auto meer dan 10 W afneemt. Controleer beide bronnen.",
+      "driver_conflict": "Schakel eerst de eerdere VitaPower-koppeling uit en controleer dat de Modbus-verbinding vrij is.",
+      "not_a_vitapower": "Dit apparaat is niet herkend als VitaPower.",
+      "cannot_connect": "Kan de VitaPower niet bereiken. Controleer adres en verbinding.",
+      "invalid_endpoint": "Controleer het lokale adres.",
+      "identity_mismatch": "Dit is een andere accu dan de gekoppelde VitaPower.",
+      "manual_files": "Er ontbreken nog aanvullende pakketbestanden.",
+      "manual_changes": "Voer de getoonde wijzigingen eerst zelf uit en controleer opnieuw."
     },
     "abort": {
-      "beta_cancelled": "Geannuleerd. Er wordt geen bètaversie geïnstalleerd.",
-      "beta_unavailable": "Deze bètaversie is niet beschikbaar. Controleer of je bètaversies laat weergeven en wacht op de volgende versiecontrole.",
-      "beta_changed": "De aangeboden versie of de installatie is veranderd. Open de installatiehulp opnieuw en controleer de versie.",
-      "beta_started": "De installatie van de bevestigde bètaversie is gestart. Volg de voortgang bij VitaPower volledige installatie.",
-      "beta_failed": "VitaPower kon de bevestigde bèta niet installeren. Controleer de status van VitaPower volledige installatie voordat je opnieuw probeert.",
       "already_configured": "De installatiehulp bestaat al. Kies ⋮ → Opnieuw configureren om verder te gaan.",
       "status_saved": "De bestaande installatiecheck is beschikbaar bij de integratie.",
       "reconfigure_successful": "Instellingen opgeslagen. Valideer de configuratie en herstart Core na wijzigingen aan YAML. Open VP installatiestatus voor de volgende stap.",
       "cannot_read": "De lokale instellingen konden niet worden gelezen. Open de installatiecheck voor de volgende stap.",
-      "read_only_existing": "Er is al een koppeling of een regeling aanwezig. Deze blijft ongewijzigd. Kies het statusdashboard om bestaande metingen te bekijken.",
-      "read_only_conflict": "De wizard kon de bestanden of driver niet veilig plaatsen. Controleer je bestaande installatie en dashboardconfiguratie.",
+      "read_only_existing": "De actieve koppeling is al voor bediening ingericht.",
       "ev_profile": "Controleer eerst het aansluitprofiel en de P1-metingen via Mijn opstelling, meters en planner instellen. De laadpaalinstellingen zijn niet gewijzigd.",
-      "legacy_changed": "De installatie of de update is gewijzigd of kon niet worden gecontroleerd. Open de installatiehulp opnieuw.",
-      "legacy_cancelled": "Je hebt niets gewijzigd.",
-      "legacy_disabled": "De oude update-entiteit is uitgeschakeld. Gebruik VitaPower volledige installatie voor volgende updates."
+      "driver_busy": "Geef de fysieke bediening vrij en wacht totdat de hoofdschakelaar én de interne opdracht in beheer uit staan.",
+      "profile_required": "Koppel eerst de ingebouwde driver voor bediening."
     },
     "create_entry": {
-      "default": "Open de sensor VP installatiestatus voor je checklist. Zijn er bestanden gewijzigd, gebruik dan **Configuratie controleren** en herstart daarna Home Assistant via Instellingen → Systeem. Verdergaan kan via Apparaten & diensten → VitaPower installatiehulp → ⋮ → Opnieuw configureren.",
-      "read_only": "De driver en het statusdashboard staan klaar. Ga naar **Hulpmiddelen → YAML → Configuratie controleren**. Herstart Home Assistant na een geslaagde controle via **Instellingen → Systeem**. Open daarna **VitaPower** in de zijbalk. Bij een verbindingsfout kun je via de installatiehulp opnieuw koppelen."
-    },
-    "progress": {
-      "install_emhass": "Home Assistant installeert de officiële EMHASS-app. Dit kan enkele minuten duren."
+      "default": "Open VP installatiestatus voor de resterende stappen. Kies Opnieuw configureren voor je profiel, meters en grenzen. HACS beheert de updates.",
+      "read_only": "Bekijk je metingen bij het apparaat. Gebruik Opnieuw configureren voor het optionele dashboard."
     }
   },
   "selector": {
-    "beta_visibility": {
-      "options": {
-        "yes": "Ja",
-        "no": "Nee"
-      }
-    },
     "phase_mismatch": {
       "options": {
         "monitor": "Alleen meekijken opslaan",
@@ -406,34 +343,24 @@
     },
     "new_route": {
       "options": {
-        "install_beta": "Beschikbare bètaversie bekijken en installeren",
         "read_only": "Alleen uitlezen zonder EMHASS",
-        "monitor": "Meekijken met een statusdashboard",
+        "monitor": "Zelf het statusdashboard toevoegen",
         "guided": "Planning en lokale sturing voorbereiden",
         "status": "Alleen de installatiecheck toevoegen",
-        "observations": "Metingen en virtueel advies",
-        "legacy_update": "Oude drivermelding uitschakelen"
+        "observations": "Metingen en virtueel advies"
       }
     },
     "existing_route": {
       "options": {
-        "install_beta": "Beschikbare bètaversie bekijken en installeren",
         "guided": "Mijn opstelling, meters en planner instellen",
         "shadow": "Proefplanning naast mijn bestaande regeling instellen",
-        "manage": "Pakketbestanden en dashboard bijwerken",
+        "manage": "Handmatige installatie bekijken",
         "status": "Alleen de installatiecheck bekijken",
         "observations": "Metingen en virtueel advies",
         "ev_priority": "Laadpaalvoorrang instellen",
-        "legacy_update": "Oude drivermelding uitschakelen"
-      }
-    },
-    "after_install": {
-      "options": {
-        "finish": "Installatie afronden",
-        "driver": "VitaPower NL installeren of bijwerken",
-        "restore": "Herstel van de vorige driver bekijken",
-        "configure": "Mijn opstelling, meters en planner instellen",
-        "emhass": "EMHASS-app bekijken of installeren"
+        "read_only": "Alleen uitlezen zonder EMHASS",
+        "monitor": "Zelf het statusdashboard toevoegen",
+        "driver": "Ingebouwde driver koppelen voor bediening"
       }
     },
     "phases": {
@@ -540,7 +467,419 @@
           "normal": "Normaal",
           "high": "Hoog"
         }
+      },
+      "charge_state": {
+        "name": "Laadtoestemming (0x0103)",
+        "state": {
+          "disabled": "Geblokkeerd",
+          "enabled": "Toegestaan",
+          "forced": "Geforceerd laden"
+        }
+      },
+      "discharge_state": {
+        "name": "Ontlaadtoestemming (0x0103)",
+        "state": {
+          "disabled": "Geblokkeerd",
+          "enabled": "Toegestaan"
+        }
+      },
+      "relay_charge": {
+        "name": "Laadrelais (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Gesloten"
+        }
+      },
+      "relay_discharge": {
+        "name": "Ontlaadrelais (0x0104)",
+        "state": {
+          "open": "Open",
+          "closed": "Gesloten"
+        }
+      },
+      "bms_firmware": {
+        "name": "BMS-firmware"
+      },
+      "lmu_version": {
+        "name": "LMU-versie"
+      },
+      "iso_version": {
+        "name": "ISO-versie"
+      },
+      "soc_calibration": {
+        "name": "Mogelijke SOC-kalibratiestatus (0x012F, ruwe code)"
+      },
+      "soc_calibration_shadow": {
+        "name": "SOC-kalibratie (0x012F, alleen observatie)",
+        "state": {
+          "zero": "Nul",
+          "nonzero": "Afwijkend van nul"
+        }
+      },
+      "backup_voltage": {
+        "name": "Spanning noodstroomuitgang"
+      },
+      "backup_current": {
+        "name": "Stroom noodstroomuitgang"
+      },
+      "backup_power": {
+        "name": "Vermogen noodstroomuitgang"
+      },
+      "inverter_warning_1": {
+        "name": "Omvormerwaarschuwingen (bitmasker 1)"
+      },
+      "inverter_warning_2": {
+        "name": "Omvormerwaarschuwingen (bitmasker 2)"
+      },
+      "inverter_fault_2": {
+        "name": "Omvormerfouten (bitmasker 2)"
+      },
+      "inverter_extended_fault_1": {
+        "name": "Uitgebreide omvormerfouten (bitmasker 1)"
+      },
+      "inverter_extended_fault_2": {
+        "name": "Uitgebreide omvormerfouten (bitmasker 2)"
+      },
+      "reactive_power": {
+        "name": "Blindvermogen"
+      },
+      "apparent_power": {
+        "name": "Schijnbaar vermogen"
+      },
+      "ems_firmware_full": {
+        "name": "EMS-firmware met volledige toevoeging"
+      },
+      "arm_firmware": {
+        "name": "Mogelijke ARM-firmware (0x0654)"
+      },
+      "inverter_serial": {
+        "name": "Omvormerserienummer (gemaskeerd)"
+      },
+      "wifi_serial": {
+        "name": "Wifi-serienummer (gemaskeerd)"
+      },
+      "module_1_serial": {
+        "name": "Serienummer accumodule 1 (gemaskeerd)"
+      },
+      "module_2_serial": {
+        "name": "Serienummer accumodule 2 (gemaskeerd)"
+      },
+      "module_3_serial": {
+        "name": "Serienummer accumodule 3 (gemaskeerd)"
+      },
+      "module_4_serial": {
+        "name": "Serienummer accumodule 4 (gemaskeerd)"
+      },
+      "module_5_serial": {
+        "name": "Serienummer accumodule 5 (gemaskeerd)"
+      },
+      "module_6_serial": {
+        "name": "Serienummer accumodule 6 (gemaskeerd)"
+      },
+      "module_7_serial": {
+        "name": "Serienummer accumodule 7 (gemaskeerd)"
+      },
+      "module_8_serial": {
+        "name": "Serienummer accumodule 8 (gemaskeerd)"
+      },
+      "module_9_serial": {
+        "name": "Serienummer accumodule 9 (gemaskeerd)"
+      },
+      "module_10_serial": {
+        "name": "Serienummer accumodule 10 (gemaskeerd)"
+      },
+      "module_11_serial": {
+        "name": "Serienummer accumodule 11 (gemaskeerd)"
+      },
+      "module_12_serial": {
+        "name": "Serienummer accumodule 12 (gemaskeerd)"
+      },
+      "ac_current": {
+        "name": "AC-stroom"
+      },
+      "ac_power": {
+        "name": "AC-vermogen"
+      },
+      "battery_current": {
+        "name": "Batterijstroom"
+      },
+      "battery_power": {
+        "name": "Batterijvermogen"
+      },
+      "battery_voltage": {
+        "name": "Batterijspanning"
+      },
+      "capacity": {
+        "name": "Capaciteit"
+      },
+      "charge_cutoff_soc": {
+        "name": "Laadgrens SOC"
+      },
+      "discharge_cutoff_soc": {
+        "name": "Ontlaadgrens SOC"
+      },
+      "dispatch_duration": {
+        "name": "Dispatch-duur"
+      },
+      "dispatch_power": {
+        "name": "Dispatch-vermogen"
+      },
+      "dispatch_soc_target": {
+        "name": "Dispatch SOC-doel"
+      },
+      "stable_efficiency": {
+        "name": "Laatste stabiele omvormermeting"
+      },
+      "efficiency": {
+        "name": "Rendement"
+      },
+      "energy_charged": {
+        "name": "Energie geladen"
+      },
+      "energy_charged_from_grid": {
+        "name": "Energie geladen van net"
+      },
+      "energy_charged_from_grid_today": {
+        "name": "Energie geladen van net vandaag"
+      },
+      "energy_discharged": {
+        "name": "Energie ontladen"
+      },
+      "energy_discharged_today": {
+        "name": "Energie ontladen vandaag"
+      },
+      "grid_frequency": {
+        "name": "Netfrequentie"
+      },
+      "grid_voltage": {
+        "name": "Netspanning"
+      },
+      "inverter_temperature": {
+        "name": "Omvormertemperatuur"
+      },
+      "max_cell_temperature": {
+        "name": "Hoogste celtemperatuur"
+      },
+      "max_cell_voltage": {
+        "name": "Hoogste celspanning"
+      },
+      "max_charge_current": {
+        "name": "Maximale laadstroom"
+      },
+      "max_charge_power": {
+        "name": "Maximaal laadvermogen"
+      },
+      "max_discharge_current": {
+        "name": "Maximale ontlaadstroom"
+      },
+      "max_discharge_power": {
+        "name": "Maximaal ontlaadvermogen"
+      },
+      "max_feed_in": {
+        "name": "Maximale teruglevering"
+      },
+      "min_cell_temperature": {
+        "name": "Laagste celtemperatuur"
+      },
+      "min_cell_voltage": {
+        "name": "Laagste celspanning"
+      },
+      "state_of_health": {
+        "name": "Gezondheid (SOH)"
+      },
+      "battery_status_raw": {
+        "name": "Batterijstatus (ruwe code)"
+      },
+      "bms_version_raw": {
+        "name": "BMS-versie (ruwe code)"
+      },
+      "cell_spread_mv": {
+        "name": "Verschil in celspanning"
+      },
+      "cell_temperature_spread": {
+        "name": "Temperatuurverschil tussen cellen"
+      },
+      "fault_mask": {
+        "name": "Batterijfouten (bitmasker)"
+      },
+      "max_cell_temperature_location": {
+        "name": "Hoogste temperatuur (module / index)"
+      },
+      "max_cell_voltage_location": {
+        "name": "Hoogste celspanning (module / cel)"
+      },
+      "max_charge_voltage": {
+        "name": "BMS maximale laadspanning"
+      },
+      "min_cell_temperature_location": {
+        "name": "Laagste temperatuur (module / index)"
+      },
+      "min_cell_voltage_location": {
+        "name": "Laagste celspanning (module / cel)"
+      },
+      "min_discharge_voltage": {
+        "name": "BMS minimale ontlaadspanning"
+      },
+      "module_count": {
+        "name": "Aantal batterijmodules"
+      },
+      "relay_status_raw": {
+        "name": "Relaisstatus (ruwe code)"
+      },
+      "warning_mask": {
+        "name": "Batterijwaarschuwingen (bitmasker)"
+      },
+      "inverter_work_mode": {
+        "name": "Bedrijfsmodus omvormer",
+        "state": {
+          "waiting": "Wachten",
+          "online": "Online",
+          "ups": "Noodstroom",
+          "bypass": "Bypass",
+          "fault": "Storing",
+          "dc": "DC",
+          "self_test": "Zelftest",
+          "checking": "Controle",
+          "update_master": "Update hoofdmodule",
+          "update_slave": "Update tweede module",
+          "update_arm": "Update ARM"
+        }
+      },
+      "dispatch_mode_raw": {
+        "name": "Opdrachtmodus (code)"
+      },
+      "inverter_fault_mask": {
+        "name": "Omvormerfouten (bitmasker 1)"
+      },
+      "system_fault_mask": {
+        "name": "Systeemfouten (bitmasker)"
+      },
+      "inverter_version_0640": {
+        "name": "Firmware omvormer (0x0640)"
+      },
+      "inverter_version_0645": {
+        "name": "Tweede firmwareveld (0x0645)"
+      },
+      "ems_version_core": {
+        "name": "EMS-versie zonder achtervoegsel"
+      },
+      "dc_vi_power": {
+        "name": "DC-vermogen uit spanning en stroom"
+      },
+      "dc_vi_delta": {
+        "name": "Verschil berekend en gemeld DC-vermogen"
+      },
+      "dc_power_direction": {
+        "name": "Richting van het batterijvermogen (DC)",
+        "state": {
+          "charging": "Laden",
+          "discharging": "Ontladen",
+          "idle": "Rust"
+        }
+      },
+      "dc_time_to_limit": {
+        "name": "Geschatte tijd tot de gekozen SOC-grens"
+      },
+      "energy_charged_today": {
+        "name": "Energie geladen vandaag"
+      },
+      "mid_status": {
+        "name": "MID meetstatus"
+      },
+      "mid_ac_power": {
+        "name": "MID AC-vermogen"
+      },
+      "mid_delta_w": {
+        "name": "MID verschil in vermogen"
+      },
+      "mid_delta_pct": {
+        "name": "MID procentueel verschil"
+      },
+      "mid_import_wh": {
+        "name": "MID afname accugroep"
+      },
+      "mid_export_wh": {
+        "name": "MID teruglevering accugroep"
+      },
+      "charge_ac_limit_w": {
+        "name": "Toegepaste AC-laadgrens"
+      },
+      "discharge_ac_limit_w": {
+        "name": "Toegepaste AC-ontlaadgrens"
+      },
+      "ac_limit_status": {
+        "name": "Controle AC-grenzen",
+        "state": {
+          "no_source": "Geen bevestigde bron",
+          "firmware_unknown": "Firmware onbevestigd",
+          "review_firmware": "Firmware gewijzigd, controle vereist",
+          "review_increase": "Hogere grens wacht op controle",
+          "invalid": "Ongeldige grens",
+          "stale": "Meting verlopen",
+          "verified": "Bevestigd in simulator",
+          "local_only": "Lokale limieten · appwaarden onbekend"
+        }
+      },
+      "firmware_status": {
+        "name": "Firmwarecontrole",
+        "state": {
+          "unknown": "Onbevestigd",
+          "verified": "Bevestigd",
+          "changed": "Gewijzigd"
+        }
       }
+    },
+    "binary_sensor": {
+      "inverter_warning": {
+        "name": "Omvormerwaarschuwing"
+      },
+      "inverter_extra_fault": {
+        "name": "Aanvullende omvormerfout"
+      },
+      "battery_fault": {
+        "name": "Batterijfout"
+      },
+      "battery_warning": {
+        "name": "Batterijwaarschuwing"
+      },
+      "dispatch_active": {
+        "name": "Dispatch op afstand"
+      },
+      "inverter_fault": {
+        "name": "Omvormerfout"
+      },
+      "system_fault": {
+        "name": "Systeemfout"
+      }
+    },
+    "number": {
+      "power_setpoint": {
+        "name": "Vermogen setpoint"
+      }
+    },
+    "select": {
+      "control_mode": {
+        "name": "Sturing",
+        "state": {
+          "on": "Aan: setpoint volgen",
+          "off": "Uit: stilhouden op 0 W",
+          "auto": "Batterij zelf"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "modbus_error": {
+      "message": "Fout bij communicatie met de batterij."
+    },
+    "no_component_answered": {
+      "message": "Geen enkel onderdeel antwoordde."
+    },
+    "write_failed": {
+      "message": "De batterij nam het commando niet aan: {error}"
+    },
+    "wrong_device": {
+      "message": "Op dit adres antwoordt nu een andere batterij."
     }
   }
 }

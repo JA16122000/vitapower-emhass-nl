@@ -47,7 +47,14 @@ class ObservationFeed:
             selected = self.config.get(key)
             if selected:
                 row = registry.async_get(selected)
-                if row is None or row.platform != DOMAIN:
+                # Embedded meters share the domain with our own virtual advice
+                # sensors. Only physical keys on this entry can feed observations.
+                serial = self.entry.data.get("driver", {}).get("serial")
+                own_meter = (row is not None and serial and row.config_entry_id == self.entry.entry_id
+                             and not row.disabled_by and row.domain == "sensor"
+                             and row.unique_id in {f"{serial}_{k}" for k in
+                                                  ("ac_power", "state_of_charge", "state_of_health")})
+                if row is None or row.platform != DOMAIN or own_meter:
                     ids[key] = selected
             elif key in DEFAULT_SOURCES:
                 ids[key] = registry.async_get_entity_id("sensor", *DEFAULT_SOURCES[key])

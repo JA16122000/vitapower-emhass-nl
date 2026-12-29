@@ -98,8 +98,9 @@
 
 {# The tracking sensor's 0 W also means "no evidence". Observe zero separately
    on both clocks so a transient export or AC excursion breaks the interval.
-   A release, pause, fault or change of owner after the command disqualifies
-   it from the shortcut. The normal takeover and recovery paths still apply. #}
+   Takeover may follow the zero request. Discard all earlier evidence in
+   that case. A release-session change, pause or fault still disqualifies
+   the request itself from the shortcut. #}
 {% macro idle_import(hw, now_s, prior, returns, event=none) -%}
   {% set req = states[hw.writer_number] %}
   {% set sent = as_timestamp(req.last_changed,0) if req is not none else 0 %}
@@ -109,7 +110,7 @@
           and req.state|float(none) == 0 and (released|as_function)(hw,now_s)) %}
     {% do returns(false) %}
   {% else %}
-    {% set run = namespace(ok=true) %}
+    {% set run = namespace(ok=true, start=sent) %}
     {# A healthy meter must not conceal a gap in the other device's clock. #}
     {% if event is not none and prior.state == 'on' %}
       {% set stamp = sample_time|as_function %}
@@ -121,9 +122,14 @@
         ('input_boolean.vp_remote_owned','on',none),(hw.writer_select,hw.remote_option,none),(hw.remote_active,'on',16),
         (hw.battery_fault,'off',20),(hw.battery_warning,'off',20),(hw.inverter_fault,'off',20),(hw.system_fault,'off',20)] %}
       {% set s = states[id] %}
+      {% set changed = as_timestamp(s.last_changed,0) if s is not none else 0 %}
       {% if s is none or s.state != expected or s.attributes.get('restored',false)
-            or not 0 < as_timestamp(s.last_changed,0) <= sent
+            or not 0 < changed <= now_s
             or (age and (flag|as_function)(id,age,now_s) != expected) %}
+        {% set run.ok = false %}
+      {% elif id in ['input_boolean.vp_remote_owned',hw.writer_select,hw.remote_active] %}
+        {% set run.start = [run.start,changed]|max %}
+      {% elif changed > sent %}
         {% set run.ok = false %}
       {% endif %}
     {% endfor %}
@@ -134,8 +140,8 @@
     {% set anchor = as_timestamp(prior.last_changed,0) if prior.state == 'on' else now_s %}
     {% do returns(run.ok and as_timestamp(states['input_text.vp_release_session'].last_changed,0) <= sent
         and none not in [ac,grid,ack] and ack.value == 0 and ac.value|abs <= 45 and grid.value >= 100
-        and [ac.at,grid.at,ack.at]|min >= sent and (ac.at-grid.at)|abs <= 2
-        and [sent,as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0)]|max <= anchor <= now_s) %}
+        and [ac.at,grid.at,ack.at]|min >= run.start and (ac.at-grid.at)|abs <= 2
+        and [run.start,as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0)]|max <= anchor <= now_s) %}
   {% endif %}
 {%- endmacro %}
 
@@ -380,6 +386,84 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro nom_tracking(hw, now_s, prior, returns) -%}
+  {# Remember the first matching AC sample for this exact request.
+     A P1 report from the preceding ramp can still include battery power. #}
+  {% set expected = states(hw.writer_number)|float(none) %}
+  {% if states('input_select.vp_mode') != 'NOM' or expected is none or expected|abs > 3680
+        or states('input_boolean.vp_remote_owned') != 'on' or states(hw.writer_select) != hw.remote_option
+        or (flag|as_function)(hw.remote_active,16,now_s) != 'on'
+        or not (released|as_function)(hw,now_s) %}
+    {% do returns(none) %}
+  {% else %}
+    {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
+    {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',8,now_s,true,require_report=true) %}
+    {% set run = namespace(anchor=(session_start|as_function)(now_s)) %}
+    {% for id in ['input_select.vp_mode','input_boolean.vp_remote_owned',hw.writer_select,hw.remote_active,
+                  hw.writer_number,'sensor.vp_confirmed_setpoint','input_text.vp_release_session'] %}
+      {% set s = states[id] %}
+      {% set run.anchor = [run.anchor,as_timestamp(s.last_changed,0)]|max if s is not none
+          and not s.attributes.get('restored',false) else now_s %}
+    {% endfor %}
+    {% if ac is none or ack is none or ack.value != expected or (ac.value+expected)|abs > 45
+          or ac.at <= run.anchor or ack.at < run.anchor or (p1|as_function)(hw,now_s) is none %}
+      {% do returns(none) %}
+    {% else %}
+      {% set old = prior.attributes.get('nom_tracking') if prior is defined and prior is not none
+          and prior.state == 'ok' and not prior.attributes.get('restored',false) else none %}
+      {% set same = old is mapping and old.get('anchor') == run.anchor and old.get('watts') == expected
+          and old.get('first') is number and old.get('last') is number
+          and run.anchor < old.first <= old.last and 0 <= ac.at-old.last <= 2.5 %}
+      {% do returns(dict(anchor=run.anchor,watts=expected,first=old.first if same else ac.at,last=ac.at)) %}
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro nom_request(wanted, grid, ac, fb, returns, charge=0, discharge=0) -%}
+  {# Charge-positive writer, discharge-positive AC. A fresh confirmed
+     neutral interval separates the two directions, including on entry.
+     Do not integrate the old request into the measured power balance. #}
+  {% set prev = fb.previous %}
+  {% set settled_at = [fb.command_at,fb.accepted_at,fb.get('nom_since',0)]|max %}
+  {% set pair_at = [fb.meter_at,fb.ac_at]|min %}
+  {% set room = -grid-25 if wanted > 0 else grid %}
+  {% set sign = 1 if wanted > 0 else -1 %}
+  {% if not fb.remote or not 0 <= fb.now_s-pair_at <= 2.5
+        or [fb.meter_at,fb.ac_at]|max > fb.now_s or (fb.ac_at-fb.meter_at)|abs > 2
+        or not 0 <= fb.now_s-fb.ack_at <= 8 or fb.ack_at < fb.get('nom_since',0)
+        or (prev != 0 and fb.command_at < fb.get('nom_since',0)) %}
+    {% do returns(0) %}
+  {% elif prev == fb.accepted and prev != 0 and fb.ack_at >= fb.command_at
+        and 0 <= fb.now_s-fb.command_at < 7 and fb.ac_at < fb.meter_at
+        and ((prev < 0 and 0 <= grid <= 45 and -45 <= ac < -prev-45 and discharge >= -prev)
+          or (prev > 0 and -70 <= grid <= -25 and 45 >= ac > -prev+45 and charge >= prev)) %}
+    {# P1 already sees balance while the older AC poll still shows the
+       start of the ramp. Observe the existing lease without renewing it.
+       A lost limit or actual export/import takes priority. #}
+    {% do returns(prev) %}
+  {% elif wanted == 0 or prev*sign < 0 or fb.accepted*sign < 0 or ac*sign > 45 %}
+    {% do returns(0) %}
+  {% elif prev == 0 %}
+    {% set start = [wanted|abs,room]|min %}
+    {% do returns(sign*start if fb.accepted == 0 and ac|abs <= 45
+          and fb.get('matched_at') is number and settled_at < fb.matched_at <= fb.ac_at
+          and fb.meter_at > fb.matched_at
+          and pair_at > settled_at and start >= 50 else 0) %}
+  {% elif fb.accepted != prev or fb.ack_at < fb.command_at %}
+    {# Give the readback a bounded chance to catch up. Never increase
+       during that interval, or hold through a loss of demand. #}
+    {% do returns(sign*[wanted|abs,prev|abs]|min if 0 <= fb.now_s-fb.command_at <= 2 else 0) %}
+  {% elif wanted|abs <= prev|abs %}
+    {% do returns(wanted) %}
+  {% elif pair_at < settled_at+3.2 or (ac+prev)|abs > 45 or room < 10
+        or fb.get('matched_at') is not number or not settled_at < fb.matched_at <= fb.ac_at
+        or fb.meter_at <= fb.matched_at %}
+    {% do returns(prev) %}
+  {% else %}
+    {% do returns(sign*[wanted|abs,prev|abs+room]|min) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false, ev_limit_w=none, manual_discharge=false) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
@@ -398,6 +482,14 @@
   {% if budget_sq <= 0 or (ev_limit_w is not none and
         (recovery or band not in ['low','economic_charge'] or plan_w <= 0 or ev_limit_w <= 0)) %}
     {% do returns(0) %}
+  {% elif band == 'nom' %}
+    {% set take = [0,[solar,charge]|min]|max if soc < maximum else 0 %}
+    {% set give = [0,[house,discharge]|min]|max if soc > minimum else 0 %}
+    {% set wanted = take - give %}
+    {% set target = (nom_request|as_function)(wanted,grid_w,ac_w,feedback,
+         charge=charge if soc < maximum else 0,discharge=discharge if soc > minimum else 0) if feedback is not none
+         else (wanted if wanted|abs >= 50 else 0) %}
+    {% do returns((1 if target > 0 else -1) * ((target|abs / 10)|round(0,'floor')|int * 10)) %}
   {% elif band in ['high','economic_house','sale','peak'] and soc > minimum %}
     {# Match live net household demand, rounding down so the command does not request export. #}
     {% set ceiling = [0,discharge]|max %}
@@ -479,7 +571,7 @@
       and as_timestamp(remote.last_reported,0) >= start and ack is mapping and ack.at >= start and ack.value == 0) %}
 {%- endmacro %}
 
-{% macro plan_row(now_s, returns, physical=false, check_return=false) -%}
+{% macro plan_row(now_s, returns, physical=false, check_return=false, explain=false) -%}
   {% set plan = states['sensor.vp_plan'] %}
   {% set prices = states['sensor.vp_prices'] %}
   {% set source = states['input_select.vp_price_source'] %}
@@ -511,18 +603,33 @@
   {% set handover = until == q and q-900 <= started <= generated < q and q <= now_s < q+60 %}
   {% set window = (q <= started <= generated < until and until == q+900 and now_s < until)
       or handover %}
-  {% set valid = settings.at <= started and permitted and plan is not none and not plan.attributes.get('restored', false) and plan.state=='ready'
-      and plan.attributes.get('valid') == true and session > 0 and plan.attributes.get('session_id') == states('input_text.vp_plan_session')
-      and window and started <= generated <= now_s and session <= started
-      and prices is not none and not prices.attributes.get('restored',false) and prices.state|float(0)>0
-      and source is not none and source.state not in ['unknown','unavailable',''] and not source.attributes.get('restored', false)
-      and as_timestamp(source.last_changed,0) <= started
-      and 0 < as_timestamp(prices.last_updated,0) == as_timestamp(plan.attributes.get('prices_updated_at'),0) <= started
-      and prices.attributes.get('source') == source.state and plan.attributes.get('price_source') == source.state
-      and slots is sequence and slots is not string and slots is not mapping %}
+  {# One set of predicates for both the actor and the read-only explanation.
+     The first failed check is more useful than a generic "invalid plan". #}
+  {% set issue = '' %}
+  {% if plan is none or plan.attributes.get('restored',false) or plan.state!='ready' or plan.attributes.get('valid') != true %}
+    {% set issue = 'plan_niet_gereed' %}
+  {% elif not (session > 0 and session <= started and plan.attributes.get('session_id') == states('input_text.vp_plan_session')) %}
+    {% set issue = 'plansessie' %}
+  {% elif not (window and started <= generated <= now_s) %}
+    {% set issue = 'geldigheidsduur' %}
+  {% elif not permitted %}
+    {% set issue = 'stuurstand_of_vrijgave' %}
+  {% elif settings.at > started %}
+    {% set issue = 'instellingen_gewijzigd' %}
+  {% elif not (prices is not none and not prices.attributes.get('restored',false) and prices.state|float(0)>0) %}
+    {% set issue = 'prijzen_ontbreken' %}
+  {% elif not (source is not none and source.state not in ['unknown','unavailable',''] and not source.attributes.get('restored', false)
+      and as_timestamp(source.last_changed,0) <= started and prices.attributes.get('source') == source.state
+      and plan.attributes.get('price_source') == source.state) %}
+    {% set issue = 'prijsbron' %}
+  {% elif not (0 < as_timestamp(prices.last_updated,0) == as_timestamp(plan.attributes.get('prices_updated_at'),0) <= started) %}
+    {% set issue = 'prijsversie' %}
+  {% elif not (slots is sequence and slots is not string and slots is not mapping) %}
+    {% set issue = 'kwartieren_ontbreken' %}
+  {% endif %}
   {% set target_q = q-900 if handover else q %}
   {% set ns = namespace(matches=[], following=[]) %}
-  {% if valid %}
+  {% if not issue %}
     {% for row in slots if row is mapping %}
       {% set start = (timestamp|as_function)(row.get('start')) %}
       {% set end = (timestamp|as_function)(row.get('end')) %}
@@ -545,6 +652,10 @@
         and mode.state == 'Automatisch' and started < as_timestamp(mode.last_changed,0)
         and strategy in ['Vooruit plannen','Prijsbanden']
         and ns.matches[0].get('lookahead',false) is sameas (strategy == 'Vooruit plannen')) %}
+  {% elif explain %}
+    {% set selected = ns.matches[0] if ns.matches|count == 1 and next_ok else none %}
+    {% do returns(dict(row=selected, detail=issue or ('volgend_kwartier' if not next_ok else
+        ('huidig_kwartier' if selected is none else ('overdracht' if handover else 'geldig'))))) %}
   {% else %}
     {% do returns(ns.matches[0] if ns.matches|count == 1 and next_ok else none) %}
   {% endif %}
@@ -735,13 +846,16 @@
   {% set mode = states['input_select.vp_mode'] %}
   {% set changed = as_timestamp(mode.last_changed,0) if mode is not none else 0 %}
   {% set last = op.get('last_result') if op is mapping else none %}
+  {% set nom = op.get('nom_return_from_ts') if op is mapping else none %}
   {% do returns(at is number and at is not boolean and 0 <= now_s-at < 5
       and (session_start|as_function)(now_s) <= at <= changed <= now_s
       and not mode.attributes.get('restored',false)
       and at <= as_timestamp(states['sensor.vp_bediening'].last_reported,0)
-      and ((op.active and op.started_ts <= at and op.until_ts == 0)
-        or (not op.active and last is mapping and last.get('kind') in ['charge','sell']
-          and last.get('finished_ts') is number and changed <= last.finished_ts <= now_s))) %}
+      and ((nom is number and nom is not boolean and not op.active and op.get('nom_supported') is sameas true
+            and (session_start|as_function)(now_s) <= nom < at and at == changed)
+        or (nom is none and ((op.active and op.started_ts <= at and op.until_ts == 0)
+          or (not op.active and last is mapping and last.get('kind') in ['charge','sell']
+            and last.get('finished_ts') is number and changed <= last.finished_ts <= now_s))))) %}
 {%- endmacro %}
 
 {% macro ev_ceiling(op, returns) -%}
@@ -763,7 +877,7 @@
   {% set op = (operation|as_function)(now_s) %}
   {% set ev_limit = (ev_ceiling|as_function)(op) %}
   {% set timed = op is mapping and op.get('active',false) %}
-  {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby'} %}
+  {% set manual = {'Laden':'manual_charge','Ontladen':'high','Stand-by':'standby','NOM':'nom'} %}
   {% set row = (plan_row|as_function)(now_s, physical=physical) if mode in ['Automatisch','Verkopen'] else none %}
   {% set strategy = states('input_select.vp_strategy') %}
   {% set economic = row is mapping and row.get('lookahead',false) %}
@@ -839,6 +953,34 @@
   {% endif %}
   {% set charging = band in ['low','middle','manual_charge','economic_charge'] %}
   {% set nl = (nl_driver|as_function)(hw) %}
+  {% if mode == 'NOM' %}
+    {% set selector = states['input_select.vp_mode'] %}
+    {% set owned = states['input_boolean.vp_remote_owned'] %}
+    {% set app_c = states('input_number.vp_app_charge_limit_w')|float(-1)
+        if states['input_number.vp_app_charge_limit_w'] is not none else 0 %}
+    {% set app_d = states('input_number.vp_app_discharge_limit_w')|float(-1)
+        if states['input_number.vp_app_discharge_limit_w'] is not none else 0 %}
+    {% if app_c > 0 %}{% set charge = [charge,app_c]|min %}{% endif %}
+    {% if app_d > 0 %}{% set discharge = [discharge,app_d]|min %}{% endif %}
+    {% set gate = gate and nl and state_attr(hw.writer_number,'nom_supported') is sameas true
+        and 0 <= app_c <= 3680 and 0 <= app_d <= 3680
+        and not state_attr('input_number.vp_app_charge_limit_w','restored')
+        and not state_attr('input_number.vp_app_discharge_limit_w','restored')
+        and op is mapping and op.get('nom_supported') is sameas true
+        and selector is not none and not selector.attributes.get('restored',false)
+        and start <= as_timestamp(selector.last_changed,0) <= now_s %}
+    {% if fb is mapping and active_ok and remote == 'on' and native_mode == hw.remote_option
+          and not state_attr(hw.writer_select,'restored') and owned is not none
+          and owned.state == 'on' and not owned.attributes.get('restored',false) %}
+      {% set since = [as_timestamp(selector.last_changed,0),as_timestamp(owned.last_changed,0),
+          as_timestamp(states[hw.writer_select].last_changed,0),
+          as_timestamp(states[hw.remote_active].last_changed,0)]|max %}
+      {% set proof = (nom_tracking|as_function)(hw,now_s,states['sensor.vp_p1_status']) %}
+      {% set fb = dict(fb,nom_since=since,matched_at=proof.first if proof is mapping else none) %}
+    {% elif fb is mapping %}
+      {% set fb = dict(fb,remote=false) %}
+    {% endif %}
+  {% endif %}
   {% set stopping = physical and nl and mode == 'Automatisch' and row is none
       and (returning_to_auto|as_function)(op,now_s)
       and states('input_boolean.vp_control_paused') == 'off'
@@ -948,7 +1090,7 @@
   {# Capture only user intent, never a computed limit or a prior permission.
      The quarter button and a timed command are separate authorisations. #}
   {% set selector = states['input_select.vp_mode'] %}
-  {% if mode not in ['Verkopen','Laden','Ontladen','Stand-by'] or selector is none or selector.state != mode %}
+  {% if mode not in ['Verkopen','Laden','Ontladen','Stand-by','NOM'] or selector is none or selector.state != mode %}
     {% do returns([]) %}
   {% else %}
     {% set panel = states['sensor.vp_bediening'] %}
@@ -1038,6 +1180,32 @@
   {% endif %}
 {%- endmacro %}
 
+{# Explain only the fast path back to automatic house support. This label
+   never authorizes or schedules an action. Use source clocks, not wall time. #}
+{% macro idle_evidence(hw, now_s, returns) -%}
+  {% set idle = states['binary_sensor.vp_idle_import'] %}
+  {% set ack = states['sensor.vp_confirmed_setpoint'] %}
+  {% if states('input_boolean.vp_remote_owned') != 'on' or states(hw.writer_select) != hw.remote_option
+        or (flag|as_function)(hw.remote_active,16,now_s) != 'on' %}
+    {% do returns('sturing_niet_actief') %}
+  {% elif (dispatch_status|as_function)(hw,now_s).confirmed_w != 0 %}
+    {% do returns('nul_onbevestigd') %}
+  {% elif states('sensor.vp_battery_power')|float(9999)|abs > 45 %}
+    {% do returns('ac_niet_in_rust') %}
+  {% elif states('sensor.vp_grid_power')|float(0) < 100 %}
+    {% do returns('onvoldoende_netafname') %}
+  {% elif idle is none or idle.state != 'on' or not (idle_import|as_function)(hw,now_s,idle) %}
+    {% do returns('geen_aaneengesloten_meting') %}
+  {% else %}
+    {% set after = [as_timestamp(idle.last_changed,0),as_timestamp(ack.last_changed,0),
+                    as_timestamp(states[hw.writer_number].last_changed,0)]|max + 3.2 %}
+    {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
+    {% set grid = (sample|as_function)('sensor.vp_grid_power','W',2.5,now_s,true,require_report=true) %}
+    {% do returns('wacht_op_p1_en_ac' if [grid.at,ac.at]|max < after else
+           ('wacht_op_p1' if grid.at < after else ('wacht_op_ac' if ac.at < after else 'meetvenster_compleet'))) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro control_status(hw, now_s, returns) -%}
   {# Read-only snapshot of the same physical calculation the sole writer uses.
      Planned intent, proposed request, sent request, ACK and measured AC stay
@@ -1046,7 +1214,9 @@
   {% set enabled = states('input_boolean.vp_control_enabled') == 'on' %}
   {% set paused = states('input_boolean.vp_control_paused') != 'off' %}
   {% set row = (plan_row|as_function)(now_s) %}
-  {% set physical_row = (plan_row|as_function)(now_s,physical=true) if mode in ['Automatisch','Verkopen'] else none %}
+  {% set proof = (plan_row|as_function)(now_s,physical=true,explain=true) if mode in ['Automatisch','Verkopen']
+      else dict(row=none,detail='niet_van_toepassing') %}
+  {% set physical_row = proof.row %}
   {% set desired = (current|as_function)(hw,now_s,physical=true) if enabled and not paused else none %}
   {% set request = states(hw.writer_number)|float(none) %}
   {% set dispatch = (dispatch_status|as_function)(hw,now_s) %}
@@ -1068,6 +1238,12 @@
   {% elif desired > 0 %}{% set reason = 'laden_binnen_grenzen' %}
   {% elif desired < 0 %}{% set reason = 'ontladen_binnen_grenzen' %}
   {% elif mode == 'Stand-by' %}{% set reason = 'handmatige_rust' %}
+  {% elif mode == 'NOM' %}
+    {% set base = states('sensor.vp_grid_power')|float(0) + states('sensor.vp_battery_power')|float(0) %}
+    {% set cutoff = ([low,state_attr('sensor.vp_bediening','minimum_pct')|float(10)]|max * 2.5)|round(0,'ceil') / 2.5 %}
+    {% set reason = 'ondergrens_soc' if base > 0 and soc is number and soc <= cutoff
+        else ('bovengrens_soc' if base < -25 and soc is number and high is number
+              and soc >= (high * 2.5)|round(0,'floor') / 2.5 else 'nom_rust_of_overgang') %}
   {% elif soc is number and soc <= low and (mode == 'Ontladen' or (mode == 'Automatisch' and planned is number and planned < 0)) %}
     {% set reason = 'ondergrens_soc' %}
   {% elif soc is number and high is number and soc >= high and (mode == 'Laden' or (mode == 'Automatisch' and planned is number and planned > 0)) %}
@@ -1075,7 +1251,11 @@
   {% elif mode == 'Automatisch' and economic and planned == 0 %}{% set reason = 'plan_rust' %}
   {% endif %}
   {% set activity = 'Uit' if not enabled else ('Wachten' if desired is not number else ('Laden' if desired > 0 else ('Ontladen' if desired < 0 else 'Rust'))) %}
+  {% set evidence = (idle_evidence|as_function)(hw,now_s) if enabled and not paused and mode == 'Automatisch'
+      and physical_row is mapping and intent == 'ontladen' and request == 0 and p1_reason == 'ok'
+      else none %}
   {% do returns(dict(activity=activity,reason=reason,mode=mode,planned_intent=intent,
+      plan_check=proof.detail,idle_evidence=evidence,
       plan_revision=state_attr('sensor.vp_plan','plan_revision'),
       candidate_status=state_attr('sensor.vp_plan','candidate_status'),
       candidate_reason=state_attr('sensor.vp_plan','candidate_reason'),

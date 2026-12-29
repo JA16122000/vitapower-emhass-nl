@@ -2,13 +2,13 @@
 
 De kaart **Accubediening** toont de actuele acculading, de bevestigde opdracht en het gemeten vermogen. Bij [handmatig laden](#het-laaddoel-kiezen) kies je één doel en berekent de regeling de omvormergrens.
 
-Kies tijdens het instellen **Meekijken met een statusdashboard** voor een zijbalkpagina met de checklist en de beschikbare metingen van een al gekoppelde lokale VitaPower-driver. **Planning en lokale sturing voorbereiden** levert het uitgebreide dashboard met prijs- en plangrafiek, vijf bedieningsknoppen, vier meters, dagtellers en prijsbron. Na de configuratiecontrole en een Core-herstart open je **VitaPower** in de zijbalk. Beide routes gebruiken `/vitapower-accu` op je eigen Home Assistant. Stap je later over op planning, dan blijft die plek gelijk. [Installatiehandleiding](installatie.md)
+De integratie levert de kaart voor **Accubediening** en de plangrafiek. Wil je een compleet dashboard in de zijbalk? Download de aanvullende `Home-Assistant-installatie.zip` van dezelfde uitgave. Kies in de installatiehulp **Zelf het statusdashboard toevoegen** voor de checklist en metingen, of **Planning en lokale sturing voorbereiden** voor de uitgebreide weergave. Plaats zelf het passende bestand (`vitapower-monitor.yaml` of `vitapower-dashboard.yaml`) en voeg het getoonde voorbeeld samen met je bestaande configuratie. Gebruik voor beide routes dezelfde dashboardsleutel `vitapower-accu`. Controleer de configuratie en herstart Home Assistant wanneer je klaar bent. [Installatiehandleiding](installatie.md)
 
 De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.
 
-De volledige wizard installeert dezelfde grafiekbron als de publieke uitgave, met **Samen**, **Vandaag**, **Morgen**, de gemeten en verwachte acculading en een tijdsbalk die meebeweegt bij aanwijzen. De benodigde Statistics Graph-kaart wordt via de Marktplaats opgehaald. De statusroute bevat alleen de checklist en metingen; voor de plangrafiek moet ook de planning zijn ingericht.
+Voor de volledige grafiek met **Samen**, **Vandaag**, **Morgen** en beide laadcurven installeer je zelf [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card) via HACS. De plangrafiek gebruikt gegevens van de aanvullende planner. Je kunt het statusdashboard zonder deze kaart of planner gebruiken.
 
-Vanaf **0.5.0b27** krijgt ieder gewijzigd grafiekbestand een eigen laadadres. De kaart vergelijkt de werkelijk geïnstalleerde grafiekversie met de geladen versie en ververst een open dashboard na een geslaagde update. Dit wordt uitgesteld tijdens dashboardbewerking, tekstinvoer en open dialoogvensters. Bij de eerste overstap vanaf een oudere kaartversie moet een al geopende pagina eenmaal volledig opnieuw worden geladen om deze controle te laden. De browsercache hoeft niet handmatig te worden gewist.
+Elke gewijzigde versie van de VitaPower-kaart krijgt een eigen laadadres. Sla je werk op en laad een al geopend dashboard na een update opnieuw. Haal bij de overstap een oude moduleverwijzing weg zoals beschreven bij [Bijwerken](bijwerken.md).
 
 Op een breed scherm staan de vier meters en de plangrafiek naast elkaar. Op een telefoon staan ze onder elkaar.
 
@@ -22,7 +22,7 @@ Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder j
 
 | Wat wil je zien? | Wat voeg je toe? |
 |---|---|
-| Een stand, tijdelijke opdracht of reserve kiezen | [Accubediening met zes knoppen](#accubediening-met-zes-knoppen) |
+| Een stand, tijdelijke opdracht of reserve kiezen | [Accubediening](#accubediening) |
 | Hulp bij een ontbrekend onderdeel | [Installatiecontrole](#installatiecontrole) |
 | Acculading, netvermogen, accuvermogen en zonneproductie of fasestroom | [Vier meters](#vier-meters) |
 | Hoeveel energie de accu vandaag opnam en afgaf | [Dagtellers](#dagtellers) |
@@ -39,17 +39,33 @@ Wil je ook een kaart op je eigen dashboard, bijvoorbeeld de vijf knoppen onder j
 
 Dezelfde blokken staan als losse bestanden in `dashboard/kaarten/`, bijvoorbeeld [bediening.yaml](../dashboard/kaarten/bediening.yaml). In een zelfgeschreven YAML-dashboard plaats je een blok als lijstitem onder `cards:` van het gekozen tabblad of de gekozen sectie. [Kaarten](https://www.home-assistant.io/dashboards/cards/) · [Secties en slepen](https://www.home-assistant.io/dashboards/sections/) · [Masonry en kolommen](https://www.home-assistant.io/dashboards/masonry/)
 
-## Accubediening met zes knoppen
+## Accubediening
 
-Naast **Accubediening** staat het pakketnummer van de volledige installatie, bijvoorbeeld **Pakket 0.6.16**. Het nummer komt uit Home Assistant. Tijdens een update verschijnt het nieuwe nummer pas zodra de volledige installatie is bevestigd. Is de informatie niet eenduidig beschikbaar, controleer dan **VitaPower volledige installatie** bij de installatiehulp.
+Naast **Accubediening** staat het pakketnummer van de geladen integratie, bijvoorbeeld **Pakket 0.6.24**. Controleer dit nummer na een update in HACS. De aanvullende bestanden voor planning en regeling werk je zelf bij. Controleer afzonderlijk of ze bij deze uitgave horen.
 
-Onder **Technische informatie** vind je het pakketnummer en de versie van de gekoppelde accudriver. De driver heeft zijn eigen nummer en kan bij meerdere pakketversies gelijk blijven. Ontbreekt de koppeling of geeft de driver geen herkenbare versie door, dan staat er **Niet beschikbaar**.
+Onder **Technische informatie** vind je de versie van het pakket en van de ingebouwde accudriver. Geeft de gekoppelde entiteit geen herkenbare driverversie door, dan staat er **Niet beschikbaar**.
 
-**Automatisch** hervat de planning. **Ontladen** volgt de actuele huisvraag. **Rust** vraagt 0 W zolang de sturing actief is. **Laden** en **Verkopen** openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop **Reserve** opent de instellingen voor de minimale acculading, automatisch bijladen en de piekgrens.
+**Automatisch** hervat de planning. **Ontladen** volgt de actuele huisvraag. **NOM** kan ook een gemeten overschot opslaan. **Rust** vraagt 0 W zolang de sturing actief is. **Laden** en **Verkopen** openen een venster met de actuele acculading, het tarief en je keuzes. Alleen een bevestigde opdracht kan starten. De extra knop **Reserve** opent de instellingen voor de minimale acculading, automatisch bijladen en de piekgrens.
 
 ```yaml
 type: custom:vitapower-bediening
 ```
+
+### Nul op de meter
+
+| Wat wil je doen? | Kies | Bij afname | Bij overschot |
+| --- | --- | --- | --- |
+| Alleen de huisvraag aanvullen | **Ontladen** | De accu levert aan huis. | De accu laadt niet bij. |
+| De meter in beide richtingen volgen | **NOM** | De accu levert aan huis. | De accu neemt het overschot op. |
+| Weer op prijs en planning sturen | **Automatisch** | De regeling volgt EMHASS. | De regeling volgt EMHASS. |
+
+Kies **NOM** bij **Accubediening**. Stop eerst een lopende tijdelijke opdracht. Zodra je NOM kiest, telt de actuele balans op de ingestelde meter of fase. De regeling laat de prijsplanning, verkoop en automatisch bijladen uit het net tijdelijk buiten beschouwing. De keuze blijft staan als EMHASS opnieuw rekent. Kies **Automatisch** om weer volgens het plan te werken. Bij terugkeer naar **Automatisch** mag de regeling de eigen sturing maximaal vijf seconden op 0 W houden terwijl EMHASS rekent. Hiervoor moet het vorige plan op de tijd van de standwissel na nog geldig zijn. Alleen een nieuw geldig plan mag weer vermogen vragen. Na een herstart begint de regeling in **Automatisch**.
+
+Bij 800 W overschot vraagt NOM vanuit rust maximaal 770 W laden. De regeling laat 25 W ruimte en rondt af naar beneden in stappen van 10 W. Verbruikt het huis vervolgens 600 W meer dan je opwekt, dan gaat de opdracht eerst naar 0 W. Pas na bevestiging van die nulstand, gemeten rust en een nieuw P1-bericht kan de accu 600 W gaan leveren. Een nieuwe richting begint vanaf 50 W beschikbaar vermogen na aftrek van de eventuele marge.
+
+Nul is het streefvermogen op de meter. Een kleine restafname of teruglevering is normaal. Als een apparaat inschakelt of een wolk voor de zon schuift, kan het netvermogen kort sterker afwijken. De P1-meter ziet ook andere opwek op dezelfde aansluiting. Hij kan de herkomst van het overschot niet vaststellen.
+
+Je minimumreserve begrenst de afgifte. De bovengrens begrenst het laden. Bij een volle accu gaat extra opwek naar het net. Bij de reserve kan NOM nog wel laden met overschot. De eigen vermogensgrenzen, ingevulde Energy Life-grenzen, installatiegrenzen en accubeveiligingen blijven gelden. Heeft de laadpaal voorrang tijdens een sessie, dan wacht NOM. Bij wegvallende metingen kan de regeling de sturing om veiligheidsredenen vrijgeven.
 
 ### Een tijdelijke opdracht geven
 
@@ -72,7 +88,7 @@ De accu rapporteert in stappen van 0,4 procentpunt. Bij bijvoorbeeld 15% zijn 14
 
 Na een doelstop volgt een controle van het nulpunt en de werkelijke accustand. De kaart wacht op minimaal 45 seconden gemeten rust, bevestigd 0 W en een stabiele accustand. Een meetgat of een opvolgende opdracht kan de uitslag onzeker maken. De controle start geen nieuwe laadbeurt.
 
-Gebruik je de actie `vitapower_setup.opdracht`? Het dashboard stuurt voor de extra meetstap automatisch `stop_pct` als stopdoel en `target_pct` als omvormergrens mee. Bestaande eigen automatiseringen die alleen `target_pct` meesturen houden precies die bovengrens. Bij vervangen of stoppen kun je met `command_id` de actuele `id` uit `sensor.vp_bediening` controleren.
+Gebruik je de actie `vitapower_setup.opdracht`? Het dashboard stuurt voor de extra meetstap automatisch `stop_pct` als stopdoel en `target_pct` als omvormergrens mee. Bestaande eigen automatiseringen die alleen `target_pct` meesturen houden precies die bovengrens. Bij vervangen of stoppen kun je met `command_id` de actuele `id` uit de geregistreerde entiteit **VP bediening** controleren. Standaard heet die `sensor.vp_bediening`. Gebruik na hernoemen de actuele entiteits-ID in eigen automatiseringen.
 
 ### Hoeveelheid en sessietotaal
 
@@ -222,7 +238,7 @@ cards:
 
 ## Dagtellers
 
-Met VitaPower NL en de oudere driver op basis van 0.4.0 verschijnt de dagenergie van de in de wizard gekozen accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.
+De ingebouwde VitaPower NL-driver levert de dagtellers van de gekoppelde accu. De kaart zoekt de entiteiten via de installatiehulp, ook bij een hernoemde accu. Tijdens de eerste installatiedag telt de driver vanaf het moment van toevoegen. Daarna begint hij om lokale middernacht een nieuwe dag. De meting aan de AC-zijde telt zowel netstroom als zonnestroom en omvat omzettingsverliezen. Voor een eurobedrag heb je ook de netimport per tariefperiode nodig.
 
 ```yaml
 type: markdown
@@ -389,7 +405,7 @@ entities:
 
 ## Planningsgrafiek
 
-De volledige installatiewizard installeert **[Statistics Graph Chart Card van cataseven](https://github.com/cataseven/Statistics-Graph-Chart-Card)** via de Home Assistant-Marktplaats. Een bestaande installatie wordt hergebruikt; de Marktplaats verzorgt de updates. Dezelfde grafiek komt mee bij nieuwe installaties en bij het bijwerken van de pakketbestanden. Bij een losse YAML-installatie kan de eerste beheerder die het VitaPower-dashboard opent deze stap afronden. Accepteer zo nodig de eerste Marktplaatsmelding en kies **Grafiek opnieuw laden**. Als de grafiekkaart tijdelijk ontbreekt, blijven de kwartierprijzen, planning en schuifregelaar beschikbaar in de eenvoudige lokale weergave.
+Installeer voor de volledige grafiek zelf **[Statistics Graph Chart Card van cataseven](https://github.com/cataseven/Statistics-Graph-Chart-Card)** via HACS. Is de kaart al geïnstalleerd? Controleer dan de versie in HACS en herlaad het dashboard. Het openen van het dashboard installeert niets. Zonder deze grafiekkaart blijven de kwartierprijzen, planning en schuifregelaar beschikbaar in de eenvoudige lokale weergave.
 
 De grafiek toont de vloeiende prijslijn met kleurverloop en vlakvulling, de Nu-markering, gemeten acculading en verwachte acculading op de rechter schaal. Onder de grafiek staan aparte stroken voor het huishoudplan en verkoop. De titel noemt vandaag, morgen of beide dagen. Bij de actuele prijs staat €/kWh; voor Zonneplan vermeldt het bijschrift dat belastingen en btw inbegrepen zijn. De melding onder de grafiek geeft aan wanneer het geldige plan 100% verwacht, of dat het huidige plan geen 100% bereikt.
 
@@ -401,9 +417,9 @@ plan: sensor.vp_plan
 
 ### Als de grafiek ontbreekt
 
-Het uitgebreide dashboard gebruikt `/local/vitapower-plan-card.js`. De begeleide installatie registreert de module bij `frontend.extra_module_url`. Verandert de grafiek bij een update, dan krijgt het bestand een nieuwe URL. Heropen het dashboard na de Core-herstart om de nieuwe kaart te laden. Na de configuratiecontrole en een Core-herstart kun je dezelfde kaart ook op je eigen dashboard plaatsen.
+De integratie registreert haar eigen module op `/vitapower_setup/static/vitapower-plan-card.js`. Je hoeft de kaart niet zelf te kopiëren of toe te voegen aan de dashboardbronnen. Bij een overstap van een oudere uitgave verwijder je zelf de oude verwijzing uit `frontend.extra_module_url` of uit je dashboardbronnen. Laat andere modules staan. [Overstappen](bijwerken.md)
 
-Verschijnt *Custom element doesn't exist: vitapower-plan-card*? Herlaad het dashboard in de browser of companion-app. Open vervolgens het modulepad op je eigen Home Assistant-adres. Bij een 404 open je **Opnieuw configureren** in de VitaPower-installatiehulp en controleer je de plaatsing van de begeleide installatie. Gebruik je alleen het statusdashboard, dan kun je via diezelfde wizard overstappen op de volledige installatie.
+Verschijnt *Custom element doesn't exist: vitapower-plan-card*? Controleer onder **Instellingen → Apparaten & diensten** of de VitaPower-integratie geladen is. Herlaad de pagina of de companion-app. Open bij aanhoudende problemen het modulepad op je eigen Home Assistant-adres. Bij een 404 controleer je de installatie via HACS en het logboek van Home Assistant.
 
 ### Wat betekenen de stroken?
 

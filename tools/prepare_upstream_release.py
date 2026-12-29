@@ -70,7 +70,8 @@ def next_beta(version, today):
 def installed_hashes(archive, version):
     """Hash exact deployed paths from the previous published installation archive."""
     with ZipFile(archive) as old:
-        if json.loads(old.read(MANIFEST.as_posix()))["version"] != version:
+        marker = "vitapower-pakket.json" if "vitapower-pakket.json" in old.namelist() else MANIFEST.as_posix()
+        if json.loads(old.read(marker))["version"] != version:
             raise ValueError("Het vorige installatiearchief en het integratiemanifest hebben verschillende versies.")
         return {name: hashlib.sha256(old.read(name)).hexdigest() for name in sorted(old.namelist())
                 if not name.endswith("/")}
@@ -221,6 +222,10 @@ def prepare(root, changes, candidate=None, upstream_driver=None):
     update_docs(root, previous, version, changes)
     manifest["version"] = version
     save_json(root / MANIFEST, manifest)
+    flow = root / MANIFEST.parent / "config_flow.py"
+    if flow.exists():
+        update_text(flow, [(f"/releases/download/v{previous}/Home-Assistant-installatie.zip",
+                            f"/releases/download/v{version}/Home-Assistant-installatie.zip")])
     notes.write_text(release_notes(version, changes), encoding="utf-8", newline="\n")
     if candidate is not None:
         save_json(lock, candidate)

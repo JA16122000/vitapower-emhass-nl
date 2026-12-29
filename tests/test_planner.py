@@ -162,7 +162,7 @@ class ActivePlanTests(unittest.TestCase):
                     after["config_revision"] = "b" * 64
                 if scenario == "superseded":
                     plan.activate_plan(config.with_name("plan_actief.sqlite3"), self.candidate(self.quarter + 200), context, self.quarter + 202)
-                def solve(_path, *, reserve_updates, bindings, solve_deadline):
+                def solve(_path, *, reserve_updates, bindings, solve_deadline, observation=None):
                     self.assertEqual(bindings, context["bindings"])
                     reserve_updates.append((Path(tmp) / "reserve.sqlite3", {"credit": 500, "started": self.quarter + 100}))
                     return self.candidate(self.quarter + 100)
