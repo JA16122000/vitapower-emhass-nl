@@ -24,6 +24,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_direct_modes.py", "test_house_transition.py",
     "test_current_lead.py", "test_dispatch_latency.py", "test_optional_read_window.py",
     "test_response_wake.py", "test_faster_response.py", "inflight_shadow.jinja",
     "test_inflight_shadow.py", "test_inflight_reversal.py", "run_inflight_shadow.py",

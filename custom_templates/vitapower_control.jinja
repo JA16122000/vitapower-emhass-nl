@@ -587,6 +587,56 @@
   {% endif %}
 {%- endmacro %}
 
+{# The selector edge and the last confirmed dispatch are independent. Neither
+   can be reconstructed from wattage alone. This is a one-way bridge for
+   ordinary house discharge, never an authorization for sale or charging. #}
+{% macro house_edge(hw, op, fb, grid, ac, now_s, returns) -%}
+  {% set edge = op.get('house_transition') if op is mapping else none %}
+  {% set grant = state_attr(hw.writer_number,'house_dispatch') %}
+  {% set selector = states['input_select.vp_mode'] %}
+  {% set mode = states('input_select.vp_mode') %}
+  {% set change = as_timestamp(selector.last_changed,0) if selector is not none else 0 %}
+  {% set start = (session_start|as_function)(now_s) %}
+  {% set watch = op.get('discharge_watch') if op is mapping else none %}
+  {% if edge is not mapping or grant is not mapping or fb is not mapping
+        or selector is none or selector.attributes.get('restored',false)
+        or edge.get('to_mode') != mode or edge.get('to_ts') != change
+        or not ((mode == 'NOM' and edge.get('from_mode') in ['Automatisch','Ontladen'])
+                or (mode == 'Automatisch' and edge.get('from_mode') == 'NOM'))
+        or not 0 < start <= change <= now_s or now_s-change >= 5
+        or edge.get('from_ts') is not number or edge.from_ts is boolean
+        or not 0 < edge.from_ts < change or grant.get('mode') != edge.from_mode
+        or grant.get('since') != edge.from_ts or grant.get('watts') != fb.previous
+        or not fb.remote or not -3680 <= fb.previous <= -50 or fb.accepted != fb.previous
+        or op.get('active') is not sameas false or op.get('nom_supported') is not sameas true
+        or op.get('recovery_w') != 0 or op.get('sale_hold',false)
+        or (ev_ceiling|as_function)(op) is not none or op.get('kind') == 'sell'
+        or (watch is not none and (watch is not mapping or watch.get('status') not in ['idle','ok']
+             or watch.get('held_floor_pct') is not none or watch.get('fault')))
+        or states('input_select.vp_netverkoop') not in ['Uit','Alleen met knop']
+        or states('input_boolean.vp_control_enabled') != 'on' or states('input_boolean.vp_control_paused') != 'off'
+        or states('input_boolean.vp_calibration_hold') != 'off' or states('input_boolean.vp_remote_owned') != 'on'
+        or states('sensor.vp_p1_status') != 'ok' or states('binary_sensor.vp_dispatch_confirmed') != 'on'
+        or states(hw.writer_select) != hw.remote_option or state_attr(hw.writer_select,'restored')
+        or state_attr(hw.writer_number,'nom_supported') is not sameas true
+        or not (nl_driver|as_function)(hw) or not (released|as_function)(hw,now_s)
+        or grid < 0 or (ac+fb.previous)|abs > 45
+        or not start <= [fb.command_at,fb.accepted_at]|min
+        or [fb.command_at,fb.accepted_at]|max + 3.2 > change
+        or not 0 <= now_s-fb.ack_at <= 8 or fb.ack_at < [fb.command_at,fb.accepted_at]|max
+        or not 0 <= now_s-fb.ac_at <= 2.5 or not 0 <= now_s-fb.meter_at <= 2.5
+        or [fb.ac_at,fb.meter_at]|min < [fb.command_at,fb.accepted_at]|max + 3.2 %}
+    {% do returns(false) %}
+  {% else %}
+    {% set check = namespace(ok=true) %}
+    {% for id in ['sensor.vp_grid_power','sensor.vp_grid_current','sensor.vp_voltage'] %}
+      {% set at = (sample_time|as_function)(states[id],true) %}
+      {% if not 0 <= now_s-at <= 2.5 or (at-fb.ac_at)|abs > 2 %}{% set check.ok=false %}{% endif %}
+    {% endfor %}
+    {% do returns(check.ok) %}
+  {% endif %}
+{%- endmacro %}
+
 {% macro nom_request(wanted, grid, ac, fb, returns, charge=0, discharge=0) -%}
   {# Charge-positive writer, discharge-positive AC. A fresh confirmed
      neutral interval separates the two directions, including on entry.
@@ -596,7 +646,12 @@
   {% set pair_at = [fb.meter_at,fb.ac_at]|min %}
   {% set room = -grid-25 if wanted > 0 else grid %}
   {% set sign = 1 if wanted > 0 else -1 %}
-  {% if not fb.remote or not 0 <= fb.now_s-pair_at <= 2.5
+  {% if fb.get('house_entry') is sameas true or fb.get('same_ack') is sameas true %}
+    {# The first NOM write may reduce an existing discharge, never increase
+       it. A switch of direction still starts with a confirmed physical zero. #}
+    {% do returns([wanted,prev,-discharge]|max if wanted <= -50 and prev <= -50
+           and discharge >= 50 and grid >= 0 else 0) %}
+  {% elif not fb.remote or not 0 <= fb.now_s-pair_at <= 2.5
         or [fb.meter_at,fb.ac_at]|max > fb.now_s or (fb.ac_at-fb.meter_at)|abs > 2
         or not 0 <= fb.now_s-fb.ack_at <= 8 or fb.ack_at < fb.get('nom_since',0)
         or (prev != 0 and fb.command_at < fb.get('nom_since',0)) %}
@@ -872,7 +927,7 @@
       and 0 < start <= at and 0 <= now_s-at <= 35) %}
 {%- endmacro %}
 
-{% macro current(hw, now_s, returns, physical=false) -%}
+{% macro current(hw, now_s, returns, physical=false, check_wait=false) -%}
   {# These are limits on both directions for one confirmed inverter on one measured phase. #}
   {% set profile = hw.get('installation_profile') %}
   {% set base = profile.split('@')[0] if profile is string else none %}
@@ -893,7 +948,7 @@
     {# No setpoint, even for standby. The writer releases any dispatch it owns. #}
     {% do returns(none) %}
   {% else %}
-    {% do returns((measured_setpoint|as_function)(hw,now_s,limit,physical)) %}
+    {% do returns((measured_setpoint|as_function)(hw,now_s,limit,physical,check_wait=check_wait)) %}
   {% endif %}
 {%- endmacro %}
 
@@ -1043,7 +1098,37 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro measured_setpoint(hw, now_s, profile_limit, physical, returns) -%}
+{# The selector has returned from NOM but the first automatic plan is not
+   here yet. At most veto a zero write, never issue or renew a command.
+   The rolling one-second tick and a new plan both re-evaluate from scratch.
+   This is called only after the normal physical gates, on the same valid
+   quarter, and only while returning_to_auto would allow an owned zero. #}
+{% macro wait_house_plan(hw, now_s, op, fb, meter, ac, soc, caps, profile_limit,
+                         branch, main, discharge, inverter_v, returns) -%}
+  {% set change = op.get('return_to_auto_ts') %}
+  {% set old = (plan_row|as_function)(now_s) %}
+  {% set minimum = ([10,caps[4],op.minimum_pct]|max * 2.5)|round(0,'ceil') / 2.5 %}
+  {% set app = states['input_number.vp_app_discharge_limit_w'] %}
+  {% set limit = app.state|float(-1) if app is not none and not app.attributes.get('restored',false) else -1 %}
+  {% if change is not number or not 0 <= now_s-change < 1.5 or now_s//900 != change//900
+        or old is not mapping or old.get('lookahead') is not sameas true
+        or old.get('power_w') is not number or old.power_w >= 0
+        or states('input_select.vp_strategy') != 'Vooruit plannen'
+        or not 0 <= limit <= 3680 or soc <= minimum
+        or state_attr('sensor.vp_confirmed_setpoint','dispatch_target_pct') != minimum
+        or not (house_edge|as_function)(hw,op,fb,meter.grid,ac,now_s)
+        or op.get('nom_return_from_ts') != op.house_transition.from_ts %}
+    {% do returns(false) %}
+  {% else %}
+    {% set ceiling = [profile_limit,caps[2],caps[3],discharge,branch*inverter_v,
+                       limit if limit > 0 else 3680,-state_attr(hw.writer_number,'min')|float(0)]|min %}
+    {% set available = (setpoint|as_function)('nom',0,meter.grid,ac,meter.volts,meter.amps,
+            0,ceiling,0,branch,main,soc,minimum,caps[5],inverter_volts=inverter_v) %}
+    {% do returns(ceiling >= -fb.previous and available <= fb.previous) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro measured_setpoint(hw, now_s, profile_limit, physical, returns, check_wait=false) -%}
   {% set mode = states('input_select.vp_mode') %}
   {% set op = (operation|as_function)(now_s) %}
   {% set ev_limit = (ev_ceiling|as_function)(op) %}
@@ -1147,6 +1232,24 @@
           as_timestamp(states[hw.writer_select].last_changed,0),
           as_timestamp(states[hw.remote_active].last_changed,0)]|max %}
       {% set proof = (nom_tracking|as_function)(hw,now_s,states['sensor.vp_p1_status']) %}
+      {% if physical and fb.previous <= -50 and (fb.command_at < since or fb.ack_at < since) %}
+        {% set grant = requested.attributes.get('house_dispatch') %}
+        {% if grant is mapping and grant.get('mode') == 'NOM' and grant.get('since') == since
+             and grant.get('watts') == fb.previous and fb.accepted <= fb.previous %}
+          {# A verified equal-power rewrite changes attributes, not HA's
+             last_changed. Anchor the new settling interval at this entry. #}
+          {# The normalized ACK can lag the verified reply for both an
+             equal write and a trim. Keep the actual ACK clock and prevent
+             any increase until the independent reading catches up. #}
+          {% set same_ack = fb.ack_at < since and 0 <= now_s-since <= 2
+                and fb.remote and 0 <= now_s-fb.ack_at <= 8
+                and 0 <= now_s-fb.meter_at <= 2.5 and 0 <= now_s-fb.ac_at <= 2.5
+                and (fb.meter_at-fb.ac_at)|abs <= 2 and (ac.value+fb.accepted)|abs <= 45 %}
+          {% set fb = dict(fb,command_at=[since,fb.command_at]|max,same_ack=same_ack) %}
+        {% elif fb.command_at < since and (house_edge|as_function)(hw,op,fb,meter.grid,ac.value,now_s) %}
+          {% set fb = dict(fb,house_entry=true) %}
+        {% endif %}
+      {% endif %}
       {% set fb = dict(fb,nom_since=since,matched_at=proof.first if proof is mapping else none,
                        small_since=proof.small_since if proof is mapping else none) %}
     {% elif fb is mapping %}
@@ -1174,6 +1277,12 @@
     {# Only the current automatic quarter may share the phase with the car.
        The previous plan's normal 60-second bridge is not charging permission. #}
     {% do returns(0) %}
+  {% elif stopping and check_wait and op.get('nom_return_from_ts') is number
+        and (wait_house_plan|as_function)(hw,now_s,op,fb,meter,ac.value,soc.value,val.caps,
+            profile_limit,branch,main,discharge,inverter_v.value) %}
+    {# A non-numeric veto is visible ONLY to permitted() and the diagnostic
+       observer. The writer still sees the normal zero, never a release. #}
+    {% do returns('wacht_op_huisplan') %}
   {% elif stopping or (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
         or (timed and 'stop_pct' in op and (soc.value >= op.stop_pct or val.caps[5] < op.target_pct))
         or (op and not timed and mode == 'Laden') %}
@@ -1332,7 +1441,7 @@
        and (mode == 'Automatisch' or intent is none or same)
        and (mode not in ['Automatisch','Verkopen'] or state_attr('sensor.vp_plan','solve_started_at') == plan_id
             or (mode == 'Verkopen' and same)) %}
-  {% do returns(active and desired is number and (current|as_function)(hw,now_s,physical=true) == desired
+  {% do returns(active and desired is number and (current|as_function)(hw,now_s,physical=true,check_wait=true) == desired
         and not (renewal_overlap|as_function)(hw,assessed,mode,plan_id,desired,now_s)) %}
 {%- endmacro %}
 
@@ -1426,7 +1535,8 @@
   {% set proof = (plan_row|as_function)(now_s,physical=true,explain=true) if mode in ['Automatisch','Verkopen']
       else dict(row=none,detail='niet_van_toepassing') %}
   {% set physical_row = proof.row %}
-  {% set desired = (current|as_function)(hw,now_s,physical=true) if enabled and not paused else none %}
+  {% set decision = (current|as_function)(hw,now_s,physical=true,check_wait=true) if enabled and not paused else none %}
+  {% set desired = decision if decision is number else none %}
   {% set request = states(hw.writer_number)|float(none) %}
   {% set dispatch = (dispatch_status|as_function)(hw,now_s) %}
   {% set soc = states('sensor.vp_soc')|float(none) %}
@@ -1440,6 +1550,7 @@
   {% set reason = 'regelaar_nul' %}
   {% if not enabled %}{% set reason = 'uitgeschakeld' %}
   {% elif paused %}{% set reason = 'wachten_op_herstel' %}
+  {% elif decision == 'wacht_op_huisplan' %}{% set reason = decision %}
   {% elif desired is not number and p1_reason != 'ok' %}{% set reason = 'meetgegevens_of_veiligheidscontrole' %}
   {% elif mode == 'Automatisch' and physical_row is none and desired == 0 %}{% set reason = 'nul_na_opdracht' %}
   {% elif mode in ['Automatisch','Verkopen'] and physical_row is none %}{% set reason = 'geen_geldig_plan' %}

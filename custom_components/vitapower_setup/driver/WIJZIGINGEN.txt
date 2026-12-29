@@ -1,4 +1,4 @@
-VitaPower NL 0.6.24 voor Home Assistant
+VitaPower NL 0.6.26 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -13,6 +13,14 @@ Vaste versie: https://github.com/onsmam/HA-Alphaess-vitapower/tree/d5b985f36380d
 Uitgebracht onder Apache License 2.0. Zie LICENTIE-UPSTREAM.txt voor
 de volledige licentie en de auteursrechtvermeldingen. Deze licentie geldt
 ook voor de in deze map opgenomen Modbus-bibliotheek.
+
+Aanpassingen in 0.6.26
+- De driver koppelt de bevestigde huisontlading aan de actieve stand.
+  Een directe overstap van Automatisch of Ontladen naar NOM kan dan
+  hetzelfde of een lager vermogen gebruiken. Beide controles en de
+  controle van de registers blijven verplicht.
+- De eerste opdracht mag geen hoger vermogen vragen of van richting
+  wisselen. Een overdracht geeft geen toestemming voor netverkoop.
 
 Aanpassingen in 0.6.22
 - De handmatige stand NOM volgt de huisvraag en het gemeten overschot.

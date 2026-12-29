@@ -684,6 +684,60 @@ def _continued_sale(ctrl, grant, current, power, row, op, low, soc, base):
     return -watts, target
 
 
+@dataclass(frozen=True)
+class HouseGrant:
+    """Provenance of one ACK. Only mode, since and watts leave the driver."""
+
+    mode: str
+    since: float
+    context: tuple
+    policy: tuple
+
+
+def _house_candidate(ctrl, mode, row, op, current):
+    """Optional evidence for a later edge. Missing data disables only the shortcut."""
+    if (mode not in ("Automatisch", "Ontladen", "NOM") or not current or len(current) < 4
+            or op.get("active") is not False or op.get("recovery_w") != 0
+            or op.get("sale_hold") or op.get("kind") == "sell" or op.get("ev_limit_w") is not None):
+        return None
+    if mode == "Automatisch" and (not row or row.get("lookahead") is not True or row["power_w"] >= 0):
+        return None
+    watch = op.get("discharge_watch")
+    if watch is not None and (not isinstance(watch, Mapping) or watch.get("status") not in ("ok","idle")
+                              or watch.get("held_floor_pct") is not None or watch.get("fault")):
+        return None
+    policy = ctrl.hass.states.get("input_select.vp_netverkoop")
+    if not policy or policy.state not in ("Uit","Alleen met knop") or policy.attributes.get("restored"):
+        return None
+    try:
+        selected = state(ctrl.hass, "input_select.vp_mode")
+        since = timestamp(selected.last_changed)
+        if not 0 < since <= time() or selected.state != mode:
+            return None
+        return HouseGrant(mode, since, current[1:4], (policy.state, timestamp(policy.last_changed)))
+    except HomeAssistantError:
+        return None
+
+
+def _house_entry(ctrl, edge, power, target, grid, captured, oldest, now, wall):
+    """A first NOM discharge may only continue the exact live, settled house grant."""
+    bus = ctrl.device.modbus_unit
+    prior = getattr(bus, "house_grant", None)
+    new = getattr(ctrl, "_house_candidate", None)
+    if not (isinstance(edge, Mapping) and prior and new
+            and prior.mode in ("Automatisch", "Ontladen") and new.mode == "NOM"
+            and prior.context == new.context and prior.policy == new.policy
+            and edge.get("from_mode") == prior.mode and edge.get("from_ts") == prior.since
+            and edge.get("to_mode") == new.mode and edge.get("to_ts") == new.since
+            and 0 < prior.since < new.since and 0 <= wall - new.since < 5
+            and power <= -50 and bus.last_ack_power <= -50 and grid >= 0
+            and bus.last_ack_command.target_soc == target
+            and abs(ctrl.device.inverter.ac_power + bus.last_ack_power) <= 45
+            and min(captured, oldest, now-(wall-new.since)) >= bus.power_since + 3.2):
+        return False
+    return True
+
+
 def observe_nom_match(bus, captured, ac):
     """Anchor a continuous run of physical AC matching this exact NOM grant."""
     if (type(bus.last_ack_power) is not int or bus.nom_mode_since is None
@@ -696,7 +750,7 @@ def observe_nom_match(bus, captured, ac):
     bus.nom_last_ac = captured
 
 
-def _nom_limit(ctrl, power, base, target, ceiling):
+def _nom_limit(ctrl, power, base, target, ceiling, edge=None):
     """Rebuild the net balance at both permits, independent of any plan or sale."""
     dev = ctrl.device
     bus = dev.modbus_unit
@@ -715,13 +769,19 @@ def _nom_limit(ctrl, power, base, target, ceiling):
             and bus.last_seen is not None
             and 0 <= now - bus.last_seen[0] < bus.last_ack_command.duration,
             "unconfirmed NOM command")
-    if not (bus.nom_mode_since is not None
-            and bus.nom_mode_since == state(ctrl.hass, "input_select.vp_mode").last_changed
-            and finite(bus.power_since) and 0 <= bus.power_since <= now
+    if not (finite(bus.power_since) and 0 <= bus.power_since <= now
             and finite(captured) and 0 <= now - captured <= 2.5
             and all(0 <= age <= 2.5 and abs(now - captured - age) <= 2 for age in p1_ages)):
         raise CeasePower("nom")
     oldest_p1 = now - max(p1_ages)
+    entering = (bus.nom_mode_since is None
+                or bus.nom_mode_since != state(ctrl.hass, "input_select.vp_mode").last_changed)
+    if entering:
+        if not _house_entry(ctrl, edge, power, target, base-ac, captured, oldest_p1, now, wall):
+            raise CeasePower("nom")
+        # Both permits must independently verify the old ACK. Re-reading
+        # inactive or different registers invalidates it under the I/O lock.
+        ceiling = min(ceiling, -previous)
     pair_at = min(captured, oldest_p1)
     # A full poll can publish new AC before the coordinator snapshot has
     # its timestamp. Never move the physical anchor backwards in that gap.
@@ -754,7 +814,7 @@ def _nom_limit(ctrl, power, base, target, ceiling):
             ceiling = min(ceiling, limit)
     room = -base - 25 if power > 0 else base
     watts = floor(min(abs(power), room, ceiling) / 10) * 10
-    if watts < (50 if previous == 0 else 10):
+    if watts < (50 if entering or previous == 0 else 10):
         raise CeasePower("nom")
     if watts < abs(power):
         return NomLimit(watts if power > 0 else -watts, target)
@@ -762,6 +822,7 @@ def _nom_limit(ctrl, power, base, target, ceiling):
 
 
 def permit(ctrl, power):
+    ctrl._house_candidate = None
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     runtime = mapping(ctrl.entry.runtime_data).get("driver")
     link = mapping(ctrl.entry.data.get("driver"))
@@ -892,11 +953,13 @@ def permit(ctrl, power):
         return value(h, hw[key], 50000, 16, "W") if hw.get(key) else profile.ceiling_w
     extra_in, extra_out = optional("charge_ac_limit"), optional("discharge_ac_limit")
     require(min(extra_in, extra_out) >= 0, "invalid AC limits")
+    if power <= -50:
+        ctrl._house_candidate = _house_candidate(ctrl, mode, row, op, current)
     if mode == "NOM":
         ceiling = (min(caps.charge_w, extra_in, b.max_charge_power, line, budget - base)
                    if power > 0 else
                    min(caps.discharge_w, extra_out, b.max_discharge_power, line, budget + base))
-        return _nom_limit(ctrl, power, base, high if power > 0 else low, ceiling)
+        return _nom_limit(ctrl, power, base, high if power > 0 else low, ceiling, op.get("house_transition"))
     if recheck_charge:
         # P1 identity and consistency were checked above. A stale or still
         # ramping AC sample must not inflate the calculated grid headroom.

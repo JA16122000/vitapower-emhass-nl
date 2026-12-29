@@ -64,6 +64,8 @@ class Panel:
         self.sale_confirmed_at = None
         self.return_to_auto_ts = None
         self.nom_return_from_ts = None
+        self._house_edge = None
+        self._house_seen = 0
         self._probe_edge = self._probe_sample = None
         self.closed = False
 
@@ -675,36 +677,91 @@ class Panel:
                 self._probe_sample = dict(changed=changed, sampled_at=now, live=live)
         return dict(request=request, transition=self._probe_sample)
 
+    def _house_transition(self, now, v, attrs, writer):
+        """A short-lived selector observation, never a power request or permission."""
+        if self._house_edge is None:
+            return None
+        session, edge = self._house_edge
+        selector = self.entity(MODE)
+        release = self.entity("input_text.vp_release_session")
+        ack = v.get("ack")
+        # A selector can predate Core startup. The ACK and the actual transfer
+        # must belong to this session even if Automatic was already selected.
+        started = stamp(session)
+        if (not 0 <= now-edge["to_ts"] < 5 or not 0 < started <= edge["to_ts"]
+                or selector is None or selector.state != edge["to_mode"]
+                or selector.last_changed.timestamp() != edge["to_ts"]
+                or self.value("input_text.vp_plan_session") != session
+                or release is None or release.state != session
+                or not started <= release.last_changed.timestamp() <= edge["to_ts"]
+                or not v["healthy"] or self.job is not None or attrs["nom_block"]
+                or attrs["recovery_w"] or v["soc"] <= v["minimum"]
+                or self.value("input_boolean.vp_control_enabled") != "on"
+                or self.value("input_boolean.vp_control_paused") != "off"
+                or self.value("input_boolean.vp_calibration_hold") != "off"
+                or self.value("input_boolean.vp_remote_owned") != "on"
+                or self.value(self.hw.get("remote_active")) != "on"
+                or not self.hw.get("remote_option")
+                or self.value(self.hw.get("writer_select")) != self.hw["remote_option"]
+                or self.value("binary_sensor.vp_netverkoop_vrijgegeven") != "off"
+                or not numeric(ack) or not -3680 <= ack <= -50
+                or writer is None or number(writer.state) != ack
+                or not all(numeric(v.get(k)) for k in ("tc", "ta", "tg", "ac"))
+                or not release.last_changed.timestamp() <= v["tc"] <= now <= v["tc"]+8
+                or not started <= min(v["ta"], v["tg"]) <= max(v["ta"], v["tg"]) <= now
+                or now-min(v["ta"], v["tg"]) > 2.5 or abs(v["ta"]-v["tg"]) > 2
+                or abs(v["ac"]+ack) > 45):
+            self._house_edge = None
+            return None
+        return edge.copy()
+
     @callback
     def on_mode_change(self, event):
-        """Report a direct NOM exit in the event loop, before the next clock tick."""
+        """Report direct NOM transitions in the event loop before the next clock tick."""
         if not self.closed:
             try:
                 self._observe_edge(event)
             except Exception:
                 self._probe_edge = self._probe_sample = None
-        if self.closed or self.job or self.lock.locked():
-            return
         old = event.data.get("old_state")
         new = event.data.get("new_state")
-        if new is not None and old is not None and new.state == old.state:
+        if (new is not None and old is not None and new.state == old.state
+                and not old.attributes.get("restored") and not new.attributes.get("restored")):
             return  # Attribute updates cannot renew the handover.
+        refresh = self._house_edge is not None
+        self._house_edge = None
+        if self.closed:
+            return
+        if self.job or self.lock.locked():
+            # An edge observed while another operation owned the panel cannot
+            # be replayed as a new transfer after that operation ends.
+            if new is not None and self.entity(MODE) is new:
+                self._house_seen = max(self._house_seen, new.last_changed.timestamp())
+            return
         now = time()
         if self.nom_return_from_ts is not None:
             self.nom_return_from_ts = self.return_to_auto_ts = None
+            refresh = True
+        if (old is not None and new is not None and not old.attributes.get("restored")
+                and ((old.state in ("Automatisch", "Ontladen") and new.state == "NOM")
+                     or (old.state == "NOM" and new.state == "Automatisch"))
+                and self.entity(MODE) is new):
+            began = old.last_changed.timestamp()
+            changed = new.last_changed.timestamp()
+            if 0 < began < changed and 0 <= now-changed < 5:
+                # The existing return markers are for neutralising an owned
+                # dispatch. They do not depend on the optional house edge.
+                if new.state == "Automatisch":
+                    self.nom_return_from_ts, self.return_to_auto_ts = began, changed
+                if changed > self._house_seen:
+                    self._house_seen = changed
+                    if self.recovery.started is None:
+                        self._house_edge = (self.value("input_text.vp_plan_session"),
+                                            dict(from_mode=old.state, from_ts=began,
+                                                 to_mode=new.state, to_ts=changed))
+                refresh = True
+        if refresh:
             self.publish(now, self.snapshot(now))
-        if (old is None or old.state != "NOM" or old.attributes.get("restored")
-                or new is None or new.state != "Automatisch" or self.entity(MODE) is not new):
-            return
-        began = old.last_changed.timestamp()
-        changed = new.last_changed.timestamp()
-        if not (0 < began < changed and 0 <= now-changed < 5):
-            return
-        # Only identify the two selector states. The controller and NL driver
-        # independently verify that an owned zero is still admissible.
-        v = self.snapshot(now)
-        self.nom_return_from_ts, self.return_to_auto_ts = began, changed
-        self.publish(now, v)
 
     def publish(self, now, v):
         if self.closed:
@@ -806,6 +863,7 @@ class Panel:
                     or self.value(self.hw.get("writer_select")) != self.hw["remote_option"]):
                 self.nom_return_from_ts = self.return_to_auto_ts = None
         a.update(return_to_auto_ts=self.return_to_auto_ts, nom_return_from_ts=self.nom_return_from_ts)
+        a["house_transition"] = self._house_transition(now, v, a, device)
         if self.ev:
             a.update(ev_enabled=True, ev_limit_w=ev_limit, ev_reason=ev_reason)
             if ev_hold:

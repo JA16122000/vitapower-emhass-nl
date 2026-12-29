@@ -913,6 +913,138 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         attrs = self.report.call_args.args[1]
         return attrs["nom_return_from_ts"], attrs["return_to_auto_ts"]
 
+    def house_event(self, previous="Automatisch", current="NOM"):
+        event = self.probe_event(previous)
+        self.mode = event.data["new_state"].state = current
+        self.entities["number.linked"].state = "-630"
+        self.v.update(ack=-630, ac=632, grid=0, tc=self.t-1, ta=self.t-.4, tg=self.t-.5)
+        release = "input_text.vp_release_session"
+        self.entities[release] = types.SimpleNamespace(state=self.states[release], attributes={},
+            last_changed=datetime.fromtimestamp(self.t-50, UTC))
+        return event
+
+    def house_marker(self):
+        return self.report.call_args.args[1]["house_transition"]
+
+    def test_house_transition_immediate_on_direct_edges_only(self):
+        for previous, current in (("Automatisch", "NOM"), ("Ontladen", "NOM"), ("NOM", "Automatisch")):
+            with self.subTest(previous=previous, current=current):
+                event = self.house_event(previous, current)
+                self.report.reset_mock()
+                self.p.on_mode_change(event)
+                self.report.assert_called_once()
+                self.assertEqual(self.house_marker(), dict(from_mode=previous, from_ts=self.t-30,
+                                                           to_mode=current, to_ts=self.t-.2))
+                if current == "Automatisch":
+                    self.assertEqual(self.nom_markers(), (self.t-30, self.t-.2))
+                else:
+                    self.assertEqual(self.nom_markers(), (None, None))
+                self.t += 10
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_house_transition_uses_live_grant_even_when_auto_predates_boot(self):
+        event = self.house_event()
+        event.data["old_state"].last_changed = datetime.fromtimestamp(self.t-3600, UTC)
+        self.p.on_mode_change(event)
+        self.assertEqual(self.house_marker()["from_ts"], self.t-3600)
+        self.t += 1
+        event = self.house_event()
+        self.entities["input_text.vp_release_session"].last_changed = datetime.fromtimestamp(self.t-.1, UTC)
+        self.p.on_mode_change(event)
+        self.assertIsNone(self.house_marker())
+
+    async def test_house_transition_cannot_be_extended_by_an_update_or_a_replay(self):
+        event = self.house_event()
+        self.p.on_mode_change(event)
+        first = self.house_marker()
+        self.assertIsNotNone(first)
+        self.t += 4.7
+        self.v.update(ta=self.t, tg=self.t, tc=self.t)
+        new = event.data["new_state"]
+        self.p.on_mode_change(types.SimpleNamespace(data=dict(old_state=new, new_state=new)))
+        await self.p.tick(None)
+        self.assertEqual(self.house_marker(), first)
+        self.t = first["to_ts"] + 5
+        await self.p.tick(None)
+        self.assertIsNone(self.house_marker())
+        self.p.on_mode_change(event)
+        self.assertIsNone(self.house_marker())
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_house_transition_lost_authority_is_final(self):
+        for key, bad in (("input_boolean.vp_remote_owned", "off"), ("binary_sensor.remote_active", "off"),
+                         ("input_boolean.vp_control_enabled", "off"), ("input_boolean.vp_control_paused", "on"),
+                         ("input_boolean.vp_calibration_hold", "on"), ("sensor.vp_p1_status", "unknown"),
+                         ("binary_sensor.vp_netverkoop_vrijgegeven", "on"), ("select.linked", "auto"),
+                         ("input_text.vp_plan_session", iso(self.t-10))):
+            with self.subTest(key=key):
+                event = self.house_event()
+                self.p.on_mode_change(event)
+                self.assertIsNotNone(self.house_marker())
+                good, self.states[key] = self.states[key], bad
+                await self.p.tick(None)
+                self.assertIsNone(self.house_marker())
+                self.states[key] = good
+                await self.p.tick(None)
+                self.assertIsNone(self.house_marker())
+                self.p.on_mode_change(event)
+                self.assertIsNone(self.house_marker())
+                self.t += 1
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_house_transition_requires_healthy_matched_discharge(self):
+        for patch_ in (dict(healthy=False), dict(soc=15), dict(ack=None), dict(ack=0),
+                       dict(ack=-640), dict(ack=630), dict(ac=584), dict(tc=NOW-9),
+                       dict(ta=NOW-3), dict(tg=NOW-2.49), dict(ta=None)):
+            with self.subTest(patch_=patch_):
+                event = self.house_event()
+                self.v.update(patch_)
+                self.p.on_mode_change(event)
+                self.assertIsNone(self.house_marker())
+                self.v.update(healthy=True, soc=35)
+                self.t += .01
+        self.p.recovery.started = self.t-15
+        self.p.on_mode_change(self.house_event())
+        self.assertIsNone(self.house_marker())
+        self.t += 1
+        self.p.ev_status = lambda *args: (0, "Geblokkeerd")
+        self.p.on_mode_change(self.house_event())
+        self.assertIsNone(self.house_marker())
+
+    def test_house_transition_rejects_restored_missing_and_indirect_edges(self):
+        for previous in ("Stand-by", "Laden", "Verkopen", "unknown"):
+            self.p.on_mode_change(self.house_event(previous))
+        event = self.house_event()
+        event.data["old_state"].attributes["restored"] = True
+        self.p.on_mode_change(event)
+        event = self.house_event()
+        event.data["new_state"].attributes["restored"] = True
+        self.p.on_mode_change(event)
+        self.p.on_mode_change(self.house_event("NOM", "Ontladen"))
+        first = self.house_event()
+        self.house_event()
+        self.p.on_mode_change(first)
+        self.report.assert_not_called()
+        self.p.on_mode_change(self.house_event())
+        self.assertIsNotNone(self.house_marker())
+        self.p.on_mode_change(types.SimpleNamespace(data={"old_state":None, "new_state":None}))
+        self.assertIsNone(self.house_marker())
+
+    async def test_house_transition_may_not_outlive_or_restore_an_operation(self):
+        event = self.house_event()
+        async with self.p.lock:
+            self.p.on_mode_change(event)
+        self.report.assert_not_called()
+        self.p.on_mode_change(event)
+        self.assertIsNone(self.house_marker())
+        self.t += 1
+        self.p.on_mode_change(self.house_event())
+        self.assertIsNotNone(self.house_marker())
+        await self.call(kind="charge", source="mixed", minutes=1)
+        self.assertIsNone(self.house_marker())
+        self.assertTrue(self.report.call_args.args[1]["active"])
+        self.assertEqual(self.mode, "Laden")
+
     async def test_nom_exit_publishes_immediately_and_expires_from_event_not_heartbeat(self):
         event = self.nom_exit_event()
         expected = (self.t-30.375, self.t-.125)

@@ -235,6 +235,7 @@ class ManagedBus(ReadOnlyBus):
         self.last_ack_ms=None
         self.last_ack_handover=False
         self.last_ack_nom_limited=False
+        self.house_grant = None
         self.power_since=None
         self.nom_mode_since=None
         self.nom_return_at=None
@@ -244,6 +245,18 @@ class ManagedBus(ReadOnlyBus):
         self.shortened_dispatches=0
         self.submit_step=None
         self.dispatch_trace = DispatchTrace()
+
+    def house_dispatch(self):
+        """Publish only a live, owned, acknowledged house discharge, never a request."""
+        grant = self.house_grant
+        if (not grant or self._closed or self.pending is not None or self.owned is None
+                or self.last_ack_command is None or self.last_seen is None or self.last_ack_power is None
+                or self.last_ack_power > -50 or self.controller.mode != "on"
+                or self.controller._release_pending or self.controller._stopping
+                or self.controller.device.dispatch_command != self.last_ack_command
+                or not 0 <= monotonic() - self.last_seen[0] < self.last_ack_command.duration):
+            return None
+        return dict(mode=grant.mode, since=grant.since, watts=self.last_ack_power)
 
     def report(self, report, previous, identity_at):
         """Follow every AC poll during NOM, including ramps, without extra reads."""
@@ -345,10 +358,12 @@ class ManagedBus(ReadOnlyBus):
                 require(not self._closed, 'link closed')
                 if current[0]!=0 and current!=self.owned and current!=self.pending:
                     self.owned=self.pending=None
+                    self.house_grant = None
                     self.nom_mode_since = self.nom_return_at = None
                     self.nom_match_at = self.nom_last_ac = None
                     raise HomeAssistantError('VitaPower: another dispatch is active')
                 if command is None:
+                    self.house_grant = None
                     if current[0]!=0:
                         self.dispatch_writes += 1
                         self.submit_step = "release_write"
@@ -387,6 +402,7 @@ class ManagedBus(ReadOnlyBus):
                     # A previously accepted grant may have ended while waiting
                     # on the bus. It is no longer proof of an ongoing transfer.
                     self.owned = None
+                    self.house_grant = None
                     self.last_ack_power = None
                     self.last_ack_command = None
                     self.power_since = None
@@ -432,6 +448,7 @@ class ManagedBus(ReadOnlyBus):
                 # Bind the zero to the selected mode *before* yielding to I/O.
                 # A mode change while the write is in flight needs a new zero.
                 mode = ctrl.hass.states.get("input_select.vp_mode")
+                house = ctrl._house_candidate if command.power >= 50 else None
                 nom_mode = mode.last_changed if mode and mode.state == "NOM" else None
                 returning = ctrl._nom_return_at if not command.power and mode and mode.state == "Automatisch" else None
                 if returning is not None:
@@ -463,12 +480,14 @@ class ManagedBus(ReadOnlyBus):
                 self.accepted+=1
                 self.shortened_dispatches += int(shortened)
                 self.last_ack_command = command
+                self.house_grant = house if ctrl.hass.states.get("input_select.vp_mode") is mode else None
                 self.last_ack_ms=round((monotonic()-start)*1000,1)
                 self.last_ack_power=-command.power
                 self.last_ack_handover = handover
                 self.last_ack_nom_limited = nom_limited
                 outcome = "accepted"
             except BaseException as error:
+                self.house_grant = None
                 if isinstance(error, CeasePower):
                     outcome = {"soc": "soc_stop", "ev": "ev_stop", "nom": "nom_stop"}.get(str(error), "plan_stop")
                 else:

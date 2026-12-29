@@ -1,23 +1,22 @@
 # VitaPower bijwerken
 
-## Van 0.6.24 naar 0.6.25
+## Van 0.6.24 of 0.6.25 naar 0.6.26
 
 **Alleen uitlezen?** Maak een back-up, werk VitaPower bij via HACS en herstart Home Assistant als daarom wordt gevraagd. Controleer of de metingen weer binnenkomen.
 
-**Gebruik je de lokale regeling?** HACS werkt de integratie bij. Voor de snellere regeling moet je ook de twee sjablonen en de twee YAML-pakketten samen bijwerken.
+**Gebruik je de lokale regeling?** HACS werkt de integratie en de ingebouwde driver bij. De regelbestanden beheer je zelf.
 
 1. Maak een volledige back-up en controleer of die beschikbaar is. Zet de fysieke sturing uit. Controleer of de omvormer de externe sturing heeft vrijgegeven. Een terugmelding van 0 W alleen is onvoldoende.
-2. Werk VitaPower via HACS bij naar 0.6.25. Pak **Home-Assistant-installatie.zip** van [uitgave v0.6.25](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.25) uit in een aparte map.
-3. Vergelijk de vier onderstaande bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer `vitapower/meters.yaml` en `vitapower/hardware.yaml` staan.
+2. Werk VitaPower via HACS bij naar 0.6.26. Pak **Home-Assistant-installatie.zip** van [uitgave v0.6.26](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.26) uit in een aparte map.
+3. Vergelijk de benodigde bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer `vitapower/meters.yaml` en `vitapower/hardware.yaml` staan.
 
    - `custom_templates/vitapower_control.jinja`
-   - `custom_templates/vp_meter.jinja`
    - `packages/vitapower_control.yaml`
-   - `packages/vitapower_meters.yaml`
+   - Alleen als je de meetbestanden van 0.6.25 nog niet hebt overgenomen, werk je ook `custom_templates/vp_meter.jinja` en `packages/vitapower_meters.yaml` bij.
 
 4. Controleer de configuratie en herstart Home Assistant. Controleer de installatiestatus, de P1- en accumetingen, het kwartierplan en je ingestelde grenzen. Schakel de fysieke sturing pas weer in als alles klopt. Vergelijk daarna de gevraagde en bevestigde vermogens met het gemeten accuvermogen.
 
-**Kom je van een oudere versie dan 0.6.24?** Volg eerst de overstap hieronder. Gebruik daarbij meteen de integratie en alle bijbehorende bestanden van 0.6.25.
+**Kom je van een oudere versie dan 0.6.24?** Volg eerst de overstap hieronder. Gebruik daarbij meteen de integratie en alle bijbehorende bestanden van 0.6.26.
 
 ## Overstappen naar 0.6.24
 
