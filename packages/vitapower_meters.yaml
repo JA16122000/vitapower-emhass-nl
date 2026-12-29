@@ -18,11 +18,48 @@ template:
           {% from 'vp_meter.jinja' import p1_source_loss %}
           {{ states('sensor.vp_p1_status') == 'ok' and (p1_source_loss|as_function)() }}
       - trigger: template
+        id: power_step
         value_template: >-
           {% from 'vp_meter.jinja' import p1_load_step %}
           {{ states('input_select.vp_mode') == 'Automatisch'
              and states('sensor.vp_confirmed_setpoint')|float(0) > 0
              and (p1_load_step|as_function)(as_timestamp(now())) }}
+      # In beide richtingen, alleen bij drie nieuwe bronmeldingen binnen
+      # 50 ms. Trager gepubliceerde sets volgen de normale secondeklok.
+      - trigger: template
+        id: power_step
+        value_template: >-
+          {% from 'vp_meter.jinja' import p1_change, p1_load_step %}
+          {% set mode = states('input_select.vp_mode') %}
+          {% set t = as_timestamp(now()) %}
+          {{ mode in ['Automatisch','Laden','Ontladen','NOM','Verkopen']
+             and states('input_boolean.vp_control_enabled') == 'on'
+             and states('input_boolean.vp_control_paused') == 'off'
+             and states('sensor.vp_p1_status') == 'ok'
+             and (p1_change|as_function)(t)
+             and not (mode == 'Automatisch' and states('sensor.vp_confirmed_setpoint')|float(0) > 0
+                      and (p1_load_step|as_function)(t)) }}
+      - trigger: template
+        id: nom_feedback
+        value_template: >-
+          {% from 'vp_meter.jinja' import nom_feedback %}
+          {{ states('input_select.vp_mode') == 'NOM' and states('input_boolean.vp_control_enabled') == 'on'
+             and states('input_boolean.vp_control_paused') == 'off' and states('sensor.vp_p1_status') == 'ok'
+             and (nom_feedback|as_function)(as_timestamp(now())) }}
+      # Een terugmelding of overgang over de AC-tolerantie kan vóór de
+      # secondeklok binnenkomen. Neem alleen de meetset over. Dit levert
+      # geen regulation_frame op en geeft geen opdracht aan de accu.
+      - trigger: template
+        id: auto_feedback
+        value_template: >-
+          {% from 'vp_meter.jinja' import nom_feedback %}
+          {{ states('input_select.vp_mode') == 'Automatisch'
+             and states('input_boolean.vp_control_enabled') == 'on'
+             and states('input_boolean.vp_control_paused') == 'off'
+             and states('input_boolean.vp_remote_owned') == 'on'
+             and states('sensor.vp_p1_status') == 'ok'
+             and states('sensor.vp_confirmed_setpoint')|float(1) <= 0
+             and (nom_feedback|as_function)(as_timestamp(now())) }}
     variables: !include ../vitapower/meters.yaml
     sensor:
       # Houd de drie P1-waarden bijeen. Publiceer de accustand pas na de
@@ -75,6 +112,7 @@ template:
           {{ (reading | as_function)(battery, 'power') }}
         attributes:
           source_entity: "{{ battery.entity }}"
+          source_polarity: "{{ battery.polarity }}"
           source_reported_ts: >-
             {% from 'vp_meter.jinja' import source_time %}
             {{ source_time(battery) }}
@@ -95,6 +133,7 @@ template:
           {{ (reading | as_function)(confirmed, 'power') }}
         attributes:
           source_entity: "{{ confirmed.entity }}"
+          source_polarity: "{{ confirmed.polarity }}"
           # Same report as the signed setpoint. A pre-edit target can still
           # arrive at the same power while a new target is being applied.
           dispatch_target_pct: "{{ state_attr(confirmed.entity, 'dispatch_target_pct') }}"
@@ -113,3 +152,12 @@ template:
           source_reported_ts: >-
             {% from 'vp_meter.jinja' import source_time %}
             {{ source_time(soc) }}
+          # Alleen bij een vermogenssprong. De laatste sensor koppelt de
+          # prikkel aan de zes bronmeldingen uit deze meetset.
+          regulation_frame: >-
+            {% if trigger is defined and trigger.id|default('') == 'power_step' %}
+              {% from 'vp_meter.jinja' import source_time %}
+              {{ [source_time(grid)|float(none),source_time(voltage)|float(none),
+                  source_time(current)|float(none),source_time(battery)|float(none),
+                  source_time(confirmed)|float(none),source_time(soc)|float(none)] }}
+            {% else %}{{ none }}{% endif %}

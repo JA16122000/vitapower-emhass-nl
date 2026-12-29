@@ -26,7 +26,7 @@
 {# Only wake the regular sampler on a complete NEW report after a fault.
    Never call update_entity or advance timestamps when the device is silent.
    The clock remains necessary for reports with unchanged state values. #}
-{% macro p1_retry(now_s, returns) -%}
+{% macro p1_retry(now_s, returns, max_spread=0.6) -%}
   {% set pending = namespace(stamps=[]) %}
   {% for eid in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current'] %}
     {% set src = state_attr(eid,'source_entity') %}
@@ -37,7 +37,7 @@
       {% set pending.stamps = pending.stamps + [stamp] %}
     {% endif %}
   {% endfor %}
-  {% do returns(pending.stamps|length == 3 and pending.stamps|max-pending.stamps|min <= 0.6) %}
+  {% do returns(pending.stamps|length == 3 and pending.stamps|max-pending.stamps|min <= max_spread) %}
 {%- endmacro %}
 
 {# Wake on complete source loss even before the next clock tick. A partial
@@ -53,11 +53,115 @@
   {% do returns(missing.count == 3) %}
 {%- endmacro %}
 
-{% macro p1_load_step(now_s, returns) -%}
+{# A large remaining error may be nearly constant. Wake the existing guarded
+   script on the first *complete* new P1 set where both clocks have crossed
+   the observation boundary. This only schedules a fresh calculation. #}
+{% macro first_ready_pair(now_s, ack, w, returns) -%}
+  {% set mode = states('input_select.vp_mode') %}
+  {% set anchor = none %}
+  {% if mode == 'Automatisch' and ack == 0 and w >= 100 %}
+    {% set idle = states['binary_sensor.vp_idle_import'] %}
+    {% if idle is not none and idle.state == 'on' and not idle.attributes.get('restored',false) %}
+      {% set anchor = as_timestamp(idle.last_changed,0) %}
+    {% endif %}
+  {% elif mode == 'Automatisch' and ack <= -50 %}
+    {% set track = states['sensor.vp_peak_tracking'] %}
+    {% if track is not none and track.state|float(none) == -ack and not track.attributes.get('restored',false) %}
+      {% set anchor = as_timestamp(track.last_changed,0) %}
+    {% endif %}
+  {% elif mode == 'NOM' and ack != 0 %}
+    {% set proof = state_attr('sensor.vp_p1_status','nom_tracking') %}
+    {% if proof is mapping and proof.get('watts') == ack and proof.get('first') is number %}
+      {% set anchor = proof.get('anchor') %}
+    {% endif %}
+  {% endif %}
+  {% if anchor is not number or anchor <= 0 or not 3.2 <= now_s-anchor <= 6
+        or states('input_boolean.vp_remote_owned') != 'on'
+        or states('binary_sensor.vp_dispatch_confirmed') != 'on' %}
+    {% do returns(false) %}
+  {% else %}
+    {% set bound = anchor + 3.2 %}
+    {% set pair = namespace(old=[],new=[]) %}
+    {% for id in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current','sensor.vp_battery_power'] %}
+      {% set src = state_attr(id,'source_entity') %}
+      {% set item = states[src] if src is string and src.startswith('sensor.') else none %}
+      {% set fresh = as_timestamp(item.last_reported,0) if item is not none and is_number(item.state)
+           and not item.attributes.get('restored',false) else 0 %}
+      {% set pair.old = pair.old + [state_attr(id,'source_reported_ts')|float(0)] %}
+      {% set pair.new = pair.new + [fresh] %}
+    {% endfor %}
+    {% do returns(0 < pair.old|min < bound <= pair.new|min
+          and pair.new|max <= now_s and now_s-pair.new|min <= 2.5
+          and pair.new|max-pair.new|min <= 2) %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro p1_change(now_s, returns, charging_only=false) -%}
   {% set eid = 'sensor.vp_grid_power' %}
   {% set src = state_attr(eid,'source_entity') %}
   {% set old = states(eid)|float(none) %}
   {% set w = (reading|as_function)(dict(entity=src,polarity=state_attr(eid,'source_polarity')), 'power')
         if src is string and src.startswith('sensor.') else none %}
-  {% do returns(old is number and w is number and w-old >= 500 and (p1_retry|as_function)(now_s)) %}
+  {# A small first rise from balance can precede the complete load within
+     the same second. Let the clock coalesce it instead of starting another
+     inverter settling interval. Never delay the existing charge trim. #}
+  {% set ack = states('sensor.vp_confirmed_setpoint')|float(0) %}
+  {% set jump = old is number and w is number and (w-old >= 500 if charging_only else
+        ((w-old)|abs >= 100 and (w|abs >= 500 or old|abs >= 100 or w*ack > 0))) %}
+  {% do returns((jump or (not charging_only and old is number and w is number and w|abs >= 100
+        and is_number(states('sensor.vp_confirmed_setpoint'))
+        and (first_ready_pair|as_function)(now_s,ack,w)))
+        and (p1_retry|as_function)(now_s,max_spread=0.6 if charging_only else 0.05)) %}
+{%- endmacro %}
+
+{% macro p1_load_step(now_s, returns) -%}
+  {% do returns((p1_change|as_function)(now_s,charging_only=true)) %}
+{%- endmacro %}
+
+{# Capture the actual readback and entry into / exit from the NOM band.
+   This trigger only copies data. It cannot dispatch or advance P1. #}
+{% macro nom_feedback(now_s, returns) -%}
+  {% set prev = states('sensor.vp_confirmed_setpoint')|float(none) %}
+  {% set old_ac = states('sensor.vp_battery_power')|float(none) %}
+  {% set data = namespace(ok=prev is number and old_ac is number, watts=[]) %}
+  {% for id in ['sensor.vp_confirmed_setpoint','sensor.vp_battery_power'] %}
+    {% set src = state_attr(id,'source_entity') %}
+    {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
+    {% set at = as_timestamp(raw.last_reported,0) if raw is not none else 0 %}
+    {% set value = (reading|as_function)(dict(entity=src,polarity=state_attr(id,'source_polarity')),'power')
+          if raw is not none else none %}
+    {% set data.ok = data.ok and value is number and 0 <= now_s-at <= (8 if loop.first else 2.5)
+          and at >= state_attr(id,'source_reported_ts')|float(0) %}
+    {% set data.watts = data.watts + [value] %}
+  {% endfor %}
+  {% set edge = data.ok and (prev != data.watts[0]
+        or ((old_ac+prev)|abs <= 45) != ((data.watts[1]+prev)|abs <= 45)) %}
+  {% for id in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current'] if edge %}
+    {% set src = state_attr(id,'source_entity') %}
+    {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
+    {% set data.ok = data.ok and raw is not none and not raw.attributes.get('restored',false)
+          and is_number(raw.state) and as_timestamp(raw.last_reported,0) == state_attr(id,'source_reported_ts') %}
+  {% endfor %}
+  {% do returns(edge and data.ok) %}
+{%- endmacro %}
+
+{# A wake-up identifies one sample, never a power command. Skip the extra
+   evaluation if publication is incomplete or a newer sample has arrived.
+   The regular clock and all source loss / recovery paths remain independent. #}
+{% macro frame_ready(frame, now_s, returns) -%}
+  {% set ids = ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current',
+                'sensor.vp_battery_power','sensor.vp_confirmed_setpoint','sensor.vp_soc'] %}
+  {% set check = namespace(ok=frame is sequence and frame is not string and frame is not mapping and frame|length == ids|length) %}
+  {% for id in ids if check.ok %}
+    {% set st = states[id] %}
+    {% set src = state_attr(id,'source_entity') %}
+    {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
+    {% set t = frame[loop.index0] %}
+    {% set check.ok = t is number and 0 < t <= now_s and st is not none and raw is not none
+          and not st.attributes.get('restored',false) and not raw.attributes.get('restored',false)
+          and is_number(st.state) and is_number(raw.state)
+          and t == st.attributes.get('source_reported_ts') and t == as_timestamp(raw.last_reported,0) %}
+  {% endfor %}
+  {% do returns(check.ok and 0 <= now_s-frame[:3]|min <= 2.5 and frame[:3]|max-frame[:3]|min <= 0.05
+        and now_s-frame[3] <= 2.5 and now_s-frame[4] <= 8 and now_s-frame[5] <= 16) %}
 {%- endmacro %}

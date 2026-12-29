@@ -2,7 +2,9 @@
 
 import math
 import unittest
+from datetime import datetime, timezone
 
+import test_control
 from test_control import as_function, control_template
 
 
@@ -93,6 +95,182 @@ def simulate(module, clocks, *, tracking=True, interlocks=False, shutdown=False,
                 cmd, sent, since = desired, t, None
         requests.append(cmd)
     return rows
+
+
+class NomTimingTest(unittest.TestCase):
+    """Synthetic request times, not measurements of HA, Modbus or the inverter."""
+
+    def setUp(self):
+        f = self.fixture = test_control.CommissioningTest()
+        f.setUp()
+        f.prepare_nom()
+        f.states["input_number.vp_discharge_limit_w"].state = "2800"
+        self.p1 = [f.states["sensor.vp_" + key] for key in ("grid_power", "voltage", "grid_current")]
+        for item in self.p1:
+            f.add(item.attributes["source_entity"], 0, item.attributes["unit_of_measurement"])
+        env = test_control.control_environment(states=f.states, state_attr=f.states.attr)
+        self.wake = as_function(env.get_template("vp_meter.jinja").module.p1_change)
+
+    def replay(self, phase, *, fast, split=False, second=None):
+        # Deciseconds. A steady 240 W base, heater on at the first P1 report
+        # and off ten seconds later. Only the sampling strategy changes.
+        f = self.fixture
+        s = f.states
+        def dt(tick):
+            return datetime.fromtimestamp(f.now_s + tick / 10, timezone.utc)
+
+        writer = s[f.hw["writer_number"]]
+        ack = s["sensor.vp_confirmed_setpoint"]
+        status = s["sensor.vp_p1_status"]
+        writer.state = ack.state = "-240"
+        writer.last_changed = ack.last_changed = dt(-80)
+        status.attributes["nom_tracking"] = None
+        changes = [(-80, 240)]
+        for item, value in zip(self.p1, (0, 230, 0)):
+            item.state = str(value)
+            item.attributes["source_reported_ts"] = f.now_s - 1
+            raw = s[item.attributes["source_entity"]]
+            raw.state, raw.last_reported = str(value), dt(-10)
+
+        # Use actual delayed output in both meters, never future AC or
+        # assumed output equal to an unconfirmed request. AC polls every
+        # 900 ms. This deliberately simple plant has a fixed 2.3 s lag.
+        def physical(tick):
+            return next(w for at, w in reversed(changes) if at + 23 <= tick)
+
+        second = phase + 10 if second is None else second
+        frames = [phase, second, *range(phase + 20, phase + 101, 10)]
+        for tick in range(111):
+            now = f.now_s + tick / 10
+            early = False
+            if tick in frames:
+                # At the initial 240 W output these yield 369 W then
+                # 1512 W import, or just the full 1512 W in one report.
+                load_w = 609 if split and tick == phase else 1752
+                if tick >= phase + 100:
+                    load_w = 240
+                grid = load_w - physical(tick)
+                for i, (item, value) in enumerate(zip(self.p1, (grid, 230, abs(grid) / 230))):
+                    raw = s[item.attributes["source_entity"]]
+                    raw.state, raw.last_reported = str(value), dt(tick)
+                    if fast:
+                        early = self.wake(now)
+                        if i < 2:
+                            self.assertFalse(early, "A partial P1 report must not wake the writer")
+            if tick % 10 and not early:
+                continue
+            for item in self.p1:
+                raw = s[item.attributes["source_entity"]]
+                item.state = raw.state
+                item.attributes["source_reported_ts"] = raw.last_reported.timestamp()
+            sent, previous = changes[-1]
+            # Synthetic readback after 100 ms, refreshed by the ordinary
+            # dispatch poll every 4.5 s. The HA mirror changes on sampling.
+            ac_tick = tick - tick % 9
+            ac = s["sensor.vp_battery_power"]
+            ac.state = str(physical(ac_tick))
+            ac.attributes["source_reported_ts"] = f.now_s + ac_tick / 10
+            if ack.state != writer.state:
+                self.assertGreaterEqual(tick, sent + 1)
+                ack.state, ack.last_changed = writer.state, dt(tick)
+            ack.attributes["source_reported_ts"] = f.now_s + max(sent + 1, tick - tick % 45) / 10
+            for item in (*self.p1, ac, ack, status, s["sensor.vp_bediening"]):
+                item.last_reported = dt(tick)
+            proof = f.nom_tracking(f.hw, now, status)
+            status.attributes["nom_tracking"] = proof
+            desired = f.current(f.hw, now, physical=True)
+            self.assertIsNotNone(desired)
+            if -desired == previous:
+                continue
+            self.assertTrue(f.permitted(f.hw, now, "NOM", None, desired, now, intent=f.manual_intent("NOM")))
+            self.assertLessEqual(desired, 0)
+            if -desired > previous:
+                meter_at = min(item.attributes["source_reported_ts"] for item in self.p1)
+                self.assertIsNotNone(proof)
+                self.assertEqual(float(ack.state), -previous)
+                self.assertLessEqual(abs(float(ac.state) - previous), 45)
+                self.assertGreater(meter_at, proof["first"])
+                self.assertGreaterEqual(min(meter_at, ac.attributes["source_reported_ts"]),
+                                        max(writer.last_changed, ack.last_changed).timestamp() + 3.2)
+            writer.state, writer.last_changed = str(desired), dt(tick)
+            changes.append((tick, -desired))
+        return changes[1:]
+
+    def test_nom_short_trim_does_not_restart_the_settling_guard(self):
+        setpoint = as_function(control_template().setpoint)
+        for sign in (-1, 1):
+            for extra, expected in ((10, 290), (20, 290), (40, 290), (49, 290), (50, 340),
+                                    (1498, 1780), (-10, 280), (-290, 0), (-1000, 0)):
+                fb = dict(previous=sign*290, accepted=sign*290, remote=True, meter_at=99,
+                          ac_at=99.5, ack_at=99, matched_at=95, command_at=89, accepted_at=90,
+                          nom_since=85, now_s=100)
+                grid = -sign*extra - (25 if sign == 1 else 0)
+                cmd = setpoint("nom", 0, grid, -sign*290, 230, abs(grid)/230,
+                                  3200, 3680, 3200, 16, 25, 60, 10, 100,
+                                  feedback=fb, inverter_volts=230)
+                self.assertEqual(cmd, sign*expected, (sign, extra))
+
+    def test_nom_persistent_small_residual_requires_both_clocks(self):
+        f = self.fixture
+        s, hw = f.states, f.hw
+        for sign in (-1, 1):
+            writer, ack = s[hw["writer_number"]], s["sensor.vp_confirmed_setpoint"]
+            status = s["sensor.vp_p1_status"]
+            dt = lambda t: datetime.fromtimestamp(f.now_s+t, timezone.utc)
+            writer.state = ack.state = str(sign*290)
+            writer.last_changed = ack.last_changed = dt(-8)
+            status.attributes["nom_tracking"] = None
+            def frame(t, extra=20, meter=None, ac=None):
+                now = f.now_s+t
+                for item in s.values():
+                    item.last_reported = dt(t)
+                grid = -sign*extra-(25 if sign == 1 else 0)
+                for name, value in (("grid_power", grid), ("voltage", 230), ("grid_current", abs(grid)/230),
+                                    ("battery_power", -sign*290), ("confirmed_setpoint", sign*290), ("soc", 55)):
+                    item = s["sensor.vp_"+name]
+                    item.state = str(value)
+                    stamp = dict(battery_power=ac, confirmed_setpoint=t, soc=t).get(name, meter)
+                    item.attributes["source_reported_ts"] = f.now_s + (t if stamp is None else stamp)
+                status.attributes["nom_tracking"] = f.nom_tracking(hw, now, status)
+                return f.current(hw, now, physical=True)
+            self.assertEqual(frame(-1, 0), sign*290)
+            self.assertEqual(frame(0), sign*290)
+            self.assertEqual(frame(1, 1498), sign*1780)
+            for t in range(2, 10):
+                self.assertEqual(frame(t), sign*290)
+            self.assertEqual(frame(10, meter=9), sign*290)
+            self.assertEqual(frame(10), sign*310)
+            self.assertEqual(frame(11, 0), sign*290)
+            self.assertEqual(frame(12), sign*290)
+            self.assertEqual(frame(15), sign*290)
+            self.assertEqual(frame(16), sign*290)
+            self.assertEqual(frame(17, -20), sign*270)
+
+    def test_nom_heater_edges_wake_after_the_complete_frame(self):
+        for phase in (1, 3, 6, 9):
+            with self.subTest(phase=phase):
+                self.assertEqual(self.replay(phase, fast=False), [(10, 1750), (110, 240)])
+                self.assertEqual(self.replay(phase, fast=True), [(phase, 1750), (100 + phase, 240)])
+
+    def test_nom_split_step_respects_the_previous_physical_response(self):
+        for phase in (1, 2, 6, 9):
+            with self.subTest(phase=phase):
+                old = self.replay(phase, fast=False, split=True)
+                new = self.replay(phase, fast=True, split=True)
+                for changes in (old, new):
+                    self.assertEqual([w for _, w in changes], [600, 1750, 240])
+                    self.assertGreaterEqual(changes[1][0] - changes[0][0], 32)
+                self.assertEqual((new[0][0], old[0][0]), (10, 10))
+                self.assertLessEqual(new[1][0], old[1][0])
+
+    def test_nom_small_initial_step_does_not_lock_out_a_bunched_full_frame(self):
+        # Two complete reports inside one clock interval. Starting a new
+        # settling interval at the first small rise would delay the full one.
+        old = self.replay(2, fast=False, split=True, second=8)
+        new = self.replay(2, fast=True, split=True, second=8)
+        self.assertEqual(old[0], (10, 1750))
+        self.assertEqual(new[0], (8, 1750))
+        self.assertNotIn(600, [w for _, w in new])
 
 
 class CoffeeLoopTest(unittest.TestCase):

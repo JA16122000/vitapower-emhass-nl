@@ -211,10 +211,21 @@ template:
   - triggers:
       - trigger: state
         entity_id: sensor.vp_grid_current
+      # Bij NOM telt het eerste passende AC-bericht. De regeling verlangt
+      # daarna nog een nieuw P1-bericht en de normale stabilisatietijd.
+      - trigger: state
+        entity_id:
+          - sensor.vp_battery_power
+          - sensor.vp_confirmed_setpoint
+        to:
+        id: feedback
       - trigger: time_pattern
         seconds: '*'
       - trigger: homeassistant
         event: start
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.id|default('') != 'feedback' or is_state('input_select.vp_mode','NOM') }}"
     variables:
       hw: !include ../vitapower/hardware.yaml
     sensor:
@@ -264,6 +275,25 @@ template:
         state: >-
           {% from 'vitapower_control.jinja' import peak_tracking %}
           {{ (peak_tracking|as_function)(hw, as_timestamp(now()), this) }}
+  # Volg alleen de eerste seconden van een bestaande niet-nulopdracht.
+  # De drie bronnen hebben onafhankelijke klokken, ook bij gelijke waarden.
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.vp_grid_current
+          - sensor.vp_battery_power
+          - sensor.vp_confirmed_setpoint
+    variables:
+      hw: !include ../vitapower/hardware.yaml
+    sensor:
+      - name: VP power tracking
+        default_entity_id: sensor.vp_power_tracking
+        unique_id: vp_bundle_power_tracking
+        state: "{{ states(hw.writer_number) }}"
+        attributes:
+          proof: >-
+            {% from 'vitapower_control.jinja' import power_tracking %}
+            {{ (power_tracking|as_function)(hw, as_timestamp(now()), this, event=trigger) }}
   - triggers:
       - trigger: state
         entity_id:
@@ -543,7 +573,10 @@ automation:
 
   - id: vp_bundle_regulate
     alias: VP regulate
-    mode: single
+    # Maximaal één herbeoordeling achter een lopende opdracht. Het script
+    # berekent het vermogen op het moment van uitvoering opnieuw.
+    mode: queued
+    max: 2
     max_exceeded: silent
     triggers:
       - trigger: time_pattern
@@ -568,6 +601,18 @@ automation:
         entity_id: sensor.vp_grid_current
         id: load_step
         to:
+      - trigger: state
+        entity_id: sensor.vp_soc
+        attribute: regulation_frame
+        id: power_step
+      - trigger: state
+        entity_id: sensor.vp_plan
+        attribute: solve_started_at
+        id: new_plan
+      - trigger: state
+        entity_id: sensor.vp_bediening
+        attribute: id
+        id: new_command
       - trigger: state
         entity_id: input_boolean.vp_control_enabled
         to: 'on'
@@ -597,7 +642,16 @@ automation:
           {% set fast = selected in ['Ontladen','Verkopen','NOM'] or row is mapping or
              (selected == 'Laden' and state_attr('sensor.vp_bediening','active') is true) %}
           {% set tick = trigger.id|default('') if trigger is defined else '' %}
-          {% if tick == 'load_step' %}
+          {% if tick == 'power_step' %}
+            {% from 'vp_meter.jinja' import frame_ready %}
+            {{ fast and trigger.to_state is not none and not trigger.to_state.attributes.get('restored',false)
+               and states('sensor.vp_p1_status') == 'ok'
+               and (frame_ready|as_function)(trigger.to_state.attributes.get('regulation_frame'),as_timestamp(now())) }}
+          {% elif tick == 'new_plan' %}
+            {{ selected in ['Automatisch','Verkopen'] }}
+          {% elif tick == 'new_command' %}
+            {{ selected in ['Laden','Verkopen'] }}
+          {% elif tick == 'load_step' %}
             {{ selected == 'Automatisch' and states('sensor.vp_confirmed_setpoint')|float(0) > 0
                and trigger.from_state is not none and trigger.to_state is not none
                and is_number(trigger.from_state.state) and is_number(trigger.to_state.state)

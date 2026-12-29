@@ -797,6 +797,30 @@ plan: sensor.vp_plan
 <p><a href="#driver">Toelichting bij de metingen</a></p>
 <p>Bij een nieuw plan blijft je handmatige keuze leidend zolang de actuele grenzen dat toelaten. De kaart toont waar mogelijk de reden van een stop. Met <strong>Alleen met knop</strong> kan de geschatte opbrengst ook de gemeten afbouw van een accuverkoop bevatten, tot maximaal 15 seconden na afloop. De opdracht eindigt op tijd.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
+<h2 id="van-0.6.24-naar-0.6.25">Van 0.6.24 naar 0.6.25</h2>
+<p><strong>Alleen uitlezen?</strong> Maak een back-up, werk VitaPower bij via HACS en herstart Home Assistant als daarom wordt gevraagd. Controleer of de metingen weer binnenkomen.</p>
+<p><strong>Gebruik je de lokale regeling?</strong> HACS werkt de integratie bij. Voor de snellere regeling moet je ook de twee sjablonen en de twee YAML-pakketten samen bijwerken.</p>
+<ol>
+<li>
+<p>Maak een volledige back-up en controleer of die beschikbaar is. Zet de fysieke sturing uit. Controleer of de omvormer de externe sturing heeft vrijgegeven. Een terugmelding van 0 W alleen is onvoldoende.</p>
+</li>
+<li>
+<p>Werk VitaPower via HACS bij naar 0.6.25. Pak <strong>Home-Assistant-installatie.zip</strong> van <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.25">uitgave v0.6.25</a> uit in een aparte map.</p>
+</li>
+<li>
+<p>Vergelijk de vier onderstaande bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer <code>vitapower/meters.yaml</code> en <code>vitapower/hardware.yaml</code> staan.</p>
+<ul>
+<li><code>custom_templates/vitapower_control.jinja</code></li>
+<li><code>custom_templates/vp_meter.jinja</code></li>
+<li><code>packages/vitapower_control.yaml</code></li>
+<li><code>packages/vitapower_meters.yaml</code></li>
+</ul>
+</li>
+<li>
+<p>Controleer de configuratie en herstart Home Assistant. Controleer de installatiestatus, de P1- en accumetingen, het kwartierplan en je ingestelde grenzen. Schakel de fysieke sturing pas weer in als alles klopt. Vergelijk daarna de gevraagde en bevestigde vermogens met het gemeten accuvermogen.</p>
+</li>
+</ol>
+<p><strong>Kom je van een oudere versie dan 0.6.24?</strong> Volg eerst de overstap hieronder. Gebruik daarbij meteen de integratie en alle bijbehorende bestanden van 0.6.25.</p>
 <h2 id="overstappen-naar-0.6.24">Overstappen naar 0.6.24</h2>
 <p>De integratie, dashboardkaart en Modbus-driver krijgen samen één update in HACS. Optionele bestanden voor de planner en het YAML-dashboard beheer je zelf. De installatiehulp verandert geen bestanden in je configuratiemap.</p>
 <p>De GitHub-tag is <strong>v0.6.24</strong>. De oude VitaPower-updater herkent alleen versienummers zonder de v. Zo kun je de overstap zelf voorbereiden. Controleer ook je instellingen voor automatische updates in Home Assistant en HACS.</p>

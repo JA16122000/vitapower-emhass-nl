@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.24**.
+De huidige pakketversie is **0.6.25**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,17 +23,13 @@ De huidige pakketversie is **0.6.24**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.24 · Eén integratie voor de accu en de bediening
+## Nieuw in 0.6.25 · Eerder bijsturen bij wisselend huisverbruik
 
-De installatiehulp, eigen Modbus-driver en dashboardkaart zitten nu bij elkaar. Je kiest in HACS zelf wanneer je bijwerkt en herstart. Het programma laat je configuratie, andere integraties en hun updatemeldingen ongemoeid.
+Springt een groot apparaat aan of uit? Zodra er een complete P1-meting is, kan VitaPower het gewenste accuvermogen eerder opnieuw berekenen. In **Nul op de meter (NOM)** wacht de regeling bij kleine verhogingen onder 50 W eerst af of de afwijking aanhoudt. Hoe snel de accu het gevraagde vermogen levert, hangt ook af van de omvormer.
 
-**Stap je over van 0.6.20 of een eerdere versie?** Zet eerst de oude automatische updater uit, maak een back-up en volg het [stappenplan voor de overstap](docs/bijwerken.md). De nieuwe driver neemt de sturing pas over nadat je de oude koppeling hebt uitgeschakeld en je instellingen hebt gecontroleerd.
+**Gebruik je de lokale regeling?** Werk naast HACS ook de [vier bestanden voor meting en sturing](docs/bijwerken.md) bij. Wie alleen de accu uitleest, kan volstaan met HACS.
 
-Voor de uitgebreide grafiek is [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card) vereist. Installeer die kaart zelf via HACS. Voor alleen uitlezen heb je geen extra kaart of YAML nodig.
-
-Deze uitgave bundelt de verbeteringen uit de proefversies 0.6.21 tot en met 0.6.23. De regeling controleert rond middernacht of de prijzen voor de nieuwe dag gelijk zijn gebleven. Ook nieuw zijn [Nul op de meter](docs/dashboard.md#nul-op-de-meter) en een [schaduwproef met het hervatten van de planning](docs/planner.md#schaduwproef-bij-terugkeer-naar-automatisch).
-
-[Alle wijzigingen en het updateadvies](docs/releases/0.6.24.md) · [Installeren](docs/installatie.md)
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.25.md) · [Installeren](docs/installatie.md)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
@@ -90,6 +86,18 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 ## Eerdere wijzigingen
 
 Onderstaande teksten beschrijven de toenmalige werking. Volg bij een overstap altijd de [actuele instructies](docs/bijwerken.md).
+
+## Nieuw in 0.6.24 · Eén integratie voor de accu en de bediening
+
+De installatiehulp, eigen Modbus-driver en dashboardkaart zitten nu bij elkaar. Je kiest in HACS zelf wanneer je bijwerkt en herstart. Het programma laat je configuratie, andere integraties en hun updatemeldingen ongemoeid.
+
+**Stap je over van 0.6.20 of een eerdere versie?** Zet eerst de oude automatische updater uit, maak een back-up en volg het [stappenplan voor de overstap](docs/bijwerken.md). De nieuwe driver neemt de sturing pas over nadat je de oude koppeling hebt uitgeschakeld en je instellingen hebt gecontroleerd.
+
+Voor de uitgebreide grafiek is [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card) vereist. Installeer die kaart zelf via HACS. Voor alleen uitlezen heb je geen extra kaart of YAML nodig.
+
+Deze uitgave bundelt de verbeteringen uit de proefversies 0.6.21 tot en met 0.6.23. De regeling controleert rond middernacht of de prijzen voor de nieuwe dag gelijk zijn gebleven. Ook nieuw zijn [Nul op de meter](docs/dashboard.md#nul-op-de-meter) en een [schaduwproef met het hervatten van de planning](docs/planner.md#schaduwproef-bij-terugkeer-naar-automatisch).
+
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.24.md) · [Installeren](docs/installatie.md)
 
 ## Nieuw in 0.6.20 · Minder laadonderbrekingen als EMHASS bezet is
 
