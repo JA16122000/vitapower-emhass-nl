@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -91,7 +92,14 @@ class Install(unittest.TestCase):
         for name in PRIOR_HASHES:
             original = json.loads((ROOT / "tools" / name).read_text())
             self.assertIn("planner/emhass_plan.py", original)
-            self.assertIn("www/vitapower-plan-card.js", original)
+            version = re.match(r"distributie-(\d+)\.(\d+)\.(\d+)", name)
+            self.assertIsNotNone(version, name)
+            if tuple(map(int, version.groups())) >= (0, 6, 24):
+                self.assertIn("vitapower-pakket.json", original)
+                self.assertFalse(any(p.startswith(("www/", "driver/", "driver_nl/", "custom_components/"))
+                                     for p in original), name)
+            else:
+                self.assertIn("www/vitapower-plan-card.js", original)
             self.assertNotIn("planner/config.json", original)
             self.assertTrue(all(len(d) == 64 and d in hashes[path] for path, d in original.items()))
 
