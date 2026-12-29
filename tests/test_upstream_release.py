@@ -172,6 +172,28 @@ class UpstreamReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.installed_hashes(archive, "0.5.0b2")
 
+    def test_source_monitor_points_to_the_packaged_driver(self):
+        guide = (ROOT / ".github/BRONBEWAKING.md").read_text(encoding="utf-8")
+        driver = release.MANIFEST.parent / "driver"
+        self.assertIn(f"`{driver.as_posix()}`", guide)
+        self.assertTrue((ROOT / driver / "control.py").is_file())
+        self.assertIn("driver/control.py", release.read_json(ROOT / "tools/integratiebestanden.json"))
+
+    def test_changelog_uses_release_tag_but_keeps_plain_version_in_filename(self):
+        for version, tag in (("0.6.19b1", "0.6.19b1"), ("0.6.20", "0.6.20"), ("0.6.24", "v0.6.24"),
+                             ("0.6.25b1", "v0.6.25b1"), ("2027.1.0b1", "v2027.1.0b1"), ("2027.1.0", "v2027.1.0")):
+            with self.subTest(version=version):
+                notes = release.release_notes(version, [])
+                docs = f"{release.REPO}/blob/{tag}/docs"
+                self.assertIn(f"]({docs}/driver.md)", notes)
+                self.assertIn(f"]({docs}/bijwerken.md)", notes)
+                if tag.startswith("v"):
+                    self.assertIn("HACS", notes)
+                    self.assertNotIn("afzonderlijke [driverprocedure]", notes)
+                path = self.root / f"{version}.md"
+                path.write_text(notes + "x" * 100_001, encoding="utf-8")
+                self.assertIn(f"]({docs}/releases/{version}.md)", release.github_notes(path))
+
     def test_release_keeps_all_changes_and_links_full_document_for_long_api_body(self):
         subjects = [f"Wijziging {i}: " + "bijzonderheden " * 7 for i in range(1300)]
         row = {"component": "emhass", "old_tag": "v0.19.0", "new_tag": "v0.19.1", "summary": subjects,
