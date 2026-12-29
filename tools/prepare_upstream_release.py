@@ -141,9 +141,18 @@ def update_docs(root, previous, version, changes):
             update_text(root / "docs/vereisten.md", [(f"API is die van **{old}**", f"API is die van **{new}**")])
 
 
+def release_tag(version):
+    """The HACS migration introduced v-prefixed Git tags, not prefixed filenames."""
+    return f"v{version}" if parts(version)[:3] >= (0, 6, 24) else version
+
+
 def release_notes(version, changes):
+    tag = release_tag(version)
+    docs = f"{REPO}/blob/{tag}/docs"
     paragraphs = [f"## VitaPower {version}", ""]
-    if parts(version)[3]:
+    if parts(version)[3] and tag.startswith("v"):
+        paragraphs += ["**Bètaversie.** Lees eerst de versienotities en kies deze testversie bewust in HACS.", ""]
+    elif parts(version)[3]:
         paragraphs += [
             "**Bètaversie.** Gebruik eerst de stabiele 0.6.15 of hoger. "
             "Kies of je bèta’s wilt zien en bevestig elke testversie afzonderlijk. "
@@ -180,9 +189,14 @@ def release_notes(version, changes):
         paragraphs += ["", f"[Release bij de maker]({row['url']}) · "
                        f"[Alle wijzigingen sinds {row['old_tag']}]({row['compare_url']})", ""]
     paragraphs += ["### Bijwerken", "", "Geef de accu vrij vóór het bijwerken van een actieve regeling. "
-                   "Werk de installatiehulp en de pakketbestanden bij. Volg bij een driverupdate ook de afzonderlijke "
-                   f"[driverprocedure]({REPO}/blob/{version}/docs/driver.md). "
-                   f"[Volledige update-instructies]({REPO}/blob/{version}/docs/bijwerken.md).", ""]
+                   f"[Volledige update-instructies]({docs}/bijwerken.md).", ""]
+    if tag.startswith("v"):
+        paragraphs += [f"Werk de integratie en de [ingebouwde driver]({docs}/driver.md) samen bij via HACS. "
+                       "Gebruik je de losse planner- of dashboardbestanden? Vergelijk die met "
+                       "**Home-Assistant-installatie.zip** van dezelfde versie voordat je wijzigingen overneemt.", ""]
+    else:
+        paragraphs += ["Werk de installatiehulp en de pakketbestanden bij. Volg bij een driverupdate ook de "
+                       f"afzonderlijke [driverprocedure]({docs}/driver.md).", ""]
     return "\n".join(paragraphs)
 
 
@@ -195,7 +209,8 @@ def github_notes(path):
     if len(short.encode()) > 95_000:
         short = short.encode()[:94_000].decode("utf-8", "ignore").rsplit("\n", 1)[0]
     version = path.stem
-    return short.rstrip() + f"\n\n[Alle wijzigingen in deze uitgave]({REPO}/blob/{version}/docs/releases/{version}.md)\n"
+    url = f"{REPO}/blob/{release_tag(version)}/docs/releases/{version}.md"
+    return short.rstrip() + f"\n\n[Alle wijzigingen in deze uitgave]({url})\n"
 
 
 def prepare(root, changes, candidate=None, upstream_driver=None):

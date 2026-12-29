@@ -6,7 +6,9 @@ De broncontrole op `main` heeft twee startmogelijkheden. GitHub kan een geplande
 
 ## Nieuwe versie van onsmam
 
-De lokale driver is `driver_nl/alphaess_modbus_vitapower`. De oudere driver en zijn vaste bronversie blijven beschikbaar voor compatibiliteit en herstel. Een nieuwere stabiele onsmam-versie verschijnt met de commitvergelijking in de samenvatting van de broncontrole. Het automatische onderhoud laat beide drivers, de herkomstvermelding en de driverrevisie in `tools/upstream.json` ongemoeid. EMHASS en de EMHASS-app kunnen onafhankelijk een onderhoudsvoorstel krijgen.
+Vergelijk wijzigingen van onsmam vanaf VitaPower 0.6.24 met de [ingebouwde NL-driver](../custom_components/vitapower_setup/driver) in `custom_components/vitapower_setup/driver` op de actuele `main`. De mappen `driver_nl/` en `driver/` blijven beschikbaar voor historische vergelijking, compatibiliteit en herstel.
+
+Een nieuwere stabiele onsmam-versie verschijnt met de commitvergelijking in de samenvatting van de broncontrole. Het automatische onderhoud laat de ingebouwde driver, beide historische mappen, de herkomstvermelding en de driverrevisie in `tools/upstream.json` ongemoeid. EMHASS en de EMHASS-app kunnen onafhankelijk een onderhoudsvoorstel krijgen.
 
 Beoordeel verschillen per wijziging. Noteer voor een afzonderlijk voorstel voor VitaPower NL de volgende gegevens.
 
@@ -16,3 +18,7 @@ Beoordeel verschillen per wijziging. Noteer voor een afzonderlijk voorstel voor 
 4. Vereis aantoonbare winst, geslaagde regressietests, installatie en herstel in een geïsoleerde Home Assistant en geslaagde projectcontroles. Bij twijfel blijft de NL-driver ongewijzigd.
 
 Een nieuwe tag of een sneller antwoord in één losse proef is onvoldoende. Houd de beoordeling van een driverwijziging gescheiden van een EMHASS-release.
+
+## Links in de versienotities
+
+Vanaf 0.6.24 begint de GitHub-tag met `v`. Gebruik bijvoorbeeld `/blob/v0.6.24/docs/releases/0.6.24.md`. Het manifest en de bestandsnaam bevatten alleen het versienummer. Oudere links behouden de oorspronkelijke tag zonder `v`.

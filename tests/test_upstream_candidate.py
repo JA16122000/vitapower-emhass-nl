@@ -93,7 +93,8 @@ class UpstreamCandidateTests(unittest.TestCase):
 
     def test_no_driver_changes_in_automatic_candidate(self):
         for name in ("driver/alphaess_modbus_vitapower/control.py", "driver/vingerafdrukken.json",
-                     "driver_nl/alphaess_modbus_vitapower/control.py", "docs/driver.md", "docs/compatibiliteit.md"):
+                     "driver_nl/alphaess_modbus_vitapower/control.py", "custom_components/vitapower_setup/driver/control.py",
+                     "docs/driver.md", "docs/compatibiliteit.md"):
             self.assertFalse(candidate.allowed(name))
         self.write(candidate.LOCK, b'{"driver":{"tag":"0.4.1"},"emhass":{"tag":"v1.2.4"}}\n')
         with self.assertRaisesRegex(ValueError, "alleen EMHASS"):
