@@ -9,10 +9,13 @@ import subprocess
 
 LOCK = "tools/upstream.json"
 MANIFEST = "custom_components/vitapower_setup/manifest.json"
+FLOW = "custom_components/vitapower_setup/config_flow.py"
+GUIDE = "handleiding/index.html"
+PACKAGED_GUIDE = "custom_components/vitapower_setup/www/vitapower-hulp/index.html"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:b[0-9]+)?"
+CHECKED = {MANIFEST, FLOW, GUIDE, PACKAGED_GUIDE}
 FIXED = {
-    LOCK, MANIFEST, "README.md", "Home-Assistant-installatie.zip",
-    "custom_components/vitapower_setup/bundle.zip", "handleiding/index.html",
+    LOCK, *CHECKED, "README.md", "Home-Assistant-installatie.zip",
     "docs/vereisten.md", "docs/planner.md",
 }
 
@@ -27,6 +30,29 @@ def git(*args, **kwargs):
     return subprocess.check_output(["git", *args], **kwargs)
 
 
+def validate_integration():
+    """Check the staged blobs in both jobs, including after git apply --cached."""
+    previous = json.loads(git("show", "HEAD:" + MANIFEST))
+    current = json.loads(git("show", ":" + MANIFEST))
+    old, new = previous["version"], current["version"]
+    if (not re.fullmatch(VERSION, old) or not re.fullmatch(VERSION, new)
+            or old == new or current != {**previous, "version": new}):
+        raise ValueError("Alleen het versienummer van het manifest mag veranderen.")
+
+    def link(version):
+        return f'"files_url": REPOSITORY+"/releases/download/v{version}/Home-Assistant-installatie.zip"'.encode()
+
+    original = git("cat-file", "blob", "HEAD:" + FLOW)
+    staged = git("cat-file", "blob", ":" + FLOW)
+    if original.count(link(old)) != 1 or staged != original.replace(link(old), link(new), 1):
+        raise ValueError("Alleen de versielink in config_flow.py mag veranderen.")
+
+    # Compare the staged copies even when only one is listed in the patch.
+    if git("rev-parse", ":" + GUIDE) != git("rev-parse", ":" + PACKAGED_GUIDE):
+        raise ValueError("De ingebouwde handleiding moet identiek zijn aan handleiding/index.html.")
+    return new
+
+
 def validate_index():
     changes = git("diff", "--cached", "--no-renames", "--raw", "-z").split(b"\0")
     changed = set()
@@ -35,6 +61,8 @@ def validate_index():
         path = raw_path.decode()
         if not allowed(path) or status not in {b"A", b"M"}:
             raise ValueError(f"Onverwachte wijziging in het automatische voorstel: {path!r}")
+        if path in CHECKED and (status != b"M" or old != new or new != b"100644"):
+            raise ValueError(f"Alleen bestaande bestanden met ongewijzigde rechten zijn toegestaan: {path!r}")
         if not {old, new} <= {b"000000", b"100644", b"100755"}:
             raise ValueError(f"Onverwacht bestandstype: {path!r}")
         changed.add(path)
@@ -45,8 +73,8 @@ def validate_index():
     updates = {key for key in before if before[key] != after.get(key)}
     if before.keys() != after.keys() or not updates or not updates <= {"emhass", "emhass_app"}:
         raise ValueError("Een automatisch voorstel mag alleen EMHASS-bronnen bijwerken.")
-    package = json.loads(git("show", ":" + MANIFEST))["version"]
-    if not re.fullmatch(VERSION, package) or f"docs/releases/{package}.md" not in changed:
+    package = validate_integration()
+    if f"docs/releases/{package}.md" not in changed:
         raise ValueError("De nieuwe pakketversie moet eigen versienotities hebben.")
     return package
 

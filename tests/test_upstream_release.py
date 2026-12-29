@@ -152,7 +152,9 @@ class UpstreamReleaseTest(unittest.TestCase):
         self.assertIn('[[ "$version" == "0.6.19b1" && "$GITHUB_REF" == "refs/heads/beta/$version" ]]', workflow)
         for branch in ("0.6.19b2", "0.6.19b3", "0.6.19b4"):
             self.assertNotIn(f"refs/heads/beta/{branch}", workflow)
-        self.assertEqual(release.read_json(ROOT / release.MANIFEST)["version"], "0.6.24")
+        version = release.read_json(ROOT / release.MANIFEST)["version"]
+        self.assertEqual(release.release_tag(version), f"v{version}")
+        self.assertTrue((ROOT / "docs/releases" / f"{version}.md").is_file())
         self.assertEqual(release.read_json(ROOT / "driver_nl" / release.DOMAIN / "manifest.json")["version"], "0.6.22")
         self.assertIn('flags=(--prerelease --latest=false)', workflow)
         self.assertIn('.prerelease == true and .draft == false', workflow)
