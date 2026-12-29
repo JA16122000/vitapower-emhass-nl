@@ -40,35 +40,30 @@ Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koke
 
 Kies in de installatiehulp **Planning en lokale sturing voorbereiden** voor het volledige dashboard. In **Thuisaccu** zie je per kwartier wat stroom kost, wanneer de accu laadt en hoeveel energie er naar verwachting overblijft.
 
-**Klik op een afbeelding voor de animatie.** De voorbeelden zijn opgenomen met pakket 0.6.19. De vermogens, tijden en grenzen zijn voorbeelden voor één installatie.
+### VitaPower 0.6.26 in actie
+
+Wat gebeurt er als de waterkoker afslaat? Van links naar rechts zie je hoe **nul op de meter (NOM)** werkt, hoe je de accu **bedient** en welke **meetpunten** je kunt volgen. Klik op een animatie om die te vergroten.
 
 <p align="center">
-  <a href="docs/afbeeldingen/accuplan.gif"><img src="docs/afbeeldingen/accuplan.png" width="32%" alt="Bekijk het kwartierplan met de stroomprijs en de verwachte acculading"></a>
-  <a href="docs/afbeeldingen/bediening.gif"><img src="docs/afbeeldingen/bediening.png" width="32%" alt="Stel zelf het laadvermogen, de duur en het laadpercentage in"></a>
-  <a href="docs/afbeeldingen/verkopen.gif"><img src="docs/afbeeldingen/verkopen.png" width="32%" alt="Kies hoeveel accuoverschot je wilt verkopen en wanneer de verkoop stopt"></a>
+  <a href="docs/afbeeldingen/0.6.26/nom.gif"><img src="docs/afbeeldingen/0.6.26/nom.gif" width="32%" alt="Rekenvoorbeeld van de waterkoker, de accu en het stroomnet in de stand NOM"></a>
+  <a href="docs/afbeeldingen/0.6.26/bediening.gif"><img src="docs/afbeeldingen/0.6.26/bediening.gif" width="32%" alt="Home Assistant-bediening met alle standen, het kwartierplan, verkopen en de accureserve"></a>
+  <a href="docs/afbeeldingen/0.6.26/sensoren.gif"><img src="docs/afbeeldingen/0.6.26/sensoren.gif" width="32%" alt="Scrollend overzicht van 132 meetpunten uit één installatie, verdeeld over 15 schermen"></a>
 </p>
 
-[Accuplan bekijken](docs/afbeeldingen/accuplan.gif) · [Handmatig laden](docs/afbeeldingen/bediening.gif) · [Accuoverschot verkopen](docs/afbeeldingen/verkopen.gif)
+[NOM · 50 seconden](docs/afbeeldingen/0.6.26/nom.gif) · [Bediening · 1 minuut](docs/afbeeldingen/0.6.26/bediening.gif) · [Sensoren · 77 seconden](docs/afbeeldingen/0.6.26/sensoren.gif)
 
-### Wat zie je op de meters?
+**Liever in je eigen tempo?** Bekijk de [waterkoker en de bedieningskaarten](docs/dashboard-in-beeld.md) of de [15 sensorschermen](docs/sensoren-in-beeld.md). De animaties gebruiken voorbeeldwaarden. Het tempo van de animatie zegt niets over de reactiesnelheid van de omvormer.
 
-Bij het verkopen levert de accu **880 W**. Daarvan gaat **499 W** naar het net en ongeveer **381 W** naar het huis. Even later laadt de accu met **800 W**. Kijk hoe de netmeter na afloop weer naar **0 W** gaat.
-
-<p align="center">
-  <a href="docs/afbeeldingen/vitapower-in-actie.gif"><img src="docs/afbeeldingen/vitapower-in-actie.gif" width="46%" alt="De accu levert stroom aan het huis, verkoopt, laadt en keert terug naar Automatisch"></a>
-  <a href="docs/sensoren-in-beeld.md"><img src="docs/afbeeldingen/sensoren.gif" width="46%" alt="Open het overzicht van 135 sensoren, van acculading tot omvormerdiagnose"></a>
-</p>
-
-[Accu in actie · 55 seconden](docs/afbeeldingen/vitapower-in-actie.gif) · [Bekijk alle 13 sensorschermen](docs/sensoren-in-beeld.md)
-
-De twee opnamen zijn op verschillende momenten gemaakt. Het sensoroverzicht bevat ook extra metingen van deze installatie. Welke sensoren je zelf ziet, hangt af van je apparatuur en instellingen.
+**Praktijkproef** · Bij één wissel van **Ontladen** naar **Automatisch** bleef de opdracht op 590 W. De elf metingen rond de wissel lagen tussen 587 en 592 W. [Bekijk de meetgrafiek en de voorwaarden voor doorleveren](docs/dashboard-in-beeld.md#praktijkproef).
 
 <details>
-<summary><strong>Bekijk de indeling op een breed scherm met voorbeeldgegevens</strong></summary>
+<summary><strong>Eerdere beelden uit 0.6.19 en 0.6.2</strong></summary>
 
-![Thuisaccu met vier vermogens- en laadmeters, accubediening, dagtotalen en het kwartierplan voor vandaag en morgen](docs/afbeeldingen/thuisaccu.png)
+De opnamen van 0.6.19 laten zien hoe het [kwartierplan](docs/afbeeldingen/accuplan.gif), [handmatig laden](docs/afbeeldingen/bediening.gif) en [verkopen](docs/afbeeldingen/verkopen.gif) er toen uitzagen. Je kunt ook het [oude sensoroverzicht met 13 schermen](docs/afbeeldingen/sensoren.gif) openen.
 
-*Voorbeeld van de dashboardkaarten uit 0.6.2. De kaarten zijn voor deze weergave bij elkaar gezet. Alle meetwaarden, tarieven en grafieken zijn fictief.*
+In de [praktijkopname van de meters](docs/afbeeldingen/vitapower-in-actie.gif) levert de accu bij verkoop **880 W**. Daarvan gaat **499 W** naar het net en ongeveer **381 W** naar het huis. Even later laadt de accu met **800 W**.
+
+[Breed dashboard uit 0.6.2 met fictieve waarden](docs/afbeeldingen/thuisaccu.png)
 
 </details>
 
