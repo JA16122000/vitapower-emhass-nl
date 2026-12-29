@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.25**.
+De huidige pakketversie is **0.6.26**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -23,13 +23,13 @@ De huidige pakketversie is **0.6.25**.
 <!-- ha-marketplace:exclude-end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.25 · Eerder bijsturen bij wisselend huisverbruik
+## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 
-Springt een groot apparaat aan of uit? Zodra er een complete P1-meting is, kan VitaPower het gewenste accuvermogen eerder opnieuw berekenen. In **Nul op de meter (NOM)** wacht de regeling bij kleine verhogingen onder 50 W eerst af of de afwijking aanhoudt. Hoe snel de accu het gevraagde vermogen levert, hangt ook af van de omvormer.
+Levert de accu al stroom aan je huis? **NOM** kan een stabiele ontlading van **Automatisch** of **Ontladen** overnemen. Bij de overstap van **NOM** of **Ontladen** naar **Automatisch** kan de accu blijven leveren als het nieuwe plan op tijd klaar is. Daalt de huisvraag plotseling, dan kan de regeling eerder afregelen bij teruglevering.
 
-**Gebruik je de lokale regeling?** Werk naast HACS ook de [vier bestanden voor meting en sturing](docs/bijwerken.md) bij. Wie alleen de accu uitleest, kan volstaan met HACS.
+Gebruik voor deze functie de integratie en de [bijbehorende regelbestanden](docs/bijwerken.md) samen. Bij een richtingswissel in NOM blijft de controle van de nulstand gelden.
 
-[Alle wijzigingen en het updateadvies](docs/releases/0.6.25.md) · [Installeren](docs/installatie.md)
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.26.md) · [Installeren](docs/installatie.md)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
@@ -86,6 +86,14 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 ## Eerdere wijzigingen
 
 Onderstaande teksten beschrijven de toenmalige werking. Volg bij een overstap altijd de [actuele instructies](docs/bijwerken.md).
+
+## Nieuw in 0.6.25 · Eerder bijsturen bij wisselend huisverbruik
+
+Springt een groot apparaat aan of uit? Zodra er een complete P1-meting is, kan VitaPower het gewenste accuvermogen eerder opnieuw berekenen. In **Nul op de meter (NOM)** wacht de regeling bij kleine verhogingen onder 50 W eerst af of de afwijking aanhoudt. Hoe snel de accu het gevraagde vermogen levert, hangt ook af van de omvormer.
+
+**Gebruik je de lokale regeling?** Werk naast HACS ook de [vier bestanden voor meting en sturing](docs/bijwerken.md) bij. Wie alleen de accu uitleest, kan volstaan met HACS.
+
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.25.md) · [Installeren](docs/installatie.md)
 
 ## Nieuw in 0.6.24 · Eén integratie voor de accu en de bediening
 

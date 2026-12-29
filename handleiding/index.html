@@ -454,7 +454,11 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 </tbody>
 </table>
-<p>Kies <strong>NOM</strong> bij <strong>Accubediening</strong>. Stop eerst een lopende tijdelijke opdracht. Zodra je NOM kiest, telt de actuele balans op de ingestelde meter of fase. De regeling laat de prijsplanning, verkoop en automatisch bijladen uit het net tijdelijk buiten beschouwing. De keuze blijft staan als EMHASS opnieuw rekent. Kies <strong>Automatisch</strong> om weer volgens het plan te werken. Bij terugkeer naar <strong>Automatisch</strong> mag de regeling de eigen sturing maximaal vijf seconden op 0 W houden terwijl EMHASS rekent. Hiervoor moet het vorige plan op de tijd van de standwissel na nog geldig zijn. Alleen een nieuw geldig plan mag weer vermogen vragen. Na een herstart begint de regeling in <strong>Automatisch</strong>.</p>
+<p>Kies <strong>NOM</strong> bij <strong>Accubediening</strong>. Stop eerst een lopende tijdelijke opdracht. Zodra je NOM kiest, telt de actuele balans op de ingestelde meter of fase. De regeling laat de prijsplanning, verkoop en automatisch bijladen uit het net tijdelijk buiten beschouwing. De keuze blijft staan als EMHASS opnieuw rekent. Kies <strong>Automatisch</strong> om weer volgens het plan te werken. Na een herstart begint de regeling in <strong>Automatisch</strong>.</p>
+<p>Ontlaadt de accu al stabiel voor het huis in <strong>Automatisch</strong> of <strong>Ontladen</strong>? Bij een directe overstap naar <strong>NOM</strong> kan de accu blijven leveren. Hiervoor moeten de eerdere opdracht, de bevestiging, de AC-meting en de netmeter overeenstemmen. De eerste opdracht in NOM mag het vermogen alleen behouden of verlagen.</p>
+<p>Bij terugkeer uit <strong>NOM</strong> of <strong>Ontladen</strong> naar <strong>Automatisch</strong> met <strong>Vooruit plannen</strong> kan de regeling kort wachten op een nieuw plan. In de eerste 1,5 seconde kan ze bij een bevestigde huisontlading de nulopdracht overslaan. Ze verlengt de lopende opdracht daarbij niet. Alleen een nieuw geldig plan mag weer vermogen vragen.</p>
+<p>Bij <strong>Ontladen</strong> mag de gemeten huisvraag tijdens dit wachten maximaal 25 W lager liggen dan de lopende opdracht. Zodra het nieuwe huisplan er is, kan de regeling het vermogen meteen verlagen. Bij te weinig ruimte of een ontbrekend plan op de volgende regelstap na het wachten geeft ze de sturing vrij. Bij <strong>NOM</strong> kan de regeling de eigen sturing maximaal vijf seconden op 0 W houden terwijl EMHASS rekent. Hiervoor moet het vorige plan op de tijd van de standwissel na nog geldig zijn.</p>
+<p>Daalt de huisvraag tijdens <strong>Ontladen</strong> of <strong>Automatisch</strong> en meet de P1-meter minstens 100 W teruglevering, dan kan de regeling eerder afregelen. Daarvoor moeten de accu en de meter de stabiele situatie minstens 3,2 seconden bevestigen. Kleine veranderingen van de acculimieten boven het gevraagde vermogen hoeven deze controle niet te onderbreken. De regeling controleert de actuele grenzen bij elke opdracht.</p>
 <p>Bij 800 W overschot vraagt NOM vanuit rust maximaal 770 W laden. De regeling laat 25 W ruimte en rondt af naar beneden in stappen van 10 W. Verbruikt het huis vervolgens 600 W meer dan je opwekt, dan gaat de opdracht eerst naar 0 W. Pas na bevestiging van die nulstand, gemeten rust en een nieuw P1-bericht kan de accu 600 W gaan leveren. Een nieuwe richting begint vanaf 50 W beschikbaar vermogen na aftrek van de eventuele marge.</p>
 <p>Nul is het streefvermogen op de meter. Een kleine restafname of teruglevering is normaal. Als een apparaat inschakelt of een wolk voor de zon schuift, kan het netvermogen kort sterker afwijken. De P1-meter ziet ook andere opwek op dezelfde aansluiting. Hij kan de herkomst van het overschot niet vaststellen.</p>
 <p>Je minimumreserve begrenst de afgifte. De bovengrens begrenst het laden. Bij een volle accu gaat extra opwek naar het net. Bij de reserve kan NOM nog wel laden met overschot. De eigen vermogensgrenzen, ingevulde Energy Life-grenzen, installatiegrenzen en accubeveiligingen blijven gelden. Heeft de laadpaal voorrang tijdens een sessie, dan wacht NOM. Bij wegvallende metingen kan de regeling de sturing om veiligheidsredenen vrijgeven.</p>
@@ -797,30 +801,29 @@ plan: sensor.vp_plan
 <p><a href="#driver">Toelichting bij de metingen</a></p>
 <p>Bij een nieuw plan blijft je handmatige keuze leidend zolang de actuele grenzen dat toelaten. De kaart toont waar mogelijk de reden van een stop. Met <strong>Alleen met knop</strong> kan de geschatte opbrengst ook de gemeten afbouw van een accuverkoop bevatten, tot maximaal 15 seconden na afloop. De opdracht eindigt op tijd.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
-<h2 id="van-0.6.24-naar-0.6.25">Van 0.6.24 naar 0.6.25</h2>
+<h2 id="van-0.6.24-of-0.6.25-naar-0.6.26">Van 0.6.24 of 0.6.25 naar 0.6.26</h2>
 <p><strong>Alleen uitlezen?</strong> Maak een back-up, werk VitaPower bij via HACS en herstart Home Assistant als daarom wordt gevraagd. Controleer of de metingen weer binnenkomen.</p>
-<p><strong>Gebruik je de lokale regeling?</strong> HACS werkt de integratie bij. Voor de snellere regeling moet je ook de twee sjablonen en de twee YAML-pakketten samen bijwerken.</p>
+<p><strong>Gebruik je de lokale regeling?</strong> HACS werkt de integratie en de ingebouwde driver bij. De regelbestanden beheer je zelf.</p>
 <ol>
 <li>
 <p>Maak een volledige back-up en controleer of die beschikbaar is. Zet de fysieke sturing uit. Controleer of de omvormer de externe sturing heeft vrijgegeven. Een terugmelding van 0 W alleen is onvoldoende.</p>
 </li>
 <li>
-<p>Werk VitaPower via HACS bij naar 0.6.25. Pak <strong>Home-Assistant-installatie.zip</strong> van <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.25">uitgave v0.6.25</a> uit in een aparte map.</p>
+<p>Werk VitaPower via HACS bij naar 0.6.26. Pak <strong>Home-Assistant-installatie.zip</strong> van <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.26">uitgave v0.6.26</a> uit in een aparte map.</p>
 </li>
 <li>
-<p>Vergelijk de vier onderstaande bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer <code>vitapower/meters.yaml</code> en <code>vitapower/hardware.yaml</code> staan.</p>
+<p>Vergelijk de benodigde bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer <code>vitapower/meters.yaml</code> en <code>vitapower/hardware.yaml</code> staan.</p>
 <ul>
 <li><code>custom_templates/vitapower_control.jinja</code></li>
-<li><code>custom_templates/vp_meter.jinja</code></li>
 <li><code>packages/vitapower_control.yaml</code></li>
-<li><code>packages/vitapower_meters.yaml</code></li>
+<li>Alleen als je de meetbestanden van 0.6.25 nog niet hebt overgenomen, werk je ook <code>custom_templates/vp_meter.jinja</code> en <code>packages/vitapower_meters.yaml</code> bij.</li>
 </ul>
 </li>
 <li>
 <p>Controleer de configuratie en herstart Home Assistant. Controleer de installatiestatus, de P1- en accumetingen, het kwartierplan en je ingestelde grenzen. Schakel de fysieke sturing pas weer in als alles klopt. Vergelijk daarna de gevraagde en bevestigde vermogens met het gemeten accuvermogen.</p>
 </li>
 </ol>
-<p><strong>Kom je van een oudere versie dan 0.6.24?</strong> Volg eerst de overstap hieronder. Gebruik daarbij meteen de integratie en alle bijbehorende bestanden van 0.6.25.</p>
+<p><strong>Kom je van een oudere versie dan 0.6.24?</strong> Volg eerst de overstap hieronder. Gebruik daarbij meteen de integratie en alle bijbehorende bestanden van 0.6.26.</p>
 <h2 id="overstappen-naar-0.6.24">Overstappen naar 0.6.24</h2>
 <p>De integratie, dashboardkaart en Modbus-driver krijgen samen één update in HACS. Optionele bestanden voor de planner en het YAML-dashboard beheer je zelf. De installatiehulp verandert geen bestanden in je configuratiemap.</p>
 <p>De GitHub-tag is <strong>v0.6.24</strong>. De oude VitaPower-updater herkent alleen versienummers zonder de v. Zo kun je de overstap zelf voorbereiden. Controleer ook je instellingen voor automatische updates in Home Assistant en HACS.</p>

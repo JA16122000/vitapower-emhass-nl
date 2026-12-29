@@ -59,7 +59,15 @@ type: custom:vitapower-bediening
 | De meter in beide richtingen volgen | **NOM** | De accu levert aan huis. | De accu neemt het overschot op. |
 | Weer op prijs en planning sturen | **Automatisch** | De regeling volgt EMHASS. | De regeling volgt EMHASS. |
 
-Kies **NOM** bij **Accubediening**. Stop eerst een lopende tijdelijke opdracht. Zodra je NOM kiest, telt de actuele balans op de ingestelde meter of fase. De regeling laat de prijsplanning, verkoop en automatisch bijladen uit het net tijdelijk buiten beschouwing. De keuze blijft staan als EMHASS opnieuw rekent. Kies **Automatisch** om weer volgens het plan te werken. Bij terugkeer naar **Automatisch** mag de regeling de eigen sturing maximaal vijf seconden op 0 W houden terwijl EMHASS rekent. Hiervoor moet het vorige plan op de tijd van de standwissel na nog geldig zijn. Alleen een nieuw geldig plan mag weer vermogen vragen. Na een herstart begint de regeling in **Automatisch**.
+Kies **NOM** bij **Accubediening**. Stop eerst een lopende tijdelijke opdracht. Zodra je NOM kiest, telt de actuele balans op de ingestelde meter of fase. De regeling laat de prijsplanning, verkoop en automatisch bijladen uit het net tijdelijk buiten beschouwing. De keuze blijft staan als EMHASS opnieuw rekent. Kies **Automatisch** om weer volgens het plan te werken. Na een herstart begint de regeling in **Automatisch**.
+
+Ontlaadt de accu al stabiel voor het huis in **Automatisch** of **Ontladen**? Bij een directe overstap naar **NOM** kan de accu blijven leveren. Hiervoor moeten de eerdere opdracht, de bevestiging, de AC-meting en de netmeter overeenstemmen. De eerste opdracht in NOM mag het vermogen alleen behouden of verlagen.
+
+Bij terugkeer uit **NOM** of **Ontladen** naar **Automatisch** met **Vooruit plannen** kan de regeling kort wachten op een nieuw plan. In de eerste 1,5 seconde kan ze bij een bevestigde huisontlading de nulopdracht overslaan. Ze verlengt de lopende opdracht daarbij niet. Alleen een nieuw geldig plan mag weer vermogen vragen.
+
+Bij **Ontladen** mag de gemeten huisvraag tijdens dit wachten maximaal 25 W lager liggen dan de lopende opdracht. Zodra het nieuwe huisplan er is, kan de regeling het vermogen meteen verlagen. Bij te weinig ruimte of een ontbrekend plan op de volgende regelstap na het wachten geeft ze de sturing vrij. Bij **NOM** kan de regeling de eigen sturing maximaal vijf seconden op 0 W houden terwijl EMHASS rekent. Hiervoor moet het vorige plan op de tijd van de standwissel na nog geldig zijn.
+
+Daalt de huisvraag tijdens **Ontladen** of **Automatisch** en meet de P1-meter minstens 100 W teruglevering, dan kan de regeling eerder afregelen. Daarvoor moeten de accu en de meter de stabiele situatie minstens 3,2 seconden bevestigen. Kleine veranderingen van de acculimieten boven het gevraagde vermogen hoeven deze controle niet te onderbreken. De regeling controleert de actuele grenzen bij elke opdracht.
 
 Bij 800 W overschot vraagt NOM vanuit rust maximaal 770 W laden. De regeling laat 25 W ruimte en rondt af naar beneden in stappen van 10 W. Verbruikt het huis vervolgens 600 W meer dan je opwekt, dan gaat de opdracht eerst naar 0 W. Pas na bevestiging van die nulstand, gemeten rust en een nieuw P1-bericht kan de accu 600 W gaan leveren. Een nieuwe richting begint vanaf 50 W beschikbaar vermogen na aftrek van de eventuele marge.
 

@@ -228,3 +228,219 @@ class EmbeddedDriver(unittest.IsolatedAsyncioTestCase):
         f.rows[f.hw["writer_number"]].platform = "alphaess_modbus_vitapower"
         with self.assertRaises(Refused):
             limits.permit(f.ctrl,-830)
+
+    def _fresh_house_sample(self, f, wall, clock):
+        f.readings.data.captured_s["inverter"] = clock.return_value - .6
+        for eid, *_ in import_module(MODULE + ".limits").P1.values():
+            f.states[eid].last_reported = old_limits.when(wall.return_value - .4)
+            f.states[eid].attributes["source_reported_ts"] = wall.return_value - .4
+        f.states["sensor.renamed"].last_reported = old_limits.when(wall.return_value)
+
+    async def _owned_house(self, origin, *, grid=0, age=6, policy="Uit"):
+        """Create a real owned house dispatch without network I/O."""
+        limits = self._limits()
+        managed = import_module(MODULE + ".managed")
+        control = import_module(MODULE + ".control")
+        now = old_limits.NOW
+        wall, clock = Mock(return_value=now), Mock(return_value=1000)
+        for module in (limits, managed, control):
+            self.enterContext(patch.object(module, "time", wall))
+            self.enterContext(patch.object(module, "monotonic", clock))
+        f, _ = self._nom(limits, 650)
+        f.hass.async_add_shutdown_job = Mock()
+        f.wizard.async_on_unload = Mock()
+        unit = Unit()
+        bus = managed.ManagedBus(unit)
+        device = import_module(MODULE + ".vendor.protocol").VitaPower(bus, serial_number="test-unit")
+        for key in ("identity", "battery", "inverter", "system", "settings"):
+            setattr(device, key, getattr(f.device, key))
+        f.device = f.readings.device = device
+        f.readings.firmware.checking = False
+        ctrl = control.VitaPowerController(f.hass, f.wizard, f.readings)
+        f.ctrl = bus.controller = f.config["driver"].controller = ctrl
+        f.states["input_select.vp_netverkoop"].state = policy
+        f.states["input_button.vp_netexport_kwartier"].state = old_limits.iso(now - 1000)
+        f.plan.attributes["slots"][0].update(power_w=-650, band="high", solver_min_soc_pct=15,
+                                               peak_min_soc_pct=15, reserve_credit_wh=0, peak_reserve_soc_pct=15)
+        mode = f.states["input_select.vp_mode"]
+        mode.state = origin
+        panel = f.states["sensor.renamed"]
+        panel.state = origin
+        panel.attributes.update(recovery_w=0, nom_supported=True, ev_enabled=False)
+        ctrl.async_start()
+        await ctrl.async_apply()
+        await ctrl.async_set_setpoint(-650)
+        await ctrl.async_set_mode("on")
+        self.assertEqual((bus.last_ack_power, bus.accepted, len(unit.writes)), (-650, 1, 1))
+        self.assertEqual(unit.words[2], 32650)
+        expected = dict(mode=origin, since=mode.last_changed.timestamp(), watts=-650)
+        self.assertEqual(bus.house_dispatch(), expected if policy in ("Uit", "Alleen met knop") else None)
+
+        # Current measurements agree with the confirmed, still active discharge.
+        wall.return_value += age
+        clock.return_value += age
+        f.nom_sample(grid, ac=650)
+        self._fresh_house_sample(f, wall, clock)
+        return f, unit, bus, wall, clock
+
+    async def _house_to_nom(self, origin="Automatisch", **kwargs):
+        f, unit, bus, wall, clock = await self._owned_house(origin, **kwargs)
+        mode = f.states["input_select.vp_mode"]
+        panel = f.states["sensor.renamed"]
+        changed = wall.return_value - .2
+        panel.state = "NOM"
+        panel.attributes["house_transition"] = dict(from_mode=origin, from_ts=mode.last_changed.timestamp(),
+                                                    to_mode="NOM", to_ts=changed)
+        mode.state, mode.last_changed = "NOM", old_limits.when(changed)
+        return f, unit, bus, wall, clock
+
+    async def test_return_during_an_identical_discharge_refresh_keeps_only_the_old_grant(self):
+        for case in ("same", "other_watts", "other_reserve", "missing_grant", "expired",
+                     "other_origin", "other_mode", "other_selector", "missing_edge", "late"):
+            with self.subTest(case=case):
+                f, unit, bus, wall, clock = await self._owned_house("Ontladen", policy="Alleen met knop")
+                prior = bus.house_dispatch()
+                old_power_since = bus.power_since
+                op = f.states["sensor.renamed"].attributes
+                if case == "other_reserve":
+                    op["minimum_pct"] = 20
+                elif case == "missing_grant":
+                    bus.house_grant = None
+                elif case == "expired":
+                    # The prior lease still covers the pre-read, but not the ACK.
+                    bus.last_seen = (clock.return_value - bus.last_ack_command.duration + .5, bus.last_seen[1])
+
+                def at_readback():
+                    if bus.submit_step != "readback":
+                        return
+                    unit.before_read = None
+                    self.assertEqual(len(unit.writes), 2)
+                    changed = wall.return_value
+                    selector = f.add("input_select.vp_mode", "Automatisch")
+                    selector.last_changed = selector.last_updated = selector.last_reported = old_limits.when(changed)
+                    panel = f.states["sensor.renamed"]
+                    panel.state = "Automatisch"
+                    panel.last_reported = selector.last_changed
+                    if case != "missing_edge":
+                        op["house_transition"] = dict(
+                            from_mode="NOM" if case == "other_mode" else "Ontladen",
+                            from_ts=prior["since"] - (1 if case == "other_origin" else 0),
+                            to_mode="Automatisch", to_ts=changed - (1 if case == "other_selector" else 0))
+                    delay = 1.5 if case == "late" else .68
+                    wall.return_value += delay
+                    clock.return_value += delay
+
+                unit.before_read = at_readback
+                watts = -610 if case == "other_watts" else -650
+                await f.ctrl.async_set_setpoint(watts)
+                self.assertIsNone(unit.before_read)
+                self.assertEqual([32000 - w[2] for _, w in unit.writes], [-650, watts])
+                self.assertEqual((bus.last_ack_power, bus.accepted, bus.released), (watts, 2, 0))
+                if case == "same":
+                    self.assertEqual(bus.power_since, old_power_since)
+                    self.assertEqual(bus.house_dispatch(), prior)
+                else:
+                    self.assertIsNone(bus.house_dispatch())
+
+    async def test_nom_takes_over_only_the_running_house_discharge(self):
+        for origin in ("Automatisch", "Ontladen"):
+            for grid, policy in ((0, "Uit"), (1300, "Alleen met knop")):
+                with self.subTest(origin=origin, grid=grid, policy=policy):
+                    f, unit, bus, _, _ = await self._house_to_nom(origin, grid=grid, policy=policy)
+                    await f.ctrl.async_set_setpoint(-650 - grid)
+                    self.assertEqual([32000 - w[2] for _, w in unit.writes], [-650, -650])
+                    self.assertEqual((bus.last_ack_power, bus.accepted, bus.released), (-650, 2, 0))
+                    self.assertEqual(bus.nom_mode_since, f.states["input_select.vp_mode"].last_changed)
+                    self.assertEqual(bus.house_dispatch(), dict(mode="NOM", since=bus.nom_mode_since.timestamp(),
+                                                                watts=-650))
+
+    async def test_nom_house_transfer_applies_tighter_live_limit_under_lock(self):
+        f, unit, bus, _, _ = await self._house_to_nom()
+
+        def before_read():
+            unit.before_read = None
+            f.battery.max_discharge_power = 327
+
+        unit.before_read = before_read
+        await f.ctrl.async_set_setpoint(-650)
+        self.assertEqual([32000 - w[2] for _, w in unit.writes], [-650, -320])
+        self.assertEqual(bus.last_ack_power, -320)
+
+    async def _assert_house_stopped(self, f, unit, bus, *, request=-650, foreign=False):
+        try:
+            await f.ctrl.async_set_setpoint(request)
+        except Refused:
+            pass  # Lost ownership or invalid data can require a full release.
+        self.assertIsNone(bus.house_dispatch())
+        self.assertFalse(any(w[0] and w[2] != 32000 for _, w in unit.writes[1:]))
+        if foreign:
+            self.assertEqual(len(unit.writes), 1)
+        else:
+            self.assertTrue(unit.words[0] == 0 or unit.words[2] == 32000)
+
+    async def test_nom_house_transfer_rejects_bad_origin_or_feedback(self):
+        for case in ("reverse", "missing", "origin", "mode", "to_ts", "to_mode", "ack", "ac", "skew", "young",
+                     "export", "stale", "reserve", "recovery", "fault", "policy", "sale", "target"):
+            with self.subTest(case=case):
+                policy = "Automatisch na koken" if case == "sale" else "Uit"
+                f, unit, bus, wall, clock = await self._house_to_nom(age=3 if case == "young" else 6,
+                                                                     policy=policy)
+                op = f.states["sensor.renamed"].attributes
+                if case == "missing":
+                    op.pop("house_transition")
+                elif case == "origin":
+                    op["house_transition"]["from_ts"] -= 1
+                elif case == "mode":
+                    op["house_transition"]["from_mode"] = "Ontladen"
+                elif case == "to_ts":
+                    op["house_transition"]["to_ts"] -= 1
+                elif case == "to_mode":
+                    op["house_transition"]["to_mode"] = "Laden"
+                elif case == "ack":
+                    bus.last_ack_command = None
+                    self.assertIsNone(bus.house_dispatch())
+                elif case == "policy":
+                    f.states["input_select.vp_netverkoop"].last_changed = old_limits.when(wall.return_value - 1)
+                elif case == "sale":
+                    f.states["input_select.vp_netverkoop"].state = "Uit"
+                elif case == "target":
+                    op["minimum_pct"] = 20
+                elif case == "ac":
+                    f.device.inverter.ac_power = 604
+                elif case == "skew":
+                    f.readings.data.captured_s["inverter"] = clock.return_value - 2.45
+                elif case == "export":
+                    f.states["sensor.vp_grid_power"].state = "-150"
+                elif case == "stale":
+                    f.readings.data.captured_s["inverter"] = clock.return_value - 2.51
+                elif case == "reserve":
+                    f.battery.soc = 15
+                elif case == "recovery":
+                    op["recovery_w"] = 300
+                elif case == "fault":
+                    f.device.inverter.fault = 1
+                await self._assert_house_stopped(f, unit, bus, request=500 if case == "reverse" else -650)
+
+    async def test_nom_house_transfer_rechecks_the_live_bus_and_edge_under_lock(self):
+        for case in ("foreign", "inactive", "changed", "expired", "below_minimum"):
+            with self.subTest(case=case):
+                f, unit, bus, wall, clock = await self._house_to_nom()
+
+                def before_read():
+                    unit.before_read = None
+                    if case == "foreign":
+                        unit.words[2] += 1
+                    elif case == "inactive":
+                        unit.words[0] = 0
+                    elif case == "changed":
+                        f.states["sensor.renamed"].attributes["house_transition"]["from_ts"] -= 1
+                    elif case == "below_minimum":
+                        f.battery.max_discharge_power = 49
+                    elif case == "expired":
+                        wall.return_value += 5
+                        clock.return_value += 5
+                        self._fresh_house_sample(f, wall, clock)
+
+                unit.before_read = before_read
+                await self._assert_house_stopped(f, unit, bus, foreign=case == "foreign")
+                self.assertIsNone(unit.before_read)

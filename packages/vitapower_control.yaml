@@ -464,6 +464,9 @@ script:
           - condition: template
             value_template: >-
               {{ not is_state(hw.writer_select,hw.remote_option) or states(hw.writer_number)|float != desired
+                    or (mode == 'NOM' and desired < 0
+                        and state_attr(hw.writer_number,'house_dispatch') is mapping
+                        and state_attr(hw.writer_number,'house_dispatch').get('mode') in ['Automatisch','Ontladen'])
                     or ((retry_age < 0 or retry_age >= 5) and
                         (mode != 'NOM' or desired == 0 or now_s-as_timestamp(states[hw.writer_number].last_changed,0) >= 7
                             or (states('sensor.vp_battery_power')|float(99999)+desired)|abs <= 45)) }}
