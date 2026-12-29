@@ -62,7 +62,7 @@ class HouseTransition(unittest.TestCase):
         self.s["sensor.vp_bediening"].last_reported = dt(self.t)
         self.op["house_transition"] = dict(from_mode=before,from_ts=self.origin,to_mode=after,to_ts=self.change)
         self.writer.attributes["house_dispatch"] = dict(mode=before,since=self.origin,watts=-650)
-        if after == "Automatisch":
+        if before == "NOM" and after == "Automatisch":
             self.op.update(nom_return_from_ts=self.origin,return_to_auto_ts=self.change)
 
     def actual(self, *, check=False):
@@ -179,6 +179,89 @@ class HouseTransition(unittest.TestCase):
         self.change = self.t-1.5
         self.edge("NOM","Automatisch")
         self.assertEqual(self.actual(check=True),0)
+        self.assertTrue(self.permitted(0))
+
+    def test_manual_return_holds_without_renewing_then_trims_once(self):
+        self.edge("Ontladen","Automatisch")
+        self.grid.state = "-16"
+        self.ac.state = "649"
+        self.writer.last_changed = self.ack.last_changed = dt(self.t-7)
+        old = self.plan["solve_started_at"]
+        self.assertEqual(self.actual(),0)
+        self.assertEqual(self.actual(check=True),"wacht_op_huisplan")
+        for w in (0,-650,-630):
+            self.assertFalse(self.permitted(w))
+        self.assertEqual(self.status(self.f.hw,self.t)["activity"],"Wachten")
+        stamp = dt(self.t-0.1).isoformat()
+        self.plan.update(solve_started_at=stamp,generated_at=stamp)
+        self.assertFalse(self.permitted(-630,old))
+        self.assertEqual(self.actual(),-630)
+        self.assertTrue(self.permitted(-630))
+        self.assertFalse(self.permitted(-650))
+        self.assertFalse(self.permitted(0))
+        app = self.s["input_number.vp_app_discharge_limit_w"]
+        app.state = "427"
+        self.assertEqual(self.actual(),-420)
+        self.assertFalse(self.permitted(-630))
+        app.state = "unavailable"
+        self.assertEqual(self.actual(),0)
+        app.state = "3680"
+        self.writer.state = self.ack.state = "-630"
+        self.writer.last_changed = self.ack.last_changed = dt(self.t-0.05)
+        self.writer.attributes["house_dispatch"].update(mode="Automatisch",since=self.change,watts=-630)
+        # A newer AC sample can already describe the trim while the P1
+        # telegram still describes the previous discharge.
+        self.t += 0.6
+        self.ack.attributes.update(source_reported_ts=self.t-0.5)
+        self.ac.state = "630"
+        self.ac.attributes.update(source_reported_ts=self.t-0.1)
+        self.assertEqual(self.actual(),-630)
+        self.row.update(power_w=0)
+        self.assertEqual(self.actual(),0)
+
+    def test_manual_wait_has_no_margin_on_limits_or_telemetry(self):
+        self.edge("Ontladen","Automatisch")
+        self.grid.state = "-25"
+        self.ac.state = "650"
+        self.assertEqual(self.actual(check=True),"wacht_op_huisplan")
+        for item,field,bad in (
+                (self.grid.__dict__,"state","-26"), (self.ac.__dict__,"state","649"),
+                (self.s["input_number.vp_app_discharge_limit_w"].__dict__,"state","649"),
+                (self.s[self.f.hw["discharge_ac_limit"]].__dict__,"state","649"),
+                (self.s["sensor.vp_grid_current"].__dict__,"state","25"),
+                (self.s["sensor.vp_soc"].__dict__,"state","15.2"),
+                (self.ack.attributes,"dispatch_target_pct",14),
+                (self.ack.attributes,"source_reported_ts",self.t-9),
+                (self.writer.attributes["house_dispatch"],"mode","NOM"),
+                (self.op["house_transition"],"from_ts",self.origin-1),
+                (self.op,"recovery_w",200), (self.op,"ev_limit_w",500),
+                (self.op,"nom_return_from_ts",self.origin),
+                (self.op,"return_to_auto_ts",self.change)):
+            with self.subTest(field=field,bad=bad):
+                old = item.get(field)
+                item[field] = bad
+                self.assertIsNone(self.actual(check=True))
+                self.assertIsNone(self.actual())
+                self.assertFalse(self.permitted(0))
+                item[field] = old
+        self.change = self.t-1.5
+        self.edge("Ontladen","Automatisch")
+        self.assertIsNone(self.actual(check=True))
+        self.assertIsNone(self.actual())
+        self.assertFalse(self.permitted(0))
+
+    def test_manual_return_respects_new_plan_and_loss_of_the_old_one(self):
+        self.edge("Ontladen","Automatisch")
+        self.assertEqual(self.actual(check=True),"wacht_op_huisplan")
+        self.row.update(power_w=0)
+        self.assertIsNone(self.actual(check=True))
+        self.row.update(power_w=-650)
+        stamp = dt(self.t-0.1).isoformat()
+        self.plan.update(solve_started_at=stamp,generated_at=stamp)
+        self.assertEqual(self.actual(),-650)
+        self.assertTrue(self.permitted(-650))
+        self.row.update(power_w=0)
+        self.assertEqual(self.actual(),0)
         self.assertTrue(self.permitted(0))
 
     def test_skew_loss_of_control_and_direction_change(self):

@@ -927,7 +927,8 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         return self.report.call_args.args[1]["house_transition"]
 
     def test_house_transition_immediate_on_direct_edges_only(self):
-        for previous, current in (("Automatisch", "NOM"), ("Ontladen", "NOM"), ("NOM", "Automatisch")):
+        for previous, current in (("Automatisch", "NOM"), ("Ontladen", "NOM"),
+                                  ("NOM", "Automatisch"), ("Ontladen", "Automatisch")):
             with self.subTest(previous=previous, current=current):
                 event = self.house_event(previous, current)
                 self.report.reset_mock()
@@ -935,11 +936,55 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
                 self.report.assert_called_once()
                 self.assertEqual(self.house_marker(), dict(from_mode=previous, from_ts=self.t-30,
                                                            to_mode=current, to_ts=self.t-.2))
-                if current == "Automatisch":
+                if previous == "NOM":
                     self.assertEqual(self.nom_markers(), (self.t-30, self.t-.2))
                 else:
                     self.assertEqual(self.nom_markers(), (None, None))
                 self.t += 10
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_manual_house_return_is_only_a_short_observation(self):
+        event = self.house_event("Ontladen", "Automatisch")
+        # A previous timed operation cannot turn this edge into a job exit.
+        self.p.return_to_auto_ts = self.t-2
+        self.entities["number.linked"].state = "-720"
+        self.v.update(ack=-720, ac=719, grid=-16)
+        self.p.on_mode_change(event)
+        first = self.house_marker()
+        self.assertEqual(first, dict(from_mode="Ontladen", from_ts=self.t-30,
+                                     to_mode="Automatisch", to_ts=self.t-.2))
+        self.assertEqual(self.nom_markers(), (None, None))
+        self.t = first["to_ts"] + 1.49
+        self.v.update(tc=self.t, ta=self.t, tg=self.t)
+        await self.p.tick(None)
+        self.assertEqual(self.house_marker(), first)
+        self.t = first["to_ts"] + 1.5
+        await self.p.tick(None)
+        self.assertIsNone(self.house_marker())
+        self.p.on_mode_change(event)
+        self.assertIsNone(self.house_marker())
+        self.assertEqual(self.nom_markers(), (None, None))
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_manual_house_return_cannot_recover_missing_evidence(self):
+        for key, bad in (("writer", "0"), ("ack", -650), ("tg", self.t-3), ("healthy", False)):
+            with self.subTest(key=key):
+                event = self.house_event("Ontladen", "Automatisch")
+                writer = self.entities["number.linked"]
+                if key == "writer":
+                    writer.state = bad
+                else:
+                    self.v[key] = bad
+                self.p.on_mode_change(event)
+                self.p.publish(self.t, self.v)
+                self.assertIsNone(self.house_marker())
+                writer.state = "-630"
+                self.v.update(ack=-630, tg=self.t, healthy=True)
+                self.p.on_mode_change(event)
+                self.p.publish(self.t, self.v)
+                self.assertIsNone(self.house_marker())
+                self.assertEqual(self.nom_markers(), (None, None))
+                self.t += .5
         self.hass.services.async_call.assert_not_awaited()
 
     def test_house_transition_uses_live_grant_even_when_auto_predates_boot(self):

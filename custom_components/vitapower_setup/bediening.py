@@ -688,7 +688,10 @@ class Panel:
         # A selector can predate Core startup. The ACK and the actual transfer
         # must belong to this session even if Automatic was already selected.
         started = stamp(session)
-        if (not 0 <= now-edge["to_ts"] < 5 or not 0 < started <= edge["to_ts"]
+        # A manual discharge returning to Automatic only needs the brief
+        # window for the first new plan. It never grants a NOM transition.
+        lifetime = 1.5 if edge["from_mode"] == "Ontladen" and edge["to_mode"] == "Automatisch" else 5
+        if (not 0 <= now-edge["to_ts"] < lifetime or not 0 < started <= edge["to_ts"]
                 or selector is None or selector.state != edge["to_mode"]
                 or selector.last_changed.timestamp() != edge["to_ts"]
                 or self.value("input_text.vp_plan_session") != session
@@ -717,7 +720,7 @@ class Panel:
 
     @callback
     def on_mode_change(self, event):
-        """Report direct NOM transitions in the event loop before the next clock tick."""
+        """Report direct house transitions in the event loop before the next clock tick."""
         if not self.closed:
             try:
                 self._observe_edge(event)
@@ -744,22 +747,30 @@ class Panel:
             refresh = True
         if (old is not None and new is not None and not old.attributes.get("restored")
                 and ((old.state in ("Automatisch", "Ontladen") and new.state == "NOM")
-                     or (old.state == "NOM" and new.state == "Automatisch"))
+                     or (old.state in ("NOM", "Ontladen") and new.state == "Automatisch"))
                 and self.entity(MODE) is new):
             began = old.last_changed.timestamp()
             changed = new.last_changed.timestamp()
             if 0 < began < changed and 0 <= now-changed < 5:
                 # The existing return markers are for neutralising an owned
                 # dispatch. They do not depend on the optional house edge.
-                if new.state == "Automatisch":
+                candidate = True
+                if old.state == "NOM":
                     self.nom_return_from_ts, self.return_to_auto_ts = began, changed
+                elif new.state == "Automatisch":
+                    # Preserve the normal diagnostic heartbeat for an idle
+                    # return. A later write cannot turn it into a transfer.
+                    refresh = refresh or self.return_to_auto_ts is not None
+                    self.return_to_auto_ts = None
+                    writer = self.entity(self.hw.get("writer_number"))
+                    candidate = writer is not None and (number(writer.state) or 0) <= -50
                 if changed > self._house_seen:
                     self._house_seen = changed
-                    if self.recovery.started is None:
+                    if candidate and self.recovery.started is None:
                         self._house_edge = (self.value("input_text.vp_plan_session"),
                                             dict(from_mode=old.state, from_ts=began,
                                                  to_mode=new.state, to_ts=changed))
-                refresh = True
+                refresh = refresh or candidate
         if refresh:
             self.publish(now, self.snapshot(now))
 

@@ -250,7 +250,7 @@
     {% set meter = (p1|as_function)(hw,now_s) %}
     {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
     {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',8,now_s,true,require_report=true) %}
-    {% set run = namespace(ok=op is mapping and op.get('recovery_w') == 0
+    {% set run = namespace(trim_only=false,ok=op is mapping and op.get('recovery_w') == 0
         and (ev_ceiling|as_function)(op) is none and not op.get('sale_hold', false)
         and (event is none or (event.to_state is not none and event.to_state.state == states(event.entity_id)
             and event.to_state.attributes.get('source_reported_ts') == state_attr(event.entity_id,'source_reported_ts')))) %}
@@ -284,7 +284,18 @@
         'input_number.vp_app_discharge_limit_w','input_select.vp_strategy','input_select.vp_netverkoop',
         'input_select.vp_price_source','input_button.vp_netexport_kwartier','input_button.vp_koken_klaar'] if id %}
       {% set s = states[id] %}
-      {% if s is not none and (s.attributes.get('restored',false) or not 0 < as_timestamp(s.last_changed,0) <= sent) %}
+      {% if s is not none and not s.attributes.get('restored',false)
+            and sent < as_timestamp(s.last_changed,0) <= now_s
+            and id in [hw.charge_limit,hw.discharge_limit] and watts <= -50
+            and mode in ['Ontladen','Automatisch'] and run.ok and op.get('active') is sameas false
+            and op.get('kind') != 'sell' and states('input_select.vp_netverkoop') in ['Uit','Alleen met knop']
+            and s.attributes.get('unit_of_measurement') == 'W' and is_number(s.state)
+            and -watts <= s.state|float <= 50000 %}
+        {# A BMS rating can drift with pack voltage even above the active
+           output. Keep observing the physical plateau ONLY for reductions.
+           The actor and both driver checks still enforce every live limit. #}
+        {% set run.trim_only = true %}
+      {% elif s is not none and (s.attributes.get('restored',false) or not 0 < as_timestamp(s.last_changed,0) <= sent) %}
         {% set run.ok = false %}
       {% endif %}
     {% endfor %}
@@ -314,7 +325,9 @@
       {# The first matching AC report may reach this observer later than
          the inverter sensor. Keep the actual receipt time for sustained
          house demand only. Never backdate a restart on a P1 or ACK event. #}
-      {% if mode == 'Automatisch' and watts < 0 and states('input_select.vp_strategy') == 'Vooruit plannen'
+      {% if run.trim_only %}
+        {% set proof = dict(proof,trim_only=true) %}
+      {% elif mode == 'Automatisch' and watts < 0 and states('input_select.vp_strategy') == 'Vooruit plannen'
             and (house_response_allowed|as_function)(op,now_s) %}
         {% set direction = 1 if meter.grid >= 100 else (-1 if meter.grid <= -100 else 0) %}
         {% set first = old.get('first_ac') if run.ok and old.get('direction') == direction else
@@ -387,8 +400,9 @@
     {% set verified = observed and (matched or [meter.at,ac.at]|min >= proof.since + 3.2)
         and (power_tracking|as_function)(hw,now_s,tracker) == proof %}
     {% set running = verified and [meter.at,ac.at]|min >= proof.since + 3.2 %}
+    {% set trim_only = running and proof.get('trim_only') is sameas true %}
     {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',stable_zero=stable,
-        stable_power=running,house_ac_since=first if verified and matched else none,
+        stable_power=running and not trim_only,stable_trim=trim_only,house_ac_since=first if verified and matched else none,
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
         tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at)) %}
@@ -462,7 +476,9 @@
        15-second bound and the live hardware ceiling always remain in force. #}
     {% set mixed_ramp = fb.ac_at > fb.command_at + 0.2
         and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15 %}
-    {% do returns(hold if mixed_ramp and not plateau else [hold, target]|min) %}
+    {% set trim = fb.get('stable_trim') is sameas true and grid <= -100 and physical_grid == grid
+        and observe_rise and ack and previous_settled and usable_ac and fb.previous <= -50 %}
+    {% do returns(hold if mixed_ramp and not plateau and not trim else [hold, target]|min) %}
   {% elif trim_stalled and ack and previous_w >= 50 and ac|abs <= 45 and physical_grid is number and physical_grid >= 0
         and ack_at is number and 0 <= fb.now_s-ack_at <= 8 and ack_at >= [fb.command_at,fb.accepted_at]|max
         and 0 <= fb.now_s-fb.meter_at <= 2.5 and 0 <= fb.now_s-fb.ac_at <= 2.5
@@ -598,11 +614,13 @@
   {% set change = as_timestamp(selector.last_changed,0) if selector is not none else 0 %}
   {% set start = (session_start|as_function)(now_s) %}
   {% set watch = op.get('discharge_watch') if op is mapping else none %}
+  {% set manual = mode == 'Automatisch' and edge is mapping and edge.get('from_mode') == 'Ontladen'
+        and now_s-change < 1.5 and op.get('return_to_auto_ts') is none and op.get('nom_return_from_ts') is none %}
   {% if edge is not mapping or grant is not mapping or fb is not mapping
         or selector is none or selector.attributes.get('restored',false)
         or edge.get('to_mode') != mode or edge.get('to_ts') != change
         or not ((mode == 'NOM' and edge.get('from_mode') in ['Automatisch','Ontladen'])
-                or (mode == 'Automatisch' and edge.get('from_mode') == 'NOM'))
+                or (mode == 'Automatisch' and edge.get('from_mode') == 'NOM') or manual)
         or not 0 < start <= change <= now_s or now_s-change >= 5
         or edge.get('from_ts') is not number or edge.from_ts is boolean
         or not 0 < edge.from_ts < change or grant.get('mode') != edge.from_mode
@@ -620,7 +638,7 @@
         or states(hw.writer_select) != hw.remote_option or state_attr(hw.writer_select,'restored')
         or state_attr(hw.writer_number,'nom_supported') is not sameas true
         or not (nl_driver|as_function)(hw) or not (released|as_function)(hw,now_s)
-        or grid < 0 or (ac+fb.previous)|abs > 45
+        or grid < (-25 if manual else 0) or (ac+fb.previous)|abs > 45
         or not start <= [fb.command_at,fb.accepted_at]|min
         or [fb.command_at,fb.accepted_at]|max + 3.2 > change
         or not 0 <= now_s-fb.ack_at <= 8 or fb.ack_at < [fb.command_at,fb.accepted_at]|max
@@ -690,22 +708,25 @@
   {% endif %}
 {%- endmacro %}
 
+{% macro phase_budget(grid_w, volts, amps, house_amps, returns) -%}
+  {% set va = [amps | abs * volts, grid_w | abs] | max %}
+  {% set nonactive_sq = [0, va * va - grid_w * grid_w] | max %}
+  {% set budget_sq = ((house_amps - 0.5) * volts) ** 2 - nonactive_sq %}
+  {% do returns(([0, budget_sq] | max) ** 0.5) %}
+{%- endmacro %}
+
 {% macro setpoint(band, plan_w, grid_w, ac_w, volts, amps, charge_cap, discharge_cap, charge_setting, branch_amps, house_amps, soc, minimum, maximum, returns, feedback=none, inverter_volts=none, export_w=0, peak_w=0, recovery=false, ev_limit_w=none, manual_discharge=false) -%}
   {% set base = grid_w + ac_w %}
   {% set margin_w = 25 %}
   {% set solar = [0, -base - margin_w] | max %}
   {% set house = [0, base] | max %}
-  {% set limit_a = house_amps - 0.5 %}
-  {% set va = [amps | abs * volts, grid_w | abs] | max %}
-  {% set nonactive_sq = [0, va * va - grid_w * grid_w] | max %}
-  {% set budget_sq = (limit_a * volts) ** 2 - nonactive_sq %}
-  {% set budget = ([0, budget_sq] | max) ** 0.5 %}
+  {% set budget = (phase_budget|as_function)(grid_w,volts,amps,house_amps) %}
   {% set branch_w = [3680, [16, branch_amps] | min * volts] | min %}
   {# Missing inverter voltage cannot authorize charging. The two voltages may differ under load. #}
   {% set v_charge = [inverter_volts, volts]|min if inverter_volts is number and 207 <= inverter_volts <= 253 else 0 %}
   {% set charge = [3680, charge_setting, charge_cap, [16, branch_amps]|min * v_charge, budget - base] | min %}
   {% set discharge = [3680, discharge_cap, branch_w, budget + base] | min %}
-  {% if budget_sq <= 0 or (ev_limit_w is not none and
+  {% if budget <= 0 or (ev_limit_w is not none and
         (recovery or band not in ['low','economic_charge'] or plan_w <= 0 or ev_limit_w <= 0)) %}
     {% do returns(0) %}
   {% elif band == 'nom' %}
@@ -1098,14 +1119,16 @@
   {% endif %}
 {%- endmacro %}
 
-{# The selector has returned from NOM but the first automatic plan is not
+{# The selector has returned from NOM or Ontladen but the first automatic plan is not
    here yet. At most veto a zero write, never issue or renew a command.
    The rolling one-second tick and a new plan both re-evaluate from scratch.
    This is called only after the normal physical gates, on the same valid
-   quarter, and only while returning_to_auto would allow an owned zero. #}
+   quarter, with a matching direct transition and an owned command. #}
 {% macro wait_house_plan(hw, now_s, op, fb, meter, ac, soc, caps, profile_limit,
                          branch, main, discharge, inverter_v, returns) -%}
-  {% set change = op.get('return_to_auto_ts') %}
+  {% set edge = op.get('house_transition') %}
+  {% set manual = edge is mapping and edge.get('from_mode') == 'Ontladen' %}
+  {% set change = edge.get('to_ts') if manual else op.get('return_to_auto_ts') %}
   {% set old = (plan_row|as_function)(now_s) %}
   {% set minimum = ([10,caps[4],op.minimum_pct]|max * 2.5)|round(0,'ceil') / 2.5 %}
   {% set app = states['input_number.vp_app_discharge_limit_w'] %}
@@ -1117,14 +1140,17 @@
         or not 0 <= limit <= 3680 or soc <= minimum
         or state_attr('sensor.vp_confirmed_setpoint','dispatch_target_pct') != minimum
         or not (house_edge|as_function)(hw,op,fb,meter.grid,ac,now_s)
-        or op.get('nom_return_from_ts') != op.house_transition.from_ts %}
+        or (not manual and op.get('nom_return_from_ts') != edge.from_ts) %}
     {% do returns(false) %}
   {% else %}
-    {% set ceiling = [profile_limit,caps[2],caps[3],discharge,branch*inverter_v,
-                       limit if limit > 0 else 3680,-state_attr(hw.writer_number,'min')|float(0)]|min %}
-    {% set available = (setpoint|as_function)('nom',0,meter.grid,ac,meter.volts,meter.amps,
-            0,ceiling,0,branch,main,soc,minimum,caps[5],inverter_volts=inverter_v) %}
-    {% do returns(ceiling >= -fb.previous and available <= fb.previous) %}
+    {# Up to 25 W mismatch for the short manual return only. Never apply
+       the tolerance to a hardware, app, group or phase limit. #}
+    {% set house = meter.grid+ac %}
+    {% set budget = (phase_budget|as_function)(meter.grid,meter.volts,meter.amps,main) %}
+    {% set ceiling = [profile_limit,caps[2],caps[3],discharge,[16,branch]|min * [meter.volts,inverter_v]|min,
+                       budget+house,limit if limit > 0 else 3680,-state_attr(hw.writer_number,'min')|float(0)]|min %}
+    {% do returns(budget > 0 and ceiling >= -fb.previous and house >= 50
+            and house >= -fb.previous - (25 if manual else 0)) %}
   {% endif %}
 {%- endmacro %}
 
@@ -1256,8 +1282,11 @@
       {% set fb = dict(fb,remote=false) %}
     {% endif %}
   {% endif %}
+  {% set edge = op.get('house_transition') if op is mapping else none %}
+  {% set manual_return = physical and nl and mode == 'Automatisch' and edge is mapping
+      and edge.get('from_mode') == 'Ontladen' and edge.get('to_mode') == mode %}
   {% set stopping = physical and nl and mode == 'Automatisch' and row is none
-      and (returning_to_auto|as_function)(op,now_s)
+      and (manual_return or (returning_to_auto|as_function)(op,now_s))
       and states('input_boolean.vp_control_paused') == 'off'
       and states('input_boolean.vp_remote_owned') == 'on' and not state_attr('input_boolean.vp_remote_owned','restored')
       and native_mode == hw.remote_option and remote == 'on'
@@ -1272,6 +1301,15 @@
         or not 0 <= soc.value <= 100 or not 0 <= val.caps[4] < val.caps[5] <= 100
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
+  {% elif stopping and manual_return %}
+    {# No right to send even a zero on a stale plan after manual discharge.
+       Veto the write while safe, otherwise preserve the normal release. #}
+    {% if (wait_house_plan|as_function)(hw,now_s,op,fb,meter,ac.value,soc.value,val.caps,
+            profile_limit,branch,main,discharge,inverter_v.value) %}
+      {% do returns('wacht_op_huisplan' if check_wait else 0) %}
+    {% else %}
+      {% do returns(none) %}
+    {% endif %}
   {% elif ev_limit is not none and (timed or mode != 'Automatisch' or strategy not in ['Vooruit plannen','Prijsbanden']
         or row is not mapping or now_s >= (timestamp|as_function)(row.end)) %}
     {# Only the current automatic quarter may share the phase with the car.
@@ -1327,6 +1365,16 @@
     {% set result = (setpoint|as_function)('sale' if extra >= 10 else band,planned,meter.grid,ac.value,meter.volts,meter.amps,
         charge_cap,discharge_cap,charge,branch,main,soc.value,minimum,maximum,feedback=fb,export_w=extra,inverter_volts=inverter_v.value if inverter_v is mapping else none,peak_w=peak,recovery=recovery,ev_limit_w=ev_limit,
         manual_discharge=mode=='Ontladen') %}
+    {% if manual_return and result < 0 and band == 'economic_house' and extra < 10
+          and (house_edge|as_function)(hw,op,fb,meter.grid,ac.value,now_s) %}
+      {# Only the fresh automatic house row can get here. Match a small
+         fall in demand once, keeping the previous and all lower limits. #}
+      {% set app = states['input_number.vp_app_discharge_limit_w'] %}
+      {% set limit = app.state|float(-1) if app is not none and not app.attributes.get('restored',false) else -1 %}
+      {% set house = [meter.grid+ac.value,limit if limit > 0 else 3680]|min %}
+      {% set result = [result,fb.previous,-((house/10)|round(0,'floor')|int * 10)]|max
+          if 0 <= limit <= 3680 and house >= 50 else 0 %}
+    {% endif %}
     {% set watch = op.get('discharge_watch') %}
     {% set held = watch.get('held_floor_pct') if watch is mapping else none %}
     {% if result < 0 and mode == 'Automatisch' and not timed and watch is mapping

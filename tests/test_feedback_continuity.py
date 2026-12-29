@@ -267,6 +267,62 @@ class RunningPowerTest(unittest.TestCase):
                     self.frame(t)
                 self.assertEqual(self.frame(8), -1500)
 
+    def test_bms_drift_only_allows_a_settled_export_reduction(self):
+        for mode in ("Ontladen", "Automatisch"):
+            self.configure(mode, -1400)
+            for name in ("charge_limit","discharge_limit"):
+                limit = self.s[self.hw[name]]
+                limit.state, limit.last_changed = "3900", self.dt(-0.5)
+            self.assertEqual(self.frame(0, -180, ac=1170), -1400)
+            for t in (1, 2, 3, 4, 4.19):
+                if t == 3:
+                    limit.state, limit.last_changed = "3880", self.dt(t)
+                self.assertEqual(self.frame(t, -520), -1400)
+                self.assertTrue(self.tracker.attributes["proof"]["trim_only"])
+            self.assertEqual(self.frame(4.2, -520), -880)
+            self.assertEqual(self.frame(4.2, -520), -880)
+            self.assertEqual(self.frame(4.2, -99), -1400)
+            self.assertEqual(self.frame(4.2, 520), -1400)
+            self.assertEqual(self.frame(4.2, -520), -880)
+            # A second drop must not reuse observations of the old request.
+            self.request.state = "-880"
+            self.request.last_changed = self.dt(4.3)
+            self.watts = -880
+            self.assertEqual(self.frame(5, -520), -880)
+            self.assertEqual(self.frame(6, -520), -880)
+
+    def test_bms_drift_does_not_replace_other_protection(self):
+        for case in ("soc", "profile", "delayed_ack", "ac_gap", "stale", "restored",
+                     "new_limit", "sale", "charge", "app_limit"):
+            with self.subTest(case=case):
+                self.configure("Verkopen" if case == "sale" else "Ontladen",
+                               600 if case == "charge" else -1200)
+                bms = self.s[self.hw["discharge_limit"]]
+                bms.state, bms.last_changed = "3800",self.dt(-0.5)
+                for t in (0,1,2):
+                    self.frame(t,-500,confirmed_setpoint=0 if case == "delayed_ack" else t)
+                if case == "soc":
+                    self.s[self.hw["soc_min"]].last_changed = self.dt(2)
+                if case == "profile":
+                    self.s["input_number.vp_main_limit_a"].last_changed = self.dt(2)
+                if case == "app_limit":
+                    self.s["input_number.vp_discharge_limit_w"].last_changed = self.dt(2)
+                if case == "new_limit":
+                    bms.state = "410"
+                if case == "restored":
+                    bms.attributes["restored"] = True
+                v = self.frame(4, -500, confirmed_setpoint=0 if case == "delayed_ack" else 4,
+                               battery_power=1 if case == "ac_gap" else 4,
+                               voltage=1 if case == "stale" else 4)
+                if case == "new_limit":
+                    self.assertEqual(v,-410)
+                elif case in ("soc","profile","app_limit","delayed_ack","ac_gap"):
+                    self.assertEqual(v,-1200)
+                elif case in ("stale","restored"):
+                    self.assertIsNone(v)
+                if case != "delayed_ack":
+                    self.assertIsNone(self.tracker.attributes.get("proof"))
+
     def test_delayed_clock_updates_do_not_count_as_new_samples(self):
         self.configure()
         for t in range(5):

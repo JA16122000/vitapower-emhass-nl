@@ -25,7 +25,7 @@ De huidige pakketversie is **0.6.26**.
 <!-- vp-news:start -->
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 
-Levert de accu al stroom aan je huis? Bij een directe overstap vanuit **Automatisch** of **Ontladen** kan **NOM** een stabiele ontlading overnemen. Ook op de terugweg naar Automatisch kan de accu blijven leveren als het nieuwe plan op tijd klaar is.
+Levert de accu al stroom aan je huis? **NOM** kan een stabiele ontlading van **Automatisch** of **Ontladen** overnemen. Bij de overstap van **NOM** of **Ontladen** naar **Automatisch** kan de accu blijven leveren als het nieuwe plan op tijd klaar is. Daalt de huisvraag plotseling, dan kan de regeling eerder afregelen bij teruglevering.
 
 Gebruik voor deze functie de integratie en de [bijbehorende regelbestanden](docs/bijwerken.md) samen. Bij een richtingswissel in NOM blijft de controle van de nulstand gelden.
 
