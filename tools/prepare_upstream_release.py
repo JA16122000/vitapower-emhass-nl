@@ -197,12 +197,42 @@ def release_notes(version, changes):
     else:
         paragraphs += ["Werk de installatiehulp en de pakketbestanden bij. Volg bij een driverupdate ook de "
                        f"afzonderlijke [driverprocedure]({docs}/driver.md).", ""]
-    return "\n".join(paragraphs)
+    return with_migration_notice("\n".join(paragraphs), version)
+
+
+def with_migration_notice(content, version):
+    """Use the same temporary upgrade warning on GitHub and in HACS."""
+    if parts(version)[:3] < (0, 6, 26):
+        return content
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    start, end = "<!-- vp-migration:start -->", "<!-- vp-migration:end -->"
+    if start not in readme and end not in readme:
+        return content  # Remove the entire marked block when the transition is over.
+    if readme.count(start) != 1 or readme.count(end) != 1 or readme.index(start) > readme.index(end):
+        raise ValueError("Controleer de markeringen van de overstapmelding in README.md.")
+    notice = readme.split(start, 1)[1].split(end, 1)[0].strip()
+    if not notice.startswith("> [!WARNING]\n") or "](docs/bijwerken.md)" not in notice:
+        raise ValueError("De overstapmelding mist de waarschuwing of de link naar het stappenplan.")
+    link = f"]({REPO}/blob/{release_tag(version)}/docs/bijwerken.md)"
+    notice = notice.replace("](docs/bijwerken.md)", link)
+    if notice in content:
+        return content
+
+    # Leave the release title and any beta warning first, even in long release notes.
+    title, _, rest = content.partition("\n")
+    if not title.startswith("#"):
+        return f"{notice}\n\n{content}"
+    rest = rest.lstrip("\n")
+    if rest.startswith("**Bètaversie.**"):
+        beta, _, rest = rest.partition("\n\n")
+        title += f"\n\n{beta}"
+    return f"{title}\n\n{notice}\n\n{rest}"
 
 
 def github_notes(path):
     """Keep the release body readable for large upgrades and link its complete versioned source."""
-    content = path.read_text(encoding="utf-8")
+    content = with_migration_notice(path.read_text(encoding="utf-8"), path.stem)
     if len(content.encode()) <= 100_000:
         return content
     short = re.sub(r"(?ms)^<details>\n<summary>Overige \d+ wijzigingen</summary>.*?^</details>$", "", content)
