@@ -471,6 +471,8 @@ class VitaPowerController:
     async def _watchdog(self, now: datetime) -> None:
         """Release only. A timer can never generate or extend a power request."""
         async with self._lock:
+            if self._stopping and not self._release_pending:
+                return
             if self.mode != MODE_AUTO and self._duration() < 1:
                 self._release_pending = True
                 self._clear()
@@ -483,6 +485,14 @@ class VitaPowerController:
     async def _shutdown(self) -> None:
         """Confirm release before Core's STOP listeners close shared Modbus IO."""
         try:
+            if (getattr(self.entry, "runtime_data", None) or {}).get("restart_armed_until") and not self._stopping:
+                from .restart import try_bridge
+                async with self._lock:
+                    if not self._stopping and await try_bridge(self):
+                        self._stopping = True
+                        self._release_pending = False
+                        self._clear()
+                        return
             await self.async_shutdown()
         except HomeAssistantError as err:
             _LOGGER.warning("VitaPower release could not be confirmed during shutdown: %s", err)

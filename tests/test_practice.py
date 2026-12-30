@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-source = Path(__file__).resolve().parents[1] / "driver_nl/alphaess_modbus_vitapower/practice.py"
+source = Path(__file__).resolve().parents[1] / "custom_components/vitapower_setup/driver/practice.py"
 Practice = run_path(str(source))["Practice"]
 
 
@@ -116,6 +116,63 @@ class Observations(unittest.TestCase):
         self.assertEqual(self.p.events[0]["event"], "calibration_signal")
         self.assertEqual(self.dev.dispatch.power, -200)
         self.assertEqual(self.p.errors, 0)
+
+    def test_observed_rest_is_not_sleep_or_wake_proof(self):
+        self.dev.dispatch.active = False
+        for t in range(1801):
+            self.feed(t, -15)
+        row = self.p.summary()["standby_evidence"]["active"]
+        self.assertEqual(row["duration_s"], 1800)
+        self.assertTrue(row["rest_candidate"])
+        self.assertFalse(row["sleep_confirmed"])
+        self.assertFalse(row["wake_confirmed"])
+        self.assertEqual(row["dispatch"], "dispatch_inactive")
+        self.feed(1805)
+        evidence = self.p.summary()["standby_evidence"]
+        self.assertEqual(evidence["last_candidate"]["duration_s"], 1800)
+        self.assertEqual(evidence["active"]["duration_s"], 0)
+
+    def test_owned_zero_and_gap_or_nonzero_command(self):
+        self.dev.dispatch.power = self.dev.modbus_unit.last_ack_power = 0
+        self.dev.modbus_unit.accepted = 10
+        self.feed(1)
+        self.dev.modbus_unit.accepted = 11
+        self.feed(2)
+        self.dev.modbus_unit.accepted = 14
+        self.feed(3)
+        row = self.p.summary()["standby_evidence"]["active"]
+        self.assertEqual(row["dispatch"], "owned_zero")
+        self.assertEqual(row["observed_zero_ack_steps"], 1)
+        self.dev.dispatch.power = -200
+        self.feed(4)
+        self.assertIsNone(self.p.summary()["standby_evidence"]["active"])
+        self.dev.dispatch.active = False
+        self.feed(5, -12)
+        self.feed(6, -80)
+        self.assertIsNone(self.p.summary()["standby_evidence"]["active"])
+
+    def test_capacity_tail_no_gap_backfill_and_no_claim(self):
+        self.feed(1, -1800)
+        self.dev.battery.soc = 100
+        self.feed(2, -1800)
+        self.feed(3, -1800)
+        self.feed(4, -1800)
+        row = self.p.summary()["capacity_tail"]["active"]
+        self.assertTrue(row["observed_transition_to_100"])
+        self.assertEqual(row["ac_input_wh"], 1)
+        self.assertEqual(row["covered_s"], 2)
+        self.assertFalse(row["usable_extra_capacity_proven"])
+        self.feed(5, 1800)
+        self.feed(6, 1800)
+        self.assertEqual(self.p.summary()["capacity_tail"]["active"]["ac_output_wh"], 0.5)
+        self.feed(10, -1800)
+        rows = self.p.summary()["capacity_tail"]
+        self.assertEqual(rows["last"]["ac_input_wh"], 1)
+        self.assertFalse(rows["active"]["observed_transition_to_100"])
+        self.assertEqual(rows["active"]["ac_input_wh"], 0)
+        self.dev.battery.soc = 99
+        self.feed(11)
+        self.assertIsNone(self.p.summary()["capacity_tail"]["active"])
 
     def test_bad_observation_is_isolated(self):
         self.p.observe(None, None, None, verified=True)

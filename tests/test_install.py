@@ -186,7 +186,7 @@ class Install(unittest.TestCase):
         shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns("__pycache__", ".git"))
         private = ("planner/config.json", "planner/local_secret.py", "vitapower/secrets.yaml",
                    "packages/privately_added.yaml", "driver/alphaess_modbus_vitapower/geheim.json",
-                   "tests/test_local_token.py")
+                   "tests/test_local_token.py", "docs/afbeeldingen/private.png", "docs/releases/local.md")
         for name in private:
             file = root / name
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -228,6 +228,10 @@ class Install(unittest.TestCase):
         with ZipFile(source) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read(PREFIX + INSTALL_NAME), (output / INSTALL_NAME).read_bytes())
+            for name in ("docs/afbeeldingen/0.6.26/nom.gif", "docs/dashboard-in-beeld.md",
+                         "docs/sensoren-in-beeld.md", "docs/releases/0.6.27.md",
+                         "docs/tibber-pulse.md", "docs/meetonderbrekingen.md", "docs/energiezuinige-modus.md"):
+                self.assertEqual(archive.read(PREFIX + name), (ROOT / name).read_bytes(), name)
             for name in (".gitattributes", ".github/workflows/controle.yml", "docs/driver.md", "tests/core_smoke.py",
                          "tools/distributie-0.6.18.json", "tools/distributie-0.6.19b3.json",
                          "tools/distributie-0.6.19b4.json", "tools/distributie-0.6.19.json",
@@ -236,6 +240,7 @@ class Install(unittest.TestCase):
                          "tests/test_resume_shadow.py", "tests/test_queue_shadow.py", "tests/test_plan_shadow.py",
                          "tests/test_b4_bediening.py", "tests/test_register_entities.py",
                          "tests/test_register_reads.py", "tests/test_practice.py",
+                         "tools/cycle_evidence.py", "tests/test_cycle_evidence.py",
                          "tools/distributie-0.2.0-beta.json", "driver/alphaess_modbus_vitapower/LICENTIE-UPSTREAM.txt"):
                 self.assertIn(PREFIX + name, archive.namelist())
         with self.assertRaises(ValueError):

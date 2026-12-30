@@ -1503,7 +1503,7 @@
       and (current|as_function)(hw,now_s,physical=true) is number and now_s % 900 < 896) %}
 {%- endmacro %}
 
-{% macro recovery_allowed(hw, now_s, returns) -%}
+{% macro recovery_allowed(hw, now_s, returns, clean_start=false) -%}
   {% set ready = states['binary_sensor.vp_control_recovery_ready'] %}
   {% set paused = states['input_boolean.vp_control_paused'] %}
   {% set armed = states['input_boolean.vp_control_enabled'] %}
@@ -1514,7 +1514,8 @@
       if paused is not none and armed is not none else now_s %}
   {% do returns(start > 0 and ready is not none and not ready.attributes.get('restored',false)
       and ready.state == 'on' and 0 <= now_s-as_timestamp(ready.last_reported,0) <= 5
-      and epoch <= since and now_s-since >= 20 and deadline is number and 0 <= deadline <= now_s
+      and epoch <= since and now_s-since >= (9 if clean_start is sameas true else 20)
+      and deadline is number and 0 <= deadline <= now_s
       and (recovery_healthy|as_function)(hw,now_s)) %}
 {%- endmacro %}
 

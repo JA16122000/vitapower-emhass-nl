@@ -83,6 +83,16 @@ class CheckedUnit:
         except HomeAssistantError:
             raise ModbusError("VitaPower link no longer exclusive") from None
 
+    @property
+    def restart_guard(self):
+        """The supported Modbus transport has no independent restart protection.
+
+        Never trust an attribute on a transport as proof of hardware protection.
+        Only the network-isolated test harness supplies a simulated guard.
+        """
+        self._check()
+        return None
+
     def require_connect_delay(self, seconds):
         self._unit.require_connect_delay(seconds)
 

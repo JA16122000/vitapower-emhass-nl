@@ -4,10 +4,10 @@ Met alleen de accu en een telefoon kun je de VitaPower via de fabrikant in gebru
 
 ## 1. Van de doos naar je eerste dashboard
 
-1. Controleer de installatie en verbind de accu met je netwerk. Zoek het lokale adres van de VitaPower.
-2. [Installeer de integratie via HACS](installatie.md). Is er al een koppeling? Lees dan eerst [Bijwerken](bijwerken.md).
-3. Kies **Alleen uitlezen**. Controleer of acculading en vermogen actuele metingen tonen. De ingebouwde driver heeft in deze stand geen schrijfbediening.
-4. Voor planning heb je ook de [aanvullende bestanden](installatie.md#3-koppel-je-eigen-meters-tarieven-en-planner), EMHASS en een geschikte meter nodig. Begin met fysieke sturing uit.
+1. Controleer of je Home Assistant Core 2026.11.3 of hoger gebruikt en of je beheerder bent. Verbind de accu via een netwerkkabel en zoek het lokale IP-adres op.
+2. Zoek in de Marktplaats (HACS) naar **VitaPower met EMHASS (NL)**. [Installeer de integratie](installatie.md) en open **VitaPower installatiehulp**. Heb je al een koppeling? Lees dan eerst [Bijwerken](bijwerken.md).
+3. Kies bij een vrije Modbus-verbinding **Alleen uitlezen zonder EMHASS**. Controleer bij het apparaat of de acculading en het vermogen actueel zijn. Je kunt hier stoppen. Voor het optionele statusdashboard plaats je zelf het bestand `vitapower-monitor.yaml`.
+4. Wil je ook plannen? Plaats zelf de [aanvullende bestanden](installatie.md#3-koppel-je-eigen-meters-tarieven-en-planner), installeer EMHASS of gebruik een bestaande server en koppel je meetgegevens. Laat de fysieke sturing uit.
 5. [Controleer je aansluitprofiel en de bronnen](hardware.md) voordat je de accu laat regelen.
 
 ## Hoe ziet een eerste plan eruit?
@@ -16,7 +16,7 @@ Je kunt dit fictieve voorbeeld al op je telefoon lezen. Bij een kwartierprijs va
 
 ## 2. Welke API of sleutel heb ik nodig?
 
-Voor een eerste dashboard heb je geen planner- of weersleutels nodig. Voor de kwartierplanner heb je twee verschillende tokens nodig. Een token is een persoonlijke toegangssleutel. Plak alleen de waarde in het bijbehorende veld van je eigen installatiehulp, zonder aanhalingstekens of het woord `Bearer`.
+Voor een eerste dashboard heb je geen planner- of weersleutels nodig. Voor de kwartierplanner heb je twee verschillende tokens nodig. Een token is een persoonlijke toegangssleutel. Kopieer bij de eerste installatie `planner/config.example.json` naar `planner/config.json`. Vul de twee tokens uitsluitend in je lokale kopie in. Laat de dubbele aanhalingstekens van de JSON-velden staan en voeg geen `Bearer` toe. De installatiehulp toont of je de velden hebt ingevuld.
 
 | Dienst | Waar regel ik de toegang? | Waar vul ik het in en hoe controleer ik het? |
 |---|---|---|

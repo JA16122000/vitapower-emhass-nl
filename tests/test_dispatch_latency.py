@@ -88,6 +88,17 @@ class LatencyTest(unittest.TestCase):
         self.assertIsNone(report["slow"][0]["write_ms"])
         self.assertEqual(report["slow"][0]["phases_over_threshold"], ["pre_read_ms"])
 
+    def test_shared_deadline_headroom_is_not_a_new_timeout(self):
+        # 30 Dec replay: about 988 ms wait, 1913 ms pre-read, 1 ms checks.
+        row = event(outcome="failed", bus_wait_ms=988, elapsed_ms=2012,
+                    pre_read_ms=1913, checks_ms=1, write_ms=98,
+                    readback_ms=None)
+        result = latency.analyze([row])["slow"][0]
+        self.assertEqual(result["pre_write_budget_ms"], 98)
+        self.assertEqual(result["outcome"], "failed")
+        missing = latency.analyze([row | {"checks_ms": None}])["slow"][0]
+        self.assertIsNone(missing["pre_write_budget_ms"])
+
     def test_change_shortly_after_renewal_is_for_inspection_only(self):
         new = event(at="2026-01-01T09:00:00.530Z", previous_w=-400, requested_w=0,
                     same_power_target=False, bus_wait_ms=140)

@@ -131,7 +131,16 @@ async def async_prepare(hass, entry):
         await readings.async_config_entry_first_refresh()
         _complete(readings, {"battery", "inverter", "dispatch", "system"})
         if not read_only and device.dispatch.active is not False:
-            raise ConfigEntryNotReady("Waiting for dispatch to end")
+            from .restart import finish_bridge
+            if (device.dispatch.active is not True
+                    or not await finish_bridge(hass, entry, bus)):
+                raise ConfigEntryNotReady("Waiting for dispatch to end")
+            # Refresh all groups after a verified, one-time handoff. The
+            # standard second neutral feedback check below remains mandatory.
+            await readings.async_refresh()
+            _complete(readings, {"battery", "inverter", "dispatch", "system"})
+            if device.dispatch.active is not False:
+                raise ConfigEntryNotReady("Waiting for dispatch to end")
         await settings.async_config_entry_first_refresh()
         _complete(settings, {"settings"})
         controller = None

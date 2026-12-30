@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
 from .ev_priority import Priority, enabled as ev_enabled
-from .reserve import ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, SaleTail, StoppedNearTarget, numeric, sale_info, settings, stamp, start
+from .reserve import SignalWatch, ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, SaleTail, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
@@ -49,6 +49,7 @@ class Panel:
         self.lock = asyncio.Lock()
         self.peak = PeakWindow()
         self.charge_watch = ChargeWatch()
+        self.signal_watch = SignalWatch()
         self.discharge_watch = DischargeWatch()
         self.recovery = Recovery(startup_at=time() if hass.is_running is False else None,
                                  wait_limit=entry.data.get(WAIT_LIMIT))
@@ -68,6 +69,8 @@ class Panel:
         self._house_seen = 0
         self._probe_edge = self._probe_sample = None
         self.closed = False
+        self.job_user = None
+        self.resume_checked = self.resume_cancelled = False
 
     def entity(self, name):
         s = self.hass.states.get(name) if name else None
@@ -719,6 +722,23 @@ class Panel:
         return edge.copy()
 
     @callback
+    def on_restart_guard(self, event):
+        """A real disarm/calibration edge supersedes any saved choice.
+
+        A newly created helper can be off during Core startup. Do not treat
+        initialization, restored states or attribute refreshes as a user edge.
+        """
+        old = event.data.get("old_state")
+        new = event.data.get("new_state")
+        if (self.closed or self.resume_checked or old is None or new is None
+                or old.attributes.get("restored") or new.attributes.get("restored")):
+            return
+        if (new.entity_id, old.state, new.state) in (
+                ("input_boolean.vp_control_enabled", "on", "off"),
+                ("input_boolean.vp_calibration_hold", "off", "on")):
+            self.resume_cancelled = True
+
+    @callback
     def on_mode_change(self, event):
         """Report direct house transitions in the event loop before the next clock tick."""
         if not self.closed:
@@ -731,6 +751,8 @@ class Panel:
         if (new is not None and old is not None and new.state == old.state
                 and not old.attributes.get("restored") and not new.attributes.get("restored")):
             return  # Attribute updates cannot renew the handover.
+        if old is not None and not old.attributes.get("restored"):
+            self.resume_cancelled = True
         refresh = self._house_edge is not None
         self._house_edge = None
         if self.closed:
@@ -1030,6 +1052,23 @@ class Panel:
         async with self.lock:
             now = time()
             v = self.snapshot(now)
+            try:
+                self.signal_watch.observe(now, v, self.value("sensor.vp_p1_status"))
+            except Exception:
+                # A diagnostic failure cannot inhibit the controller.
+                self.signal_watch = SignalWatch()
+            if (not self.resume_checked and not self.resume_cancelled and not self.job
+                    and self.entry.runtime_data.get("restart_verified") is True
+                    and self.hass.is_running is True):
+                from .restart_intent import try_resume
+                try:
+                    await try_resume(self, now, v)
+                except Exception:
+                    # An invalid checkpoint can never suppress the normal heartbeat.
+                    self.resume_checked = True
+                    self.notice = "Opdracht niet hervat. Controleer de oorspronkelijke keuze."
+                now = time()
+                v = self.snapshot(now)
             if self.job:
                 if self.ev and self.ev_status(now, v)[0] is not None:
                     await self.finish("Gestopt door laadpaalvoorrang")
@@ -1071,6 +1110,9 @@ class Panel:
             if (not user or not user.is_active or not user.permissions.check_entity(MODE, POLICY_CONTROL)
                     or (call.data.get("action") == "settings" and not user.is_admin)):
                 raise Unauthorized(context=call.context, entity_id=MODE, permission=POLICY_CONTROL)
+        # A permitted user action supersedes a saved choice even while tick()
+        # owns the lock and is awaiting the checkpoint or a permission lookup.
+        self.resume_cancelled = True
         async with self.lock:
             if self.closed:
                 raise HomeAssistantError("Bediening wordt opnieuw geladen.")
@@ -1139,6 +1181,7 @@ class Panel:
                 self.session_meter = Meter()
             self.nom_return_from_ts = self.return_to_auto_ts = None
             self.sale_confirmed_at = None
+            self.job_user = call.context.user_id
             self.job = dict(job, id=uuid4().hex, actual_w=0, eta_min=None)
             self.last_progress = now
             self.meter = Meter()
@@ -1165,6 +1208,7 @@ class Panel:
         if self.closed:
             return
         self.closed = True
+        self.entry.runtime_data.pop("restart_panel", None)
         self.entry.runtime_data.pop("vp_bediening", None)
         self.entry.runtime_data.pop("ev_guard", None)
         self.hass.services.async_remove(DOMAIN, SERVICE)
@@ -1180,6 +1224,7 @@ class Panel:
         hass.services.async_register(DOMAIN, SERVICE, self.handle)
         on_remove(self.close)
         self.entry.runtime_data["vp_bediening"] = True
+        self.entry.runtime_data["restart_panel"] = self
         if self.ev:
             self.entry.runtime_data["ev_guard"] = self.ev.guard
             # Respond to an EV session between ticks. Do not operate the charger.
@@ -1189,6 +1234,9 @@ class Panel:
                 on_remove(async_track_state_change_event(hass, [session], self.tick))
         on_remove(async_track_state_change_event(hass, ["sensor.vp_soc"], self.on_charge_sample))
         on_remove(async_track_state_change_event(hass, [MODE], self.on_mode_change))
+        on_remove(async_track_state_change_event(hass, [
+            "input_boolean.vp_control_enabled", "input_boolean.vp_calibration_hold"
+        ], self.on_restart_guard))
         on_remove(async_track_time_interval(hass, self.tick, timedelta(seconds=1)))
         now = time()
         self.publish(now, self.snapshot(now))
