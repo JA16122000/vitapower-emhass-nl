@@ -53,6 +53,13 @@ async def async_setup_entry(hass, entry):
             await _async_sync_settings(hass, entry)
         await hass.config_entries.async_forward_entry_setups(entry, platforms)
         await driver.async_start(entry)
+        runtime = config.get("driver")
+        if runtime is not None and runtime.controller is not None:
+            from .driver.restart import register_prepare
+            register_prepare(hass, entry)
+            if config.get("restart_verified") is True:
+                from .startup import async_watch_clean_start
+                async_watch_clean_start(hass, entry)
     except BaseException:
         try:
             await driver.async_stop(entry)

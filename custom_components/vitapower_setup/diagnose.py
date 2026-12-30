@@ -224,12 +224,12 @@ def _price_instruction(hass, supplier, entity, settings):
 
 def _emhass_setup(hass, settings):
     if settings.get("has_ha_token") or settings.get("has_emhass_token"):
-        return "Vul de ontbrekende tokens voor de bestaande plannerverbinding in bij EMHASS en prognoses.", SETTINGS
+        return "Zet het ontbrekende token in je lokale planner/config.json. Open de installatiehulp opnieuw om te controleren.", SETTINGS
     if "hassio" in getattr(hass.config, "components", ()):
-        return ("Draait EMHASS al? Vul het adres en beide tokens in bij EMHASS en prognoses. "
-                "Anders opent de link de app-repository. Voeg deze toe, installeer EMHASS en kies Starten.", EMHASS_REPOSITORY)
-    return ("Koppel een bestaande EMHASS-server en vul beide tokens in bij EMHASS en prognoses. "
-            "De installatiehandleiding beschrijft ook EMHASS als aparte dienst voor Home Assistant Container.", EMHASS)
+        return ("Draait EMHASS al? Zet het adres en beide tokens in je lokale planner/config.json. "
+                "Anders kun je via de link de app-repository toevoegen. Installeer en start de EMHASS-app zelf.", EMHASS_REPOSITORY)
+    return ("Gebruik een bestaande EMHASS-server of installeer EMHASS zelf als aparte dienst. "
+            "Zet het adres en beide tokens in je lokale planner/config.json.", EMHASS)
 
 
 def _planner_hint(reason):
@@ -249,7 +249,7 @@ def _planner_hint(reason):
         return "Controleer het lokale Home Assistant-adres, de bereikbaarheid en het toegangstoken.", SETTINGS
     if "emhass:" in msg:
         return "Controleer of EMHASS draait en of Home Assistant het opgegeven API-adres kan bereiken.", EMHASS
-    return "Richt EMHASS in en controleer de adressen en tokens in de wizard. De planner probeert elke vijf minuten opnieuw.", EMHASS
+    return "Richt EMHASS in en controleer de adressen en tokens in planner/config.json. De planner probeert elke vijf minuten opnieuw.", EMHASS
 
 
 def _forecast_check(hass, planner, plan_ok):
@@ -354,15 +354,15 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
         "input_text.vp_release_session"))
     checks = [check("packages", "Home Assistant-pakketten", "ok" if packages else "ontbreekt",
                     "De metingen, prijzen, planner en bediening zijn geladen." if packages else
-                    "Wil je gaan plannen? Kies in de installatiehulp ‘Planning en lokale sturing voorbereiden’. "
-                    "De wizard plaatst de pakketmap. Controleer daarna de configuratie en herstart Home Assistant Core.")]
+                    "Plaats zelf de pakketmap en de overige benodigde bestanden uit Home-Assistant-installatie.zip van jouw versie. "
+                    "Neem de getoonde wijzigingen over in configuration.yaml. Controleer de configuratie en herstart Home Assistant Core.")]
     required_files = ("vitapower/meters.yaml", "vitapower/hardware.yaml", "vitapower/prijsbronnen.yaml",
                       "vitapower/leveranciers.yaml", "planner/config.example.json")
     missing_files = [path for path in required_files if path in (settings.get("missing_files") or [])]
     if missing_files:
         checks.append(check("missing_files", "Bestanden uit de distributie", "ontbreekt",
-                            "Gebruik de installatiehulp om de pakketbestanden te plaatsen of bij te werken. Ontbrekend: "
-                            + ", ".join(missing_files) + "."))
+                            "Neem zelf de ontbrekende bestanden over uit Home-Assistant-installatie.zip van jouw versie. "
+                            "Behoud je eigen instellingen. Je mist " + ", ".join(missing_files) + "."))
     if settings.get("warnings"):
         checks.append(check("files", "Instelbestanden", "ontbreekt",
                             "Controleer de instelbestanden en de melding in de wizard voordat je opnieuw opslaat."))

@@ -1,6 +1,10 @@
 # Compatibiliteit en herkomst
 
-De oorspronkelijke fysieke referentie is één VitaPower 3600 AC met één VitaMate (8 kWh), een eigen accugroep en een eenfase-P1-meter. In de wizard geef je aan hoeveel netfasen en hoeveel **volledige VitaPower-hoofdunits** je hebt. Voor één hoofdunit op één bemeten fase gelden de volgende softwareplafonds bij laden en ontladen.
+## Welke opstellingen zijn getest?
+
+De praktijkmetingen van dit project komen van één **VitaPower 3600 AC met één VitaMate (8 kWh)**, een eigen accugroep en een eenfase-P1-meter. Voor andere capaciteiten en voor drie fasen zijn er ook profielen. De werking daarvan is nog niet in de praktijk bevestigd. De [tests met een gesimuleerde omvormer](testen.md) controleren de software. Hoe een echte accu bij de herstartproeven van 0.7.0b1 reageert, is nog onbekend.
+
+Tel in de installatiehulp alleen **volledige hoofdunits**. Een VitaMate is een uitbreiding. Voor één hoofdunit op één bemeten fase gelden de volgende softwaregrenzen bij laden en ontladen.
 
 | Wat staat er bij je thuis? | Geïnstalleerde capaciteit | Met stekker | Vast aangesloten en hoger vermogen vrijgegeven |
 |---|---|---|---|
@@ -11,9 +15,19 @@ De oorspronkelijke fysieke referentie is één VitaPower 3600 AC met één VitaM
 
 AlphaESS specificeert 800 W als standaard netuitgang. Voor het stekkerprofiel begrenst het pakket uit voorzorg **beide richtingen** op 800 W. Het hogere profiel hoort bij een door een gekwalificeerde installateur aangelegde geschikte vaste aansluiting op een aparte groep en een bevestigde vermogensvrijgave. De gebruikte grens is de laagste van het profiel, je eigen instellingen en de actuele grenzen van accu en installatie. Een extra VitaMate verhoogt een eerder ingestelde limiet nooit vanzelf. [Vermogens per uitvoering](https://www.alphaess.nl/pages/vitapower-3600-ac-faq) · [Installatievoorwaarden](https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation)
 
-### Meerdere fasen of hoofdunits
+## Welke P1-metingen heb ik nodig?
 
-De VitaPower 3600 AC werkt op één fase. In een driefasenwoning met één VitaPower kan de som op de P1-meter nul zijn terwijl op de accufase stroom wordt afgenomen of teruggeleverd. Kies in het driefasenprofiel de accufase uit je installatiegegevens (L1, L2 of L3). Selecteer de originele sensoren voor nettovermogen, spanning en stroom van die fase van **één HomeWizard P1 (HWE-P1)**. Het pakket controleert de geregistreerde meetkanalen en het apparaat. De fysieke regeling volgt uitsluitend die fase. Het dashboardvermogen en de nulregeling slaan dan op de accufase. Kies ook passende fasegebonden verbruiks- en PV-prognoses voor je planning. Een woningtotaal, onbekende accufase, twee fasen of meerdere omvormers zijn alleen geschikt voor meekijken of een proefplan. [Technische gegevens VitaPower](https://docs.alphaess.com/downloads/alpha-3600-ac/alpha-3600-ac-user-manual-en-nl.pdf)
+Voor alleen uitlezen is geen P1-meter nodig. Voor fysieke sturing gebruikt de driver **nettovermogen, spanning en stroom** van dezelfde fase en meetcyclus. De drie bronmeldingen mogen bij de controle maximaal **5 seconden** oud zijn en hooguit **0,6 seconde** uit elkaar liggen. Controleer ook eenheden, tekenrichting en [samenhang van de waarden](onderdelen.md#p1-meldt-steeds-een-afwijkende-samenhang). Een snelle update van één sensor is onvoldoende.
+
+| Aansluiting | Welke bronnen kun je gebruiken? |
+|---|---|
+| Eén fase | Kies de drie kanalen van de aangesloten fase op dezelfde P1-lezer. Controleer welke fase je meter gebruikt. Je kunt zelf sensoren selecteren als ze aan de meetvoorwaarden voldoen. Voor [Tibber Pulse](tibber-pulse.md) is de fysieke werking nog niet bevestigd. |
+| Drie fasen | Kies de accufase (L1, L2 of L3) uit je installatiegegevens. Gebruik de drie originele sensoren van die fase op **één HomeWizard P1 (HWE-P1)**. De driver controleert de herkomst. Tibber Pulse voldoet niet aan deze apparaateis. |
+| Onbekende accufase, alleen een driefasentotaal, twee fasen of meerdere hoofdunits | Meekijken en een proefplan maken. Laat de fysieke sturing uit. |
+
+De [VitaPower 3600 AC](https://docs.alphaess.com/downloads/alpha-3600-ac/alpha-3600-ac-user-manual-en-nl.pdf) werkt op één fase. Het totaal van drie fasen kan nul zijn terwijl je op de accufase stroom afneemt. De regeling stuurt daarom bij op die ene fase. Gebruik voor de planning ook verbruiks- en zonneprognoses van de accufase.
+
+## Overige voorwaarden
 
 | Onderdeel | Wat past bij dit pakket? |
 |---|---|
@@ -30,7 +44,7 @@ De software reserveert 0,5 A op de bemeten fase. Voor 25, 35 en 40 A is het maxi
 1. Verbind de **LAN-poort** van de VitaPower met het thuisnetwerk. Volgens de uitgever stelt dit model Modbus op de bedrade aansluiting beschikbaar en accepteert het één Modbus-TCP-client tegelijk. Controleer of er al een ander proces of een aparte YAML-Modbusverbinding met de accu verbonden is.
 2. Gebruik één Modbus-verbinding voor de accu. Bij een bestaande installatie geef je de accu eerst vrij, schakel je de oude koppeling zelf uit en wacht je tot deze volledig is gestopt. Volg de [overstap voor bestaande installaties](bijwerken.md).
 3. Open **Instellingen → Apparaten & diensten → VitaPower installatiehulp**. Kies voor alleen lezen **Alleen uitlezen zonder EMHASS**. Voor bediening volg je [de stappen voor de ingebouwde driver](driver.md). Vul het LAN-adres van je accu in. De integratie gebruikt poort `502` en Unit ID `85`.
-4. Kies in de **Energy Life-app van AlphaESS** op de VitaPower **Eigen gebruik**. Deze keuze hoort bij de accu en geldt bij iedere energieleverancier. De leverancier kies je in Home Assistant voor de prijsgegevens. Zorg dat één regelaar de schrijfbediening beheert. Controleer voor het inrichten dat de onderliggende Modbus-stand op `auto` staat als de accu aan de app is vrijgegeven.
+4. Gebruik bij fysieke sturing de stand **Eigen gebruik** in de **Energy Life-app van AlphaESS**, zoals in de referentieopstelling. Zorg dat één regelaar de accu aanstuurt. Controleer vóór de overdracht dat de Modbus-stand op `auto` staat en dat er geen externe opdracht actief is. Controleer afzonderlijk de [energiezuinige modus](energiezuinige-modus.md). In de spaarstand pauzeren de AC- en back-upuitgang.
 
 VitaPower NL wordt binnen dit project onderhouden. De code is afgeleid van [onsmam/HA-Alphaess-vitapower 0.4.0](https://github.com/onsmam/HA-Alphaess-vitapower/tree/0.4.0). Je hoeft die integratie niet te installeren. [Apache-2.0-licentie van de Modbus-integratie](https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE)
 
@@ -52,6 +66,6 @@ Voorbeeld bij stabiel laden met 300 W: de schrijfbare **Vermogen setpoint** toon
 
 ## Wat gebeurt er als Home Assistant stopt?
 
-Een nieuwe installatie begint met de fysieke regeling uit. Na een herstart wacht VitaPower NL op twee neutrale terugmeldingen. De driver neemt een onbekende opdracht niet over en herhaalt geen oude opdracht. De regeling wacht onder meer op verse metingen en een geldige planning. [Werking en herstel van de driver](driver.md)
+Een nieuwe installatie begint met de fysieke regeling uit. Na een herstart wacht VitaPower NL op twee neutrale terugmeldingen. De driver neemt een onbekende opdracht niet over. De regeling controleert opnieuw de metingen en de voorwaarden voor de gekozen stand. Ga er bij een echte accu niet van uit dat een laad- of ontlaadopdracht tijdens een herstart doorloopt. [Werking en herstel van de driver](driver.md)
 
 De energie-entiteiten uit 0.4.0 tellen geladen en ontladen kWh vanaf de eerste uitlezing. De laadteller meet de opname aan de AC-zijde, inclusief uit zonnepanelen afkomstige energie. [Dagtellers op je dashboard](dashboard.md#dagtellers)

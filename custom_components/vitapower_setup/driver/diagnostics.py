@@ -13,6 +13,10 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
     output = {"read_only": (entry.data.get("driver") or {}).get(CONF_READ_ONLY, True),
               "control": runtime is not None and runtime.controller is not None,
               "loaded": runtime is not None}
+    panel = (getattr(entry, "runtime_data", None) or {}).get("restart_panel")
+    signals = getattr(panel, "signal_watch", None)
+    if signals is not None:
+        output["signal_watch"] = signals.summary()
     if runtime is None:
         return output
     now = monotonic()
@@ -60,11 +64,14 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         )
     dispatch_reads = bus.dispatch_reads if runtime.controller is not None else 0
     dispatch_writes = bus.dispatch_writes if runtime.controller is not None else 0
+    # Optional FC03 reads take the managed lock but bypass bus.sequence.
+    optional_reads = output.get("extra_registers", {}).get("reads", 0)
     output["modbus_calls"] = {
+        "optional_reads": optional_reads,
         "poll_reads": bus.sequence,
         "dispatch_reads": dispatch_reads,
         "dispatch_writes": dispatch_writes,
-        "total": bus.sequence + dispatch_reads + dispatch_writes,
+        "total": bus.sequence + optional_reads + dispatch_reads + dispatch_writes,
     }
     stamps = list(bus.ac_receipts)
     output["ac_poll"] = {

@@ -471,6 +471,16 @@ Ziet de controleklok de vertraging al vóór het nieuwe rapport, dan vermeldt `p
 
 Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont `interrupted_cycle` het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.
 
+### Vergelijken met een onafhankelijke energiemeter
+
+Een afzonderlijke bidirectionele kWh-meter op de accugroep kan de meting aan de AC-zijde onafhankelijk vergelijken. Een MID-gecertificeerde meter is hiervoor een mogelijke referentie. Dit is geen P1-meter en neemt de accusturing niet over. Je hebt zo'n extra meter niet nodig voor de normale integratie. De bestaande cyclusmeter gebruikt de lokale AC-sensor; een onafhankelijke vergelijking wordt niet automatisch uitgevoerd.
+
+Houd AC-opname, AC-afgifte, interne DC-lading en DC-ontlading afzonderlijk. Vergelijk alleen dezelfde tijdsperiode, juiste richting en meeteenheid, zonder tellerreset of meetgat. Voor een volledig cyclusrendement moeten de begin- en eindtoestand van de accu vergelijkbaar zijn en moet de volledige cyclus zijn gemeten. Bij afgeronde waarden is de uitkomst indicatief. Een gemeten opname van 7,83 kWh AC en afgifte van 6,3 kWh AC geeft bijvoorbeeld ongeveer 80,5% als energieratio. Zonder bevestigde cyclusgrenzen is dat geen gevalideerd cyclusrendement. De verhouding tussen AC-afgifte en DC-ontlading is een ander getal.
+
+Trek een gemeten vermogen in rust niet vermenigvuldigd met de hele laad- en ontlaadtijd af. Het rustvermogen kan tijdens actieve omzetting anders zijn. Meet rustenergie over werkelijk vastgestelde rustintervallen afzonderlijk; bij het bruto AC-cyclusrendement blijft alle werkelijk gemeten opname binnen de cyclus inbegrepen.
+
+Energieopname na de eerste melding van 100% is niet automatisch extra bruikbare capaciteit. Houd die AC-opname en eventuele DC-lading apart. Pas met een vergelijkbare vervolgontlading, gelijke begin-/eindtoestand en betrouwbare metingen kun je onderzoeken of er extra bruikbare energie beschikbaar was. Verander de laadgrenzen niet voor deze vergelijking.
+
 ## Extra diagnose en kalibratie
 
 In **Prijsbron en regeling** kun je extra registers laten uitlezen. De afzonderlijke sensoren staan bij het apparaat. **Vrijhouden voor AlphaESS** schakelt de fysieke regeling uit en geeft een eigen opdracht terug. Gebruik dit alleen na overleg met AlphaESS. Wacht op **Vrij voor AlphaESS**. Na bevestiging van AlphaESS kun je afronden zodra de omvormer weer vrij is. De fysieke regeling blijft uit tot je die zelf inschakelt. Een nieuwe waarde van het kalibratieregister verandert hier niets aan.

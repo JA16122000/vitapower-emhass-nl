@@ -71,7 +71,7 @@ Wil je de planning hierop afstemmen, vul dan op het dashboard onder [Energy Life
 
 ## De eerste proef
 
-Controleer in Energy Life bij **Master → Instellingen** dat **Energiezuinige modus** op **Uit** staat. Een laad- of ontlaadopdracht van Home Assistant kan de accu niet uit de spaarstand wekken. [Uitleg en stappen](installatie.md#laat-de-energiezuinige-modus-uit)
+Controleer in Energy Life bij **Master → Instellingen** dat **Energiezuinige modus** op **Uit** staat. AlphaESS waarschuwt dat wekken op afstand niet mogelijk is. Automatisch ontwaken via lokale Modbus is nog niet bevestigd. [Uitleg en stappen](installatie.md#laat-de-energiezuinige-modus-uit)
 
 1. Controleer dat de native **Sturing** op `auto` staat en **Dispatch op afstand** uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native `off` houdt de driver actief 0 W vast.
 2. Laat **VP fysieke regeling inschakelen** uit. Bekijk het actuele plan en de advieswaarde in `sensor.vp_control_advice`. Het fysieke setpoint hoort niet te veranderen. Een tijdelijke opdracht kan pas starten als de fysieke bediening is ingeschakeld en de installatie gereed is.

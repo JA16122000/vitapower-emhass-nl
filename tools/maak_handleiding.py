@@ -8,7 +8,9 @@ CHAPTERS = {
     "start": "Net een accu gekocht", "installatie": "Installatie", "onderdelen": "Onderdelen koppelen", "vereisten": "Wat heb je nodig?", "dashboard": "Dashboardkaarten",
     "bijwerken": "Bijwerken", "prijzen": "Stroomprijzen", "leveranciers": "Leveranciers",
     "marktcontract": "Eigen tariefblad", "planner": "EMHASS", "driver": "Modbus-driver", "hardware": "Accu in bedrijf nemen",
-    "compatibiliteit": "Geschikte hardware", "testen": "Testresultaten",
+    "compatibiliteit": "Geschikte hardware", "tibber-pulse": "Tibber Pulse",
+    "energiezuinige-modus": "Energiezuinige modus", "nom-praktijk": "Nul op de meter",
+    "meetonderbrekingen": "Meetonderbrekingen", "testen": "Testresultaten",
 }
 DESTINATIONS = {
     "optional/vitapower_nordpool.yaml": "marktcontract", "optional/vitapower_tibber.yaml": "prijzen",

@@ -12,20 +12,20 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 .clip{background:var(--paper);color:var(--link);border:1px solid var(--line);border-radius:4px;padding:.28rem .6rem;cursor:pointer;font:inherit;font-size:.85rem}
 @media(max-width:720px){.layout{display:block;padding:.8rem}nav{position:static;margin-bottom:1rem}nav a{display:inline-block}}
 @media print{header,nav,.clip{display:none}.layout{display:block;padding:0}section{border:0}table{display:table}pre{white-space:pre-wrap}}
-</style><header>VitaPower met Home Assistant en EMHASS</header><div class="layout"><nav aria-label="Inhoud"><a href="#start">Net een accu gekocht</a><a href="#installatie">Installatie</a><a href="#onderdelen">Onderdelen koppelen</a><a href="#vereisten">Wat heb je nodig?</a><a href="#dashboard">Dashboardkaarten</a><a href="#bijwerken">Bijwerken</a><a href="#prijzen">Stroomprijzen</a><a href="#leveranciers">Leveranciers</a><a href="#marktcontract">Eigen tariefblad</a><a href="#planner">EMHASS</a><a href="#driver">Modbus-driver</a><a href="#hardware">Accu in bedrijf nemen</a><a href="#compatibiliteit">Geschikte hardware</a><a href="#testen">Testresultaten</a></nav><main><section id="start"><h1>Net een VitaPower gekocht? Begin hier</h1>
+</style><header>VitaPower met Home Assistant en EMHASS</header><div class="layout"><nav aria-label="Inhoud"><a href="#start">Net een accu gekocht</a><a href="#installatie">Installatie</a><a href="#onderdelen">Onderdelen koppelen</a><a href="#vereisten">Wat heb je nodig?</a><a href="#dashboard">Dashboardkaarten</a><a href="#bijwerken">Bijwerken</a><a href="#prijzen">Stroomprijzen</a><a href="#leveranciers">Leveranciers</a><a href="#marktcontract">Eigen tariefblad</a><a href="#planner">EMHASS</a><a href="#driver">Modbus-driver</a><a href="#hardware">Accu in bedrijf nemen</a><a href="#compatibiliteit">Geschikte hardware</a><a href="#tibber-pulse">Tibber Pulse</a><a href="#energiezuinige-modus">Energiezuinige modus</a><a href="#nom-praktijk">Nul op de meter</a><a href="#meetonderbrekingen">Meetonderbrekingen</a><a href="#testen">Testresultaten</a></nav><main><section id="start"><h1>Net een VitaPower gekocht? Begin hier</h1>
 <p>Met alleen de accu en een telefoon kun je de VitaPower via de fabrikant in gebruik nemen en deze gids lezen. Ons pakket draait straks op een apparaat in je eigen huis. Je kunt de installatie in stappen doen en later verdergaan waar je was gebleven.</p>
 <h2>1. Van de doos naar je eerste dashboard</h2>
 <ol>
-<li>Controleer de installatie en verbind de accu met je netwerk. Zoek het lokale adres van de VitaPower.</li>
-<li><a href="#installatie">Installeer de integratie via HACS</a>. Is er al een koppeling? Lees dan eerst <a href="#bijwerken">Bijwerken</a>.</li>
-<li>Kies <strong>Alleen uitlezen</strong>. Controleer of acculading en vermogen actuele metingen tonen. De ingebouwde driver heeft in deze stand geen schrijfbediening.</li>
-<li>Voor planning heb je ook de <a href="#installatie">aanvullende bestanden</a>, EMHASS en een geschikte meter nodig. Begin met fysieke sturing uit.</li>
+<li>Controleer of je Home Assistant Core 2026.11.3 of hoger gebruikt en of je beheerder bent. Verbind de accu via een netwerkkabel en zoek het lokale IP-adres op.</li>
+<li>Zoek in de Marktplaats (HACS) naar <strong>VitaPower met EMHASS (NL)</strong>. <a href="#installatie">Installeer de integratie</a> en open <strong>VitaPower installatiehulp</strong>. Heb je al een koppeling? Lees dan eerst <a href="#bijwerken">Bijwerken</a>.</li>
+<li>Kies bij een vrije Modbus-verbinding <strong>Alleen uitlezen zonder EMHASS</strong>. Controleer bij het apparaat of de acculading en het vermogen actueel zijn. Je kunt hier stoppen. Voor het optionele statusdashboard plaats je zelf het bestand <code>vitapower-monitor.yaml</code>.</li>
+<li>Wil je ook plannen? Plaats zelf de <a href="#installatie">aanvullende bestanden</a>, installeer EMHASS of gebruik een bestaande server en koppel je meetgegevens. Laat de fysieke sturing uit.</li>
 <li><a href="#hardware">Controleer je aansluitprofiel en de bronnen</a> voordat je de accu laat regelen.</li>
 </ol>
 <h2>Hoe ziet een eerste plan eruit?</h2>
 <p>Je kunt dit fictieve voorbeeld al op je telefoon lezen. Bij een kwartierprijs van € 0,12/kWh en een plan van +800 W zou de accu in dat kwartier 0,20 kWh opnemen aan de AC-zijde. Bij een duur kwartier en 350 W afname kan de regeling circa 350 W ontladen als de grenzen en metingen dat toelaten. Op het dashboard zie je het plan, de opdracht en het gemeten vermogen afzonderlijk. Zo kun je ook met de bediening uit een plan leren lezen.</p>
 <h2>2. Welke API of sleutel heb ik nodig?</h2>
-<p>Voor een eerste dashboard heb je geen planner- of weersleutels nodig. Voor de kwartierplanner heb je twee verschillende tokens nodig. Een token is een persoonlijke toegangssleutel. Plak alleen de waarde in het bijbehorende veld van je eigen installatiehulp, zonder aanhalingstekens of het woord <code>Bearer</code>.</p>
+<p>Voor een eerste dashboard heb je geen planner- of weersleutels nodig. Voor de kwartierplanner heb je twee verschillende tokens nodig. Een token is een persoonlijke toegangssleutel. Kopieer bij de eerste installatie <code>planner/config.example.json</code> naar <code>planner/config.json</code>. Vul de twee tokens uitsluitend in je lokale kopie in. Laat de dubbele aanhalingstekens van de JSON-velden staan en voeg geen <code>Bearer</code> toe. De installatiehulp toont of je de velden hebt ingevuld.</p>
 <table>
 <thead>
 <tr>
@@ -86,35 +86,41 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <h2>3. Begin met een proefplan</h2>
 <p>Kies in de wizard je contract en prognose. Is je HA-installatie nieuw, dan kun je met 24 eigen uurwaarden in watt beginnen totdat je voldoende verbruikshistorie hebt. Laat fysieke bediening uit. Controleer de tijd, prijs, laadrichting en de grenzen van het eerste kwartierplan. Bij drie fasen horen de prognoses en fysieke metingen bij de accufase. Met alleen woningtotalen kun je een simulatie voor de hele woning maken. Volg daarna de <a href="#hardware">eerste fysieke proef</a>.</p>
 </section><section id="installatie"><h1>Je VitaPower toevoegen aan Home Assistant</h1>
-<p>Gebruik je al een VitaPower-integratie? Lees eerst <a href="#bijwerken">Bijwerken</a>. Begin bij een nieuwe installatie met uitlezen. Activeer de regeling pas nadat je de meetwaarden, limieten en de aansluiting hebt gecontroleerd.</p>
+<p>Gebruik je al een VitaPower-integratie? Lees eerst <a href="#bijwerken">Bijwerken</a>. Begin bij een nieuwe installatie met uitlezen. Je hebt een beheerdersaccount en Home Assistant Core 2026.11.3 of hoger nodig. Kijk bij <a href="#vereisten">Wat heb je nodig?</a> welke onderdelen je voor jouw doel gebruikt.</p>
 <h2>Kies hoe je updates ontvangt</h2>
 <p>HACS verzorgt de installatie en de updates van de integratie. Je kiest zelf het moment. De installatiehulp installeert geen andere integraties of dashboardkaarten en start Home Assistant niet opnieuw.</p>
 <h2>Laat de energiezuinige modus uit</h2>
 <blockquote>
-<p><strong>Laat je Home Assistant de VitaPower aansturen? Houd dan in Energy Life de optie Energiezuinige modus op Uit.</strong> Controleer dit ook bij een nieuwe accu. Volgens AlphaESS staat deze optie af fabriek aan.</p>
+<p><strong>Gebruik je de back-upuitgang voor apparaten die moeten blijven werken? Zet de energiezuinige modus uit.</strong> In de spaarstand pauzeren zowel de AC-uitgang als de back-upuitgang. Apparaten die daarvan afhankelijk zijn, verliezen dan hun voeding.</p>
 </blockquote>
+<p>Ook voor automatische sturing adviseren we uit voorzorg <strong>Uit</strong>. Volgens AlphaESS staat de functie af fabriek aan. Bij netverbinding kan de accu na 30 minuten zonder belasting en zonder laad- of ontlaadvraag in de spaarstand gaan. AlphaESS vermeldt dat wekken via de app of op afstand dan niet mogelijk is. Of een lokale Modbus-opdracht de accu kan wekken, is niet afzonderlijk bevestigd. Reken daar bij een gepland laadkwartier dus niet op.</p>
 <ol>
-<li>Open in <strong>Energy Life</strong> de apparaatgegevens van je VitaPower en kies <strong>Master</strong>.</li>
-<li>Ga naar <strong>Instellingen → Energiezuinige modus</strong>. Zet de schakelaar uit en tik op <strong>Opslaan</strong> als je de instelling wijzigt.</li>
-<li>Controleer in het overzicht of er <strong>Uit</strong> staat. Dit is een aparte instelling naast de bedrijfsmodus <strong>Eigen gebruik</strong>.</li>
+<li>Open in <strong>Energy Life</strong> de apparaatgegevens van je VitaPower en kies <strong>Master</strong> of <strong>Host</strong>.</li>
+<li>Ga naar <strong>Instellingen → Energiezuinige modus</strong>. AlphaESS noemt dit ook <strong>Lage-energiemodus</strong> of <strong>Low Power Mode</strong>. Zet de schakelaar uit en tik op <strong>Opslaan</strong>.</li>
+<li>Controleer wanneer de accu online is of er <strong>Uit</strong> staat. Dit staat los van de bedrijfsmodus <strong>Eigen gebruik</strong>.</li>
 </ol>
-<p><strong>Waarom is dit belangrijk?</strong> Als de functie aanstaat en er 30 minuten geen belasting en geen laad- of ontlaadvraag is, kan de VitaPower in de spaarstand gaan. Dan pauzeren de AC- en back-upuitgangen. Apparaten die van deze uitgangen afhankelijk zijn, krijgen dan geen stroom.</p>
-<p>Een geplande opdracht van Home Assistant kan de accu niet op afstand wekken. Daardoor kan de accu bijvoorbeeld na een rustige nacht een goedkoop laadkwartier missen, ook als EMHASS een geldig plan heeft gemaakt.</p>
-<p><strong>Staat de accu al in de spaarstand?</strong> Schakel de functie in Energy Life uit en sla de wijziging op. Daarmee verlaat de accu de spaarstand. Met de knop op het apparaat kun je de accu ook tijdelijk wekken, maar als de functie aan blijft, kan de accu opnieuw in de spaarstand gaan.</p>
-<p><a href="https://docs.alphaess.com/apps/energy-life/use-energy-life/device-control/low-power-mode.html">Uitleg van AlphaESS over de energiezuinige modus (Low Power Mode)</a></p>
+<p><strong>Staat de accu al in de spaarstand?</strong> Druk op de knop op de accu om die tijdelijk te wekken. Laat je de functie aan, dan kan de accu weer in de spaarstand gaan. Volgens AlphaESS verlaat de accu de spaarstand ook zodra hij de gewijzigde instelling <strong>Uit</strong> ontvangt.</p>
+<p><a href="https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/low-power-mode.html">Handleiding van AlphaESS</a> · <a href="#energiezuinige-modus">Wat weten we over lokale sturing?</a></p>
 <h2>1. Open het project in de Marktplaats</h2>
-<p>Open <a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&amp;repository=vitapower-emhass-nl&amp;category=integration">VitaPower in HACS</a>. Voeg de repository zo nodig zelf toe als integratie. Installeer de versie die je wilt gebruiken. Voer een vereiste herstart zelf uit. Open daarna <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup">VitaPower installatiehulp</a>.</p>
+<ol>
+<li>Ga naar <strong>Instellingen → Marktplaats</strong> (HACS) en zoek <strong>VitaPower met EMHASS (NL)</strong>. Zie je het project nog niet? Open dan <a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=JA16122000&amp;repository=vitapower-emhass-nl&amp;category=integration">VitaPower rechtstreeks in de Marktplaats</a>.</li>
+<li>Kies <strong>Installeren</strong>. Laat <strong>Pre-release</strong> uit voor de stabiele versie. Herstart Home Assistant zelf als daarom wordt gevraagd.</li>
+<li>Ga naar <strong>Instellingen → Apparaten &amp; diensten → Integratie toevoegen</strong> en zoek <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=vitapower_setup">VitaPower installatiehulp</a>. Bestaat de integratie al? Kies dan <strong>⋮ → Opnieuw configureren</strong>.</li>
+</ol>
 <h2>2. Kies wat je wilt gebruiken</h2>
 <h3>Alleen uitlezen zonder EMHASS</h3>
-<p>Kies <strong>Alleen uitlezen</strong>, vul het lokale IPv4-adres van de VitaPower in en bevestig dat de Modbus-verbinding vrij is. Controleer het gevonden apparaat en de metingen. Voor deze route heb je geen dashboardbestand, planner, P1-meter of toegangstoken nodig.</p>
+<p>Verbind de VitaPower via de LAN-poort. Kies <strong>Alleen uitlezen zonder EMHASS</strong>, vul het lokale IPv4-adres in en bevestig dat de Modbus-verbinding vrij is. Controleer bij het gevonden apparaat het laadpercentage en het actuele AC-vermogen. <strong>Wil je alleen uitlezen? Dan ben je klaar.</strong> De driver is ingebouwd. Je hebt geen dashboardbestand, planner, P1-meter of toegangstoken nodig.</p>
 <h3>Bestaande koppeling of volledige installatie</h3>
-<p>Voor een statusdashboard plaats je zelf alleen het voorbeeldbestand <code>vitapower-monitor.yaml</code> en voeg je het dashboard toe. Voor het volledige dashboard met de uitgebreide grafiek installeer je zelf <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> via HACS.</p>
+<ul>
+<li>Heb je al een koppeling? Kies <strong>Zelf het statusdashboard toevoegen</strong>. Plaats zelf het voorbeeldbestand <code>vitapower-monitor.yaml</code> uit de aanvullende ZIP en voeg het <a href="#dashboard">dashboard</a> toe. Laat je bestaande koppeling de accu uitlezen.</li>
+<li>Wil je plannen? Kies <strong>Planning en lokale sturing voorbereiden</strong> en volg stap 3. Voor de uitgebreide grafiek installeer je zelf <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> via HACS.</li>
+</ul>
 <h2>3. Koppel je eigen meters, tarieven en planner</h2>
 <ol>
 <li>Maak een back-up. Download bij <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases">de uitgave van jouw versie</a> het aanvullende bestand <strong>Home-Assistant-installatie.zip</strong>. Pak het eerst in een lege map uit.</li>
 <li>Plaats de benodigde mappen <code>custom_templates</code>, <code>packages</code>, <code>planner</code>, <code>vitapower</code> en het gekozen dashboardbestand onder je Home Assistant-configuratiemap. Bewaar je bestaande instellingen. De ZIP bevat geen tweede integratie. De blauwdruk is optioneel.</li>
-<li>Kies in de installatiehulp <strong>Planning en lokale sturing voorbereiden</strong>. Voeg de getoonde regels zelf samen met je bestaande <code>configuration.yaml</code>. Gebruik elke hoofdsleutel en elk pakket één keer. Gebruik je al <code>packages: !include_dir_named packages</code>? Dan heb je alleen het dashboardgedeelte nodig. Controleer de configuratie en herstart zelf.</li>
-<li>Installeer EMHASS afzonderlijk. Maak bij een eerste installatie lokaal <code>planner/config.json</code> vanuit <code>planner/config.example.json</code>. Neem de juiste adressen en tokens op. Bewaar deze uitsluitend lokaal. Zie <a href="#onderdelen">Onderdelen</a> en <a href="#planner">Planner</a>.</li>
+<li>Kies in de installatiehulp <strong>Planning en lokale sturing voorbereiden</strong>. Staan de pakketbestanden al op hun plek? Kies dan zo nodig <strong>Handmatige installatie bekijken</strong>. Voeg de getoonde regels zelf samen met je bestaande <code>configuration.yaml</code>. Gebruik elke hoofdsleutel en elk pakket één keer. Gebruik je al <code>packages: !include_dir_named packages</code>? Dan heb je alleen het dashboardgedeelte nodig. Controleer de configuratie en herstart zelf.</li>
+<li>Gebruik een bestaande EMHASS-server of installeer EMHASS zelf. Op Home Assistant OS kan dat via <strong>Apps</strong>. Bij Home Assistant Container draai je EMHASS als aparte dienst. Maak bij een eerste installatie lokaal <code>planner/config.json</code> vanuit <code>planner/config.example.json</code>. Vul daar de adressen en <a href="#start">beide tokens</a> in. Zie <a href="#onderdelen">Onderdelen</a> en <a href="#planner">Planner</a>.</li>
 <li>Koppel de ingebouwde driver alleen met een vrije verbinding en uitgeschakelde sturing. Selecteer de juiste P1-, accu- en vermogenssensoren, leverancier, fase en grenzen. De installatiehulp toont welke regels je zelf moet aanpassen in je YAML- en JSON-bestanden. Controleer de configuratie en laad deze opnieuw. Bevestig de instellingen pas nadat de controle slaagt.</li>
 </ol>
 <h3>Vergelijken met je bestaande accuregeling</h3>
@@ -122,7 +128,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 <h2>4. Controleer een kwartier</h2>
 <p>Vergelijk de actuele tijd, tariefbron, spanning, stroom, netrichting en acculading met je eigen meters. Controleer de berekening en eventuele blokkades in de installatiestatus.</p>
 <h2>5. Fysieke accubediening afzonderlijk inrichten</h2>
-<p>Volg de <a href="#driver">driverinstructies</a> en <a href="#hardware">controle voor je aansluiting</a>. De aanwezigheid van een plan geeft op zichzelf geen toestemming voor accusturing.</p>
+<p>Volg de <a href="#driver">driverinstructies</a> en <a href="#hardware">controle voor je aansluiting</a>. Laat één regelaar de accu aansturen. Controleer eerst of je voor de accufase gelijktijdige, actuele metingen van nettovermogen, spanning en stroom hebt. Bij drie fasen vereist de regeling de originele kanalen van één HomeWizard P1 (HWE-P1). Op één fase kun je ook andere bronnen kiezen als ze aan de <a href="#compatibiliteit">meetvoorwaarden</a> voldoen. Fysieke sturing met <a href="#tibber-pulse">Tibber Pulse</a> is nog niet in de praktijk bevestigd.</p>
 <h2>Als iets ontbreekt</h2>
 <table>
 <thead>
@@ -146,7 +152,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </tr>
 <tr>
 <td>De accu reageert na een periode van rust niet op het plan</td>
-<td>Controleer in Energy Life bij <strong>Master → Instellingen</strong> of <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staat. Sla een wijziging op en controleer daarna de actuele metingen en het plan.</td>
+<td>Controleer in Energy Life of de accu in de spaarstand staat. Volg zo nodig de <a href="#energiezuinige-modus">stappen voor de energiezuinige modus</a>. Controleer daarna de actuele metingen, het plan en de teruggelezen opdracht.</td>
 </tr>
 <tr>
 <td>De meters bestaan maar geven geen waarde</td>
@@ -797,6 +803,11 @@ plan: sensor.vp_plan
 <p><strong>Vóór de eerste ontlading</strong> kan de cyclusmeter sinds 0.6.12 in de stand <code>ready</code> maximaal vier seconden tussen twee snelle AC-rapporten accepteren. Daarvoor moet de accustand gelijk blijven op minstens 99%. Beide vermogens moeten tussen −45 en 0 W liggen en mogen hoogstens 10 W verschillen. Alle andere meetcontroles blijven gelden. Zo hoeft de meter na een kleine vertraging bij bijvoorbeeld 99,6% niet opnieuw op 100% te wachten.</p>
 <p>Ziet de controleklok de vertraging al vóór het nieuwe rapport, dan vermeldt <code>pending_idle_gap_since</code> het tijdstip van de laatste meting. Na een geaccepteerd interval van meer dan drie seconden toont <code>last_idle_gap</code> de duur, beide vermogens, het accupercentage en het tijdstip van herstel. De meter telt over dit interval geen energie mee. Bij een te late meting of een verandering buiten deze voorwaarden vervalt de uitzondering.</p>
 <p>Bij een korte herlaadactie binnen dezelfde Home Assistant-sessie mag de meter alleen door als beide oorspronkelijke rapporten nog identiek en vers zijn. Na een herstart van Home Assistant is die continuïteit niet aangetoond. Als de vorige meting is opgeslagen, toont <code>interrupted_cycle</code> het gemeten deel en de reden van afbreken. Dit deel telt niet als voltooide cyclus.</p>
+<h3 id="vergelijken-met-een-onafhankelijke-energiemeter">Vergelijken met een onafhankelijke energiemeter</h3>
+<p>Een afzonderlijke bidirectionele kWh-meter op de accugroep kan de meting aan de AC-zijde onafhankelijk vergelijken. Een MID-gecertificeerde meter is hiervoor een mogelijke referentie. Dit is geen P1-meter en neemt de accusturing niet over. Je hebt zo'n extra meter niet nodig voor de normale integratie. De bestaande cyclusmeter gebruikt de lokale AC-sensor; een onafhankelijke vergelijking wordt niet automatisch uitgevoerd.</p>
+<p>Houd AC-opname, AC-afgifte, interne DC-lading en DC-ontlading afzonderlijk. Vergelijk alleen dezelfde tijdsperiode, juiste richting en meeteenheid, zonder tellerreset of meetgat. Voor een volledig cyclusrendement moeten de begin- en eindtoestand van de accu vergelijkbaar zijn en moet de volledige cyclus zijn gemeten. Bij afgeronde waarden is de uitkomst indicatief. Een gemeten opname van 7,83 kWh AC en afgifte van 6,3 kWh AC geeft bijvoorbeeld ongeveer 80,5% als energieratio. Zonder bevestigde cyclusgrenzen is dat geen gevalideerd cyclusrendement. De verhouding tussen AC-afgifte en DC-ontlading is een ander getal.</p>
+<p>Trek een gemeten vermogen in rust niet vermenigvuldigd met de hele laad- en ontlaadtijd af. Het rustvermogen kan tijdens actieve omzetting anders zijn. Meet rustenergie over werkelijk vastgestelde rustintervallen afzonderlijk; bij het bruto AC-cyclusrendement blijft alle werkelijk gemeten opname binnen de cyclus inbegrepen.</p>
+<p>Energieopname na de eerste melding van 100% is niet automatisch extra bruikbare capaciteit. Houd die AC-opname en eventuele DC-lading apart. Pas met een vergelijkbare vervolgontlading, gelijke begin-/eindtoestand en betrouwbare metingen kun je onderzoeken of er extra bruikbare energie beschikbaar was. Verander de laadgrenzen niet voor deze vergelijking.</p>
 <h2 id="extra-diagnose-en-kalibratie">Extra diagnose en kalibratie</h2>
 <p>In <strong>Prijsbron en regeling</strong> kun je extra registers laten uitlezen. De afzonderlijke sensoren staan bij het apparaat. <strong>Vrijhouden voor AlphaESS</strong> schakelt de fysieke regeling uit en geeft een eigen opdracht terug. Gebruik dit alleen na overleg met AlphaESS. Wacht op <strong>Vrij voor AlphaESS</strong>. Na bevestiging van AlphaESS kun je afronden zodra de omvormer weer vrij is. De fysieke regeling blijft uit tot je die zelf inschakelt. Een nieuwe waarde van het kalibratieregister verandert hier niets aan.</p>
 <p><a href="#driver">Toelichting bij de metingen</a></p>
@@ -1603,7 +1614,7 @@ tarief:
 <p><strong>Gevolg voor de planning.</strong> Je hoeft de laadgrens uit de app niet dubbel in te vullen. VitaPower NL leest de appinstelling zelf niet uit. De sensoren voor het maximale laadvermogen van het batterijbeheersysteem (BMS) en de lokaal toegepaste AC-laadgrens geven andere waarden weer. Daardoor kan de planner meer energie in een kwartier verwachten dan de accu opneemt. Bij constant 3.680 W is dat 0,92 kWh per kwartier, bij 3.200 W is het 0,80 kWh.</p>
 <p>Wil je de planning hierop afstemmen, vul dan op het dashboard onder <a href="#dashboard">Energy Life</a> het veld <strong>Laden</strong> in. De fysieke laadgrens in Home Assistant kan blijven staan. Houd de installatiegrenzen altijd aan. Deze proef ging over laden op deze opstelling. Ontladen is afzonderlijk te beoordelen.</p>
 <h2>De eerste proef</h2>
-<p>Controleer in Energy Life bij <strong>Master → Instellingen</strong> dat <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staat. Een laad- of ontlaadopdracht van Home Assistant kan de accu niet uit de spaarstand wekken. <a href="#installatie">Uitleg en stappen</a></p>
+<p>Controleer in Energy Life bij <strong>Master → Instellingen</strong> dat <strong>Energiezuinige modus</strong> op <strong>Uit</strong> staat. AlphaESS waarschuwt dat wekken op afstand niet mogelijk is. Automatisch ontwaken via lokale Modbus is nog niet bevestigd. <a href="#installatie">Uitleg en stappen</a></p>
 <ol>
 <li>Controleer dat de native <strong>Sturing</strong> op <code>auto</code> staat en <strong>Dispatch op afstand</strong> uit is. Geef een eerdere externe regelaar eerst via die regelaar vrij. De pakketbediening begint uitsluitend vanuit deze uitgangspositie. Bij native <code>off</code> houdt de driver actief 0 W vast.</li>
 <li>Laat <strong>VP fysieke regeling inschakelen</strong> uit. Bekijk het actuele plan en de advieswaarde in <code>sensor.vp_control_advice</code>. Het fysieke setpoint hoort niet te veranderen. Een tijdelijke opdracht kan pas starten als de fysieke bediening is ingeschakeld en de installatie gereed is.</li>
@@ -1619,7 +1630,9 @@ tarief:
 <p>Zet vóór het verwijderen of vervangen van de regeling de fysieke hoofdschakelaar uit en controleer de vrijgave op de omvormer. Bij een geplande Core-stop geeft de regeling de opdracht vrij. Vanaf <strong>0.5.0b29</strong> herstelt de volgende start je keuze op de hoofdschakelaar; de pakketkeuze begint op <strong>Automatisch</strong> en de uitvoering begint gepauzeerd. Een nieuwe installatie zonder eerdere keuze begint met de hoofdschakelaar uit. De driver moet de oude opdracht vrijgeven en de terugmelding bevestigen. Na twintig seconden geldige voorwaarden kan een eerder ingeschakelde regeling hervatten. Automatisch vereist bovendien een nieuwe geldige berekening voor deze sessie en dit kwartier. Een ontbrekende prijs, meter of EMHASS-verbinding zie je terug in de installatiestatus. <a href="#driver">Driver installeren en herstellen</a></p>
 <p>Stond de hoofdschakelaar al uit door een watchdog-stop van een oudere versie? Controleer na het bijwerken de vrijgave en metingen en zet hem eenmaal bewust aan. Een oude uitstand bewijst niet of je die zelf gekozen had; de update neemt die beslissing niet over.</p>
 </section><section id="compatibiliteit"><h1>Compatibiliteit en herkomst</h1>
-<p>De oorspronkelijke fysieke referentie is één VitaPower 3600 AC met één VitaMate (8 kWh), een eigen accugroep en een eenfase-P1-meter. In de wizard geef je aan hoeveel netfasen en hoeveel <strong>volledige VitaPower-hoofdunits</strong> je hebt. Voor één hoofdunit op één bemeten fase gelden de volgende softwareplafonds bij laden en ontladen.</p>
+<h2>Welke opstellingen zijn getest?</h2>
+<p>De praktijkmetingen van dit project komen van één <strong>VitaPower 3600 AC met één VitaMate (8 kWh)</strong>, een eigen accugroep en een eenfase-P1-meter. Voor andere capaciteiten en voor drie fasen zijn er ook profielen. De werking daarvan is nog niet in de praktijk bevestigd. De <a href="#testen">tests met een gesimuleerde omvormer</a> controleren de software. Hoe een echte accu bij de herstartproeven van 0.7.0b1 reageert, is nog onbekend.</p>
+<p>Tel in de installatiehulp alleen <strong>volledige hoofdunits</strong>. Een VitaMate is een uitbreiding. Voor één hoofdunit op één bemeten fase gelden de volgende softwaregrenzen bij laden en ontladen.</p>
 <table>
 <thead>
 <tr>
@@ -1657,8 +1670,32 @@ tarief:
 </tbody>
 </table>
 <p>AlphaESS specificeert 800 W als standaard netuitgang. Voor het stekkerprofiel begrenst het pakket uit voorzorg <strong>beide richtingen</strong> op 800 W. Het hogere profiel hoort bij een door een gekwalificeerde installateur aangelegde geschikte vaste aansluiting op een aparte groep en een bevestigde vermogensvrijgave. De gebruikte grens is de laagste van het profiel, je eigen instellingen en de actuele grenzen van accu en installatie. Een extra VitaMate verhoogt een eerder ingestelde limiet nooit vanzelf. <a href="https://www.alphaess.nl/pages/vitapower-3600-ac-faq">Vermogens per uitvoering</a> · <a href="https://docs.alphaess.com/nl/products/plug-in/alpha-3600-ac/manual-for-users/installation">Installatievoorwaarden</a></p>
-<h3>Meerdere fasen of hoofdunits</h3>
-<p>De VitaPower 3600 AC werkt op één fase. In een driefasenwoning met één VitaPower kan de som op de P1-meter nul zijn terwijl op de accufase stroom wordt afgenomen of teruggeleverd. Kies in het driefasenprofiel de accufase uit je installatiegegevens (L1, L2 of L3). Selecteer de originele sensoren voor nettovermogen, spanning en stroom van die fase van <strong>één HomeWizard P1 (HWE-P1)</strong>. Het pakket controleert de geregistreerde meetkanalen en het apparaat. De fysieke regeling volgt uitsluitend die fase. Het dashboardvermogen en de nulregeling slaan dan op de accufase. Kies ook passende fasegebonden verbruiks- en PV-prognoses voor je planning. Een woningtotaal, onbekende accufase, twee fasen of meerdere omvormers zijn alleen geschikt voor meekijken of een proefplan. <a href="https://docs.alphaess.com/downloads/alpha-3600-ac/alpha-3600-ac-user-manual-en-nl.pdf">Technische gegevens VitaPower</a></p>
+<h2>Welke P1-metingen heb ik nodig?</h2>
+<p>Voor alleen uitlezen is geen P1-meter nodig. Voor fysieke sturing gebruikt de driver <strong>nettovermogen, spanning en stroom</strong> van dezelfde fase en meetcyclus. De drie bronmeldingen mogen bij de controle maximaal <strong>5 seconden</strong> oud zijn en hooguit <strong>0,6 seconde</strong> uit elkaar liggen. Controleer ook eenheden, tekenrichting en <a href="#onderdelen">samenhang van de waarden</a>. Een snelle update van één sensor is onvoldoende.</p>
+<table>
+<thead>
+<tr>
+<th>Aansluiting</th>
+<th>Welke bronnen kun je gebruiken?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Eén fase</td>
+<td>Kies de drie kanalen van de aangesloten fase op dezelfde P1-lezer. Controleer welke fase je meter gebruikt. Je kunt zelf sensoren selecteren als ze aan de meetvoorwaarden voldoen. Voor <a href="#tibber-pulse">Tibber Pulse</a> is de fysieke werking nog niet bevestigd.</td>
+</tr>
+<tr>
+<td>Drie fasen</td>
+<td>Kies de accufase (L1, L2 of L3) uit je installatiegegevens. Gebruik de drie originele sensoren van die fase op <strong>één HomeWizard P1 (HWE-P1)</strong>. De driver controleert de herkomst. Tibber Pulse voldoet niet aan deze apparaateis.</td>
+</tr>
+<tr>
+<td>Onbekende accufase, alleen een driefasentotaal, twee fasen of meerdere hoofdunits</td>
+<td>Meekijken en een proefplan maken. Laat de fysieke sturing uit.</td>
+</tr>
+</tbody>
+</table>
+<p>De <a href="https://docs.alphaess.com/downloads/alpha-3600-ac/alpha-3600-ac-user-manual-en-nl.pdf">VitaPower 3600 AC</a> werkt op één fase. Het totaal van drie fasen kan nul zijn terwijl je op de accufase stroom afneemt. De regeling stuurt daarom bij op die ene fase. Gebruik voor de planning ook verbruiks- en zonneprognoses van de accufase.</p>
+<h2>Overige voorwaarden</h2>
 <table>
 <thead>
 <tr>
@@ -1695,7 +1732,7 @@ tarief:
 <li>Verbind de <strong>LAN-poort</strong> van de VitaPower met het thuisnetwerk. Volgens de uitgever stelt dit model Modbus op de bedrade aansluiting beschikbaar en accepteert het één Modbus-TCP-client tegelijk. Controleer of er al een ander proces of een aparte YAML-Modbusverbinding met de accu verbonden is.</li>
 <li>Gebruik één Modbus-verbinding voor de accu. Bij een bestaande installatie geef je de accu eerst vrij, schakel je de oude koppeling zelf uit en wacht je tot deze volledig is gestopt. Volg de <a href="#bijwerken">overstap voor bestaande installaties</a>.</li>
 <li>Open <strong>Instellingen → Apparaten &amp; diensten → VitaPower installatiehulp</strong>. Kies voor alleen lezen <strong>Alleen uitlezen zonder EMHASS</strong>. Voor bediening volg je <a href="#driver">de stappen voor de ingebouwde driver</a>. Vul het LAN-adres van je accu in. De integratie gebruikt poort <code>502</code> en Unit ID <code>85</code>.</li>
-<li>Kies in de <strong>Energy Life-app van AlphaESS</strong> op de VitaPower <strong>Eigen gebruik</strong>. Deze keuze hoort bij de accu en geldt bij iedere energieleverancier. De leverancier kies je in Home Assistant voor de prijsgegevens. Zorg dat één regelaar de schrijfbediening beheert. Controleer voor het inrichten dat de onderliggende Modbus-stand op <code>auto</code> staat als de accu aan de app is vrijgegeven.</li>
+<li>Gebruik bij fysieke sturing de stand <strong>Eigen gebruik</strong> in de <strong>Energy Life-app van AlphaESS</strong>, zoals in de referentieopstelling. Zorg dat één regelaar de accu aanstuurt. Controleer vóór de overdracht dat de Modbus-stand op <code>auto</code> staat en dat er geen externe opdracht actief is. Controleer afzonderlijk de <a href="#energiezuinige-modus">energiezuinige modus</a>. In de spaarstand pauzeren de AC- en back-upuitgang.</li>
 </ol>
 <p>VitaPower NL wordt binnen dit project onderhouden. De code is afgeleid van <a href="https://github.com/onsmam/HA-Alphaess-vitapower/tree/0.4.0">onsmam/HA-Alphaess-vitapower 0.4.0</a>. Je hoeft die integratie niet te installeren. <a href="https://github.com/onsmam/HA-Alphaess-vitapower/blob/0.4.0/LICENSE">Apache-2.0-licentie van de Modbus-integratie</a></p>
 <p>Zie ook de <a href="https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/modes-switch.html">officiële AlphaESS-uitleg van de modusschakelaar</a>.</p>
@@ -1745,8 +1782,138 @@ tarief:
 </table>
 <p>Voorbeeld bij stabiel laden met 300 W: de schrijfbare <strong>Vermogen setpoint</strong> toont <code>+300 W</code>, de ruwe sensor <strong>Dispatch-vermogen</strong> toont <code>−300 W</code> en <strong>AC-vermogen</strong> ligt rond <code>−300 W</code>. De genormaliseerde <code>sensor.vp_confirmed_setpoint</code> hoort dan <code>+300 W</code> aan te geven. Vergelijk de drie waarden terwijl de regeling al draait of tijdens de proef uit de handleiding. De combinatie van de teruggelezen opdracht en de AC-meting laat zien of de omvormer de opdracht ook uitvoert.</p>
 <h2>Wat gebeurt er als Home Assistant stopt?</h2>
-<p>Een nieuwe installatie begint met de fysieke regeling uit. Na een herstart wacht VitaPower NL op twee neutrale terugmeldingen. De driver neemt een onbekende opdracht niet over en herhaalt geen oude opdracht. De regeling wacht onder meer op verse metingen en een geldige planning. <a href="#driver">Werking en herstel van de driver</a></p>
+<p>Een nieuwe installatie begint met de fysieke regeling uit. Na een herstart wacht VitaPower NL op twee neutrale terugmeldingen. De driver neemt een onbekende opdracht niet over. De regeling controleert opnieuw de metingen en de voorwaarden voor de gekozen stand. Ga er bij een echte accu niet van uit dat een laad- of ontlaadopdracht tijdens een herstart doorloopt. <a href="#driver">Werking en herstel van de driver</a></p>
 <p>De energie-entiteiten uit 0.4.0 tellen geladen en ontladen kWh vanaf de eerste uitlezing. De laadteller meet de opname aan de AC-zijde, inclusief uit zonnepanelen afkomstige energie. <a href="#dashboard">Dagtellers op je dashboard</a></p>
+</section><section id="tibber-pulse"><h1>Kan ik Tibber Pulse als P1-meter gebruiken?</h1>
+<p><strong>Op één fase kun je zelf drie meetbronnen kiezen.</strong> Een Tibber Pulse is nog niet in de praktijk gevalideerd voor automatische accubediening. Het pakket heeft geen aparte Pulse-koppeling die de meetberichten controleert en samenvoegt. <a href="#prijzen">Tibber als prijsbron</a> staat hier los van.</p>
+<p><strong>Bij een driefasenaansluiting</strong> vereist de fysieke regeling drie originele meetkanalen van één HomeWizard P1 (HWE-P1) op de gekozen accufase. Met Pulse kun je bij een geschikt nettosignaal wel meekijken of een proefplan maken. Houd het juiste <a href="#compatibiliteit">installatieprofiel</a> aan.</p>
+<h2>Controleer de metingen zonder de accu te bedienen</h2>
+<ol>
+<li>Laat de regeling uit. Zoek bij <a href="https://www.home-assistant.io/integrations/tibber/">Tibber in Home Assistant</a> de actuele waarden van dezelfde meter en fase. Ook bij één fase is dit niet altijd L1.</li>
+<li>Controleer zowel afname als teruglevering. <strong>Netvermogen P1</strong> verwacht één sensor in W of kW. Na omzetting is afname positief en teruglevering negatief. Tibber geeft afname (<code>power</code>) en teruglevering (<code>powerProduction</code>) apart door. Het nettovermogen is hun verschil binnen hetzelfde meetbericht. Een losse afnamesensor mist de teruglevering. Vervang ontbrekende waarden nooit door nul.</li>
+<li>Controleer ook de fasespanning in V en de stroom in A. Kies de drie bronnen bij <strong>Netmeter en accu herkennen</strong>. Bij één fase kan de installatiehulp niet zelfstandig vaststellen dat ze van dezelfde meter komen.</li>
+<li>Bekijk <strong>VP P1 status</strong> en het attribuut <code>source_reported_ts</code> van <code>sensor.vp_grid_power</code>, <code>sensor.vp_voltage</code> en <code>sensor.vp_grid_current</code>. De driver accepteert rapporten van maximaal 5 seconden oud met hoogstens 0,6 seconde verschil. Ook vermogen, spanning en stroom moeten onderling kloppen.</li>
+</ol>
+<p><strong>Wat betekent de status <code>ok</code>?</strong> Die gaat over de rapporten in Home Assistant. <a href="https://developer.tibber.com/api/reference.md">Tibber</a> kan berichten bundelen of velden weglaten. <a href="https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/components/tibber/sensor.py#L871-L915">Home Assistant Core 2026.12.2</a> kan bij een ontbrekend veld de vorige waarde opnieuw melden. Een recente rapporttijd bewijst daarom geen recente meting. Blijf bij uitlezen of een proefplan als je de oorspronkelijke meettijd en volledigheid niet kunt controleren.</p>
+<p>De offline tests gebruiken gesimuleerde sensoren en toetsen de omzetting, tijdgrenzen, samenhang en fasecontrole. De werkelijke vertraging van Pulse en de reactie bij verbindingsverlies zijn nog onbekend.</p>
+<h2>Wat is nodig voor een veilige proef op drie fasen?</h2>
+<p>De Pulse-liveberichten leveren geaggregeerde actieve afname en teruglevering,
+en mogelijk spanning en stroom per fase. Dat is niet automatisch het
+<strong>getekende actieve vermogen per fase</strong>. Spanning maal stroom is schijnbaar
+vermogen (VA), niet betrouwbaar het actieve vermogen (W); ook de
+geaggregeerde vermogensfactor of het totale huisvermogen lost dat niet op.
+Gebruik geen geschatte verdeling over de drie fasen.</p>
+<p>Een toekomstige uitleesproef vereist een originele, volledige meting met
+een identificeerbare meter, de fysieke accufase, een gemeenschappelijke
+bronmeettijd, getekende actieve W (of afzonderlijk gemeten actieve afname
+en teruglevering op die fase), V en A. Ontbrekende, herhaalde, vertraagde
+en gemengde telegrammen moeten aantoonbaar worden verworpen. Vergelijk
+daarnaast met onafhankelijke praktijkmetingen in beide richtingen.
+De huidige fysieke blokkade voor niet-gevalideerde meerfasebronnen blijft
+ongewijzigd; een offline test of een recente HA-rapporttijd is geen
+praktijkbewijs.</p>
+</section><section id="energiezuinige-modus"><h1>Energiezuinige modus</h1>
+<p><strong>Laat de energiezuinige modus uit als je op automatische sturing of de back-upuitgang rekent.</strong> Dit is een voorzorgsadvies. De instelling in Energy Life, een actieve slaapstand en hervatten na een lokale Modbus-opdracht zijn drie verschillende zaken.</p>
+<h2>Wat zegt AlphaESS?</h2>
+<p>De <a href="https://docs.alphaess.com/nl/apps/energy-life/use-energy-life/device-control/low-power-mode.html">handleiding van AlphaESS</a> beschrijft dat de omvormer na 30 minuten zonder belasting en zonder laad- of ontlaadvraag kan overschakelen op laag verbruik. Zowel de AC-uitgang als de back-upuitgang pauzeert. De melding <strong>Low power operation</strong> op het beginscherm geeft aan dat de toestand actief is.</p>
+<p>De handleiding beschrijft wekken met de apparaatknop en waarschuwt dat wekken op afstand niet mogelijk is. Ook beschrijft ze dat het uitschakelen van de functie en opslaan de toestand beëindigt. In sommige versies van Energy Life staat dat het apparaat zo nodig vanzelf terugkeert naar normaal bedrijf. Welke vraag daarvoor voldoende is, en of een lokale Modbus-opdracht daarvoor volstaat, moet per toestel en firmware worden vastgesteld.</p>
+<h2>Een waarneming beoordelen</h2>
+<p>Gebruik geen tweede Modbus-client. Laat de beveiligingen, vermogensgrenzen en bestaande regeling intact. Voer geen proef uit als de uitgangen iets moeten blijven voeden. Blijf in de buurt als je het gedrag observeert.</p>
+<ol>
+<li>Noteer firmware en tijdstip van opslaan. Controleer de instelling opnieuw. Laat de gewone regeling een natuurlijk rustmoment doorlopen.</li>
+<li>Noteer of de melding op het beginscherm werkelijk verscheen en wanneer. Een bevestigde opdracht van 0 W kan samengaan met actieve externe sturing. Een lager verbruik, ontbrekende meetwaarden of de ingeschakelde optie zijn op zichzelf onvoldoende bewijs.</li>
+<li>Vergelijk bij de eerstvolgende normale vermogensvraag het actuele plan, de verstuurde opdracht, de Modbus-bevestiging, de eerste duidelijke AC-reactie en het stabiel gemeten vermogen. Bij een gewijzigd plan zonder opdracht is de proef onbeslist.</li>
+<li>Houd handmatig wekken, een app-wijziging en het herstel van een netwerkstoring afzonderlijk bij. Met een meetgat of zonder bevestigde slaap blijft de oorzaak van het hervatten onzeker.</li>
+<li>Herstel na de proef de instelling <strong>Uit</strong>, druk op <strong>Opslaan</strong> en controleer de werking. Blijft het apparaat in de slaapstand, volg dan de instructie van AlphaESS voor de apparaatknop. Controleer eerst of de besturing en metingen weer geldig zijn.</li>
+</ol>
+<p>Deze integratie zet de optie niet zelf aan of uit. <a href="#meetonderbrekingen">Meetonderbrekingen beoordelen</a></p>
+</section><section id="nom-praktijk"><h1>Nul op de meter en de reactietijd van de accu</h1>
+<p>Bij nul op de meter (NOM) regelt de accu op het gemeten overschot of verbruik. Een register kan de nieuwe opdracht al bevestigen terwijl de omvormer het vorige vermogen nog levert. Houd de opdracht, de terugmelding en de AC-meting daarom apart.</p>
+<h2>Herhaalbare controle zonder apparatuur</h2>
+<p>Voer vanuit de projectmap met de <a href="#testen">testafhankelijkheden</a> deze opdracht uit.</p>
+<pre><code class="language-sh">python -B -m unittest discover -s tests -p test_nom_praktijk.py -v
+</code></pre>
+<p>De tests (<code>tests/test_nom_praktijk.py</code>) roepen de Jinja-regeling en de controle vlak voor het schrijven aan. Ze bieden de planresultaten aan als invoer. Ze starten geen planner, Home Assistant of Modbus-verbinding.</p>
+<table>
+<thead>
+<tr>
+<th>Situatie</th>
+<th>Wat de test controleert</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Extra zonneoverschot van 10, 20, 30 of 40 W</td>
+<td>Na een onderbreking begint de wachttijd opnieuw. Zowel P1 als AC moeten acht seconden onderbouwen. Een tussentijds plan kan NOM niet omkeren.</td>
+</tr>
+<tr>
+<td>Huisontlading tijdens NOM, daarna Automatisch</td>
+<td>Een berekening die vóór de wissel begon en erna binnenkomt, geeft geen nieuwe toestemming. De regeling kan een nulopdracht maximaal 1,5 seconde tegenhouden vanaf de wissel. Bij een vers plan telt ook de belasting vlak voor de opdracht.</td>
+</tr>
+<tr>
+<td>Zonnelading tijdens NOM, daarna Automatisch</td>
+<td>De korte overbrugging voor huisontlading geldt niet voor laden.</td>
+</tr>
+<tr>
+<td>Huisverbruik daalt van 1.670 naar 120 W</td>
+<td>De regeling vraagt op de eerste P1-meting 120 W ontlading. Het model vergelijkt de eerste AC-daling, twee opeenvolgende AC-metingen binnen 20 W van het doel en het aantal seconden met meer dan 100 W teruglevering bij twee reactiesnelheden.</td>
+</tr>
+<tr>
+<td>Dezelfde ontlading gaat over in 705 W netto zonneoverschot</td>
+<td>Laden vereist eerst een bevestigde nulopdracht, AC binnen 45 W van nul en een nieuwere P1-meting. Het uiteindelijke laaddoel is 680 W door de marge van 25 W.</td>
+</tr>
+</tbody>
+</table>
+<p>Het rekenmodel gebruikt stappen van 0,1 seconde, P1 elke seconde en AC elke 0,9 of 1,0 seconde. De bevestiging volgt na 0,35 seconde. De twee fictieve omvormers beginnen na 1,5 of 3,5 seconden te reageren en veranderen maximaal 500 of 300 W per seconde. Dit zijn gekozen testwaarden. Werkelijke bronvertraging, ruis en interne begrenzing kunnen afwijken.</p>
+<h2>Vergelijking met bestaande praktijkgegevens</h2>
+<ol>
+<li>Noteer de geladen softwareversie en het tijdvak. Kies perioden met vrije accucapaciteit, herkenbaar zonneoverschot of een natuurlijke verbruiksdaling. Gebruik bestaande gegevens en laat de installatie ongemoeid.</li>
+<li>Bewaar bij P1 de meetwaarden voor vermogen, spanning en stroom uit dezelfde meetcyclus. Noteer bij P1, AC en bevestiging de beschikbare brontijd en ontvangsttijd apart. Markeer ontbrekende of verouderde metingen. Een herhaalde waarde zonder nieuw bronbericht telt niet als extra waarneming.</li>
+<li>Vergelijk bij een kleine verhoging het begin van de onafgebroken afwijking met beide meetreeksen. Noteer bij een standwisseling het precieze tijdstip, start en ontvangst van beide plannen, de kwartiergrens en de laatste bevestigde opdracht. Vermeld afzonderlijk of de accu al laadde of het huis voedde.</li>
+<li>Meet vanaf het eerste samenhangende P1-bericht de tijd tot de aanvraag, de bevestiging, de eerste waarneembare AC-verandering en twee opeenvolgende AC-metingen binnen 20 W van de opdracht. Noteer ook de piek en duur van teruglevering boven 100 W. Splits het meetvenster als de opdracht wijzigt.</li>
+<li>Bij een verschuiving in de tijd tussen P1 en AC kan de berekende huislast tijdelijk afwijken. Vergelijk daarom ook de twee losse meetreeksen. De eerste zichtbare AC-verandering begrenst de responstijd slechts tot de resolutie van de metingen. Rapporteer een ontbrekend scenario of een meetgat als onbeoordeeld.</li>
+</ol>
+</section><section id="meetonderbrekingen"><h1>P1 en accuvermogen naast elkaar</h1>
+<p>In de Home Assistant-diagnose van de integratie staan bij actieve bediening de meest recente meetonderbrekingen onder <code>signal_watch</code>. De waarnemer gebruikt de bestaande metingen, zonder extra netwerkverkeer of wijzigingen aan de regeling.</p>
+<h2>De tijden lezen</h2>
+<p>Pas nadat beide bronnen geldig zijn, start de waarneming. De controle loopt mee met de bediening, gewoonlijk eens per seconde. Tijden met achtervoegsel <code>_ts</code> zijn Unix-seconden. Het gaat om de eerste waarneming van een afwijking, niet om de exacte uitvaltijd van een apparaat. De onafhankelijke veiligheidsgrenzen in de regeling blijven gelden.</p>
+<table>
+<thead>
+<tr>
+<th>Veld</th>
+<th>Betekenis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>p1_since</code></td>
+<td>De P1-status was ongeldig of de netmeting ontbrak of was ouder dan vijf seconden.</td>
+</tr>
+<tr>
+<td><code>grid_missing</code></td>
+<td>De netvermogensmeting zelf ontbrak, was te oud of had een onbruikbare tijd. Bij een geldige vermogensmeting kunnen spanning, stroom en samenhang nog afwijken.</td>
+</tr>
+<tr>
+<td><code>ac_since</code></td>
+<td>De AC-vermogensmeting ontbrak of was ouder dan vijf seconden. Een geldige nulwaarde telt mee.</td>
+</tr>
+<tr>
+<td><code>overlap</code></td>
+<td>Beide bronnen waren tijdens minstens één controle tegelijk ongeldig. Controleer de lokale verbinding, de logboeken en een eventuele routerherstart voordat je een oorzaak aanwijst.</td>
+</tr>
+<tr>
+<td><code>end_reason</code></td>
+<td>Bij <code>both_valid</code> waren beide bronnen weer bruikbaar. Bij <code>observer_gap</code> eindigt de meting op de laatste bekende controle door een klokwijziging of meer dan drie seconden zonder controle.</td>
+</tr>
+</tbody>
+</table>
+<p><code>elapsed_s</code> is de duur van de hele waargenomen periode totdat beide metingen weer geldig waren of de waarneming werd onderbroken. De twee bronnen kunnen binnen die periode ieder op andere momenten zijn hersteld.</p>
+<p>Een lopende afwijking staat in <code>active</code>. De laatste 24 afgesloten perioden staan in <code>events</code>. De diagnose vermeldt hoeveel oudere perioden zijn vervallen. Bij herladen begint de meting opnieuw. De tijden geven geen uitsluitsel over de fysieke slaapstand.</p>
+<h2>Late leesantwoorden</h2>
+<p>In <code>extra_registers.timeouts</code> staan de laatste 64 time-outs van de optionele diagnostiek met UTC-tijd, register, aantal woorden en verstreken tijd in milliseconden. De gewone metingen en vermogensopdrachten krijgen voorrang. Een optionele meting krijgt 300 ms. Na een time-out wacht dat blok minimaal vijf minuten voor een volgende poging, ook bij een korte meetonderbreking. Die wachttijd blijft bewaard zolang de integratie geladen is.</p>
+<p>In <code>modbus_calls</code> telt <code>total</code> de reguliere metingen, optionele metingen (<code>optional_reads</code>) en de lees- en schrijfverzoeken voor de aansturing bij elkaar op. Een mislukt verzoek telt mee. Dit is geen telling van TCP-pakketten.</p>
+<p>Een late FC03-reactie is een leesantwoord. Vergelijk het tijdstip en het aantal woorden met de logmelding van de Modbus-bibliotheek. Bij FC03 is het aantal databytes tweemaal het aantal woorden. Dezelfde lengte en een passend tijdstip zijn aanwijzingen. Het antwoord zelf noemt het startregister niet. Trek hieruit geen conclusie dat een schrijfopdracht is mislukt. Deel geen ruwe telegrammen of complete systeemlogs openbaar.</p>
+<p>Controleer bij een werkelijke onderbreking ook de opdrachtbevestiging, het fysieke AC-vermogen en eventuele fouten bij vrijgave. <a href="#energiezuinige-modus">Waarnemen bij rust</a></p>
 </section><section id="testen"><h1>Controles bij de bèta</h1>
 <h2>Historische controles</h2>
 <p>Versie 0.3.0-beta is geïnstalleerd in een lege, afgeschermde <strong>Home Assistant Core 2026.11.3</strong>, met beide prijsadapters en de meegeleverde VitaPower-driver. Core accepteerde de configuratie en startte. De installatiehulp opende in Home Assistant en toonde welke onderdelen ontbraken. De vier vermogens- en stroomlimieten begonnen op nul. De fysieke hoofdschakelaar stond uit. Ook na het kiezen van <strong>Laden</strong> deed het pakket in die toestand geen aanroep naar de fysieke bedieningsentiteiten. Het instelformulier van de Modbus-driver opende zonder een echte accu te koppelen.</p>

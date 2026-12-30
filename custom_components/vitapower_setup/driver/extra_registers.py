@@ -73,6 +73,9 @@ class ExtraRegisters:
         self._revision = None
         self._data = {}
         self._due = {}
+        # Independent of the value cache. A missing primary poll, a temporary
+        # disable or a missing module count must not allow an early retry.
+        self._retry_after = {}
         self._next = 0.0
         self.reads = self.errors = 0
         self.last_error = None
@@ -80,6 +83,9 @@ class ExtraRegisters:
         self._errors_by_kind = Counter()
         self._blocks = {}
         self._events = deque(maxlen=16)
+        # Keep timeout evidence apart from recoveries, including its response
+        # length for comparison with FC03 warnings. No register values or IDs.
+        self._timeouts = deque(maxlen=64)
         self._events_dropped = 0
         self._unresolved = {}
 
@@ -113,6 +119,8 @@ class ExtraRegisters:
             "blocks": {f"0x{address:04X}": dict(row) for address, row in self._blocks.items()},
             "events": [dict(event) for event in self._events],
             "events_dropped": self._events_dropped,
+            "timeouts": [row.copy() for row in self._timeouts],
+            "timeouts_dropped": max(0, self._errors_by_kind["timeout"] - len(self._timeouts)),
             "last_error": self.last_error,
             "last_error_age_s": (None if self._last_error_at is None else
                                  round(monotonic() - self._last_error_at, 1)),
@@ -142,6 +150,10 @@ class ExtraRegisters:
             self._blocks[address][kind] += 1
             self._unresolved[address] = self._last_error_at, kind
         self._event(address, kind, started, self._last_error_at, backoff_s, **details)
+        if kind == "timeout" and address in _BLOCKS:
+            event = self._events[-1]
+            self._timeouts.append(dict(at=event["at"], register=event["register"],
+                                       words=_BLOCKS[address][0], elapsed_ms=event["elapsed_ms"]))
 
     def observe(self, address, words, stamp):
         """Reuse validated words already present in the normal FC03 replies."""
@@ -177,7 +189,7 @@ class ExtraRegisters:
             for address in _BLOCKS:
                 if address in _MODULES[n:]:
                     continue
-                if now >= self._due.get(address, 0.0):
+                if now >= max(self._due.get(address, 0.0), self._retry_after.get(address, 0.0)):
                     return address
         return None
 
@@ -215,6 +227,7 @@ class ExtraRegisters:
                     stamp = monotonic()
                     for key, value in zip(keys, values, strict=True):
                         self._data[key] = stamp, value
+                    self._retry_after.pop(address, None)
                     self._due[address] = stamp + interval
                     block["ok"] += 1
                     pending = self._unresolved.pop(address, None)
@@ -234,7 +247,7 @@ class ExtraRegisters:
         for key in keys:
             self._data.pop(key, None)
         # Unsupported addresses must never cause a burst of retries.
-        self._due[address] = monotonic() + max(300, interval)
+        self._retry_after[address] = monotonic() + max(300, interval)
 
     async def after_poll(self, coordinator, healthy, deadline):
         """Spend only spare time after a healthy, AC-only refresh."""

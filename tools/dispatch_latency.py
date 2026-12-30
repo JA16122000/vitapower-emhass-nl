@@ -76,6 +76,13 @@ def _parse(raw):
     if remainder < -0.26:  # Four phases and the total rounded to 0.1 ms each.
         return None
     row["unallocated_ms"] = round(max(0, remainder), 3)
+    # Single deadline includes queue + pre-read + checks; a missing phase
+    # stays unknown. This is diagnostic only, never a new timeout or permit.
+    before_write = [row[k] for k in PHASES[:3]]
+    row["pre_write_budget_ms"] = (
+        round(WRITE_TIMEOUT_MS - sum(before_write), 3)
+        if all(v is not None for v in before_write) else None)
+
     if not isinstance(row["outcome"], str) or row["outcome"] not in OUTCOMES:
         row["outcome"] = "unknown"
     for key in ("requested_w", "previous_w"):

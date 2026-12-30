@@ -15,6 +15,61 @@ def numeric(value):
     return (type(value) is int and abs(value) <= 10**15) or (type(value) is float and isfinite(value))
 
 
+class SignalWatch:
+    """Track gaps in observed inputs. No authority, commands or raw log data."""
+
+    def __init__(self):
+        self.events = deque(maxlen=24)
+        self.active = self.last_tick = None
+        self.ready = False
+        self.omitted = self.breaks = 0
+
+    def _end(self, now, reason):
+        if self.active is None:
+            return
+        if len(self.events) == self.events.maxlen:
+            self.omitted += 1
+        self.events.append(dict(self.active, end_ts=now, end_reason=reason,
+                                elapsed_s=round(now-self.active["start_ts"], 3)))
+        self.active = None
+
+    def observe(self, now, v, p1_status):
+        # Only classify once both streams have been observed together. Avoid
+        # turning startup, a long pause or wall clock changes into an outage.
+        if self.last_tick is not None and not 0 <= now-self.last_tick <= 3:
+            self._end(self.last_tick, "observer_gap")
+            self.breaks += 1
+            self.ready = False
+        self.last_tick = now
+
+        def fresh(key, stamp):
+            ts = v.get(stamp)
+            return numeric(v.get(key)) and numeric(ts) and ts > 0 and 0 <= now-ts <= 5
+
+        grid = fresh("grid", "tg")
+        p1 = grid and p1_status == "ok"
+        ac = fresh("ac", "ta")
+        if p1 and ac:
+            self._end(now, "both_valid")
+            self.ready = True
+        elif self.ready:
+            if self.active is None:
+                self.active = dict(start_ts=now, p1_since=None, ac_since=None,
+                                   grid_missing=False, overlap=False)
+            row = self.active
+            for key, valid in (("p1_since", p1), ("ac_since", ac)):
+                if not valid and row[key] is None:
+                    row[key] = now
+            row["overlap"] |= not p1 and not ac
+            row["grid_missing"] |= not grid
+
+    def summary(self):
+        return dict(ready=self.ready, last_tick_ts=self.last_tick,
+                    active=self.active.copy() if self.active else None,
+                    events=[r.copy() for r in self.events],
+                    observer_gaps=self.breaks, events_dropped=self.omitted)
+
+
 class DischargeWatch:
     """Compare acknowledged discharge with fresh AC. Only restrict the single writer.
 

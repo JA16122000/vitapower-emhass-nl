@@ -74,10 +74,16 @@ class FrontendLifecycle(unittest.IsolatedAsyncioTestCase):
         modules["homeassistant.exceptions"].Unauthorized = PermissionError
         modules["homeassistant.helpers"].entity_registry = Mock()
         modules["homeassistant.helpers.entity_platform"].AddEntitiesCallback = object
-        self.unsubscribe = Mock()
+        self.unsubscribers = []
+
+        def track(*args):
+            unsubscribe = Mock()
+            self.unsubscribers.append(unsubscribe)
+            return unsubscribe
+
         events = modules["homeassistant.helpers.event"]
-        events.async_track_state_change_event = Mock(return_value=self.unsubscribe)
-        events.async_track_time_interval = Mock(return_value=self.unsubscribe)
+        self.track_change = events.async_track_state_change_event = Mock(side_effect=track)
+        self.track_interval = events.async_track_time_interval = Mock(side_effect=track)
         modules["homeassistant.util"].dt = Mock()
         modules["vp_panel_fixture.diagnose"].check_installation = Mock()
         modules["vp_panel_fixture.diagnose"].daily_energy_entities = Mock()
@@ -169,6 +175,17 @@ class FrontendLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("friendly_name", panel._attr_extra_state_attributes)
         self.hass.services.async_register.assert_called_once()
         controller = panel._panel
+        self.track_change.assert_any_call(
+            self.hass,
+            ["input_boolean.vp_control_enabled", "input_boolean.vp_calibration_hold"],
+            controller.on_restart_guard,
+        )
+        self.assertEqual(self.track_change.call_count, 3)
+        self.track_interval.assert_called_once_with(
+            self.hass, controller.tick, self.bediening.timedelta(seconds=1)
+        )
+        for unsubscribe in self.unsubscribers:
+            unsubscribe.assert_not_called()
         # A fresh event must update the registered entity, never recreate its old name.
         controller.publish(self.bediening.time(), controller.snapshot(self.bediening.time()))
         panel.async_write_ha_state.assert_called_once_with()
@@ -177,7 +194,9 @@ class FrontendLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("status_entity", entry.runtime_data)
         self.assertNotIn("vp_bediening", entry.runtime_data)
         self.assertTrue(controller.closed)
-        self.assertEqual(self.unsubscribe.call_count, 3)
+        self.assertEqual(len(self.unsubscribers), 4)
+        for unsubscribe in self.unsubscribers:
+            unsubscribe.assert_called_once_with()
         controller.publish(self.bediening.time(), {})
         panel.async_write_ha_state.assert_called_once_with()
         self.hass.services.async_remove.assert_called_once_with("vitapower_setup", "opdracht")
