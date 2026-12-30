@@ -1,4 +1,4 @@
-VitaPower NL 0.7.0b1 voor Home Assistant
+VitaPower NL 0.7.0b2 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -165,3 +165,12 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   geven, ook in stand-by op 0 W. De experimentele herstartactie is alleen beschikbaar in
   de afgeschermde simulator. Bij een al actieve opdracht wacht de
   koppeling op vrijgave zonder deze opdracht over te nemen.
+
+
+0.7.0b2 – rust tijdens checking en dc
+- Bij een eigen, bevestigde nulopdracht in Automatisch of Stand-by
+  controleert de driver de registers tijdens checking of dc. Als de
+  rustvoorwaarden kloppen, laat hij de nulopdracht aflopen. Hij schrijft
+  dan geen STOP en verlengt de opdracht niet. De diagnose vermeldt
+  idle_zero met waiting of inactive. De gewone beveiligingen, expliciete
+  vrijgave en vrijgave bij afsluiten blijven van kracht.

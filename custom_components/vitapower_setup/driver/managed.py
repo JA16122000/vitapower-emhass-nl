@@ -13,7 +13,7 @@ from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .panel import panel_state
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,ChargeHandover,NomLimit,SaleHandover,observe_nom_match,permit,require
+from .limits import CeasePower,ChargeHandover,IdleTransition,NomLimit,SaleHandover,observe_nom_match,permit,require
 
 
 def _number(value):
@@ -360,6 +360,56 @@ class ManagedBus(ReadOnlyBus):
             raise ModbusError('Invalid dispatch reply')
         return tuple(words)
 
+    def _forget_inactive(self):
+        """Only after a validated physical read with the active bit clear."""
+        self.owned = self.pending = self.house_grant = None
+        self.last_ack_power = self.last_ack_command = self.power_since = None
+        self.nom_mode_since = self.nom_return_at = None
+        self.nom_match_at = self.nom_last_ac = None
+
+    def _idle_ack(self, ctrl):
+        """A known transfer or pending write takes the original release path immediately."""
+        require(ctrl.mode == "on" and ctrl.setpoint == 0 and ctrl._holding_owned is None
+                and self.pending is None, "request superseded")
+        ack = ctrl.device.dispatch_command
+        if self.owned is None and self.last_ack_command is None and self.last_ack_power is None:
+            # An inactive pre-read can precede a transition at the second permit.
+            require(ack is None or (type(ack) is DispatchCommand and ack.power == 0),
+                    "hardware or alarm")
+            return None
+        require(type(ack) is DispatchCommand and ack.power == 0 and 1 <= ack.duration <= 21
+                and self.owned == tuple(ack.registers()[:9]) and self.last_ack_command == ack
+                and self.last_ack_power == 0 and self.last_seen is not None, "hardware or alarm")
+        return ack
+
+    async def observe_idle_zero(self):
+        """Recheck under the bus lock without dispatching, stopping or renewing."""
+        async with self._io:
+            ctrl = self.controller
+            require(not self._closed and ctrl is not None, "link closed")
+            ack = self._idle_ack(ctrl)
+            current = await self._readback()
+            require(not self._closed and ctrl is self.controller, "link closed")
+            # Recheck alarms, identity, metering and grant after the await.
+            # Even a return to online here needs a *new* request to write.
+            try:
+                permit(ctrl, 0)
+            except IdleTransition:
+                pass
+            mode = ctrl.hass.states.get("input_select.vp_mode")
+            require(self._idle_ack(ctrl) == ack and mode and mode.state in ("Automatisch", "Stand-by")
+                    and abs(ctrl.device.inverter.ac_power) <= 45, "hardware or alarm")
+            if not current[0]:
+                self._forget_inactive()
+                ctrl.device.dispatch_command = None
+                self.publish(current)
+                return None
+            require(ack is not None and current == self.owned, "ownership change")
+            # Do not publish a new ACK or move the original hardware deadline.
+            expires = self.last_seen[0] + ack.duration
+            require(self.last_seen[0] <= monotonic() < expires, "grant expired")
+            return expires
+
     async def submit(self,command):
         """Only dispatch and releasing our own grant may reach FC16."""
         self.submit_step = "bus_wait"
@@ -399,15 +449,9 @@ class ManagedBus(ReadOnlyBus):
                         readback_done = monotonic()
                         if reply[0]!=0:
                             raise ModbusError('Release unconfirmed')
-                    self.owned=self.pending=None
+                    self._forget_inactive()
                     self.publish(current if reply is None else reply)
                     self.released+=1
-                    self.last_ack_power=None
-                    self.last_ack_command=None
-                    self.power_since=None
-                    self.nom_mode_since=None
-                    self.nom_return_at=None
-                    self.nom_match_at=self.nom_last_ac=None
                     outcome = "released" if reply is not None else "already_inactive"
                     return
                 self.submit_step = "request_check"
@@ -425,14 +469,7 @@ class ManagedBus(ReadOnlyBus):
                 if current[0] == 0 and self.pending is None:
                     # A previously accepted grant may have ended while waiting
                     # on the bus. It is no longer proof of an ongoing transfer.
-                    self.owned = None
-                    self.house_grant = None
-                    self.last_ack_power = None
-                    self.last_ack_command = None
-                    self.power_since = None
-                    self.nom_mode_since = None
-                    self.nom_return_at = None
-                    self.nom_match_at = self.nom_last_ac = None
+                    self._forget_inactive()
                 self.submit_step = "second_permit"
                 # The hardware stop encoded before waiting for the bus must
                 # still match the current policy and the live BMS cutoffs.
@@ -513,7 +550,9 @@ class ManagedBus(ReadOnlyBus):
                 outcome = "accepted"
             except BaseException as error:
                 self.house_grant = None
-                if isinstance(error, CeasePower):
+                if isinstance(error, IdleTransition):
+                    outcome = "idle_transition"
+                elif isinstance(error, CeasePower):
                     outcome = {"soc": "soc_stop", "ev": "ev_stop", "nom": "nom_stop"}.get(str(error), "plan_stop")
                 else:
                     self.rejected+=1

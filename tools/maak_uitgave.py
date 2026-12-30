@@ -24,7 +24,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
-    "restart_core_lab.py", "restart_intent_core.py", "restart_watchdog_core.py",
+    "test_idle_transition.py", "restart_core_lab.py", "restart_intent_core.py", "restart_watchdog_core.py",
     "test_restart_bridge.py", "test_restart_watchdog.py", "test_nom_praktijk.py",
     "test_pulse_profile.py", "test_signal_watch.py",
     "test_direct_modes.py", "test_house_transition.py",
@@ -165,6 +165,7 @@ PUBLIC_DOCS = (
     "docs/releases/0.6.7.md",
     "docs/releases/0.6.8.md",
     "docs/releases/0.6.9.md",
+    "docs/releases/0.7.0b1.md",
 )
 
 

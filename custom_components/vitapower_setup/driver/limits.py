@@ -42,6 +42,10 @@ BATTERY = {"battery": ("ac_power", 1), "soc": ("state_of_charge", 1),
            "confirmed": ("dispatch_power", -1)}
 
 
+class IdleTransition(HomeAssistantError):
+    """Block a zero write during checking/DC. Never a dispatch permit."""
+
+
 class CeasePower(HomeAssistantError):
     """Normal end of an existing own transfer. Never authorizes another load."""
 
@@ -889,8 +893,10 @@ def permit(ctrl, power):
         else:
             require(grant is not None and grant == current, "power request superseded")
     b, inv = dev.battery, dev.inverter
+    idle_transition = (power == 0 and mode in ("Automatisch", "Stand-by")
+                       and type(inv.work_mode) is int and inv.work_mode in (5, 7))
     require(type(b.module_count) is int and b.module_count * 4 == profile.kwh
-            and b.capacity == profile.kwh and inv.work_mode == 1
+            and b.capacity == profile.kwh and (inv.work_mode == 1 or idle_transition)
             and b.warning == b.fault == inv.fault == dev.system.fault == 0, "hardware or alarm")
     require(all(finite(v) for v in (b.soc, dev.settings.discharge_cutoff_soc,
                                     dev.settings.charge_cutoff_soc, inv.ac_power, inv.grid_voltage,
@@ -904,6 +910,9 @@ def permit(ctrl, power):
     main = min(profile.fuse_a, value(h, "input_number.vp_main_limit_a", 63))
     branch = min(16, value(h, "input_number.vp_branch_limit_a", 16))
     require(207 <= inv.grid_voltage <= 253 and main > 0.5 and branch > 0, "AC supply")
+    if idle_transition:
+        require(abs(inv.ac_power) <= 45, "hardware or alarm")
+        raise IdleTransition("VitaPower: idle transition")
     if power == 0:
         return
     _ev_permission(wizard, op, row, mode, power, grid_w=grid, ac_w=inv.ac_power, volts=volts,

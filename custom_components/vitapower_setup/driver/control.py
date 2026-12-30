@@ -19,7 +19,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
-from .limits import ChargeRestriction
+from .limits import ChargeRestriction, IdleTransition
 from .vendor.protocol import DispatchCommand, VitaPower
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS
 
@@ -405,6 +405,24 @@ class VitaPowerController:
                             stage, "first_permit" if handover or nom_limited else "second_permit",
                             "nom" if nom else "plan", requested, started)
                         event["confirmed_w"] = bus.last_ack_power
+                except IdleTransition:
+                    # Either permit can see the transition. A safety stop or
+                    # a requested transfer must never become a quiet refresh.
+                    if requested or self.mode != "on" or self.setpoint or self._holding_owned is not None:
+                        raise
+                    origin = bus.submit_step if stage == "submission" else substage
+                    stage, substage = "idle_check", "readback"
+                    expires = await bus.observe_idle_zero()
+                    if expires is None:
+                        self._clear()
+                    else:
+                        # _duration reserves WRITE_TIMEOUT for a real write.
+                        # The watchdog still checks expiry if HA stops asking.
+                        self._expires = min(self._expires, expires + WRITE_TIMEOUT + 1)
+                    event = self._record_event("idle_zero", stage, origin,
+                                               "inactive" if expires is None else "waiting",
+                                               requested, started)
+                    event.update(work_mode=self.device.inverter.work_mode, write_attempted=False)
                 except CeasePower as end:
                     # Only neutralise OUR active transfer. EV priority and NOM may
                     # also keep an owned zero neutral instead of releasing
