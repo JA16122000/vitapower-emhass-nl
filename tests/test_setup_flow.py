@@ -3,6 +3,7 @@ import asyncio
 import importlib
 import importlib.util
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import shutil
 import sys
@@ -10,9 +11,11 @@ import tempfile
 import types
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 HAS_CORE = importlib.util.find_spec("homeassistant") is not None
+NL = ZoneInfo("Europe/Amsterdam")
 
 
 class _Selector:
@@ -79,7 +82,9 @@ def _local_modules():
     helpers = _module("homeassistant.helpers", device_registry=devices, selector=selectors, entity_registry=registry, event=events)
     constants = _module("homeassistant.const", Platform=types.SimpleNamespace(SENSOR="sensor", SWITCH="switch", UPDATE="update"),
                         EVENT_HOMEASSISTANT_STARTED="homeassistant_started")
-    modules = [devices, selectors, registry, events, core, entries, helpers, constants,
+    dt = _module("homeassistant.util.dt", get_default_time_zone=lambda: NL)
+    modules = [devices, selectors, registry, events, core, entries, helpers, constants, dt,
+               _module("homeassistant.util", dt=dt),
                _module("homeassistant", config_entries=entries, helpers=helpers),
                _module("homeassistant.exceptions", HomeAssistantError=RuntimeError),
                _module("probatio", Schema=lambda schema: types.SimpleNamespace(schema=schema),
@@ -148,6 +153,34 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         sensor._attr_extra_state_attributes = {"confirmed_profile": "plug_4"}
         self.assertEqual(sensor.extra_state_attributes["confirmed_profile"], "plug_4")
 
+    async def test_observation_refresh_uses_loaded_zone_and_invalidates_price_cache(self):
+        name = self.package.__name__ + ".observation_entities"
+        if HAS_CORE:
+            module = importlib.import_module(name)
+        else:
+            mods = _local_modules()
+            mods["homeassistant.const"].EntityCategory = types.SimpleNamespace(DIAGNOSTIC="diagnostic")
+            mods["homeassistant.components.sensor"] = _module("homeassistant.components.sensor", SensorEntity=object)
+            mods["homeassistant.helpers.device_registry"].DeviceInfo = dict
+            mods["homeassistant.helpers.event"].async_track_time_interval = Mock()
+            with patch.dict(sys.modules, mods), patch.object(sys, "path", [str(ROOT), *sys.path]):
+                module = importlib.import_module(name)
+        now = datetime(2026, 3, 29, 1, tzinfo=UTC)
+        slot = {"start": now, "end": now + timedelta(minutes=15), "price": 0.25}
+        prices = types.SimpleNamespace(state="ok", last_updated=now, attributes={"slots": [slot]})
+        hass = types.SimpleNamespace(states={"sensor.test": prices})
+        with (patch.object(module, "dt_util") as dt, patch.object(module, "async_track_state_change_event"),
+              patch.object(module, "FIELDS", {})):
+            dt.utcnow.return_value = now
+            dt.get_default_time_zone.return_value = NL
+            feed = module.ObservationFeed(hass, types.SimpleNamespace(entry_id="test", data={}))
+            feed._sources = lambda: {"prices": "sensor.test"}
+            feed.refresh()
+            self.assertEqual(feed.quarters[0]["start"], "2026-03-29T03:00:00+02:00")
+            dt.get_default_time_zone.return_value = UTC
+            feed.refresh()
+            self.assertEqual(feed.quarters[0]["start"], now.isoformat())
+
     async def test_pending_helpers_wait_for_release_and_never_dispatch(self):
         updater = _module("custom_components.vitapower_setup.release_update", ReleaseUpdater=Mock(), disk_version=Mock(), installed_graph_revision=Mock())
         boundary = patch.dict(sys.modules, {updater.__name__: updater})
@@ -194,7 +227,6 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.hass.registry.entities = {}
         self.hass.registry.async_get.return_value = None
         self.hass.config.path.return_value = str(self.root)
-        self.hass.config.time_zone = "Europe/Amsterdam"
         self.hass.config.components = set()
         self.hass.services.async_call = AsyncMock()
         self.hass.config_entries.async_entries.return_value = []

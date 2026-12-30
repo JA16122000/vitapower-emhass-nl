@@ -366,6 +366,7 @@ code,pre{font-family:'IBM Plex Mono',ui-monospace,monospace}code{font-size:.89em
 </section><section id="dashboard"><h1>Het VitaPower-dashboard</h1>
 <p>De kaart <strong>Accubediening</strong> toont de actuele acculading, de bevestigde opdracht en het gemeten vermogen. Bij <a href="#het-laaddoel-kiezen">handmatig laden</a> kies je één doel en berekent de regeling de omvormergrens.</p>
 <p>De integratie levert de kaart voor <strong>Accubediening</strong> en de plangrafiek. Wil je een compleet dashboard in de zijbalk? Download de aanvullende <code>Home-Assistant-installatie.zip</code> van dezelfde uitgave. Kies in de installatiehulp <strong>Zelf het statusdashboard toevoegen</strong> voor de checklist en metingen, of <strong>Planning en lokale sturing voorbereiden</strong> voor de uitgebreide weergave. Plaats zelf het passende bestand (<code>vitapower-monitor.yaml</code> of <code>vitapower-dashboard.yaml</code>) en voeg het getoonde voorbeeld samen met je bestaande configuratie. Gebruik voor beide routes dezelfde dashboardsleutel <code>vitapower-accu</code>. Controleer de configuratie en herstart Home Assistant wanneer je klaar bent. <a href="#installatie">Installatiehandleiding</a></p>
+<p><strong>Nieuwe versie van de plankaart beschikbaar?</strong> Sla openstaande wijzigingen eerst op. Met <strong>Pagina herladen</strong> ververs je het hele Home Assistant-venster op een moment dat jou uitkomt.</p>
 <p>De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.</p>
 <p>Voor de volledige grafiek met <strong>Samen</strong>, <strong>Vandaag</strong>, <strong>Morgen</strong> en beide laadcurven installeer je zelf <a href="https://github.com/cataseven/Statistics-Graph-Chart-Card">Statistics Graph Chart Card</a> via HACS. De plangrafiek gebruikt gegevens van de aanvullende planner. Je kunt het statusdashboard zonder deze kaart of planner gebruiken.</p>
 <p>Elke gewijzigde versie van de VitaPower-kaart krijgt een eigen laadadres. Sla je werk op en laad een al geopend dashboard na een update opnieuw. Haal bij de overstap een oude moduleverwijzing weg zoals beschreven bij <a href="#bijwerken">Bijwerken</a>.</p>
@@ -801,7 +802,10 @@ plan: sensor.vp_plan
 <p><a href="#driver">Toelichting bij de metingen</a></p>
 <p>Bij een nieuw plan blijft je handmatige keuze leidend zolang de actuele grenzen dat toelaten. De kaart toont waar mogelijk de reden van een stop. Met <strong>Alleen met knop</strong> kan de geschatte opbrengst ook de gemeten afbouw van een accuverkoop bevatten, tot maximaal 15 seconden na afloop. De opdracht eindigt op tijd.</p>
 </section><section id="bijwerken"><h1>VitaPower bijwerken</h1>
-<h2 id="van-0.6.24-of-0.6.25-naar-0.6.26">Van 0.6.24 of 0.6.25 naar 0.6.26</h2>
+<h2 id="van-0.6.26-naar-0.6.27">Van 0.6.26 naar 0.6.27</h2>
+<p>Maak eerst een back-up. Gebruik je de lokale regeling, zet dan de fysieke sturing uit en controleer of de omvormer de externe sturing heeft vrijgegeven. Werk VitaPower via HACS bij naar <strong>0.6.27</strong> en herstart Home Assistant. De regelbestanden uit 0.6.26 kun je behouden.</p>
+<p>Controleer de installatiestatus, de P1- en accumetingen, de ingestelde grenzen en het kwartierplan voordat je de fysieke sturing weer inschakelt. Vergelijk de opdracht met de terugmelding en het werkelijke vermogen. Ververs een al geopend dashboard eenmalig na deze update. Vanaf de nieuwe kaart kies je zelf wanneer je de pagina herlaadt.</p>
+<h2 id="van-0.6.24-of-0.6.25-naar-0.6.27">Van 0.6.24 of 0.6.25 naar 0.6.27</h2>
 <p><strong>Alleen uitlezen?</strong> Maak een back-up, werk VitaPower bij via HACS en herstart Home Assistant als daarom wordt gevraagd. Controleer of de metingen weer binnenkomen.</p>
 <p><strong>Gebruik je de lokale regeling?</strong> HACS werkt de integratie en de ingebouwde driver bij. De regelbestanden beheer je zelf.</p>
 <ol>
@@ -809,7 +813,7 @@ plan: sensor.vp_plan
 <p>Maak een volledige back-up en controleer of die beschikbaar is. Zet de fysieke sturing uit. Controleer of de omvormer de externe sturing heeft vrijgegeven. Een terugmelding van 0 W alleen is onvoldoende.</p>
 </li>
 <li>
-<p>Werk VitaPower via HACS bij naar 0.6.26. Pak <strong>Home-Assistant-installatie.zip</strong> van <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.26">uitgave v0.6.26</a> uit in een aparte map.</p>
+<p>Werk VitaPower via HACS bij naar 0.6.27. Pak <strong>Home-Assistant-installatie.zip</strong> van <a href="https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.27">uitgave v0.6.27</a> uit in een aparte map.</p>
 </li>
 <li>
 <p>Vergelijk de benodigde bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer <code>vitapower/meters.yaml</code> en <code>vitapower/hardware.yaml</code> staan.</p>
@@ -824,7 +828,7 @@ plan: sensor.vp_plan
 </li>
 </ol>
 <h2 id="direct-overstappen-naar-de-nieuwste-stabiele-versie">Direct overstappen naar de nieuwste stabiele versie</h2>
-<p>Gebruik je een versie van vóór 0.6.24? Volg dan de stappen hieronder en kies in HACS meteen de nieuwste stabiele versie. Je hoeft 0.6.24 of 0.6.25 niet eerst te installeren.</p>
+<p>Gebruik je een versie van vóór 0.6.24? Volg dan de stappen hieronder en kies in HACS meteen de nieuwste stabiele versie. Je kunt de tussenliggende versies overslaan.</p>
 <p>De integratie, dashboardkaart en Modbus-driver krijgen samen één update in HACS. Optionele bestanden voor de planner en het YAML-dashboard beheer je zelf. De installatiehulp verandert geen bestanden in je configuratiemap.</p>
 <p>Sinds 0.6.24 beginnen de GitHub-tags met een <strong>v</strong>. De oude VitaPower-updater herkent alleen versienummers zonder de v. Zo kun je de overstap zelf voorbereiden. Controleer ook je instellingen voor automatische updates in Home Assistant en HACS.</p>
 <h3 id="vóór-je-bijwerkt">Vóór je bijwerkt</h3>

@@ -4,6 +4,8 @@ De kaart **Accubediening** toont de actuele acculading, de bevestigde opdracht e
 
 De integratie levert de kaart voor **Accubediening** en de plangrafiek. Wil je een compleet dashboard in de zijbalk? Download de aanvullende `Home-Assistant-installatie.zip` van dezelfde uitgave. Kies in de installatiehulp **Zelf het statusdashboard toevoegen** voor de checklist en metingen, of **Planning en lokale sturing voorbereiden** voor de uitgebreide weergave. Plaats zelf het passende bestand (`vitapower-monitor.yaml` of `vitapower-dashboard.yaml`) en voeg het getoonde voorbeeld samen met je bestaande configuratie. Gebruik voor beide routes dezelfde dashboardsleutel `vitapower-accu`. Controleer de configuratie en herstart Home Assistant wanneer je klaar bent. [Installatiehandleiding](installatie.md)
 
+**Nieuwe versie van de plankaart beschikbaar?** Sla openstaande wijzigingen eerst op. Met **Pagina herladen** ververs je het hele Home Assistant-venster op een moment dat jou uitkomt.
+
 De vloeiende prijslijn en de achtergrond kleuren mee met het tarief. De blauwgrijze stippellijn toont de verwachte acculading op de procentas rechts. Beweeg over de grafiek voor de kwartierprijs en de gemeten of verwachte acculading op dat tijdstip. De legenda blijft ook zichtbaar wanneer een actie ontbreekt. Een paarse omtrek geeft een verkoopkans aan en een gevuld paars balkje geeft vrijgegeven verkoop aan.
 
 Voor de volledige grafiek met **Samen**, **Vandaag**, **Morgen** en beide laadcurven installeer je zelf [Statistics Graph Chart Card](https://github.com/cataseven/Statistics-Graph-Chart-Card) via HACS. De plangrafiek gebruikt gegevens van de aanvullende planner. Je kunt het statusdashboard zonder deze kaart of planner gebruiken.

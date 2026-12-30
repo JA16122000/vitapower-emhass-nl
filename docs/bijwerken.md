@@ -1,13 +1,19 @@
 # VitaPower bijwerken
 
-## Van 0.6.24 of 0.6.25 naar 0.6.26
+## Van 0.6.26 naar 0.6.27
+
+Maak eerst een back-up. Gebruik je de lokale regeling, zet dan de fysieke sturing uit en controleer of de omvormer de externe sturing heeft vrijgegeven. Werk VitaPower via HACS bij naar **0.6.27** en herstart Home Assistant. De regelbestanden uit 0.6.26 kun je behouden.
+
+Controleer de installatiestatus, de P1- en accumetingen, de ingestelde grenzen en het kwartierplan voordat je de fysieke sturing weer inschakelt. Vergelijk de opdracht met de terugmelding en het werkelijke vermogen. Ververs een al geopend dashboard eenmalig na deze update. Vanaf de nieuwe kaart kies je zelf wanneer je de pagina herlaadt.
+
+## Van 0.6.24 of 0.6.25 naar 0.6.27
 
 **Alleen uitlezen?** Maak een back-up, werk VitaPower bij via HACS en herstart Home Assistant als daarom wordt gevraagd. Controleer of de metingen weer binnenkomen.
 
 **Gebruik je de lokale regeling?** HACS werkt de integratie en de ingebouwde driver bij. De regelbestanden beheer je zelf.
 
 1. Maak een volledige back-up en controleer of die beschikbaar is. Zet de fysieke sturing uit. Controleer of de omvormer de externe sturing heeft vrijgegeven. Een terugmelding van 0 W alleen is onvoldoende.
-2. Werk VitaPower via HACS bij naar 0.6.26. Pak **Home-Assistant-installatie.zip** van [uitgave v0.6.26](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.26) uit in een aparte map.
+2. Werk VitaPower via HACS bij naar 0.6.27. Pak **Home-Assistant-installatie.zip** van [uitgave v0.6.27](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.27) uit in een aparte map.
 3. Vergelijk de benodigde bestanden met je exemplaren in de configuratiemap. Neem de wijzigingen samen over en behoud je eigen aanpassingen. Laat onder meer `vitapower/meters.yaml` en `vitapower/hardware.yaml` staan.
 
    - `custom_templates/vitapower_control.jinja`
@@ -18,7 +24,7 @@
 
 ## Direct overstappen naar de nieuwste stabiele versie
 
-Gebruik je een versie van vóór 0.6.24? Volg dan de stappen hieronder en kies in HACS meteen de nieuwste stabiele versie. Je hoeft 0.6.24 of 0.6.25 niet eerst te installeren.
+Gebruik je een versie van vóór 0.6.24? Volg dan de stappen hieronder en kies in HACS meteen de nieuwste stabiele versie. Je kunt de tussenliggende versies overslaan.
 
 De integratie, dashboardkaart en Modbus-driver krijgen samen één update in HACS. Optionele bestanden voor de planner en het YAML-dashboard beheer je zelf. De installatiehulp verandert geen bestanden in je configuratiemap.
 

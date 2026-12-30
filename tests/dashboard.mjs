@@ -16,6 +16,7 @@ function el() { return {style:{}, dataset:{}, listeners:{}, setAttribute() {},
 class Element {
   attachShadow() {
     const elements = { canvas: {...el(),clientWidth:500,clientHeight:185,getContext:() => ctx}, input:el(),
+      ".graph-update":{...el(), hidden:true}, ".graph-update button":el(),
       ".chart-retry":el(), "ha-card":{classList:{toggle(){}}}, ".statistics":el(), ".plot":el(), ".lanes":el(), ".marker":el(), "h2":el(), ".full":el(), ".caption":el(),
       ".meta":el(), ".detail":el(), ".export":el(), ".current strong":el(), ".current span":el() };
     this.shadowRoot = { querySelector:s => elements[s], querySelectorAll:() => [el(),el(),el()] };
@@ -250,9 +251,7 @@ assert.equal(card.$(".chart-retry").hidden,false);
 assert.doesNotMatch(code,/marketplace\/repository|async_install_repository|\bimport\s*\(/);
 card.isConnected = false;
 
-// A tab left open across a release reloads only after verified installed bytes
-// change. Editing, conflicting reporters and denied storage must not lose work
-// or cause repeated reloads. No battery service is involved in this UI update.
+// Changing the installed revision may offer a refresh, never cause one.
 const updateRevision = vm.runInContext("graphUpdateRevision",world);
 const newerRevision = "fedcba0987654321";
 const updateState = {state:"gereed",attributes:{vitapower_panel:true,vitapower_graph_revision:newerRevision}};
@@ -261,52 +260,71 @@ assert.equal(updateRevision({states:{"sensor.renamed_panel":{...updateState,attr
 assert.equal(updateRevision({states:{"sensor.renamed_panel":{...updateState,state:"unavailable"}}}),null);
 assert.equal(updateRevision({states:{"update.other":updateState}}),null);
 assert.equal(updateRevision({states:{"sensor.a":updateState,"sensor.b":{...updateState,attributes:{...updateState.attributes,vitapower_graph_revision:testRevision}}}}),null);
-const deferred = [];
-const stored = new Map();
+assert.equal(updateRevision({states:{"sensor.a":{...updateState,attributes:{...updateState.attributes,vitapower_graph_revision:"bad"}}}}),null);
+assert.match(code, /<div class="graph-update" hidden>[\s\S]*?<button type="button">Pagina herladen<\/button>/);
 let reloads = 0;
-world.setTimeout = fn => { deferred.push(fn); return deferred.length; };
-world.document.activeElement = null;
-world.document.querySelectorAll = () => [];
-world.window.location = {pathname:"/vitapower-accu/thuisaccu",reload(){reloads++;}};
-world.window.sessionStorage = {getItem:key=>stored.get(key),setItem:(key,value)=>stored.set(key,value)};
-const reloadGraph = vm.runInContext("requestGraphReload",world);
-world.document.activeElement = {isContentEditable:true};
-reloadGraph(newerRevision);
-deferred.shift()();
+world.window.location = {reload(){reloads++;}};
+world.setTimeout = () => assert.fail("no deferred reload");
+const updated = {states:{"sensor.renamed_panel":updateState}};
+const currentRevision = {states:{"sensor.renamed_panel":{...updateState,
+  attributes:{...updateState.attributes,vitapower_graph_revision:testRevision}}}};
+const click = {isTrusted:true};
+const tab = new Card();
+const notice = tab.$(".graph-update"), refreshPage = tab.$(".graph-update button");
+tab.isConnected = true;
+tab.hass = currentRevision;
+assert.equal(notice.hidden,true);
+tab.hass = updated;
+tab.hass = updated;
+assert.equal(notice.hidden,false);
+refreshPage.onclick({isTrusted:false});
+tab.hass = currentRevision;
+assert.equal(notice.hidden,true);
+refreshPage.onclick(click);
+tab.hass = updated;
+tab.isConnected = false;
+refreshPage.onclick(click);
 assert.equal(reloads,0);
-world.document.activeElement = null;
-world.document.querySelectorAll = () => [{localName:"ha-adaptive-dialog",open:true}];
-deferred.shift()();
-assert.equal(reloads,0);
-world.document.querySelectorAll = () => [{localName:"hui-root",lovelace:{editMode:true}}];
-deferred.shift()();
-assert.equal(reloads,0);
-world.document.querySelectorAll = () => [];
-deferred.shift()();
-assert.equal(reloads,1);
-reloadGraph(newerRevision);
-deferred.shift()();
-assert.equal(reloads,1);
-world.window.location.pathname = "/config/automation/edit";
-reloadGraph(testRevision);
-deferred.shift()();
-assert.equal(reloads,1);
-world.window.location.pathname = "/vitapower-accu/thuisaccu";
-world.window.sessionStorage.getItem = () => {throw Error("storage unavailable");};
-deferred.shift()();
+tab.isConnected = true;
+refreshPage.onclick(click);
+refreshPage.onclick(click);
 assert.equal(reloads,1);
 
-// Even if a different URL registered the old constructor first, the new
-// module requests one safe reload instead of silently keeping the old class.
-const legacy = class {};
-const legacyDeferred = [];
-const legacyWorld = {...world,customElements:{get:name=>name==="vitapower-plan-card"?legacy:Controls,define(){assert.fail("redefinition");}},
-  setTimeout:fn=>{legacyDeferred.push(fn);return 1;}};
-legacyWorld.window.sessionStorage.getItem = key=>stored.get(key);
-vm.runInNewContext(code.replaceAll("import.meta.url",JSON.stringify("https://ha.example.test/vitapower_setup/static/vitapower-plan-card.js?vp_rev="+testRevision)),legacyWorld);
-assert.equal(legacyDeferred.length,1);
-legacyDeferred.shift()();
+// Two resource URLs may load the same module. Only the registered card owns
+// the notice. Neither the second module nor a later connection may reload.
+function secondModule(first,revision) {
+  const moduleWorld = {...world,customElements:{
+    get:name=>name==="vitapower-plan-card"?first:Controls,
+    define(){assert.fail("redefinition");}
+  },setTimeout:()=>assert.fail("module load scheduled a reload")};
+  const url = "https://ha.example.test/vitapower_setup/static/vitapower-plan-card.js?vp_rev="+revision;
+  vm.runInNewContext(code.replaceAll("import.meta.url",JSON.stringify(url)),moduleWorld);
+}
+world.ResizeObserver = class {observe(){} disconnect(){}};
+world.setTimeout = fn => { assert.equal(fn.name,"tick"); return 1; };
+world.clearTimeout = () => {};
+const mounted = new Card();
+mounted.isConnected = true;
+mounted.connectedCallback();
+secondModule(class {},newerRevision); // Older registrations may not accept notices.
+secondModule(Card,testRevision);
+secondModule(Card,"bad");
+assert.equal(mounted.$(".graph-update").hidden,true);
+secondModule(Card,newerRevision);
+secondModule(Card,newerRevision);
+assert.equal(mounted.$(".graph-update").hidden,false);
+mounted.hass = currentRevision; // Installed bytes match the first module. Ignore the stale second URL.
+assert.equal(mounted.$(".graph-update").hidden,true);
+mounted.disconnectedCallback();
+assert.equal(vm.runInContext("connectedGraphs.size",world),0);
+const later = new Card();
+later.isConnected = true;
+later.connectedCallback();
+assert.equal(later.$(".graph-update").hidden,false);
+assert.equal(reloads,1);
+later.$(".graph-update button").onclick(click);
 assert.equal(reloads,2);
+later.disconnectedCallback();
 
 // A second element in the same module handles temporary instructions. Exercise
 // the shipped form logic without contacting a running Home Assistant instance.

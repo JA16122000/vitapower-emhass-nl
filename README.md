@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.6.26**.
+De huidige pakketversie is **0.6.27**.
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -42,13 +42,13 @@ De huidige pakketversie is **0.6.26**.
 <!-- vp-migration:end -->
 
 <!-- vp-news:start -->
-## Nieuw in 0.6.26 · Doorleveren bij een standwissel
+## Nieuw in 0.6.27 · Zelf kiezen wanneer je het dashboard ververst
 
-Levert de accu al stroom aan je huis? **NOM** kan een stabiele ontlading van **Automatisch** of **Ontladen** overnemen. Bij de overstap van **NOM** of **Ontladen** naar **Automatisch** kan de accu blijven leveren als het nieuwe plan op tijd klaar is. Daalt de huisvraag plotseling, dan kan de regeling eerder afregelen bij teruglevering.
+Als er een nieuwe versie van de plankaart klaarstaat, kun je eerst je werk opslaan. Klik daarna op **Pagina herladen**. De installatiecontrole en de meetsensoren gebruiken voortaan de tijdzone die Home Assistant al heeft geladen.
 
-Gebruik voor deze functie de integratie en de [bijbehorende regelbestanden](docs/bijwerken.md) samen. Bij een richtingswissel in NOM blijft de controle van de nulstand gelden.
+Ook als netverkoop op **Alleen met knop** staat, herkent de regeling nu stilstand vlak bij de ontlaadgrens. Bij automatische levering aan het huis kan de regeling dan teruggaan naar 0 W. Je ingestelde grenzen blijven gelden.
 
-[Alle wijzigingen en het updateadvies](docs/releases/0.6.26.md) · [Installeren](docs/installatie.md)
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.27.md) · [Installeren](docs/installatie.md)
 <!-- vp-news:end -->
 
 Met **Vooruit plannen** kan EMHASS tussen twee prijspieken bijladen. Na het koken kun je een overschot met **Verkopen** verkopen of automatische verkoop inschakelen. Het pakket houdt de verwachte avondvraag en een instelbare buffer apart. [Planningsstrategie en netverkoop instellen](docs/planner.md#vooruit-plannen-en-een-avondoverschot-verkopen)
@@ -100,6 +100,14 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 ## Eerdere wijzigingen
 
 Onderstaande teksten beschrijven de toenmalige werking. Volg bij een overstap altijd de [actuele instructies](docs/bijwerken.md).
+
+## Nieuw in 0.6.26 · Doorleveren bij een standwissel
+
+Levert de accu al stroom aan je huis? **NOM** kan een stabiele ontlading van **Automatisch** of **Ontladen** overnemen. Bij de overstap van **NOM** of **Ontladen** naar **Automatisch** kan de accu blijven leveren als het nieuwe plan op tijd klaar is. Daalt de huisvraag plotseling, dan kan de regeling eerder afregelen bij teruglevering.
+
+Gebruik voor deze functie de integratie en de [bijbehorende regelbestanden](docs/bijwerken.md) samen. Bij een richtingswissel in NOM blijft de controle van de nulstand gelden.
+
+[Alle wijzigingen en het updateadvies](docs/releases/0.6.26.md) · [Installeren](docs/installatie.md)
 
 ## Nieuw in 0.6.25 · Eerder bijsturen bij wisselend huisverbruik
 

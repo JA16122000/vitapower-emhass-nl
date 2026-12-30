@@ -1,19 +1,22 @@
 """Diagnose a synthetic HA state machine without starting HA or issuing live service calls."""
 import importlib.util
 import json
+import sys
 import unittest
 from datetime import datetime, time, timedelta
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
+NL = ZoneInfo("Europe/Amsterdam")
 spec = importlib.util.spec_from_file_location("vp_diagnostics", ROOT / "custom_components/vitapower_setup/diagnose.py")
 checks = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(checks)
-
-NL = ZoneInfo("Europe/Amsterdam")
+dt = SimpleNamespace(get_default_time_zone=lambda: NL)
+with patch.dict(sys.modules, {"homeassistant.util": SimpleNamespace(dt=dt)}):
+    spec.loader.exec_module(checks)
 
 
 def state(value, **attrs):
@@ -32,7 +35,7 @@ class Diagnostics(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 11, 30, 12, 5, tzinfo=NL).timestamp()
         self.entries = {}
-        self.hass = SimpleNamespace(states={}, config=SimpleNamespace(time_zone="Europe/Amsterdam"),
+        self.hass = SimpleNamespace(states={}, config=SimpleNamespace(),
                                     config_entries=SimpleNamespace(
                                         async_entries=lambda domain: [e for e in self.entries.values() if e.domain == domain],
                                         async_get_entry=self.entries.get))

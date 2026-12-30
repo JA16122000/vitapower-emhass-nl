@@ -1,15 +1,20 @@
 """Dependency handoffs for optional pricing, forecasting and planning services."""
 import importlib.util
+import sys
 import unittest
+from datetime import UTC
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 module = Path(__file__).resolve().parents[1] / "custom_components/vitapower_setup/diagnose.py"
 spec = importlib.util.spec_from_file_location("vp_onboarding", module)
 diagnose = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(diagnose)
+dt = SimpleNamespace(get_default_time_zone=lambda: UTC)
+with patch.dict(sys.modules, {"homeassistant.util": SimpleNamespace(dt=dt)}):
+    spec.loader.exec_module(diagnose)
 
 
 class EntryState(Enum):
