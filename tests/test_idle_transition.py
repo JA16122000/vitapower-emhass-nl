@@ -84,6 +84,11 @@ class IdleTransitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.ctrl.recent_dispatch_events[-1]["kind"], "inactive")
         self.assertEqual(bus.fresh_ack("dispatch_active"), False)
         self.assertEqual(f.ctrl.mode, "auto")
+        # A select issued by the same HA script after its number action
+        # must neither re-arm the grant nor turn expiry into a failure.
+        await f.ctrl.async_set_mode("on")
+        self.assertEqual(f.ctrl.mode, "auto")
+        self.assertEqual(f.ctrl.dispatch_failures, 0)
         for _ in range(3):
             await f.ctrl.async_set_setpoint(0)
             await f.ctrl.async_set_mode("on")
@@ -99,6 +104,31 @@ class IdleTransitionTests(unittest.IsolatedAsyncioTestCase):
         await f.ctrl.async_set_setpoint(-650)
         await f.ctrl.async_set_mode("on")
         self.assertEqual((len(unit.writes), bus.last_ack_power), (3, -650))
+
+    async def test_passive_followup_is_single_use_and_never_grants_power(self):
+        for case in ("twice", "stale", "revoked", "fresh"):
+            with self.subTest(case=case):
+                f, unit, bus, wall, clock = await self.idle()
+                f.device.inverter.work_mode = 5
+                unit.words = [0] * 9
+                await f.ctrl.async_set_setpoint(0)
+                self.assertEqual(f.ctrl.mode, "auto")
+                if case == "twice":
+                    await f.ctrl.async_set_mode("on")
+                elif case == "stale":
+                    clock.return_value += 5
+                    wall.return_value += 5
+                elif case == "revoked":
+                    await f.ctrl.async_set_mode("auto")
+                else:
+                    f.device.inverter.work_mode = 1
+                    await f.ctrl.async_set_setpoint(0)
+                    await f.ctrl.async_set_mode("on")
+                    self.assertEqual((len(unit.writes), bus.last_ack_power), (3, 0))
+                    continue
+                with self.assertRaises(Refused):
+                    await f.ctrl.async_set_mode("on")
+                self.assertEqual((len(unit.writes), bus.owned), (2, None))
 
     async def test_watchdog_retains_original_expiry(self):
         for inactive in (True, False):
