@@ -166,6 +166,7 @@ PUBLIC_DOCS = (
     "docs/releases/0.6.8.md",
     "docs/releases/0.6.9.md",
     "docs/releases/0.7.0b1.md",
+    "docs/releases/0.7.0b2.md",
 )
 
 

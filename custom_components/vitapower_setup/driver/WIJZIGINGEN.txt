@@ -174,3 +174,9 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   dan geen STOP en verlengt de opdracht niet. De diagnose vermeldt
   idle_zero met waiting of inactive. De gewone beveiligingen, expliciete
   vrijgave en vrijgave bij afsluiten blijven van kracht.
+
+0.7.0b3 – rust tijdens waiting
+- Ook bij waiting (0) kan een eigen bevestigde nulopdracht onder dezelfde
+  voorwaarden als bij checking en dc vanzelf aflopen. De driver leest
+  de registers zonder te verlengen of vroegtijdig STOP te schrijven.
+  De bewaking van de looptijd, het eigendom en alle alarmen blijft actief.
