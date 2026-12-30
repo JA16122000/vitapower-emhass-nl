@@ -16,13 +16,13 @@
 
 4. Controleer de configuratie en herstart Home Assistant. Controleer de installatiestatus, de P1- en accumetingen, het kwartierplan en je ingestelde grenzen. Schakel de fysieke sturing pas weer in als alles klopt. Vergelijk daarna de gevraagde en bevestigde vermogens met het gemeten accuvermogen.
 
-**Kom je van een oudere versie dan 0.6.24?** Volg eerst de overstap hieronder. Gebruik daarbij meteen de integratie en alle bijbehorende bestanden van 0.6.26.
+## Direct overstappen naar de nieuwste stabiele versie
 
-## Overstappen naar 0.6.24
+Gebruik je een versie van vóór 0.6.24? Volg dan de stappen hieronder en kies in HACS meteen de nieuwste stabiele versie. Je hoeft 0.6.24 of 0.6.25 niet eerst te installeren.
 
 De integratie, dashboardkaart en Modbus-driver krijgen samen één update in HACS. Optionele bestanden voor de planner en het YAML-dashboard beheer je zelf. De installatiehulp verandert geen bestanden in je configuratiemap.
 
-De GitHub-tag is **v0.6.24**. De oude VitaPower-updater herkent alleen versienummers zonder de v. Zo kun je de overstap zelf voorbereiden. Controleer ook je instellingen voor automatische updates in Home Assistant en HACS.
+Sinds 0.6.24 beginnen de GitHub-tags met een **v**. De oude VitaPower-updater herkent alleen versienummers zonder de v. Zo kun je de overstap zelf voorbereiden. Controleer ook je instellingen voor automatische updates in Home Assistant en HACS.
 
 ### Vóór je bijwerkt
 
