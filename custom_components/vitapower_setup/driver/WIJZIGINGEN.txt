@@ -1,4 +1,4 @@
-VitaPower NL 0.6.26 voor Home Assistant
+VitaPower NL 0.6.27 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de

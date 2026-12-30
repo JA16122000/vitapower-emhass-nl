@@ -597,6 +597,53 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((domain,service),("input_select","select_option"))
         self.mode=data["option"]
 
+    def discharge_sample(self, t, *, ack=-550, target=15.2, soc=15.6, ac=-15, grid=565, **changes):
+        self.t = NOW + t
+        self.v.update(ta=self.t, tg=self.t, ts=self.t, tc=self.t, soc=soc, ac=ac,
+                      grid=grid, ack=ack, ack_target=target)
+        self.v.update(changes)
+        self.p.publish(self.t, self.v)
+        return self.report.call_args.args[1]["discharge_watch"]
+
+    def test_house_floor_with_button_sales_stops_once_and_waits_for_real_soc_rise(self):
+        self.states.update({"sensor.vp_p1_status":"ok", "binary_sensor.vp_netverkoop_vrijgegeven":"off"})
+        self.v["rows"][0]["power_w"] = -500
+        for t in range(21):
+            watch = self.discharge_sample(t, ack=-360 if t < 10 else -550)
+            self.assertEqual(watch["status"], "pending" if t < 20 else "near_floor")
+        self.assertEqual((watch["target_pct"], watch["requested_w"]), (15.2, 550))
+        # A zero acknowledgement may echo the current SOC instead of the original cutoff.
+        for t in range(21, 94):
+            watch = self.discharge_sample(t, ack=0, target=15.6, healthy=not 29 <= t < 37)
+            self.assertEqual((watch["status"], watch["held_floor_pct"], watch["events"], watch["attempts"]),
+                             ("near_floor", 15.2, 1, 0))
+        self.assertEqual(self.discharge_sample(94, ack=0, soc=16)["status"], "near_floor")
+        self.assertEqual(self.discharge_sample(95, ack=0, soc=16)["status"], "idle")
+        self.hass.services.async_call.assert_not_awaited()
+
+    def test_button_sales_add_only_a_house_floor_stop(self):
+        for case in ("high", "above", "wrong_target", "peak", "sale", "manual", "nom", "export",
+                     "unknown_sale", "active_sale", "auto_sale", "ev", "no_plan", "not_fresh"):
+            with self.subTest(case=case):
+                self.p.discharge_watch = r.DischargeWatch()
+                self.mode = {"manual":"Ontladen", "nom":"NOM", "sale":"Verkopen"}.get(case, "Automatisch")
+                self.states["sensor.vp_p1_status"] = "ok"
+                self.states["input_select.vp_netverkoop"] = "Automatisch na koken" if case == "auto_sale" else "Alleen met knop"
+                self.states["binary_sensor.vp_netverkoop_vrijgegeven"] = {
+                    "active_sale":"on", "unknown_sale":"unavailable"}.get(case, "off")
+                self.p.ev_status = lambda now, v: (0 if case == "ev" else None, "")
+                self.v["rows"] = [] if case == "no_plan" else rows()
+                if self.v["rows"]:
+                    self.v["rows"][0].update(power_w=0 if case == "peak" else -500,
+                                              lookahead=case != "high", band="high" if case == "high" else "middle")
+                for t in range(45):
+                    watch = self.discharge_sample(t, target=15.6 if case == "wrong_target" else 15.2,
+                                                  soc=16 if case == "above" else 15.6,
+                                                  grid=-200 if case == "export" else 565,
+                                                  tc=NOW if case == "not_fresh" else NOW+t)
+                self.assertEqual(watch["attempts"], 0)
+                self.assertEqual(watch["status"], {"high":"near_floor", "not_fresh":"unknown"}.get(case, "stalled"))
+
     def test_only_configured_writer_provides_the_driver_label(self):
         writer = types.SimpleNamespace(state="0", attributes={"driver": "VitaPower NL 0.6.14"})
         self.hass.states.get.side_effect = lambda name: writer if name == "number.linked" else None

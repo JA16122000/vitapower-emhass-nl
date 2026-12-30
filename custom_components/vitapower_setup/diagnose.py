@@ -5,7 +5,8 @@ import math
 import time
 from collections.abc import Mapping
 from datetime import datetime, time as clock_time, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from homeassistant.util import dt as dt_util
 
 
 SETTINGS = "/config/integrations/integration/vitapower_setup"
@@ -337,10 +338,6 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     now = time.time() if now is None else now
     settings = _map(config)
     get = hass.states.get
-    try:
-        tz = ZoneInfo(hass.config.time_zone)
-    except (TypeError, ValueError, ZoneInfoNotFoundError):
-        tz = ZoneInfo("UTC")
     enabled = get("input_boolean.vp_control_enabled")
     armed = alive(enabled) and enabled.state == "on"
     selector = get("input_select.vp_price_source")
@@ -350,7 +347,7 @@ def check_installation(hass, *, config=None, now=None, daily_energy=None, instal
     start = timestamp(session.state) if alive(session) else None
     prices = get("sensor.vp_prices")
     plan_ok = _current_plan(plan, session, selector, prices, now)
-    prices_ok = _full_price_day(prices, supplier, now, tz)
+    prices_ok = _full_price_day(prices, supplier, now, dt_util.get_default_time_zone())
     packages = all(get(key) is not None for key in (
         "sensor.vp_soc", "sensor.vp_prices", "sensor.vp_plan", "input_select.vp_mode",
         "input_select.vp_price_source", "input_boolean.vp_control_enabled", "input_text.vp_plan_session",

@@ -895,14 +895,20 @@ class Panel:
         target = v.get("ack_target")
         floor_pct = ceil(v["minimum"]*2.5)/2.5
         valid = v["healthy"] and self.value("sensor.vp_p1_status") == "ok"
-        regular = (auto and not ev_hold and not watts and self.value("input_select.vp_netverkoop") == "Uit"
-                   and numeric(row.get("power_w")) and row["power_w"] < 0
-                   and (row.get("lookahead") is True or row.get("band") == "high"))
-        allowed = (regular and valid and v["soc"] > floor_pct+.400001
-                   and (v.get("ack") == 0 or (numeric(target) and target == floor_pct)))
+        policy = self.value("input_select.vp_netverkoop")
+        house = (auto and not ev_hold and not watts and numeric(row.get("power_w"))
+                 and row["power_w"] < 0 and (row.get("lookahead") is True or row.get("band") == "high"))
+        matched = numeric(target) and target == floor_pct
+        # A manual sale option does not imply a sale. Only extend the stop at
+        # the confirmed house floor, never permission to retry a discharge.
+        button_floor = (policy == "Alleen met knop" and house and matched
+                        and self.value("binary_sensor.vp_netverkoop_vrijgegeven") == "off"
+                        and numeric(v.get("grid")) and v["grid"] >= 0)
+        allowed = (policy == "Uit" and house and valid and v["soc"] > floor_pct+.400001
+                   and (v.get("ack") == 0 or matched))
         a["discharge_watch"] = self.discharge_watch.observe(
             now, v, auto=auto, allowed=allowed, valid=valid,
-            guard_floor=auto and self.value("input_select.vp_netverkoop") == "Uit",
+            guard_floor=(auto and policy == "Uit") or button_floor,
             reset=mode in ("Stand-by", "Laden") or (auto and scheduled and v.get("ack", None) == 0
                                                    and self.discharge_watch.status not in ("blocked", "near_floor")))
         try:

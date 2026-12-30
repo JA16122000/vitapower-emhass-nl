@@ -9,7 +9,8 @@ const EURO = new Intl.NumberFormat("nl-NL", {
 });
 const WATTS = new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 });
 const GRAPH_REVISION = new URL(import.meta.url).searchParams.get("vp_rev") || "unversioned";
-let graphReloadTimer, graphReloadTarget;
+const connectedGraphs = new Set();
+let alternateGraphRevision = null;
 
 // A renamed sensor remains discoverable through the integration marker.
 // Legacy installations have the default id but no marker yet.
@@ -30,41 +31,6 @@ function graphUpdateRevision(hass) {
   const revision = vpCurrent(panel) && panel.attributes?.vitapower_panel &&
     panel.attributes.vitapower_graph_revision;
   return /^[a-f0-9]{16}$/.test(revision || "") ? revision : null;
-}
-
-function graphEditing() {
-  if (window.location.pathname.startsWith("/config/") || /[?&]edit=1(?:&|$)/.test(window.location.search || "")) return true;
-  let focused = document.activeElement;
-  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-  if (focused?.isContentEditable || focused?.matches?.("textarea,input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button])")) return true;
-  const pending = [document];
-  while (pending.length) {
-    for (const element of pending.pop().querySelectorAll("*")) {
-      if (element.localName === "hui-root" && element.lovelace?.editMode) return true;
-      if (["ha-dialog","ha-adaptive-dialog","wa-dialog","dialog"].includes(element.localName) && element.open) return true;
-      if (["hui-editor","hui-dialog-raw-config-editor"].includes(element.localName)) return true;
-      if (element.shadowRoot) pending.push(element.shadowRoot);
-    }
-  }
-  return false;
-}
-
-function requestGraphReload(revision) {
-  if (!/^[a-f0-9]{16}$/.test(revision || "")) return;
-  graphReloadTarget = revision;
-  if (graphReloadTimer) return;
-  const attempt = () => {
-    graphReloadTimer = null;
-    if (graphEditing()) { graphReloadTimer = setTimeout(attempt,15_000); return; }
-    try {
-      // One reload per revision, including when two old resource URLs race.
-      const key = "vitapower.graph.reload";
-      if (window.sessionStorage.getItem(key) === graphReloadTarget) return;
-      window.sessionStorage.setItem(key,graphReloadTarget);
-    } catch { return; } // Storage denial must never create a reload loop.
-    window.location.reload();
-  };
-  graphReloadTimer = setTimeout(attempt,0);
 }
 
 function createClock(zone) {
@@ -202,6 +168,22 @@ function statisticsPoints(starts, prices, plan, valid, now, liveSoc) {
 }
 
 class VitaPowerPlanCard extends HTMLElement {
+  // Only the first module can register the element. Later modules notify that
+  // constructor so both existing and future cards can offer a manual refresh.
+  static notifyRevision(revision) {
+    if (revision === GRAPH_REVISION || !/^[a-f0-9]{16}$/.test(revision)) return;
+    alternateGraphRevision = revision;
+    for (const card of connectedGraphs) card.updateGraphNotice();
+  }
+
+  updateGraphNotice() {
+    // An installed revision takes precedence over a stale second resource URL.
+    const revision = (this.state && graphUpdateRevision(this.state)) || alternateGraphRevision;
+    const notice = this.$(".graph-update");
+    const hidden = !revision || revision === GRAPH_REVISION;
+    if (notice.hidden !== hidden) notice.hidden = hidden;
+  }
+
   constructor() {
     super();
     this.rangeGroup = "vitapower-plan-" + (++rangeSequence);
@@ -213,6 +195,10 @@ class VitaPowerPlanCard extends HTMLElement {
           background: linear-gradient(145deg,rgba(37,99,91,.10),transparent 72%),var(--ha-card-background,var(--card-background-color));
           border-radius: var(--ha-card-border-radius,16px); }
         [hidden] { display:none!important; }
+        .graph-update { display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+          margin-bottom:14px; padding:12px; border-radius:12px; background:var(--secondary-background-color, #8882); }
+        .graph-update span { flex:1 1 220px; font-size:.92rem; line-height:1.45; }
+        .graph-update button { min-height:40px; border-color:var(--primary-color, #0788c0); }
         .statistics:empty { display:none; }
         .plot { position:relative; min-width:0; }
         .statistics { --ha-card-border-width:0; --ha-card-box-shadow:none;
@@ -249,6 +235,10 @@ class VitaPowerPlanCard extends HTMLElement {
         input { width: 100%; margin: 4px 0; accent-color: var(--primary-color); }
       </style>
       <ha-card>
+        <div class="graph-update" hidden>
+          <span role="status">Er is een nieuwe versie van de VitaPower-kaart. Sla je wijzigingen op voordat je de pagina herlaadt.</span>
+          <button type="button">Pagina herladen</button>
+        </div>
         <header>
           <h2>Stroomprijs en accuplanning</h2>
       <div class="days"><button type="button" aria-pressed="true">Samen</button>
@@ -274,6 +264,12 @@ class VitaPowerPlanCard extends HTMLElement {
         <p class="detail" aria-live="polite"></p>
       </ha-card>`;
     this.$ = (selector) => this.shadowRoot.querySelector(selector);
+    const reload = this.$(".graph-update button");
+    reload.onclick = event => {
+      if (!event.isTrusted || !this.isConnected || reload.disabled || this.$(".graph-update").hidden) return;
+      reload.disabled = true;
+      window.location.reload();
+    };
     this.$(".chart-retry").onclick = () => { this.render(); };
     this.dayMode = 0;
     this.selected = null;
@@ -318,6 +314,8 @@ class VitaPowerPlanCard extends HTMLElement {
   getCardSize() { return 8; }
 
   connectedCallback() {
+    connectedGraphs.add(this);
+    this.updateGraphNotice();
     this.chartRangePending = true;
     this.chartDataKey = null;
     this.resize = new ResizeObserver(() => this.render());
@@ -332,6 +330,7 @@ class VitaPowerPlanCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    connectedGraphs.delete(this);
     this.resize?.disconnect();
     clearTimeout(this.timer);
     this.chartObserver?.disconnect();
@@ -340,8 +339,7 @@ class VitaPowerPlanCard extends HTMLElement {
 
   set hass(hass) {
     this.state = hass;
-    const installed = graphUpdateRevision(hass);
-    if (this.isConnected && installed && installed !== GRAPH_REVISION) requestGraphReload(installed);
+    this.updateGraphNotice();
     if (!this.config) return;
     const zone = hass.config?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const prices = hass.states[this.config.prices];
@@ -711,10 +709,11 @@ class VitaPowerPlanCard extends HTMLElement {
 }
 
 VitaPowerPlanCard.graphRevision = GRAPH_REVISION;
-if (!customElements.get("vitapower-plan-card")) {
+const registeredGraph = customElements.get("vitapower-plan-card");
+if (!registeredGraph) {
   customElements.define("vitapower-plan-card", VitaPowerPlanCard);
-} else if (customElements.get("vitapower-plan-card").graphRevision !== GRAPH_REVISION) {
-  requestGraphReload(GRAPH_REVISION);
+} else if (registeredGraph.graphRevision !== GRAPH_REVISION) {
+  registeredGraph.notifyRevision?.(GRAPH_REVISION);
 }
 
 // Tijdelijke bediening. All power requests go through the installation service.

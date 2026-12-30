@@ -1,6 +1,5 @@
 """Nine read-only sensor entities for one virtual advice device."""
 from datetime import timedelta
-from zoneinfo import ZoneInfo
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import EntityCategory
@@ -74,10 +73,11 @@ class ObservationFeed:
         session = self.hass.states.get("input_text.vp_plan_session")
         self.values = observations(states, self.config, now, session.state if session is not None else None)
         prices = states.get("prices")
-        revision = (ids.get("prices"), prices.last_updated if prices else None, int(now // 900), self.hass.config.time_zone)
+        zone = dt_util.get_default_time_zone()
+        revision = (ids.get("prices"), prices.last_updated if prices else None, int(now // 900), zone)
         if revision != self.price_revision:
             self.price_revision = revision
-            self.band, self.quarters = estimated_bands(prices, now, ZoneInfo(self.hass.config.time_zone),
+            self.band, self.quarters = estimated_bands(prices, now, zone,
                                                        self.config.get("low_pct", 30), self.config.get("high_pct", 30))
         self.values["estimated_price_band"] = self.band
         for entity in self.entities:
