@@ -243,3 +243,128 @@ class IdleTransitionTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     await f.ctrl.async_set_mode("auto")
                 self.assertEqual((len(unit.writes), unit.words[0], bus.released), (3, 0, 1))
+
+    async def test_b1_b2_field_sequences_and_passive_expiry(self):
+        # Replay the work modes at request times. The part after the observed
+        # STOP is a simulation of natural expiry, not a measured outcome.
+        for mode, sequence in (
+            ("Automatisch", ((2, 7), (5, 5), (12, 7))),
+            ("Stand-by", ((5, 7), (15, 0), (20, 0))),
+        ):
+            with self.subTest(mode=mode):
+                f, unit, bus, wall, clock = await self.idle(mode)
+                start, tick = wall.return_value, clock.return_value
+                ack, seen = bus.last_ack_command, bus.last_seen
+                self.assertEqual(ack.duration, 21)
+                f.device.inverter.ac_power = 0
+                for elapsed, work_mode in sequence:
+                    wall.return_value, clock.return_value = start + elapsed, tick + elapsed
+                    self.fixture._fresh_house_sample(f, wall, clock)
+                    f.device.inverter.work_mode = work_mode
+                    before = len(unit.reads)
+                    await f.ctrl.async_set_setpoint(0)
+                    await f.ctrl._watchdog(None)
+                    self.assertEqual(unit.reads[before:], [(0x0880, 9)])
+                    self.assertIs(bus.last_seen, seen)
+                    self.assertIs(bus.last_ack_command, ack)
+                    self.assertEqual(bus.owned, tuple(unit.words))
+                    row = f.ctrl.recent_dispatch_events[-1]
+                    self.assertEqual((row["event"], row["kind"], row["work_mode"]),
+                                     ("idle_zero", "waiting", work_mode))
+                    self.assertFalse(row["write_attempted"])
+                    self.assertEqual((len(unit.writes), bus.released, bus.accepted), (2, 0, 2))
+
+                # The unit, not the controller, clears its active bit.
+                unit.words[0] = 0
+                wall.return_value, clock.return_value = start + 22, tick + 22
+                self.fixture._fresh_house_sample(f, wall, clock)
+                await f.ctrl.async_set_setpoint(0)
+                self.assertEqual(f.ctrl.recent_dispatch_events[-1]["kind"], "inactive")
+                await f.ctrl.async_set_mode("on")
+                await f.ctrl._watchdog(None)
+                self.assertIsNone(bus.owned)
+                self.assertIsNone(f.device.dispatch_command)
+                self.assertEqual((f.ctrl.mode, f.ctrl.dispatch_failures), ("auto", 0))
+                f.device.inverter.work_mode = 1
+                await f.ctrl._watchdog(None)
+                self.assertEqual((len(unit.writes), bus.dispatch_writes, bus.released), (2, 2, 0))
+
+                watts = -650 if mode == "Automatisch" else 0
+                if watts:
+                    f.plan.attributes["slots"][0].update(power_w=watts, band="high")
+                    f.nom_sample(650, ac=0)
+                    self.fixture._fresh_house_sample(f, wall, clock)
+                await f.ctrl.async_set_setpoint(watts)
+                self.assertEqual(len(unit.writes), 2)
+                await f.ctrl.async_set_mode("on")
+                self.assertEqual((len(unit.writes), bus.last_ack_power), (3, watts))
+
+    async def test_waiting_watchdog_does_not_extend_original_zero(self):
+        for active in (False, True):
+            with self.subTest(active=active):
+                f, unit, bus, wall, clock = await self.idle("Stand-by")
+                f.device.inverter.work_mode = 0
+                for step in (5, 10, 5):
+                    wall.return_value += step
+                    clock.return_value += step
+                    self.fixture._fresh_house_sample(f, wall, clock)
+                    await f.ctrl.async_set_setpoint(0)
+                    await f.ctrl._watchdog(None)
+                    self.assertEqual((len(unit.writes), bus.released), (2, 0))
+                unit.words[0] = int(active)
+                wall.return_value += 2
+                clock.return_value += 2
+                self.fixture._fresh_house_sample(f, wall, clock)
+                await f.ctrl._watchdog(None)
+                self.assertIsNone(bus.owned)
+                self.assertEqual((len(unit.writes), unit.words[0]), (2 + int(active), 0))
+
+    async def test_waiting_ac_boundary_and_second_permit(self):
+        for ac in (-45, 0, 45):
+            with self.subTest(ac=ac):
+                f, unit, bus, _, _ = await self.idle("Stand-by")
+                inv = f.device.inverter
+                inv.ac_power = ac
+                def to_waiting():
+                    unit.before_read = None
+                    inv.work_mode = 0
+                unit.before_read = to_waiting
+                await f.ctrl.async_set_setpoint(0)
+                event = f.ctrl.recent_dispatch_events[-1]
+                self.assertEqual((event["event"], event["substage"], event["work_mode"]),
+                                 ("idle_zero", "second_permit", 0))
+                self.assertEqual((len(unit.writes), bus.released), (2, 0))
+
+    async def test_waiting_keeps_safety_and_ownership_checks(self):
+        for case in ("boolean", "float", "low", "high", "alarm", "stale", "p1",
+                     "pending", "charge", "discharge", "foreign", "hold"):
+            with self.subTest(case=case):
+                f, unit, bus, _, _ = await self.idle()
+                inv = f.device.inverter
+                inv.work_mode, inv.ac_power = 0, 0
+                if case == "boolean":
+                    inv.work_mode = False
+                elif case == "float":
+                    inv.work_mode = 0.0
+                elif case in ("low", "high"):
+                    inv.ac_power = -46 if case == "low" else 46
+                elif case == "alarm":
+                    unit.before_read = lambda: setattr(inv, "fault", 1)
+                elif case == "stale":
+                    f.readings.available.discard("dispatch")
+                elif case == "p1":
+                    f.states["sensor.vp_grid_power"].state = "unavailable"
+                elif case == "pending":
+                    bus.pending = bus.owned
+                elif case == "foreign":
+                    unit.words[8] += 1
+                elif case == "hold":
+                    f.states["input_boolean.vp_calibration_hold"].state = "on"
+                watts = {"charge": 650, "discharge": -650}.get(case, 0)
+                with self.assertRaises(Refused):
+                    await f.ctrl.async_set_setpoint(watts)
+                if case == "foreign":
+                    self.assertEqual((len(unit.writes), unit.words[0], bus.released), (2, 1, 0))
+                else:
+                    self.assertEqual((len(unit.writes), unit.words[0], bus.released), (3, 0, 1))
+                self.assertIsNone(bus.owned)

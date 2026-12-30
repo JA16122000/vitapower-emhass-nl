@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.7.0b2**. [Bèta voor handmatige installatie](docs/releases/0.7.0b2.md)
+De huidige pakketversie is **0.7.0b3**. [Bèta voor handmatige installatie](docs/releases/0.7.0b3.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,13 +136,13 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b2](docs/releases/0.7.0b2.md#bijwerken-vanaf-0627).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b3](docs/releases/0.7.0b3.md#bijwerken-vanaf-0627).
 
-## Nieuw in 0.7.0b2 · Rust bij een nulopdracht
+## Nieuw in 0.7.0b3 · Rust tijdens waiting
 
-In **Automatisch** en **Stand-by** kan de omvormer tijdens rust kort `checking` of `dc` melden. Bij een eigen, bevestigde opdracht van 0 W en geldige metingen laat de driver die opdracht dan aflopen. Hij leest de status zonder een nieuwe nulopdracht of een stopcommando te sturen. Bij een alarm of als je de sturing uitschakelt, blijft de normale vrijgave gelden.
+Tijdens het inslapen kan de omvormer na `checking` ook `waiting` melden. In **Automatisch** en **Stand-by** behandelt de driver deze stand nu op dezelfde manier als `checking` en `dc`. Bij een eigen, bevestigde opdracht van 0 W en geldige metingen laat de driver die opdracht dan aflopen. Hij leest de status zonder een nieuwe nulopdracht of een stopcommando te sturen. Bij een alarm of als je de sturing uitschakelt, blijft de normale vrijgave gelden.
 
-[Voorwaarden en diagnose](docs/releases/0.7.0b2.md) · [Vorige bèta](docs/releases/0.7.0b1.md)
+[Voorwaarden en diagnose](docs/releases/0.7.0b3.md) · [Vorige bèta](docs/releases/0.7.0b2.md)
 
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 
