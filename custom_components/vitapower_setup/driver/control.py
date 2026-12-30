@@ -19,7 +19,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
-from .limits import ChargeRestriction
+from .limits import ChargeRestriction, IdleTransition
 from .vendor.protocol import DispatchCommand, VitaPower
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS
 
@@ -96,6 +96,7 @@ class VitaPowerController:
         self._started = False
         self._stopping = False
         self._release_pending = True
+        self._idle_followup = None
         self._epoch = 0
         self._expires = 0.0
         self._operation_end = None
@@ -123,6 +124,7 @@ class VitaPowerController:
     def _clear(self) -> None:
         """Invalidate queued service calls as well as the last power request."""
         self._epoch += 1
+        self._idle_followup = None
         self._grant_context = None
         self._sale_ack = None
         self.identity_finished()
@@ -277,6 +279,7 @@ class VitaPowerController:
         expires = monotonic() + (min(LEASE_SECONDS, deadline - issued) if deadline else LEASE_SECONDS)
         async with self._lock:
             self._check_ready(epoch)
+            self._idle_followup = None
             if setpoint and (context[3][1] is None or context[3] != self._request_context()[3]):
                 # A missing or changed profile invalidates the existing grant too.
                 self._clear()
@@ -288,7 +291,7 @@ class VitaPowerController:
             self._grant_context = context
             self.setpoint = setpoint
             if self.mode != MODE_AUTO:
-                await self._dispatch()
+                await self._dispatch(renewing=True)
             self._notify()
 
     async def async_set_mode(self, mode: str) -> None:
@@ -308,6 +311,16 @@ class VitaPowerController:
         epoch = self._epoch
         async with self._lock:
             self._check_ready(epoch)
+            # The HA script can see the transition to auto between number
+            # and select in one pass. Consume that select once, without
+            # re-arming a cleared grant or reporting an active command.
+            observed, self._idle_followup = self._idle_followup, None
+            if (observed is not None and 0 <= monotonic() - observed < 5
+                    and mode == "on" and self.mode == MODE_AUTO and self.setpoint == 0
+                    and not self._expires and self.device.dispatch_command is None
+                    and self.device.modbus_unit.owned is None
+                    and self.device.modbus_unit.pending is None):
+                return
             self.mode = mode
             await self._dispatch()
             self._notify()
@@ -329,7 +342,7 @@ class VitaPowerController:
         self.recent_dispatch_events.append(row)
         return row
 
-    async def _dispatch(self) -> None:
+    async def _dispatch(self, *, renewing=False) -> None:
         """Only a live, validated HA grant may cross the common bus lock."""
         epoch = self._epoch
         started = monotonic()
@@ -405,6 +418,26 @@ class VitaPowerController:
                             stage, "first_permit" if handover or nom_limited else "second_permit",
                             "nom" if nom else "plan", requested, started)
                         event["confirmed_w"] = bus.last_ack_power
+                except IdleTransition:
+                    # Either permit can see the transition. A safety stop or
+                    # a requested transfer must never become a quiet refresh.
+                    if requested or self.mode != "on" or self.setpoint or self._holding_owned is not None:
+                        raise
+                    origin = bus.submit_step if stage == "submission" else substage
+                    stage, substage = "idle_check", "readback"
+                    expires = await bus.observe_idle_zero()
+                    if expires is None:
+                        self._clear()
+                        if renewing:
+                            self._idle_followup = monotonic()
+                    else:
+                        # _duration reserves WRITE_TIMEOUT for a real write.
+                        # The watchdog still checks expiry if HA stops asking.
+                        self._expires = min(self._expires, expires + WRITE_TIMEOUT + 1)
+                    event = self._record_event("idle_zero", stage, origin,
+                                               "inactive" if expires is None else "waiting",
+                                               requested, started)
+                    event.update(work_mode=self.device.inverter.work_mode, write_attempted=False)
                 except CeasePower as end:
                     # Only neutralise OUR active transfer. EV priority and NOM may
                     # also keep an owned zero neutral instead of releasing
