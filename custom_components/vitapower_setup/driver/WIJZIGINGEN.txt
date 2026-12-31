@@ -1,4 +1,4 @@
-VitaPower NL 0.7.0b6 voor Home Assistant
+VitaPower NL 0.7.0b7 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -208,3 +208,8 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   Vernieuwingen van hetzelfde vermogen laten de meting doorlopen.
 - De aangepaste regeling vereist ook de nieuwe losse template, het
   besturingspakket en het versiegegevensbestand.
+
+0.7.0b7 – afbouw van automatische piekopvang
+- De losse regeltemplate kan bij aanhoudende teruglevering alvast
+  minder ontladen. De Modbus-aansturing en alle grenzen blijven gelijk.
+- Werk de regeltemplate en het versiegegevensbestand mee bij.
