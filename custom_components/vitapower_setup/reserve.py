@@ -1,5 +1,6 @@
 """Beslisregels zonder apparaatverkeer. Een oude tijdgrens kan alleen uitstel beperken."""
 from collections import deque
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from math import ceil, isfinite
 import re
@@ -883,3 +884,125 @@ class SaleTail:
                     sale_tail_eur=round(amount, 5) if amount is not None else None,
                     progress_kwh=round(command.energy+energy, 5), amount_eur=total(command),
                     session_kwh=round(session.energy+energy, 5), session_eur=total(session))
+
+
+class PeakTiming:
+    """Observe net export during automatic peak support, without data or control I/O.
+
+    All times are HA Unix seconds. Only store numbers and fixed labels, never
+    the HA context, command ID, entity IDs, complete states or raw diagnostics.
+    The script may be running for a previous request when a new edge arrives.
+    """
+
+    GRID = "sensor.vp_grid_power"
+    ACK = "sensor.vp_confirmed_setpoint"
+    POWER = "sensor.vp_power_tracking"
+    SCRIPT = "script.vp_apply_control"
+    RETRY = "input_datetime.vp_control_last_retry"
+    OWN = "input_boolean.vp_remote_owned"
+    P1 = "sensor.vp_p1_status"
+    MODE = "input_select.vp_mode"
+    WATCH = (GRID, ACK, POWER, SCRIPT, RETRY, OWN, P1, MODE)
+
+    def __init__(self):
+        self.events = deque(maxlen=12)
+        self.current = None
+        self.errors = self.dropped = 0
+
+    @staticmethod
+    def _watts(state):
+        if not state or state.attributes.get("restored") or state.attributes.get("unit_of_measurement") != "W":
+            return None
+        try:
+            watts = float(state.state)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return watts if isfinite(watts) else None
+
+    @staticmethod
+    def _clock(state, now, age, key="source_reported_ts"):
+        value = state.attributes.get(key) if state and not state.attributes.get("restored") else None
+        return value if numeric(value) and 0 < value and 0 <= now-value <= age else None
+
+    def _end(self, now, reason):
+        if len(self.events) == self.events.maxlen:
+            self.dropped += 1
+        self.events.append(dict(self.current, end_ts=now, result=reason))
+        self.current = None
+
+    def changed(self, states, event):
+        """One malformed update can only invalidate the current observation."""
+        try:
+            self._record(states, event)
+        except (AttributeError, TypeError, ValueError, IndexError, KeyError, OverflowError):
+            self.current = None
+            self.errors += 1
+
+    def _record(self, states, event):
+        key = event["entity_id"]
+        new, old = event.get("new_state"), event.get("old_state")
+        if not new or new.attributes.get("restored"):
+            if self.current:
+                self._end(self.current["last_ts"], "interrupted")
+            return
+        now = new.last_updated.timestamp()
+        if self.current and not self.current["last_ts"] <= now <= self.current["edge_ts"] + 20:
+            self._end(self.current["last_ts"], "clock_or_window_end")
+        if self.current is None and (key != self.GRID or self._watts(new) is None
+                or self._watts(new) >= 0 or self._watts(old) is None or self._watts(old) < 0):
+            return
+        if not all(states.is_state(eid, value) for eid, value in (
+                (self.MODE, "Automatisch"), (self.OWN, "on"), (self.P1, "ok"))):
+            if self.current:
+                self._end(now, "control_or_input_changed")
+            return
+        get = states.get
+        ack = new if key == self.ACK else get(self.ACK)
+        previous = self._watts(ack)
+        if previous is None or self._clock(ack, now, 16) is None:
+            if self.current:
+                self._end(now, "unknown_ack")
+            return
+        if self.current is None:
+            if (previous > -50 or self._clock(new, now, 5) is None
+                    or not states.is_state("binary_sensor.vp_huispiek", "on")):
+                return
+            script = get(self.SCRIPT)
+            busy = script.last_changed.timestamp() if script and script.state == "on" else None
+            self.current = dict(edge_ts=now, grid_reported_ts=self._clock(new, now, 5),
+                                grid_w=self._watts(new), confirmed_w=previous, busy_since_ts=busy,
+                                ready_ts=None, last_ts=now, evaluations=[], attempts=[], omitted=0)
+        row = self.current
+        row["last_ts"] = now
+        if key == self.ACK and previous != row["confirmed_w"]:
+            row.update(next_w=previous, next_report_ts=self._clock(ack, now, 16))
+            self._end(now, "confirmation_changed")
+        elif key == self.GRID and (self._watts(new) is None or self._watts(new) >= 0):
+            self._end(now, "export_ended_or_unknown")
+        elif key == self.POWER:
+            proof = new.attributes.get("proof")
+            end = proof.get("peak_end") if isinstance(proof, Mapping) else None
+            if isinstance(end, Mapping) and end.get("ready") is True and row["ready_ts"] is None:
+                row.update(ready_ts=now, first_match_ts=end.get("first") if numeric(end.get("first")) else None)
+        elif key == self.RETRY:
+            start = self._clock(new, now, 20, "timestamp")
+            if start is not None and len(row["attempts"]) < 12:
+                row["attempts"].append(dict(assessed_ts=start, recorded_ts=now))
+        elif key == self.SCRIPT and new.state == "on" and old and old.state == "off":
+            if len(row["evaluations"]) >= 24:
+                row["omitted"] += 1
+                return
+            stamps = [self._clock(get("sensor.vp_"+k), now, 5)
+                      for k in ("grid_power", "voltage", "grid_current")]
+            ac = get("sensor.vp_battery_power")
+            track = get("sensor.vp_peak_tracking")
+            matched = (track.last_changed.timestamp() if self._watts(track) == -previous else None)
+            row["evaluations"].append(dict(script_ts=now, grid_w=self._watts(get(self.GRID)),
+                                           p1_ts=min(stamps) if None not in stamps else None,
+                                           ac_ts=self._clock(ac, now, 16), ac_w=self._watts(ac),
+                                           tracker_ts=matched, ack_ts=self._clock(ack, now, 16)))
+
+    def summary(self):
+        from copy import deepcopy
+        return deepcopy(dict(time_basis="HA Unix seconds", active=self.current,
+                             events=list(self.events), dropped=self.dropped, errors=self.errors))

@@ -111,6 +111,7 @@ class VitaPowerController:
         self.mode = MODE_AUTO
         self.setpoint = 0
         self._lock = asyncio.Lock()
+        self._trace_request = None
         self._grant_context = None
         self._identity_wait = None
         self.identity_waits = 0
@@ -428,7 +429,9 @@ class VitaPowerController:
         elif context and context[0][0] == "Verkopen":
             deadline = (issued // 900 + 1) * 900
         expires = monotonic() + (min(LEASE_SECONDS, deadline - issued) if deadline else LEASE_SECONDS)
+        waiting = monotonic()
         async with self._lock:
+            entered = monotonic()
             self._check_ready(epoch)
             w = self._wake
             if w and (w.ack is not None or not w.job) and w.context != self._request_context():
@@ -447,7 +450,7 @@ class VitaPowerController:
             self._grant_context = context
             self.setpoint = setpoint
             if self.mode != MODE_AUTO:
-                await self._dispatch(renewing=True)
+                await self._dispatch(renewing=True, timing=("number", waiting, entered))
             self._notify()
 
     async def async_set_mode(self, mode: str) -> None:
@@ -465,7 +468,9 @@ class VitaPowerController:
             return
 
         epoch = self._epoch
+        waiting = monotonic()
         async with self._lock:
+            entered = monotonic()
             self._check_ready(epoch)
             # The HA script can see the transition to auto between number
             # and select in one pass. Consume that select once, without
@@ -478,7 +483,7 @@ class VitaPowerController:
                     and self.device.modbus_unit.pending is None):
                 return
             self.mode = mode
-            await self._dispatch()
+            await self._dispatch(timing=("select", waiting, entered))
             self._notify()
 
     async def _submit(self, command: DispatchCommand) -> None:
@@ -499,7 +504,7 @@ class VitaPowerController:
         self.device.modbus_unit.dispatch_trace.decision(row)
         return row
 
-    async def _dispatch(self, *, renewing=False) -> None:
+    async def _dispatch(self, *, renewing=False, timing=None) -> None:
         """Only a live, validated HA grant may cross the common bus lock."""
         epoch = self._epoch
         started = monotonic()
@@ -509,6 +514,8 @@ class VitaPowerController:
         bus = self.device.modbus_unit
         stage = "identity"
         substage = "identity_wait"
+        # Only the holder of the controller lock can set these observer clocks.
+        self._trace_request = timing
         try:
             # One deadline for waiting, both permit checks, the write and ACK.
             # The controller lock prevents a second refresh from starting.
@@ -714,6 +721,7 @@ class VitaPowerController:
                 raise HomeAssistantError('VitaPower: dispatch refused or unconfirmed') from err
             raise
         finally:
+            self._trace_request = None
             self._holding_owned = None
             self._nom_return_at = None
 

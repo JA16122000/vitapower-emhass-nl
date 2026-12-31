@@ -16,6 +16,17 @@ def package(name):
     return yaml.load((test_control.RELEASE / f"packages/vitapower_{name}.yaml").read_text("utf-8"), Loader)
 
 
+def assert_regular_writes(case, regulate):
+    action, = regulate["actions"]
+    case.assertEqual(set(action), {"action", "data"})
+    case.assertEqual(action["action"], "script.vp_apply_control")
+    data = test_control.control_environment().from_string(action["data"])
+    for tick in ("nom", "normal", "p1_lost", "p1_recovered", "power_step", "load_step",
+                 "new_plan", "new_command", "other"):
+        case.assertEqual(data.render(trigger=dict(id=tick)).strip(), "{}")
+    case.assertEqual(data.render().strip(), "{}")
+
+
 def dt(t):
     return datetime.fromtimestamp(t, timezone.utc)
 
@@ -95,7 +106,7 @@ class P1RecoveryTest(unittest.TestCase):
         self.assertFalse(self.retry())  # silent in normal operation
         self.assertIn(dict(trigger="state", entity_id="sensor.vp_p1_status", to="ok", id="p1_recovered"),
                       self.regulate["triggers"])
-        self.assertEqual(self.regulate["actions"], [dict(action="script.vp_apply_control")])
+        assert_regular_writes(self, self.regulate)
         self.assertIn(dict(condition="state", entity_id="input_boolean.vp_control_paused", state="off"),
                       self.regulate["conditions"])
 

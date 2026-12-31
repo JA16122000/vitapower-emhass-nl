@@ -180,7 +180,16 @@ class FrontendLifecycle(unittest.IsolatedAsyncioTestCase):
             ["input_boolean.vp_control_enabled", "input_boolean.vp_calibration_hold"],
             controller.on_restart_guard,
         )
-        self.assertEqual(self.track_change.call_count, 3)
+        self.assertEqual(self.track_change.call_count, 4)
+        # The fourth subscription is passive. Verify its event forwarding,
+        # then verify its removal together with every other subscription.
+        observer, = [call.args[2] for call in self.track_change.call_args_list
+                     if call.args[1] == list(controller.peak_timing.WATCH)]
+        event = SimpleNamespace(data={"entity_id": "sensor.vp_grid_power", "new_state": None})
+        with patch.object(controller.peak_timing, "changed") as record:
+            observer(event)
+            record.assert_called_once_with(self.hass.states, event.data)
+        self.hass.services.async_call.assert_not_called()
         self.track_interval.assert_called_once_with(
             self.hass, controller.tick, self.bediening.timedelta(seconds=1)
         )
@@ -194,7 +203,7 @@ class FrontendLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("status_entity", entry.runtime_data)
         self.assertNotIn("vp_bediening", entry.runtime_data)
         self.assertTrue(controller.closed)
-        self.assertEqual(len(self.unsubscribers), 4)
+        self.assertEqual(len(self.unsubscribers), 5)
         for unsubscribe in self.unsubscribers:
             unsubscribe.assert_called_once_with()
         controller.publish(self.bediening.time(), {})

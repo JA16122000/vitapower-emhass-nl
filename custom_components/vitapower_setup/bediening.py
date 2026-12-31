@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DRIVER
 from .ev_priority import Priority, enabled as ev_enabled
-from .reserve import SignalWatch, ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, SaleTail, StoppedNearTarget, numeric, sale_info, settings, stamp, start
+from .reserve import PeakTiming, SignalWatch, ChargeEndCheck, ChargeWatch, DischargeWatch, Meter, PeakWindow, Recovery, SaleTail, StoppedNearTarget, numeric, sale_info, settings, stamp, start
 
 MODE = "input_select.vp_mode"
 SERVICE = "opdracht"
@@ -52,6 +52,7 @@ class Panel:
         self.peak = PeakWindow()
         self.charge_watch = ChargeWatch()
         self.signal_watch = SignalWatch()
+        self.peak_timing = PeakTiming()
         self.discharge_watch = DischargeWatch()
         self.recovery = Recovery(startup_at=time() if hass.is_running is False else None,
                                  wait_limit=entry.data.get(WAIT_LIMIT))
@@ -1318,6 +1319,11 @@ class Panel:
             session = config.get("session") if hasattr(config, "get") else None
             if isinstance(session, str) and session.startswith("binary_sensor."):
                 on_remove(async_track_state_change_event(hass, [session], self.tick))
+        @callback
+        def observe_timing(event):
+            self.peak_timing.changed(hass.states, event.data)
+
+        on_remove(async_track_state_change_event(hass, list(PeakTiming.WATCH), observe_timing))
         on_remove(async_track_state_change_event(hass, ["sensor.vp_soc"], self.on_charge_sample))
         on_remove(async_track_state_change_event(hass, [MODE], self.on_mode_change))
         on_remove(async_track_state_change_event(hass, [

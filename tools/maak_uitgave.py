@@ -24,6 +24,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_b6_diagnostics.py", "test_b6_peak.py", "test_b6_timing.py",
     "test_wake_driver.py", "test_wake_request.py", "test_b5_load_steps.py",
     "test_idle_transition.py", "restart_core_lab.py", "restart_intent_core.py", "restart_watchdog_core.py",
     "test_restart_bridge.py", "test_restart_watchdog.py", "test_nom_praktijk.py",
@@ -170,6 +171,7 @@ PUBLIC_DOCS = (
     "docs/releases/0.7.0b2.md",
     "docs/releases/0.7.0b3.md",
     "docs/releases/0.7.0b4.md",
+    "docs/releases/0.7.0b5.md",
 )
 
 

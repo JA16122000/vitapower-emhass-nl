@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.7.0b5**. [Bèta voor handmatige installatie](docs/releases/0.7.0b5.md)
+De huidige pakketversie is **0.7.0b6**. [Bèta voor handmatige installatie](docs/releases/0.7.0b6.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,17 +136,17 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b5](docs/releases/0.7.0b5.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b6](docs/releases/0.7.0b6.md#bijwerken).
 
-## Nieuw in 0.7.0b5 · Laden na rust en korte verbruikspieken
+## Nieuw in 0.7.0b6 · Terugregelen na een korte huispiek
 
-De bediening kan **Wachten op omvormer** tonen als een tijdelijke laadopdracht een eigen 0 W-opdracht opvolgt. De oorspronkelijke eindtijd blijft gelden. Komt de omvormer op tijd online, dan controleert de regeling de laadvraag en de grenzen opnieuw. De diagnose bewaart nu ook de metingen rond een onderbreking.
+Als een grootverbruiker afslaat, kan de regeling eerder bepalen of de accu terug moet naar 0 W. De eerste passende AC-ontvangst telt mee. De regeling controleert opnieuw of de opdracht en de meetwaarden nog geldig zijn voordat ze schrijft. In de integratiediagnose kun je zien hoeveel tijd de beoordeling, de communicatie en de zichtbare accureactie kosten.
 
-De nieuwe regeltemplate beoordeelt aanhoudende afname en teruglevering tijdens een vermogenswijziging eerder. **Werk bij gebruik van de losse regeling ook `custom_templates/vitapower_control.jinja` en `vitapower-pakket.json` bij.** De Marktplaats installeert die twee bestanden niet.
+**Werk voor de uitgebreide regeling ook `packages/vitapower_control.yaml`, `custom_templates/vitapower_control.jinja` en `vitapower-pakket.json` bij.** Neem deze drie bestanden zelf over uit de installatie-ZIP.
 
-De [waarschuwing voor de energiezuinige modus](docs/energiezuinige-modus.md) blijft gelden. Wekken op afstand is niet gegarandeerd.
+De [waarschuwing voor de energiezuinige modus](docs/energiezuinige-modus.md) blijft gelden.
 
-[Installatie, praktijkproef en diagnose](docs/releases/0.7.0b5.md) · [Vorige bèta](docs/releases/0.7.0b4.md)
+[Installatie, praktijkproef en diagnose](docs/releases/0.7.0b6.md) · [Vorige bèta](docs/releases/0.7.0b5.md)
 
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 

@@ -224,7 +224,7 @@ class LoadSteps(unittest.TestCase):
 
     def test_one_pending_review_never_queues_a_value(self):
         self.assertEqual((self.regulate["mode"], self.regulate["max"]), ("queued", 2))
-        self.assertEqual(self.regulate["actions"], [dict(action="script.vp_apply_control")])
+        test_p1_recovery.assert_regular_writes(self, self.regulate)
         for mode in ("Automatisch", "Verkopen", "Laden", "NOM", "Ontladen", "Stand-by"):
             self.s["input_select.vp_mode"].state = mode
             for kind, active in (("new_plan", ("Automatisch", "Verkopen")),
@@ -247,7 +247,7 @@ class LoadSteps(unittest.TestCase):
         event = dict(id="load_step", from_state=SimpleNamespace(state="23.918"),
                      to_state=SimpleNamespace(state="32.451"))
         self.assertEqual(self.condition.render(trigger=event).strip(), "True")
-        self.assertEqual(self.regulate["actions"], [dict(action="script.vp_apply_control")])
+        test_p1_recovery.assert_regular_writes(self, self.regulate)
         self.ack.state = "0"
         self.assertEqual(self.wake["p1_load_step"].render().strip(), "False")
         self.assertEqual(self.condition.render(trigger=event).strip(), "False")
