@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.7.0b8**. [Bèta voor handmatige installatie](docs/releases/0.7.0b8.md)
+De huidige pakketversie is **0.7.0b9**. [Bèta voor handmatige installatie](docs/releases/0.7.0b9.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,17 +136,17 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b8](docs/releases/0.7.0b8.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b9](docs/releases/0.7.0b9.md#bijwerken).
 
-## Nieuw in 0.7.0b8 · AC-grenzen bij piekopvang
+## Nieuw in 0.7.0b9 · Als een huispiek in delen wegvalt
 
-Bij een korte huispiek kon b7 de tussentijdse verlaging van het ontladen overslaan wanneer een batterijgrens verschoof. De piekregeling gebruikt nu dezelfde profielgrens als de gewone regeling. Heb je een aparte AC-grens ingesteld, dan blijft die verplicht en kan die het vermogen verder beperken. Je hoeft geen sensoren toe te voegen.
+Soms daalt het verbruik opnieuw terwijl de accu de eerste verlaging nog uitvoert. De regeling kan nu met twee nieuwe metingen bepalen hoeveel ondersteuning nog nodig is. Ze rekent vanaf het oude, stabiele vermogen. Zo wordt de eerste verlaging niet dubbel afgetrokken.
 
-**Vanaf b6 of b7** neem je bij de uitgebreide regeling ook `custom_templates/vitapower_control.jinja` en `vitapower-pakket.json` over uit de installatie-ZIP. Gebruik je een oudere versie, neem dan ook `packages/vitapower_control.yaml` over.
+**Vanaf b6, b7 of b8** neem je bij de uitgebreide regeling ook `custom_templates/vitapower_control.jinja` en `vitapower-pakket.json` over uit de installatie-ZIP. Gebruik je een oudere versie, neem dan ook `packages/vitapower_control.yaml` over.
 
 De [waarschuwing voor de energiezuinige modus](docs/energiezuinige-modus.md) blijft gelden.
 
-[Installatie en testresultaten](docs/releases/0.7.0b8.md) · [Vorige bèta](docs/releases/0.7.0b7.md)
+[Installatie en testresultaten](docs/releases/0.7.0b9.md) · [Vorige bèta](docs/releases/0.7.0b8.md)
 
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 

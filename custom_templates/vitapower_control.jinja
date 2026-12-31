@@ -281,11 +281,7 @@
   {% do returns(grid <= -100 and 45 <= grid + watts <= forecast + 100 - 45) %}
 {%- endmacro %}
 
-{# An observer's publication time can be later than the first matching AC
-   receipt. Remember the receipt only when that AC event itself established
-   this command's continuous proof. An ACK or P1 update cannot backdate it.
-   No frame is a command. A new export must be confirmed by both clocks. #}
-{% macro peak_end_evidence(now_s, since, old, event, meter, ac, ack, watts, plan_at, returns) -%}
+{% macro peak_forecast(now_s, returns) -%}
   {% set slots = state_attr('sensor.vp_plan','slots') %}
   {% set row = slots[0] if slots is sequence and slots is not mapping and slots|length else none %}
   {% set forecast = row.get('forecast_net_w') if row is mapping else none %}
@@ -300,6 +296,19 @@
         or not (policy == 'Uit' or (policy == 'Alleen met knop' and button is not none
             and not button.attributes.get('restored',false)
             and (button.state == 'unknown' or 0 < as_timestamp(button.state,0) < q))) %}
+    {% do returns(none) %}
+  {% else %}
+    {% do returns(forecast) %}
+  {% endif %}
+{%- endmacro %}
+
+{# An observer's publication time can be later than the first matching AC
+   receipt. Remember the receipt only when that AC event itself established
+   this command's continuous proof. An ACK or P1 update cannot backdate it.
+   No frame is a command. A new export must be confirmed by both clocks. #}
+{% macro peak_end_evidence(now_s, since, old, event, meter, ac, ack, watts, plan_at, returns) -%}
+  {% set forecast = (peak_forecast|as_function)(now_s) %}
+  {% if forecast is none %}
     {% do returns(none) %}
   {% else %}
     {% set prev = old.get('peak_end') if old is mapping else none %}
@@ -386,6 +395,102 @@
                 if out.ok else none) %}
 {%- endmacro %}
 
+{# A newer raw report can arrive while the normalised frame is queued.
+   Raw data can only veto. A newer grid reading within 5 W must
+   independently imply the same end and preserve the rounded bound. #}
+{% macro peak_sources_match(now_s, end, watts, returns) -%}
+  {% from 'vp_meter.jinja' import reading %}
+  {% set check = namespace(ok=true) %}
+  {% for id in ['sensor.vp_grid_power','sensor.vp_battery_power','sensor.vp_confirmed_setpoint'] %}
+    {% set src = state_attr(id,'source_entity') %}
+    {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
+    {% set source = dict(entity=src,polarity=state_attr(id,'source_polarity')) %}
+    {% set at = state_attr(id,'source_reported_ts')|float(0) %}
+    {% set latest = as_timestamp(raw.last_reported,0) if raw is not none else 0 %}
+    {% set value = (reading|as_function)(source,'power') if raw is not none else none %}
+    {% set normal = states(id)|float(none) %}
+    {% set check.ok = check.ok and 0 < at <= latest <= now_s and value is number and normal is number
+        and (value == normal or (end is mapping and id == 'sensor.vp_grid_power' and latest > at and (value-normal)|abs <= 5
+             and (peak_export|as_function)(value,watts,end.forecast)
+             and (end.ready or (value <= -500 and watts+45+value <= end.step)))) %}
+  {% endfor %}
+  {% do returns(check.ok) %}
+{%- endmacro %}
+
+{# A partial load drop can already have caused a smaller request when the
+   load disappears entirely. Capture the PREVIOUS settled band on that
+   transition only. The proof has no 'since': it cannot establish a plateau,
+   release, renew, increase power or authorise a fast return to zero. #}
+{% macro falling_peak(hw, now_s, prior, event, meter, ac, ack, target, sent, plan_at, returns) -%}
+  {% set forecast = (peak_forecast|as_function)(now_s) %}
+  {% set profile = hw.get('installation_profile') %}
+  {% set limits = (power_limits|as_function)(hw,now_s,(profile_ceiling|as_function)(profile)) %}
+  {% set accepted = as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0) %}
+  {% if forecast is none or limits is not mapping or none in limits.free or target > limits.discharge
+        or prior is none or prior.attributes.get('restored',false) or not is_number(prior.state)
+        or not 0 <= now_s-as_timestamp(prior.last_reported,0) <= 2.5
+        or not sent <= accepted <= now_s or ack.at < sent or meter.grid > -100 %}
+    {% do returns(none) %}
+  {% else %}
+    {% set key = [sent,target,accepted,plan_at,forecast,profile,limits.free,
+                  hw.get('charge_ac_limit'),hw.get('discharge_ac_limit')] %}
+    {% set prev = -(prior.state|float) %}
+    {% set old = prior.attributes.get('proof') %}
+    {% set fall = old.get('fall') if old is mapping else none %}
+    {% set stamp = sample_time|as_function %}
+    {% set power_at = stamp(states['sensor.vp_grid_power'],true) %}
+    {% set times = [power_at,stamp(states['sensor.vp_voltage'],true),stamp(states['sensor.vp_grid_current'],true),ac.at,ack.at] %}
+    {% if prev > target %}
+      {% set track = states['sensor.vp_peak_tracking'] %}
+      {% set expected = ((ac.value+meter.grid-forecast)/10)|round(0,'floor')|int * 10 %}
+      {% if event is not none and target == expected and prev <= limits.discharge
+            and track is not none and not track.attributes.get('restored',false)
+            and track.attributes.get('unit_of_measurement') == 'W' and track.state|float(none) == prev
+            and 0 <= now_s-as_timestamp(track.last_reported,0) <= 2.5
+            and 0 < as_timestamp(prior.last_changed,0) <= as_timestamp(track.last_changed,0)
+            and as_timestamp(track.last_changed,0)+3.2 <= [meter.at,ac.at]|min
+            and [power_at,ac.at]|max <= sent and now_s-sent <= 1
+            and now_s-[meter.at,ac.at]|min <= 1.5 and (ac.at-meter.at)|abs <= 1
+            and (ac.value-prev)|abs <= 45 and (peak_sources_match|as_function)(now_s,none,prev) %}
+        {% do returns(dict(fall=dict(key=key,high=prev,initial_ack=ack.at,clocks=times,pair=none,floor=none,step=none))) %}
+      {% else %}
+        {% do returns(none) %}
+      {% endif %}
+    {% elif prev != target or fall is not mapping or fall.get('key') != key
+          or ac.value > fall.high+45 or ac.value+meter.grid < 45 %}
+      {% do returns(none) %}
+    {% else %}
+      {% set valid = namespace(ok=true,ordered=true) %}
+      {% for t in times %}
+        {% set valid.ordered = valid.ordered and t >= fall.clocks[loop.index0] %}
+        {% set valid.ok = valid.ok and t-fall.clocks[loop.index0] <= (8 if loop.last else 2.5) %}
+      {% endfor %}
+      {# A late first P1 report can follow the command by more than 2.5 s.
+         It starts a new pair. Never carry evidence across a data gap. #}
+      {% set complete = [meter.at,ac.at]|min > accepted and now_s-[meter.at,ac.at]|min <= 1.5
+          and (meter.at-ac.at)|abs <= 1 and (peak_sources_match|as_function)(now_s,none,target) %}
+      {% set pair = fall.pair if valid.ok else none %}
+      {% set floor = [-meter.grid,fall.floor]|min if pair is not none else -meter.grid %}
+      {# Even without the forecast there must be at least another 500 W
+         of excess. Estimate the absolute remaining assistance from the
+         old upper bound; never subtract an export from the pending target. #}
+      {% set upper = fall.high+45-floor %}
+      {% set bound = ((upper-forecast)/10)|round(0,'ceil')|int * 10 %}
+      {% if upper > target-500 or not 50 <= bound < 500 or
+            (pair is not none and now_s-pair[0] > 2.5) %}
+        {% set pair = none %}
+      {% elif pair is none and complete %}
+        {% set pair = [meter.at,power_at,ac.at,fall.initial_ack,ac.value] %}
+      {% endif %}
+      {% set confirmed = complete and pair is not none and meter.at >= pair[0]+0.8
+            and power_at >= pair[1]+0.8 and ac.at > pair[2] and ack.at > [pair[1],pair[2],pair[3]]|max
+            and ac.value < fall.high-45 and ac.value <= pair[4]+45 %}
+      {% do returns(dict(fall=dict(fall,clocks=times,pair=pair,
+             floor=floor if pair is not none else none,step=bound if confirmed else none)) if valid.ordered else none) %}
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
 {# Only bridge the normal 15 s response window for a nonzero command already
    followed by the inverter. Keep all five source clocks: a busy AC channel
    must not disguise a gap on P1 or vice versa. No new sampling or writes. #}
@@ -458,7 +563,30 @@
          and (mode == 'Ontladen' or (mode == 'Automatisch' and states('input_select.vp_strategy') == 'Vooruit plannen'
              and (house_response_allowed|as_function)(op,now_s))) %}
     {% set matched = ac is mapping and (ac.value+watts)|abs <= 45 %}
-    {% if not run.ok or none in [meter,ac,ack] or ack.value != watts
+    {% set falling = run.ok and mode == 'Automatisch' and watts <= -550 and not house and prior is defined
+          and op.get('active') is sameas false and op.get('kind') != 'sell' and op.get('peak_allowed') is sameas true
+          and states('input_select.vp_strategy') == 'Vooruit plannen' and none not in [meter,ack]
+          and ack.value == watts %}
+    {# P1 may trigger while the AC event is still queued. Preserve ONLY
+       the original transition across the publication boundary. Never use
+       an expired AC measurement for a pair, a decision or a writer check. #}
+    {% if falling and ac is none and event is not none
+          and event.entity_id in ['sensor.vp_grid_current','sensor.vp_confirmed_setpoint']
+          and prior is not none and prior.state|float(none) == watts and prior.attributes.get('proof') is mapping
+          and prior.attributes.proof.get('fall') is mapping and not prior.attributes.get('restored',false)
+          and 0 <= now_s-as_timestamp(prior.last_reported,0) <= 1 and meter.grid <= -500
+          and states['sensor.vp_battery_power'] is not none
+          and states['sensor.vp_battery_power'].attributes.get('unit_of_measurement') == 'W'
+          and is_number(states('sensor.vp_battery_power'))
+          and 0 <= now_s-meter.at <= 1.5 %}
+      {% set pending = prior.attributes.proof.fall %}
+      {% set last = (sample_time|as_function)(states['sensor.vp_battery_power'],true) %}
+      {% do returns(dict(fall=dict(pending,pair=none,floor=none,step=none))
+            if last == pending.clocks[3] and 2.5 < now_s-last <= 3.2
+            and ack.at >= pending.clocks[4] and meter.at >= pending.clocks[:3]|min else none) %}
+    {% elif falling and ac is mapping and ac.value > -watts+45 %}
+      {% do returns((falling_peak|as_function)(hw,now_s,prior,event,meter,ac,ack,-watts,sent,plan_at)) %}
+    {% elif not run.ok or none in [meter,ac,ack] or ack.value != watts
           or (not matched and (not house or not 50 <= ac.value <= 4500))
           or not 0 <= now_s-meter.at <= 2.5 or (meter.at-ac.at)|abs > 2
           or [meter.at,ac.at,ack.at]|min < [sent,as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0)]|max %}
@@ -523,27 +651,6 @@
   {% endif %}
 {%- endmacro %}
 
-{# A newer raw report can arrive while the normalised frame is queued.
-   Raw data can only veto. A newer grid reading within 5 W must
-   independently imply the same end and preserve the rounded bound. #}
-{% macro peak_sources_match(now_s, end, watts, returns) -%}
-  {% from 'vp_meter.jinja' import reading %}
-  {% set check = namespace(ok=true) %}
-  {% for id in ['sensor.vp_grid_power','sensor.vp_battery_power','sensor.vp_confirmed_setpoint'] %}
-    {% set src = state_attr(id,'source_entity') %}
-    {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
-    {% set source = dict(entity=src,polarity=state_attr(id,'source_polarity')) %}
-    {% set at = state_attr(id,'source_reported_ts')|float(0) %}
-    {% set latest = as_timestamp(raw.last_reported,0) if raw is not none else 0 %}
-    {% set value = (reading|as_function)(source,'power') if raw is not none else none %}
-    {% set normal = states(id)|float(none) %}
-    {% set check.ok = check.ok and 0 < at <= latest <= now_s and value is number and normal is number
-        and (value == normal or (id == 'sensor.vp_grid_power' and latest > at and (value-normal)|abs <= 5
-             and (peak_export|as_function)(value,watts,end.forecast)
-             and (end.ready or (value <= -500 and watts+45+value <= end.step)))) %}
-  {% endfor %}
-  {% do returns(check.ok) %}
-{%- endmacro %}
 
 {% macro feedback_context(hw, meter, ac, now_s, returns, start=0) -%}
   {# The actor and peak observer must use the same fresh command/ACK context. #}
@@ -596,6 +703,10 @@
     {% set live = proof is mapping and not tracker.attributes.get('restored',false)
         and proof.get('since') is number and start <= proof.since <= now_s
         and (power_tracking|as_function)(hw,now_s,tracker) == proof %}
+    {% set fall = proof.get('fall') if proof is mapping else none %}
+    {% set follow = fall.step if fall is mapping and fall.get('step') is number
+          and as_timestamp(requested.last_changed,0) >= start
+          and (power_tracking|as_function)(hw,now_s,tracker) == proof else none %}
     {% set observed = live and proof.get('matched',true) and ack.at > proof.since %}
     {% set end = proof.get('peak_end') if observed and tracked else none %}
     {% set peak_end = end if end is mapping and (end.ready is sameas true or end.get('step') is number)
@@ -631,7 +742,7 @@
         stable_power=running and not trim_only,stable_trim=trim_only,house_ac_since=first if verified and matched else none,
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
-        tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at,house_step=step,peak_end=peak_end)) %}
+        tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at,house_step=step,peak_end=peak_end,peak_follow=follow)) %}
   {% endif %}
 {%- endmacro %}
 
@@ -706,6 +817,10 @@
        The command-age bound also ends a stalled rise with fresh AC near zero;
        new AC polls must never restart the same command's observation window. #}
     {% do returns(0) %}
+  {% elif fast_follow and fb.get('fall_step') is number and ack and usable_ac and not previous_settled
+        and ac > previous_w+45 and physical_grid is number and physical_grid <= -500
+        and 50 <= fb.fall_step < 500 < previous_w %}
+    {% do returns([hold,fb.fall_step]|min) %}
   {% elif fb.get('peak_step') is number and ack and previous_settled and usable_ac and not settled
         and physical_grid is number and physical_grid <= -500 and 50 <= target < previous_w %}
     {% do returns([hold,target]|min) %}
@@ -807,6 +922,10 @@
       {% set error = grid.value - [0,row.forecast_net_w]|max %}
       {# Only the return to neutral after unplanned support can use this
          earlier anchor. Retain the normal acknowledgement and time gates. #}
+      {% if active and row.power_w == 0 and feedback.get('peak_follow') is number
+            and feedback.remote and feedback.previous == feedback.accepted %}
+        {% set feedback = dict(feedback,fall_step=feedback.peak_follow) %}
+      {% endif %}
       {% set end = feedback.get('peak_end') %}
       {% if active and target == 0 and row.power_w == 0 and end is mapping
             and end.forecast == row.forecast_net_w and net >= 0 and grid.value <= -100 %}
