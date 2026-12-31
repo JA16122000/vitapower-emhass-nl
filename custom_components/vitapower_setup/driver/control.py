@@ -5,6 +5,7 @@
 import asyncio
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import logging
 from math import floor,ceil
@@ -28,6 +29,17 @@ _LOGGER = logging.getLogger(__name__)
 # The HA regulator reaffirms unchanged requests at least every ten seconds.
 LEASE_SECONDS = 25
 WRITE_TIMEOUT = 3
+
+
+@dataclass
+class _IdleRefresh:
+    """Proof bound to one fresh zero request. Never passed to a timer."""
+    command: DispatchCommand
+    previous: DispatchCommand
+    seen: tuple
+    selector: tuple
+    first_idle: bool
+    renewed_mode: int | None = None
 
 
 def _failure_kind(error: BaseException) -> str:
@@ -97,6 +109,7 @@ class VitaPowerController:
         self._stopping = False
         self._release_pending = True
         self._idle_followup = None
+        self._idle_refresh = None
         self._epoch = 0
         self._expires = 0.0
         self._operation_end = None
@@ -125,6 +138,7 @@ class VitaPowerController:
         """Invalidate queued service calls as well as the last power request."""
         self._epoch += 1
         self._idle_followup = None
+        self._idle_refresh = None
         self._grant_context = None
         self._sale_ack = None
         self.identity_finished()
@@ -371,7 +385,16 @@ class VitaPowerController:
                 from .limits import permit, CeasePower, ChargeHandover, NomLimit, SaleHandover
                 try:
                     substage = "first_permit"
-                    target = permit(self,power)
+                    first_idle = False
+                    try:
+                        target = permit(self,power)
+                    except IdleTransition:
+                        # Only a fresh number action may renew an existing zero.
+                        # With no owned ACK keep the inactive/select handling below.
+                        if not renewing or requested or bus._idle_ack(self) is None:
+                            raise
+                        first_idle = True
+                        target = None
                     handover = isinstance(target, (ChargeHandover, SaleHandover))
                     nom_limited = isinstance(target, NomLimit)
                     if nom_limited:
@@ -399,11 +422,29 @@ class VitaPowerController:
                     # watts. Still require the same live transfer at the lock.
                     self._charge_owned = bus.owned if handover and power > 0 else None
                     self._sale_owned = (bus.owned, target) if handover and power < 0 else None
+                    refresh = None
+                    if (renewing and requested == power == 0 and self.mode == "on"
+                            and bus.last_ack_command is not None and bus.last_ack_power == 0
+                            and bus.last_seen is not None):
+                        # Pin the prior ACK even when only the second check sees sleep.
+                        mode = self.hass.states.get("input_select.vp_mode")
+                        if mode and mode.state in ("Stand-by", "Automatisch"):
+                            refresh = _IdleRefresh(command, bus.last_ack_command, bus.last_seen,
+                                                   (mode.state, mode.last_changed), first_idle)
+                    if first_idle and refresh is None:
+                        raise IdleTransition("VitaPower: idle transition")
+                    self._idle_refresh = refresh
                     try:
                         await self._submit(command)
                     finally:
+                        self._idle_refresh = None
                         self._charge_owned = None
                         self._sale_owned = None
+                    if refresh is not None and refresh.renewed_mode is not None:
+                        origin = "first_permit" if first_idle else "second_permit"
+                        event = self._record_event("idle_zero", stage, origin, "renewed", 0, started)
+                        event.update(work_mode=refresh.renewed_mode, write_attempted=True,
+                                     duration_s=bus.last_ack_command.duration)
                     grant = self._grant_context
                     self._sale_ack = (grant[:8] if epoch == self._epoch and power < 0 and grant
                                       and len(grant) == 14 and grant[0][0] == "Verkopen" else None)

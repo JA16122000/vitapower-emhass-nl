@@ -473,7 +473,29 @@ class ManagedBus(ReadOnlyBus):
                 self.submit_step = "second_permit"
                 # The hardware stop encoded before waiting for the bus must
                 # still match the current policy and the live BMS cutoffs.
-                target = permit(ctrl,-command.power)
+                refresh = ctrl._idle_refresh
+                idle_mode = None
+                try:
+                    target = permit(ctrl,-command.power)
+                except IdleTransition:
+                    if refresh is None or not current[0]:
+                        raise
+                    # The prior zero must still be active and identical after
+                    # the locked pre-read. No restart of an expired grant.
+                    ack = self._idle_ack(ctrl)
+                    mode = ctrl.hass.states.get("input_select.vp_mode")
+                    require(command is refresh.command and command.power == 0
+                            and ack is not None and ack is refresh.previous
+                            and self.last_seen is refresh.seen and current == self.owned
+                            and mode and (mode.state, mode.last_changed) == refresh.selector,
+                            "ownership change")
+                    require(0 <= monotonic() - self.last_seen[0] < ack.duration, "grant expired")
+                    idle_mode = ctrl.device.inverter.work_mode
+                    target = None
+                else:
+                    if refresh is not None and refresh.first_idle:
+                        # Returning online needs a fresh request, just as in b3.
+                        raise IdleTransition("VitaPower: idle transition")
                 handover = isinstance(target, (ChargeHandover, SaleHandover))
                 nom_limited = isinstance(target, NomLimit)
                 if nom_limited:
@@ -547,6 +569,8 @@ class ManagedBus(ReadOnlyBus):
                 self.last_ack_power=-command.power
                 self.last_ack_handover = handover
                 self.last_ack_nom_limited = nom_limited
+                if idle_mode is not None:
+                    refresh.renewed_mode = idle_mode
                 outcome = "accepted"
             except BaseException as error:
                 self.house_grant = None
