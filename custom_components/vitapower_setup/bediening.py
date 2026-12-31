@@ -3,7 +3,7 @@ import asyncio
 from datetime import timedelta
 from math import ceil, floor, isfinite
 import re
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 
 from homeassistant.auth.permissions.const import POLICY_CONTROL
@@ -23,6 +23,7 @@ WAIT_LIMIT = "reserve_wait_limit_ts"
 CONTROL_BLOCK = "Controleer de hoofdschakelaar, meetgegevens en regelstatus."
 EV_BLOCK = "Laadpaalvoorrang actief. Wacht tot de laadsessie is afgelopen en de metingen geldig zijn."
 NO_CHARGE_NEAR_TARGET = "Geen lading gemeten binnen één meetstap van het doel"
+REMOTE_INACTIVE = "Externe sturing niet actief"
 NORMAL_STOPS = {"Gestopt door laadpaalvoorrang", "Laaddoel overschreden", "Doel kort gemeten, accustand teruggezakt",
                 NO_CHARGE_NEAR_TARGET, "Gestopt", "Eindtijd bereikt", "Laaddoel bereikt", "Verkoopgrens bereikt",
                 "Energiehoeveelheid bereikt", "Laden gestopt binnen één meetstap van het doel"}
@@ -46,6 +47,7 @@ class Panel:
         ev = entry.data.get("ev_priority", {"enabled": False})
         self.ev = Priority(hass.states, ev, time()) if ev_enabled(ev) else None
         self.job = None
+        self._wake_confirmed_id = None
         self.lock = asyncio.Lock()
         self.peak = PeakWindow()
         self.charge_watch = ChargeWatch()
@@ -181,9 +183,10 @@ class Panel:
             (all(self.value(self.hw.get(k)) == "off" for k in
                  ("battery_fault", "battery_warning", "inverter_fault", "system_fault")),
              "Waarschuwing, storing of ontbrekende storingsmeting"),
-            (self.value("input_boolean.vp_remote_owned") == "on"
-             and self.value(self.hw.get("remote_active")) == "on", "Externe sturing niet actief"),
             (self.value(status_id) == "gereed", "Installatie niet gereed"),
+            # Keep this last. A wake-up can explain only an inactive dispatch.
+            (self.value("input_boolean.vp_remote_owned") == "on"
+             and self.value(self.hw.get("remote_active")) == "on", REMOTE_INACTIVE),
         )
         problem = next((reason for ok, reason in checks if not ok), "")
         healthy = not problem
@@ -204,7 +207,7 @@ class Panel:
     def interruption(self, now, v):
         """Use only a recent failure from this writer and this command's direction."""
         problem = v.get("problem") or "Bediening of meting onderbroken"
-        if problem != "Externe sturing niet actief":
+        if problem != REMOTE_INACTIVE:
             return problem
         try:
             writer = self.hw.get("writer_number")
@@ -227,6 +230,15 @@ class Panel:
                 "plan expired": "Plan verlopen",
                 "stale P1 sample": "P1-meting te oud",
                 "inconsistent P1 sample": "P1-metingen spreken elkaar tegen",
+                "hardware alarm": "Alarm of waarschuwing van de accu of omvormer",
+                "battery configuration": "Accu wijkt af van het installatieprofiel",
+                "unknown work mode": "Onbekende bedrijfstoestand van de omvormer",
+                "inverter not online": "Omvormer nog niet online",
+                "idle AC outside range": "AC-vermogen buiten de rustgrens",
+                "missing zero proof": "Eigen nulopdracht niet bevestigd",
+                "wake release unconfirmed": "Vrijgave tijdens ontwaken niet bevestigd",
+                "wake expired": "Wachttijd voor de omvormer verstreken",
+                "wake revoked": "Opdracht tijdens ontwaken ingetrokken",
                 "charge restricted": "Laadvermogen begrensd",
                 "discharge restricted": "Ontlaadvermogen begrensd",
                 "export restricted": "Terugleververmogen begrensd",
@@ -373,13 +385,80 @@ class Panel:
         j.update(self.totals(self.meter, self.session_meter), actual_w=watts if current else None)
         return watts if current else 0
 
+    def _charge_wake(self, now, v):
+        """Keep one accepted intent across a controlled release, never a grant.
+
+        The embedded controller owns the proof. Do not infer it from a UI
+        label, an error log, or the absence of alarms. A pending readback can
+        overlap this tick. Only the normal writer can validate the next request.
+        """
+        job = self.job
+        key = job.get("id")
+        runtime = self.entry.runtime_data
+        ctrl = getattr(runtime.get("driver"), "controller", None)
+        if not key or ctrl is None or getattr(ctrl, "entry", None) is not self.entry:
+            if job.get("wake_phase"):
+                raise ValueError("Koppeling met de omvormer verloren tijdens ontwaken")
+            return None
+        if getattr(ctrl, "charging_wake_failed_id", None) == key:
+            if self._wake_confirmed_id == key:
+                # A later disconnect is unrelated to the completed handoff.
+                raise ValueError(self.interruption(now, v))
+            raise ValueError("Laden afgebroken tijdens ontwaken van de omvormer")
+        if self._wake_confirmed_id == key:
+            return None
+        if getattr(ctrl, "charging_wake_ack_id", None) == key:
+            if v["healthy"]:
+                # Once the remote indication has caught up, a second loss
+                # must stop the job even inside the readback grace period.
+                self._wake_confirmed_id = key
+                return None
+            phase = "confirming"
+            since = getattr(ctrl, "charging_wake_ack_since", None)
+            limit = 3
+        elif key in (getattr(ctrl, "charging_wake_pending_id", None),
+                     getattr(ctrl, "charging_wake_id", None)):
+            phase = "releasing" if key == getattr(ctrl, "charging_wake_pending_id", None) else "waiting"
+            since = getattr(ctrl, "charging_wake_since", None)
+            limit = 20
+        elif job.get("wake_phase"):
+            raise ValueError("Ontwaken onderbroken vóór bevestiging van de laadopdracht")
+        else:
+            return None
+        if (not numeric(since) or not 0 <= monotonic() - since < limit
+                or not job["started_ts"] <= now < job["until_ts"]):
+            raise ValueError("Wachttijd voor ontwaken van de omvormer verstreken")
+        if (runtime.get("restart_panel") is not self
+                or self.value(MODE) != "Laden"
+                or self.value("input_boolean.vp_remote_owned") != "on"
+                or self.value(self.hw.get("remote_active")) not in ("on", "off")
+                or self.value("input_boolean.vp_calibration_hold") != "off"
+                or self.value("sensor.vp_p1_status") != "ok"
+                or self.value("automation.vp_regulate") != "on"
+                or self.value("automation.vp_control_watchdog") != "on"):
+            raise ValueError("Regelvoorwaarden gewijzigd tijdens ontwaken")
+        # The locked pre-read can still find the inverter online and keep
+        # the original zero. Do not latch a release before the inactive bit
+        # is visible or the driver has confirmed the handoff.
+        if phase == "releasing" and v["healthy"] and not job.get("wake_phase"):
+            return None
+        return phase
+
     def measure(self, now, v):
         j = self.job
         charge = j["kind"] == "charge"
         if now >= j["until_ts"]:
             return "Eindtijd bereikt"
-        if not v["healthy"]:
+        if not v["healthy"] and (not charge or v.get("problem") != REMOTE_INACTIVE):
             return self.interruption(now, v)
+        if charge:
+            phase = self._charge_wake(now, v)
+            if phase:
+                j["wake_phase"] = phase
+            elif not v["healthy"]:
+                return self.interruption(now, v)
+            else:
+                j.pop("wake_phase", None)
         soc = v["soc"]
         if charge:
             # The driver may have witnessed the target between two panel
@@ -843,10 +922,17 @@ class Panel:
                 status = "Laden tot " + format(self.job["stop_pct"],"g").replace(".",",") + "%"
             if self.job.get("sale_hold"):
                 status = "Wacht op nieuw verkoopkwartier"
+            if self.job.get("wake_phase"):
+                status = "Wachten op omvormer"
         elif mode == "NOM":
             status = "Nul op de meter"
         elif self.notice and not watts:
             status = self.notice
+            # A historic interruption must not look like a live loss of
+            # dispatch once the independent feedback is healthy again.
+            if (v["healthy"] and self.notice == REMOTE_INACTIVE
+                    and self.final.get("reason") == REMOTE_INACTIVE):
+                status = "Vorige opdracht gestopt · externe sturing hersteld"
         peak_floor = self.cfg["peak_floor_pct"]
         allowed, reason = self.peak.update(now, v["soc"], peak_floor, v["minimum"])
         capacity = number(self.model.get("capacity_wh"))

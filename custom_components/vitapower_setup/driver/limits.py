@@ -46,6 +46,15 @@ class IdleTransition(HomeAssistantError):
     """Require proof of a still active, owned zero before any idle renewal."""
 
 
+class WakeRequired(HomeAssistantError):
+    """Power is forbidden. A qualified demand may end our own idle hold."""
+    peak = None
+
+
+class KeepZero(HomeAssistantError):
+    """No release needed after checking the original hold under the lock."""
+
+
 class CeasePower(HomeAssistantError):
     """Normal end of an existing own transfer. Never authorizes another load."""
 
@@ -827,6 +836,8 @@ def _nom_limit(ctrl, power, base, target, ceiling, edge=None):
 
 def permit(ctrl, power):
     ctrl._house_candidate = None
+    if getattr(ctrl, "_wake", None) is not None:
+        ctrl._check_wake()
     h, rd, dev = ctrl.hass, ctrl.readings, ctrl.device
     runtime = mapping(ctrl.entry.runtime_data).get("driver")
     link = mapping(ctrl.entry.data.get("driver"))
@@ -865,6 +876,8 @@ def permit(ctrl, power):
     row = (validate_plan(h, session, mode, profile, zero_ctrl=ctrl if power == 0 else None)
            if mode in ("Automatisch", "Verkopen") else None)
     op = _operation(h, wizard, timestamp(session), mode) if power else {}
+    if mode == "Laden" and power:
+        require(op["id"] != getattr(ctrl, "charging_wake_failed_id", None), "wake revoked")
     if mode == "NOM" and power:
         require(op and op["active"] is False, "invalid operation")
     if mode == "Verkopen" and power and not op.get("active"):
@@ -893,13 +906,28 @@ def permit(ctrl, power):
         else:
             require(grant is not None and grant == current, "power request superseded")
     b, inv = dev.battery, dev.inverter
-    # Firmware may go from checking (7) to waiting (0) before DC (5).
-    # Idle renewal needs both permits and an owned zero. Power still needs online (1).
-    idle_transition = (power == 0 and mode in ("Automatisch", "Stand-by")
-                       and type(inv.work_mode) is int and inv.work_mode in (0, 5, 7))
+    # Keep work mode, pack identity and actual fault registers separate.
     require(type(b.module_count) is int and b.module_count * 4 == profile.kwh
-            and b.capacity == profile.kwh and (inv.work_mode == 1 or idle_transition)
-            and b.warning == b.fault == inv.fault == dev.system.fault == 0, "hardware or alarm")
+            and b.capacity == profile.kwh, "battery configuration")
+    require(all(type(bit) is int and bit == 0 for bit in
+                (b.warning, b.fault, inv.fault, dev.system.fault)), "hardware alarm")
+    require(type(inv.work_mode) is int and inv.work_mode in (0, 1, 5, 7), "unknown work mode")
+    dormant = inv.work_mode != 1
+    # A previous zero can still be in flight when the selector changes.
+    # A valid timed charge also needs a hold while waiting for solar power.
+    if dormant and not power and mode == "Laden":
+        _operation(h, wizard, timestamp(session), mode)
+    idle_transition = dormant and not power and mode in ("Stand-by", "Automatisch", "Laden")
+    peak = (dormant and power < 0 and mode == "Automatisch" and not op.get("active")
+            and row and row.get("lookahead") is True and row["power_w"] == 0
+            and finite(row.get("forecast_net_w")) and op.get("peak_allowed") is True
+            and not recheck_house)
+    wake_demand = dormant and power and (
+        peak or (mode == "Laden" and power > 0 and op.get("active"))
+        or (mode == "Automatisch" and not op.get("active") and row
+            and row.get("lookahead") is True and row["power_w"] * power > 0
+            and not recheck_charge and not recheck_house))
+    require(not dormant or idle_transition or wake_demand, "inverter not online")
     require(all(finite(v) for v in (b.soc, dev.settings.discharge_cutoff_soc,
                                     dev.settings.charge_cutoff_soc, inv.ac_power, inv.grid_voltage,
                                     b.max_charge_power, b.max_discharge_power))
@@ -912,8 +940,9 @@ def permit(ctrl, power):
     main = min(profile.fuse_a, value(h, "input_number.vp_main_limit_a", 63))
     branch = min(16, value(h, "input_number.vp_branch_limit_a", 16))
     require(207 <= inv.grid_voltage <= 253 and main > 0.5 and branch > 0, "AC supply")
+    if dormant and (not wake_demand or not getattr(getattr(ctrl, "_wake", None), "released", False)):
+        require(abs(inv.ac_power) <= 45, "idle AC outside range")
     if idle_transition:
-        require(abs(inv.ac_power) <= 45, "hardware or alarm")
         raise IdleTransition("VitaPower: idle transition")
     if power == 0:
         return
@@ -1005,4 +1034,22 @@ def permit(ctrl, power):
                 "discharge restricted")
         if recheck_sale:
             return SaleHandover(power, low)
+    if wake_demand:
+        # This branch never returns permission, even at the second check.
+        demand = WakeRequired("VitaPower: inverter not online")
+        if peak:
+            forecast = row["forecast_net_w"]
+            require(not _automatic_sale(h, row, low, b.soc), "inverter not online")
+            at = float(state(h, "sensor.vp_grid_power").attributes["source_reported_ts"])
+            ac_at = rd.data.captured_s["inverter"]
+            require(0 <= time() - at <= 2.5 and 0 <= monotonic() - ac_at <= 2.5,
+                    "incomplete or old readings")
+            if base - forecast >= 500 and -power <= min(base, base - forecast):
+                demand.peak = (row["end"], forecast, at, ac_at)
+            else:
+                # A real peak can disappear during the locked pre-read.
+                # Never grant the stale wattage or release a verified zero.
+                require(getattr(ctrl, "_wake", None) is not None, "inverter not online")
+                demand.peak = ()
+        raise demand
     return floor(high*2.5)/2.5 if power > 0 else ceil(low*2.5)/2.5

@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
-from .limits import ChargeRestriction, IdleTransition
+from .limits import ChargeRestriction, IdleTransition, WakeRequired, KeepZero, require
 from .vendor.protocol import DispatchCommand, VitaPower
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS
 
@@ -40,6 +40,22 @@ class _IdleRefresh:
     selector: tuple
     first_idle: bool
     renewed_mode: int | None = None
+    charge_context: tuple | None = None
+    continuous_zero: bool = False
+
+
+@dataclass
+class _Wake:
+    """One transition, never a grant. The context stays in private memory."""
+    context: tuple
+    since: float
+    released: bool = False
+    ack: float | None = None
+
+    @property
+    def job(self):
+        intent = self.context[3][2]
+        return intent[1] if intent and intent[0] is True else None
 
 
 def _failure_kind(error: BaseException) -> str:
@@ -55,6 +71,10 @@ def _failure_kind(error: BaseException) -> str:
             "stale P1 sample", "inconsistent P1 sample", "invalid P1 timestamp",
             "profile changed", "price source changed", "plan superseded", "no release",
             "no grid headroom", "invalid AC limits", "AC supply", "identity mismatch",
+            "hardware alarm", "unknown work mode", "inverter not online",
+            "battery configuration", "idle AC outside range", "missing zero proof",
+            "wake expired", "wake revoked", "wake release unconfirmed",
+            "inactive grant", "calibration hold", "charge not requested",
             "unconfirmed profile", "invalid battery data", "invalid command", "ev",
             "sale not requested", "sale unavailable", "export restricted",
             "cooker active", "cooker unknown", "invalid operation", "nom", "unconfirmed NOM command",
@@ -110,6 +130,10 @@ class VitaPowerController:
         self._release_pending = True
         self._idle_followup = None
         self._idle_refresh = None
+        self._charge_hold = None
+        self._idle_peak = None
+        self._wake = None
+        self.charging_wake_failed_id = None
         self._epoch = 0
         self._expires = 0.0
         self._operation_end = None
@@ -134,8 +158,12 @@ class VitaPowerController:
         return lambda: self._listeners.remove(listener)
 
     @callback
-    def _clear(self) -> None:
+    def _clear(self, *, keep_wake=False) -> None:
         """Invalidate queued service calls as well as the last power request."""
+        self._charge_hold = None
+        self._idle_peak = None
+        if not keep_wake:
+            self._cancel_wake()
         self._epoch += 1
         self._idle_followup = None
         self._idle_refresh = None
@@ -243,9 +271,118 @@ class VitaPowerController:
             remaining = min(remaining, self._operation_end - wall)
         return floor(remaining - WRITE_TIMEOUT)
 
-    async def _release(self) -> None:
+    @property
+    def charging_wake_pending_id(self):
+        return self._wake.job if self._wake and not self._wake.released else None
+
+    @property
+    def charging_wake_id(self):
+        w = self._wake
+        return w.job if w and w.released and w.ack is None else None
+
+    @property
+    def charging_wake_since(self):
+        return self._wake.since if self._wake else None
+
+    @property
+    def charging_wake_ack_id(self):
+        return self._wake.job if self._wake and self._wake.ack is not None else None
+
+    @property
+    def charging_wake_ack_since(self):
+        return self._wake.ack if self._wake else None
+
+    def _cancel_wake(self):
+        if self._wake and self._wake.job:
+            self.charging_wake_failed_id = self._wake.job
+        self._wake = None
+
+    def _check_wake(self):
+        """Bind a pending charge to its original selector, job, session and deadline."""
+        w = self._wake
+        if w and w.ack is None:
+            if w.job:
+                require(w.context == self._request_context(), "wake revoked")
+            require(0 <= monotonic() - w.since < 20, "wake expired")
+
+    def _peak_persists(self, sample):
+        """Only locked observations of the same live zero can justify a release."""
+        end, forecast, p1, ac = sample
+        key = (self._grant_context, end, forecast, self.device.modbus_unit.last_seen[0])
+        now = monotonic()
+        old = self._idle_peak
+        if (old is None or old[0] != key or not 0 <= now - old[4] <= 2.5
+                or not 0 <= p1 - old[5] <= 2.5 or not 0 <= ac - old[6] <= 2.5):
+            self._idle_peak = (key, now, p1, ac, now, p1, ac)
+            return False
+        if p1 == old[5] or ac == old[6]:
+            return False
+        self._idle_peak = (*old[:4], now, p1, ac)
+        return min(now - old[1], p1 - old[2], ac - old[3]) >= 2.5
+
+    async def _await_online(self, requested, started, epoch):
+        """A verified end of a zero hold is not an ACK of the requested power.
+
+        Let the existing writer recalculate from fresh readings. Never replay
+        this command, run a retry timer, or stop a second time while waiting.
+        """
+        from .limits import permit
+        bus = self.device.modbus_unit
+        require(self.mode == "on" and requested and self._holding_owned is None
+                and self._grant_context == self._request_context(), "wake revoked")
+        if self._wake is not None:
+            self._check_wake()
+            require(self._wake.released and self._wake.ack is None
+                    and self._wake.context == self._grant_context
+                    and self.device.dispatch_command is None
+                    and bus.pending is bus.owned is None, "wake revoked")
+            kind = "waiting"
+        else:
+            wake = _Wake(self._grant_context, started)
+            if wake.job:
+                # Solar-only demand can start late. Require uninterrupted,
+                # acknowledged holds from this exact job in that case.
+                continuous = (self._charge_hold and self._charge_hold[0] == wake.context
+                              and self._charge_hold[1] is bus.last_seen)
+                require(wake.job != self.charging_wake_failed_id and
+                        (0 <= time() - wake.context[3][2][2] <= 15 or continuous), "wake revoked")
+            bus.check_wake_zero(self)
+            self._wake = wake
+            try:
+                await self._release(for_wake=True)
+            except KeepZero as decision:
+                # Already online, or an unconfirmed peak. Do not release,
+                # write, or extend the hold. The request itself is discarded.
+                self._check_ready(epoch)
+                bus.check_wake_zero(self)
+                self._wake = None
+                self.setpoint = 0
+                self._grant_context = None
+                self._expires = min(self._expires, bus.last_seen[0] +
+                                    bus.last_ack_command.duration + WRITE_TIMEOUT + 1)
+                self._record_event("wake", "wake", "wake_check", str(decision), requested, started)
+                return
+            self._check_ready(epoch)
+            require(self._wake is wake and wake.context == self._request_context()
+                    and self.device.dispatch_command is None and bus.owned is bus.pending is None,
+                    "wake release unconfirmed")
+            # Check alarms and inputs again after the release and its readbacks.
+            # If online already, still discard the original request.
+            wake.released = True
+            try:
+                bus.dispatch_trace.check(self, "wake_readback", requested)
+                permit(self, requested)
+            except WakeRequired:
+                pass
+            kind = "released"
+        self._clear(keep_wake=True)
+        self._record_event("wake", "wake", "release", kind, requested, started)
+
+    async def _release(self, *, for_wake=False) -> None:
         """Only release an owned or in-flight command, never an unknown one."""
-        self._release_pending = True
+        # For a planned handoff the controller lock remains held and the bus
+        # must revalidate the demand under its lock before writing STOP.
+        self._release_pending = not for_wake
         bus=self.device.modbus_unit
         if bus.owned is None and bus.pending is None and self.device.dispatch_command is None:
             self._release_pending=False
@@ -293,6 +430,11 @@ class VitaPowerController:
         expires = monotonic() + (min(LEASE_SECONDS, deadline - issued) if deadline else LEASE_SECONDS)
         async with self._lock:
             self._check_ready(epoch)
+            w = self._wake
+            if w and (w.ack is not None or not w.job) and w.context != self._request_context():
+                self._wake = None
+            if intent and intent[0] is True and intent[1] == self.charging_wake_failed_id and setpoint:
+                raise HomeAssistantError("VitaPower: wake revoked")
             self._idle_followup = None
             if setpoint and (context[3][1] is None or context[3] != self._request_context()[3]):
                 # A missing or changed profile invalidates the existing grant too.
@@ -354,6 +496,7 @@ class VitaPowerController:
             "elapsed_ms": round((monotonic() - started) * 1000, 1),
         }
         self.recent_dispatch_events.append(row)
+        self.device.modbus_unit.dispatch_trace.decision(row)
         return row
 
     async def _dispatch(self, *, renewing=False) -> None:
@@ -361,6 +504,8 @@ class VitaPowerController:
         epoch = self._epoch
         started = monotonic()
         requested = 0 if self.mode == MODE_OFF else self.setpoint
+        if requested >= 0:
+            self._idle_peak = None
         bus = self.device.modbus_unit
         stage = "identity"
         substage = "identity_wait"
@@ -387,6 +532,7 @@ class VitaPowerController:
                     substage = "first_permit"
                     first_idle = False
                     try:
+                        bus.dispatch_trace.check(self, "first_permit", power)
                         target = permit(self,power)
                     except IdleTransition:
                         # Only a fresh number action may renew an existing zero.
@@ -428,9 +574,15 @@ class VitaPowerController:
                             and bus.last_seen is not None):
                         # Pin the prior ACK even when only the second check sees sleep.
                         mode = self.hass.states.get("input_select.vp_mode")
-                        if mode and mode.state in ("Stand-by", "Automatisch"):
+                        if mode and mode.state in ("Stand-by", "Automatisch", "Laden"):
                             refresh = _IdleRefresh(command, bus.last_ack_command, bus.last_seen,
                                                    (mode.state, mode.last_changed), first_idle)
+                            if mode.state == "Laden":
+                                context = self._request_context()
+                                intent = context[3][2]
+                                if (intent and intent[0] is True and intent[4] == "charge"
+                                        and type(intent[2]) in (float, int)):
+                                    refresh.charge_context = context
                     if first_idle and refresh is None:
                         raise IdleTransition("VitaPower: idle transition")
                     self._idle_refresh = refresh
@@ -440,6 +592,25 @@ class VitaPowerController:
                         self._idle_refresh = None
                         self._charge_owned = None
                         self._sale_owned = None
+                    previous_hold, self._charge_hold = self._charge_hold, None
+                    if (refresh and refresh.charge_context and refresh.continuous_zero
+                            and epoch == self._epoch and refresh.charge_context == self._request_context()):
+                        context = refresh.charge_context
+                        if (0 <= time() - context[3][2][2] <= 15
+                                or (previous_hold and previous_hold[0] == context and previous_hold[1] is refresh.seen)):
+                            self._charge_hold = (context, bus.last_seen)
+                    if self._wake and self._wake.ack is None:
+                        self._check_wake()
+                        if power:
+                            require(self._wake.context == self._grant_context, "wake revoked")
+                            self._wake.ack = monotonic()
+                            self._record_event("wake", stage, "readback", "ack", power, started)
+                            if self._wake.job is None:
+                                # Automatic demand has no panel waiting for an
+                                # ACK. Its next peak needs an independent run.
+                                self._wake = None
+                        else:
+                            self._cancel_wake()
                     if refresh is not None and refresh.renewed_mode is not None:
                         origin = "first_permit" if first_idle else "second_permit"
                         event = self._record_event("idle_zero", stage, origin, "renewed", 0, started)
@@ -459,6 +630,9 @@ class VitaPowerController:
                             stage, "first_permit" if handover or nom_limited else "second_permit",
                             "nom" if nom else "plan", requested, started)
                         event["confirmed_w"] = bus.last_ack_power
+                except WakeRequired:
+                    stage, substage = "wake", "release"
+                    await self._await_online(requested, started, epoch)
                 except IdleTransition:
                     # Either permit can see the transition. A safety stop or
                     # a requested transfer must never become a quiet refresh.
@@ -500,6 +674,7 @@ class VitaPowerController:
                     self._grant_context=None
                     try:
                         substage="first_permit"
+                        bus.dispatch_trace.check(self, "zero_check", 0)
                         permit(self,0)
                         substage="build_command"
                         zero=DispatchCommand(power=0,target_soc=self.device.battery.soc,
@@ -547,6 +722,9 @@ class VitaPowerController:
         async with self._lock:
             if self._stopping and not self._release_pending:
                 return
+            if self._wake and self._wake.ack is None and not 0 <= monotonic() - self._wake.since < 20:
+                # Invalidate a number action already queued for select, too.
+                self._clear()
             if self.mode != MODE_AUTO and self._duration() < 1:
                 self._release_pending = True
                 self._clear()
