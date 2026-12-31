@@ -264,10 +264,21 @@
 
 {# The matching AC report and the two observers must describe the same
    interval. A late publication can never shorten the physical guard. #}
-{% macro ac_interval_ready(first, since, anchor, meter, ac, now_s, start, returns) -%}
+{% macro ac_interval_current(first, since, anchor, meter, ac, now_s, start, returns) -%}
   {% do returns(first is number and start <= first <= anchor <= first+1
-        and first <= since <= first+1 and [meter.at,ac.at]|min >= first+3.2
+        and first <= since <= first+1
         and 0 <= now_s-[meter.at,ac.at]|min <= 1.5 and (meter.at-ac.at)|abs <= 1) %}
+{%- endmacro %}
+
+{% macro ac_interval_ready(first, since, anchor, meter, ac, now_s, start, returns) -%}
+  {% do returns((ac_interval_current|as_function)(first,since,anchor,meter,ac,now_s,start)
+        and [meter.at,ac.at]|min >= first+3.2) %}
+{%- endmacro %}
+
+{# Test the entire matched band. At its high end there must be no
+   remaining peak, at its low end no apparent PV surplus. #}
+{% macro peak_export(grid, watts, forecast, returns) -%}
+  {% do returns(grid <= -100 and 45 <= grid + watts <= forecast + 100 - 45) %}
 {%- endmacro %}
 
 {# An observer's publication time can be later than the first matching AC
@@ -307,16 +318,29 @@
       {# HA publishes P1, the register and AC separately. A partial next
          frame can invalidate an export, but cannot prove it or replace the
          previous complete pair. The outer observer enforces continuity. #}
-      {% set ending = meter.grid <= -100 and 45 <= meter.grid + watts <= forecast + 100 - 45 %}
+      {% set ending = (peak_export|as_function)(meter.grid,watts,forecast) %}
       {% set complete = ending and [meter.at,ac.at]|min >= first and (meter.at-ac.at)|abs <= 1 %}
-      {% set pair = prev.pair if ending and same and prev.pair is not none
-            else ([meter.at,ac.at] if complete else none) %}
+      {% set power_at = (sample_time|as_function)(states['sensor.vp_grid_power'],true) %}
+      {% set keep = ending and same and prev.pair is not none and prev.get('power_at') is number %}
+      {% set pair = prev.pair if keep else ([meter.at,ac.at] if complete else none) %}
+      {% set initial = prev.power_at if keep else power_at %}
+      {% set floor = [prev.floor,-meter.grid]|min if keep else -meter.grid %}
       {% set track = states['sensor.vp_peak_tracking'] %}
-      {% set ready = complete and pair is not none and meter.at >= pair[0]+0.8 and ac.at > pair[1]
+      {% set confirmed = complete and pair is not none and meter.at >= pair[0]+0.8
+          and power_at >= initial+0.8 and ac.at > pair[1]
           and ack.at > since and track is not none and track.state|float(none) == watts
           and not track.attributes.get('restored',false)
-          and (ac_interval_ready|as_function)(first,since,as_timestamp(track.last_changed,0),meter,ac,now_s,plan_at) %}
-      {% do returns(dict(plan=plan_at,forecast=forecast,first=first,pair=pair,ready=ready)) %}
+          and (ac_interval_current|as_function)(first,since,as_timestamp(track.last_changed,0),meter,ac,now_s,plan_at) %}
+      {% set ready = confirmed and [meter.at,ac.at]|min >= first+3.2 %}
+      {# A pending rise is not a settled peak. Reduce once using the top
+         of the AC band and the SMALLEST sustained physical export. Never
+         subtract the forecast here. Stay below the admission threshold
+         so this request cannot itself initiate a second early reduction. #}
+      {% set bound = ((watts+45-floor)/10)|round(0,'ceil')|int * 10 %}
+      {% set step = bound if confirmed and not ready and floor >= 500
+          and 50 <= bound < 500 and bound < watts else none %}
+      {% do returns(dict(plan=plan_at,forecast=forecast,first=first,pair=pair,ready=ready,
+                         power_at=initial,floor=floor,step=step)) %}
     {% endif %}
   {% endif %}
 {%- endmacro %}
@@ -437,12 +461,28 @@
           {% set proof = dict(proof,first_ac=first,direction=direction) %}
         {% endif %}
       {% endif %}
-      {% if mode == 'Automatisch' and watts < 0 and matched and not run.trim_only
+      {% if mode == 'Automatisch' and watts < 0 and matched
             and not house and op.get('active') is sameas false and op.get('kind') != 'sell'
             and op.get('peak_allowed') is sameas true
             and states('input_select.vp_strategy') == 'Vooruit plannen' %}
-        {% set ending = (peak_end_evidence|as_function)(now_s,proof.since,old if run.ok else none,event,meter,ac,ack,-watts,plan_at) %}
-        {% if ending is mapping %}{% set proof = dict(proof,peak_end=ending) %}{% endif %}
+        {# Raw pack ratings can move with voltage. Compare the effective
+           ceilings on both sides of the change. All ordinary cap tests
+           and the trim-only restriction outside this peak remain intact. #}
+        {% set caps = namespace(values=[],free=true) %}
+        {% for dc,applied in [(hw.charge_limit,hw.get('charge_ac_limit')),(hw.discharge_limit,hw.get('discharge_ac_limit'))] %}
+          {% set rating = (sample|as_function)(dc,'W',20,now_s,false) %}
+          {% set limit = (sample|as_function)(applied,'W',16,now_s,false) if applied else none %}
+          {% set free = rating is mapping and limit is mapping and 0 < limit.value <= 3680
+               and limit.value <= rating.value <= 50000 %}
+          {% set caps.free = caps.free and free %}
+          {% set caps.values = caps.values + [limit.value if free else none] %}
+        {% endfor %}
+        {% set proof = dict(proof,peak_caps=caps.values) %}
+        {% if not run.trim_only or (run.ok and caps.free and old.get('peak_caps') == caps.values
+              and -watts <= caps.values[1]) %}
+          {% set ending = (peak_end_evidence|as_function)(now_s,proof.since,old if run.ok else none,event,meter,ac,ack,-watts,plan_at) %}
+          {% if ending is mapping %}{% set proof = dict(proof,peak_end=ending) %}{% endif %}
+        {% endif %}
       {% endif %}
       {% do returns(proof) %}
     {% endif %}
@@ -450,17 +490,23 @@
 {%- endmacro %}
 
 {# A newer raw report can arrive while the normalised frame is queued.
-   A changed value vetoes the shortcut. Raw data never creates evidence. #}
-{% macro peak_sources_match(now_s, returns) -%}
+   Raw data can only veto. A newer grid reading within 5 W must
+   independently imply the same end and preserve the rounded bound. #}
+{% macro peak_sources_match(now_s, end, watts, returns) -%}
   {% from 'vp_meter.jinja' import reading %}
   {% set check = namespace(ok=true) %}
   {% for id in ['sensor.vp_grid_power','sensor.vp_battery_power','sensor.vp_confirmed_setpoint'] %}
     {% set src = state_attr(id,'source_entity') %}
     {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
     {% set source = dict(entity=src,polarity=state_attr(id,'source_polarity')) %}
-    {% set check.ok = check.ok and raw is not none
-        and state_attr(id,'source_reported_ts')|float(0) <= as_timestamp(raw.last_reported,0) <= now_s
-        and (reading|as_function)(source,'power') == states(id)|float(none) %}
+    {% set at = state_attr(id,'source_reported_ts')|float(0) %}
+    {% set latest = as_timestamp(raw.last_reported,0) if raw is not none else 0 %}
+    {% set value = (reading|as_function)(source,'power') if raw is not none else none %}
+    {% set normal = states(id)|float(none) %}
+    {% set check.ok = check.ok and 0 < at <= latest <= now_s and value is number and normal is number
+        and (value == normal or (id == 'sensor.vp_grid_power' and latest > at and (value-normal)|abs <= 5
+             and (peak_export|as_function)(value,watts,end.forecast)
+             and (end.ready or (value <= -500 and watts+45+value <= end.step)))) %}
   {% endfor %}
   {% do returns(check.ok) %}
 {%- endmacro %}
@@ -518,8 +564,10 @@
         and (power_tracking|as_function)(hw,now_s,tracker) == proof %}
     {% set observed = live and proof.get('matched',true) and ack.at > proof.since %}
     {% set end = proof.get('peak_end') if observed and tracked else none %}
-    {% set peak_end = end if end is mapping and end.ready is sameas true and end.first >= start
-          and (peak_sources_match|as_function)(now_s) else none %}
+    {% set peak_end = end if end is mapping and (end.ready is sameas true or end.get('step') is number)
+          and end.first >= start and [meter.at,ac.at]|min >= [as_timestamp(requested.last_changed),
+              as_timestamp(answer.last_changed)]|max + 3.2
+          and (peak_sources_match|as_function)(now_s,end,-ack.value) else none %}
     {% set first = proof.get('first_ac') if observed and tracked else none %}
     {% set matched = first is number and (ac_interval_ready|as_function)(first,proof.since,anchor,meter,ac,now_s,start) %}
     {% set verified = observed and (matched or [meter.at,ac.at]|min >= proof.since + 3.2) %}
@@ -569,7 +617,7 @@
     {% set meter = (p1|as_function)(hw,now_s) %}
     {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
     {% set fb = (feedback_context|as_function)(hw,meter,ac,now_s,start=(session_start|as_function)(now_s)) %}
-    {% do returns(fb is mapping and fb.remote and fb.peak_end is mapping) %}
+    {% do returns(fb is mapping and fb.remote and fb.peak_end is mapping and fb.peak_end.ready) %}
   {% endif %}
 {%- endmacro %}
 
@@ -624,6 +672,9 @@
        The command-age bound also ends a stalled rise with fresh AC near zero;
        new AC polls must never restart the same command's observation window. #}
     {% do returns(0) %}
+  {% elif fb.get('peak_step') is number and ack and previous_settled and usable_ac and not settled
+        and physical_grid is number and physical_grid <= -500 and 50 <= target < previous_w %}
+    {% do returns([hold,target]|min) %}
   {% elif step is number and grid >= 500 and previous_settled and step > previous_w %}
     {% do returns([ceiling,target,step,previous_w+grid]|min) %}
   {% elif step is number and grid <= -500 and 0 <= step < previous_w %}
@@ -643,8 +694,12 @@
        the pending request until this poll's P1 catch-up window; an older AC
        anchor can still expose a further load drop immediately. The normal
        15-second bound and the live hardware ceiling always remain in force. #}
-    {% set mixed_ramp = fb.ac_at > fb.command_at + 0.2
-        and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15 %}
+    {# Immediately after a peak cut, even the retained pre-request AC
+       can describe the OLD output. Never spend its export twice. #}
+    {% set falling_peak = stop and fast_follow and not resume_house and previous_w >= 50
+        and ac > previous_w+45 and 0 <= fb.now_s-fb.command_at < 3.2 %}
+    {% set mixed_ramp = falling_peak or (fb.ac_at > fb.command_at + 0.2
+        and fb.meter_at < fb.ac_at + 3.2 and fb.meter_at - fb.command_at < 15) %}
     {% set trim = fb.get('stable_trim') is sameas true and grid <= -100 and physical_grid == grid
         and observe_rise and ack and previous_settled and usable_ac and fb.previous <= -50 %}
     {% do returns(hold if mixed_ramp and not plateau and not trim else [hold, target]|min) %}
@@ -721,7 +776,15 @@
       {% set end = feedback.get('peak_end') %}
       {% if active and target == 0 and row.power_w == 0 and end is mapping
             and end.forecast == row.forecast_net_w and net >= 0 and grid.value <= -100 %}
-        {% set feedback = dict(feedback,tracking_since=end.first) %}
+        {% if end.ready %}
+          {% set feedback = dict(feedback,tracking_since=end.first) %}
+        {% elif feedback.remote and feedback.previous == feedback.accepted and end.step is number
+              and 50 <= end.step < -feedback.previous %}
+          {# Only the normal writer may reduce. The separate edge remains
+             zero-only and the writer re-evaluates this absolute request. #}
+          {% set target = end.step %}
+          {% set feedback = dict(feedback,peak_step=end.step) %}
+        {% endif %}
       {% endif %}
       {% do returns((discharge_request|as_function)(target,3680,error,ac.value,feedback,stop=target==0,observe_rise=true,physical_grid=grid.value,
           fast_follow=row.power_w==0,trim_stalled=true)) %}
