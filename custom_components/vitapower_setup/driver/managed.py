@@ -3,6 +3,7 @@
 import asyncio
 from collections import Counter, deque
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
 from math import isfinite
@@ -13,7 +14,7 @@ from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .panel import panel_state
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,ChargeHandover,IdleTransition,NomLimit,SaleHandover,observe_nom_match,permit,require
+from .limits import CeasePower,ChargeHandover,IdleTransition,WakeRequired,WakeOnline,NomLimit,SaleHandover,observe_nom_match,permit,require
 
 
 def _number(value):
@@ -46,10 +47,75 @@ class DispatchTrace:
         self._ack_at = None
         self._pre_reads = deque(maxlen=16)
         self._dip_windows = deque(maxlen=4)
+        # Independent from routine renewals. Group closely spaced retries and
+        # retain the first refusal and preceding decisions through a long idle.
+        self._steps = deque(maxlen=9)
+        self._incidents = deque(maxlen=12)
+        self._window_at = None
+
+    def _step(self, row, trigger=False):
+        now = monotonic()
+        if self._window_at is not None and 0 <= now - self._window_at <= 30:
+            window = self._incidents[-1]
+            after = window["after"]
+            if len(after) >= 16:
+                # Retain the release and the latest resolution of a long burst.
+                del after[8]
+                window["omitted"] += 1
+            after.append(row)
+        elif trigger:
+            self._incidents.append(dict(before=list(self._steps), event=row, after=[], omitted=0))
+            self._window_at = now
+        self._steps.append(row)
+
+    def decision(self, event):
+        """Only controller-defined codes, never operation IDs or exception text."""
+        try:
+            self._step(event, event["event"] == "failure"
+                       or (event["event"] == "idle_zero" and event["kind"] == "inactive")
+                       or (event["event"] == "wake" and event["kind"] == "released"))
+        except Exception:
+            self.counters["observer_errors"] += 1
+
+    def check(self, ctrl, stage, watts):
+        """Snapshot what the check can see, even if it fails before any I/O."""
+        try:
+            dev, states = ctrl.device, ctrl.hass.states
+            now, wall = monotonic(), time()
+            selector = getattr(states.get("input_select.vp_mode"), "state", None)
+            inv, b = dev.inverter, dev.battery
+            row = dict(at=_stamp(wall), event="check", stage=stage, requested_w=watts,
+                       selector=selector if selector in ("Automatisch", "Stand-by", "Ontladen",
+                             "Laden", "Verkopen", "NOM") else None,
+                       work_mode=_number(inv.work_mode), measured_ac_w=_number(inv.ac_power),
+                       soc_pct=_number(b.soc), bms_charge_w=_number(b.max_charge_power),
+                       bms_discharge_w=_number(b.max_discharge_power),
+                       battery_warning=_number(b.warning), battery_fault=_number(b.fault),
+                       inverter_fault=_number(inv.fault), system_fault=_number(dev.system.fault),
+                       previous_w=dev.modbus_unit.last_ack_power,
+                       owned=dev.modbus_unit.owned is not None, pending=dev.modbus_unit.pending is not None)
+            for key in ("inverter", "battery", "system", "dispatch"):
+                receipt = _number(ctrl.readings.data.captured_s.get(key))
+                row[key + "_age_ms"] = None if receipt is None else round((now - receipt) * 1000, 1)
+            for key in ("grid_power", "voltage", "grid_current"):
+                item = states.get("sensor.vp_" + key)
+                for suffix, raw in (("", item.state if item else None),
+                                    ("_age_ms", item.attributes.get("source_reported_ts") if item else None)):
+                    try:
+                        number = _number(float(raw)) if type(raw) in (int, float, str) else None
+                    except (TypeError, ValueError, OverflowError):
+                        number = None
+                    if suffix and number is not None:
+                        number = _number(round(1000 * (wall - number), 1))
+                    row[key + suffix] = number
+            self._step(row)
+        except Exception:
+            self.counters["observer_errors"] += 1
 
     def diagnostics(self):
         return {"recent": [r.copy() for r in self.recent],
                 "anomalies": [r.copy() for r in self.anomalies],
+                "incident_windows": deepcopy(list(self._incidents)),
                 "charge_dip_windows": [self._window_summary(w) for w in self._dip_windows],
                 "counters": dict(self.counters)}
 
@@ -200,6 +266,7 @@ class DispatchTrace:
                 advice = "check_inactive"
         row["renewal_shadow"] = advice
         self.recent.append(row)
+        self._step(dict(event="transport", **row), inactive or outcome == "released")
         self.counters["observed"] += 1
         if same:
             self.counters["same_power_target"] += 1
@@ -375,12 +442,21 @@ class ManagedBus(ReadOnlyBus):
         if self.owned is None and self.last_ack_command is None and self.last_ack_power is None:
             # An inactive pre-read can precede a transition at the second permit.
             require(ack is None or (type(ack) is DispatchCommand and ack.power == 0),
-                    "hardware or alarm")
+                    "missing zero proof")
             return None
         require(type(ack) is DispatchCommand and ack.power == 0 and 1 <= ack.duration <= 21
                 and self.owned == tuple(ack.registers()[:9]) and self.last_ack_command == ack
-                and self.last_ack_power == 0 and self.last_seen is not None, "hardware or alarm")
+                and self.last_ack_power == 0 and self.last_seen is not None, "missing zero proof")
         return ack
+
+    def check_wake_zero(self, ctrl):
+        """Require the previous live ACK, not just a zero number entity."""
+        ack = ctrl.device.dispatch_command
+        require(type(ack) is DispatchCommand and ack.power == 0 and 1 <= ack.duration <= 21
+                and ack is self.last_ack_command and self.last_ack_power == 0
+                and self.pending is None and self.owned == tuple(ack.registers()[:9])
+                and self.last_seen is not None and 0 <= monotonic() - self.last_seen[0] < ack.duration,
+                "missing zero proof")
 
     async def observe_idle_zero(self):
         """Recheck under the bus lock without dispatching, stopping or renewing."""
@@ -393,12 +469,13 @@ class ManagedBus(ReadOnlyBus):
             # Recheck alarms, identity, metering and grant after the await.
             # Even a return to online here needs a *new* request to write.
             try:
+                self.dispatch_trace.check(ctrl, "idle_check", 0)
                 permit(ctrl, 0)
             except IdleTransition:
                 pass
             mode = ctrl.hass.states.get("input_select.vp_mode")
-            require(self._idle_ack(ctrl) == ack and mode and mode.state in ("Automatisch", "Stand-by")
-                    and abs(ctrl.device.inverter.ac_power) <= 45, "hardware or alarm")
+            require(self._idle_ack(ctrl) == ack and mode and mode.state in ("Automatisch", "Stand-by", "Laden")
+                    and abs(ctrl.device.inverter.ac_power) <= 45, "idle AC outside range")
             if not current[0]:
                 self._forget_inactive()
                 ctrl.device.dispatch_command = None
@@ -437,6 +514,20 @@ class ManagedBus(ReadOnlyBus):
                     self.nom_match_at = self.nom_last_ac = None
                     raise HomeAssistantError('VitaPower: another dispatch is active')
                 if command is None:
+                    if ctrl._wake is not None and not ctrl._wake.released:
+                        self.submit_step = "wake_check"
+                        self.check_wake_zero(ctrl)
+                        require(current == self.owned and ctrl._wake.context == ctrl._request_context()
+                                and not ctrl._release_pending and ctrl.mode == "on", "wake revoked")
+                        try:
+                            self.dispatch_trace.check(ctrl, "wake_check", ctrl.setpoint)
+                            permit(ctrl, ctrl.setpoint)
+                        except WakeRequired:
+                            pass
+                        else:
+                            # It came online without STOP. Do not convert the
+                            # deferred request into power on this read.
+                            raise WakeOnline("VitaPower: already online")
                     self.house_grant = None
                     if current[0]!=0:
                         self.dispatch_writes += 1
@@ -476,6 +567,7 @@ class ManagedBus(ReadOnlyBus):
                 refresh = ctrl._idle_refresh
                 idle_mode = None
                 try:
+                    self.dispatch_trace.check(ctrl, "second_permit", -command.power)
                     target = permit(ctrl,-command.power)
                 except IdleTransition:
                     if refresh is None or not current[0]:
@@ -484,6 +576,13 @@ class ManagedBus(ReadOnlyBus):
                     # the locked pre-read. No restart of an expired grant.
                     ack = self._idle_ack(ctrl)
                     mode = ctrl.hass.states.get("input_select.vp_mode")
+                    if (mode and mode.state == "Laden"
+                            and refresh.selector[0] in ("Automatisch", "Stand-by")):
+                        # An already valid zero crossed a charge selector edge.
+                        # Discard this renewal and recheck the old hold only.
+                        raise
+                    if refresh.charge_context is not None:
+                        require(refresh.charge_context == ctrl._request_context(), "request superseded")
                     require(command is refresh.command and command.power == 0
                             and ack is not None and ack is refresh.previous
                             and self.last_seen is refresh.seen and current == self.owned
@@ -574,7 +673,11 @@ class ManagedBus(ReadOnlyBus):
                 outcome = "accepted"
             except BaseException as error:
                 self.house_grant = None
-                if isinstance(error, IdleTransition):
+                if isinstance(error, WakeOnline):
+                    outcome = "wake_online"
+                elif isinstance(error, WakeRequired):
+                    outcome = "wake_required"
+                elif isinstance(error, IdleTransition):
                     outcome = "idle_transition"
                 elif isinstance(error, CeasePower):
                     outcome = {"soc": "soc_stop", "ev": "ev_stop", "nom": "nom_stop"}.get(str(error), "plan_stop")

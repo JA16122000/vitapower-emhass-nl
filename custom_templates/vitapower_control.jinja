@@ -232,6 +232,36 @@
   {% endif %}
 {%- endmacro %}
 
+{# A P1 sample may describe any point of the preceding inverter ramp. Bound
+   its contribution using the *whole* observed AC range, including the ACK.
+   Keep one constant-size window per command. No clock advances on re-read.
+   A new request, invalid frame or lost source continuity discards the range. #}
+{% macro house_window(hw, now_s, old, watts, meter, ac, trim_only, returns) -%}
+  {% set prev = old.get('window') if old is mapping else none %}
+  {% set same = prev is mapping %}
+  {% set at = (sample_time|as_function)(states['sensor.vp_grid_power'],true) %}
+  {% set magnitude = meter.grid|abs %}
+  {% set direction = 1 if meter.grid >= 500 else (-1 if meter.grid <= -500 else 0) %}
+  {% set keep = same and direction != 0 and direction == prev.direction
+       and (at > prev.at or (at == prev.at and meter.grid == prev.grid)) %}
+  {# Distinguish a rising pack rating above the maximum AC output from any
+     tightening, missing baseline or unexplained change. The old, lower
+     ratings remain a ceiling even if both present ratings are higher. #}
+  {% set limits = [states(hw.charge_limit)|float(0),states(hw.discharge_limit)|float(0)] %}
+  {% set baseline = prev.baseline if same else limits %}
+  {% set drift = baseline|min > 3680 and limits|max <= 50000 and ((not same and not trim_only)
+     or (same and prev.drift and prev.limits[0] <= limits[0] <= baseline[0]*1.01
+         and prev.limits[1] <= limits[1] <= baseline[1]*1.01)) %}
+  {% do returns(dict(start=prev.start if same else now_s,
+       low=[ac.value,prev.low if same else watts]|min, high=[ac.value,prev.high if same else watts]|max,
+       baseline=baseline,limits=limits,drift=drift,
+       at=at,grid=meter.grid,direction=direction,first=prev.first if keep else at,
+       count=(prev.count + (1 if at > prev.at else 0)) if keep else 1,
+       floor=[magnitude,prev.floor]|min if keep else magnitude,
+       plateau_floor=[magnitude,prev.plateau_floor]|min if keep and old.get('matched') else magnitude,
+       peak=[magnitude,prev.peak]|max if keep else magnitude)) %}
+{%- endmacro %}
+
 {# Only bridge the normal 15 s response window for a nonzero command already
    followed by the inverter. Keep all five source clocks: a busy AC channel
    must not disguise a gap on P1 or vice versa. No new sampling or writes. #}
@@ -299,7 +329,13 @@
         {% set run.ok = false %}
       {% endif %}
     {% endfor %}
-    {% if not run.ok or none in [meter,ac,ack] or ack.value != watts or (ac.value+watts)|abs > 45
+    {% set house = run.ok and watts <= -50 and op.get('active') is sameas false
+         and op.get('kind') != 'sell' and states('input_select.vp_netverkoop') in ['Uit','Alleen met knop']
+         and (mode == 'Ontladen' or (mode == 'Automatisch' and states('input_select.vp_strategy') == 'Vooruit plannen'
+             and (house_response_allowed|as_function)(op,now_s))) %}
+    {% set matched = ac is mapping and (ac.value+watts)|abs <= 45 %}
+    {% if not run.ok or none in [meter,ac,ack] or ack.value != watts
+          or (not matched and (not house or not 50 <= ac.value <= 4500))
           or not 0 <= now_s-meter.at <= 2.5 or (meter.at-ac.at)|abs > 2
           or [meter.at,ac.at,ack.at]|min < [sent,as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0)]|max %}
       {% do returns(none) %}
@@ -321,13 +357,18 @@
           {% set run.ok = run.ok and prev is number and 0 <= at-prev <= (8 if loop.last else 2.5) %}
         {% endfor %}
       {% endif %}
-      {% set proof = dict(key=key,clocks=clocks,since=old.since if run.ok else now_s) %}
+      {% set window = (house_window|as_function)(hw,now_s,old if run.ok else none,-watts,meter,ac,run.trim_only)
+            if house else none %}
+      {# A one-sided interval is never a plateau. Reset the original proof
+         at *every* entry into or departure from the ±45 W band. #}
+      {% set run.ok = run.ok and old.get('matched',true) == matched %}
+      {% set proof = dict(key=key,clocks=clocks,since=old.since if run.ok else now_s,matched=matched,window=window) %}
       {# The first matching AC report may reach this observer later than
          the inverter sensor. Keep the actual receipt time for sustained
          house demand only. Never backdate a restart on a P1 or ACK event. #}
       {% if run.trim_only %}
         {% set proof = dict(proof,trim_only=true) %}
-      {% elif mode == 'Automatisch' and watts < 0 and states('input_select.vp_strategy') == 'Vooruit plannen'
+      {% elif matched and mode == 'Automatisch' and watts < 0 and states('input_select.vp_strategy') == 'Vooruit plannen'
             and (house_response_allowed|as_function)(op,now_s) %}
         {% set direction = 1 if meter.grid >= 100 else (-1 if meter.grid <= -100 else 0) %}
         {% set first = old.get('first_ac') if run.ok and old.get('direction') == direction else
@@ -390,27 +431,47 @@
          and (charge_window|as_function)(hw,now_s,status) == window %}
     {% set tracker = states['sensor.vp_power_tracking'] %}
     {% set proof = tracker.attributes.get('proof') if tracker is not none else none %}
-    {% set observed = proof is mapping and not tracker.attributes.get('restored',false)
+    {% set live = proof is mapping and not tracker.attributes.get('restored',false)
         and proof.get('since') is number and start <= proof.since <= now_s
-        and ack.at > proof.since %}
+        and (power_tracking|as_function)(hw,now_s,tracker) == proof %}
+    {% set observed = live and proof.get('matched',true) and ack.at > proof.since %}
     {% set first = proof.get('first_ac') if observed and tracked else none %}
     {% set matched = first is number and start <= first <= anchor <= first + 1
         and first <= proof.since <= first + 1 and [meter.at,ac.at]|min >= first + 3.2
         and 0 <= now_s-[meter.at,ac.at]|min <= 1.5 and (meter.at-ac.at)|abs <= 1 %}
-    {% set verified = observed and (matched or [meter.at,ac.at]|min >= proof.since + 3.2)
-        and (power_tracking|as_function)(hw,now_s,tracker) == proof %}
+    {% set verified = observed and (matched or [meter.at,ac.at]|min >= proof.since + 3.2) %}
     {% set running = verified and [meter.at,ac.at]|min >= proof.since + 3.2 %}
     {% set trim_only = running and proof.get('trim_only') is sameas true %}
+    {% set window = proof.get('window') if live else none %}
+    {% set step = none %}
+    {% if window is mapping and window.direction != 0 and window.count >= 2
+          and window.at-window.first >= 0.8 and window.peak-window.grid|abs <= 100
+          and ack.at > window.start and [meter.at,ac.at]|min >= window.start+3.2 %}
+      {% set previous = -ack.value %}
+      {% if window.direction < 0 and not proof.get('trim_only')
+            and window.high <= previous+45 and window.low < previous-45 %}
+        {# Measured export even as production ramps up. Use the highest
+           possible output to avoid double-subtracting the same export. #}
+        {% set step = [0,window.high + meter.grid]|max %}
+      {% elif window.direction > 0 and window.low >= previous-45 and observed
+            and ((not proof.get('trim_only') and window.high > previous+45)
+              or (trim_only and window.drift and window.limits != window.baseline
+                  and window.count >= 4 and window.at-window.first >= 3.2)) %}
+        {# Never increase a still-rising command. Demand must cover the
+           lower output bound even at the smallest sustained import. #}
+        {% set step = [window.low + (window.plateau_floor if trim_only else window.floor),window.baseline[1]]|min %}
+      {% endif %}
+    {% endif %}
     {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',stable_zero=stable,
         stable_power=running and not trim_only,stable_trim=trim_only,house_ac_since=first if verified and matched else none,
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
-        tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at)) %}
+        tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at,house_step=step)) %}
   {% endif %}
 {%- endmacro %}
 
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
-{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false, trim_stalled=false, running_correction=false) -%}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false, trim_stalled=false, running_correction=false, house=false) -%}
   {% set previous_w = [0, -fb.previous] | max %}
   {% set hold = [previous_w, ceiling] | min %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
@@ -444,6 +505,7 @@
   {% set plateau = plateau or (running_correction and fb.previous <= -50 and grid|abs >= 100
       and fb.get('stable_power') is sameas true) %}
   {% set settled = ack and previous_settled and usable_ac and (meter_caught_up or plateau) %}
+  {% set step = fb.get('house_step') if house and ack and usable_ac and previous_w >= 50 and not settled else none %}
   {% if not fb.remote or (not ack and fb.now_s - fb.command_at >= 12) %}
     {% do returns(0) %}
   {% elif fb.previous > 0 %}
@@ -459,6 +521,10 @@
        The command-age bound also ends a stalled rise with fresh AC near zero;
        new AC polls must never restart the same command's observation window. #}
     {% do returns(0) %}
+  {% elif step is number and grid >= 500 and previous_settled and step > previous_w %}
+    {% do returns([ceiling,target,step,previous_w+grid]|min) %}
+  {% elif step is number and grid <= -500 and 0 <= step < previous_w %}
+    {% do returns([hold,step]|min) %}
   {% elif observe_rise and not previous_settled and ac < previous_w and fb.now_s - fb.command_at < 15
         and physical_grid is number and physical_grid >= -10 %}
     {# A later P1 telegram can already see a rise that an older AC poll missed.
@@ -751,7 +817,7 @@
     {% if feedback is not none and band != 'peak' %}
       {% set house_follow = band in ['high','economic_house'] %}
       {% set target = (discharge_request|as_function)(target, ceiling, grid_w + extra, ac_w, feedback,
-          observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10,
+          observe_rise=house_follow,physical_grid=grid_w,stop=house_follow and target < 10,house=house_follow,
           fast_follow=band=='economic_house',resume_house=band=='economic_house',
           trim_stalled=house_follow and not manual_discharge,running_correction=band in ['high','sale']) %}
     {% endif %}

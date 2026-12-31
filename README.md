@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.7.0b4**. [Bèta voor handmatige installatie](docs/releases/0.7.0b4.md)
+De huidige pakketversie is **0.7.0b5**. [Bèta voor handmatige installatie](docs/releases/0.7.0b5.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,15 +136,17 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b4](docs/releases/0.7.0b4.md#bijwerken-vanaf-0627).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b5](docs/releases/0.7.0b5.md#bijwerken).
 
-## Nieuw in 0.7.0b4 · De accu op 0 W houden
+## Nieuw in 0.7.0b5 · Laden na rust en korte verbruikspieken
 
-Een actieve opdracht van **0 W** houdt de accu onder externe sturing. Als de opdracht afloopt, kan de omvormer weer zelf gaan ontladen. Daarom vernieuwt de driver in **Automatisch** en **Stand-by** ook tijdens `checking`, `waiting` en `dc` zijn eigen bevestigde nulopdracht zodra de regeling opnieuw 0 W vraagt en alle controles slagen.
+De bediening kan **Wachten op omvormer** tonen als een tijdelijke laadopdracht een eigen 0 W-opdracht opvolgt. De oorspronkelijke eindtijd blijft gelden. Komt de omvormer op tijd online, dan controleert de regeling de laadvraag en de grenzen opnieuw. De diagnose bewaart nu ook de metingen rond een onderbreking.
 
-Elke opdracht geldt maximaal 21 seconden. Valt Home Assistant uit, dan stopt het vernieuwen. Of de omvormer bij deze sturing in slaap blijft, moet in de praktijk blijken.
+De nieuwe regeltemplate beoordeelt aanhoudende afname en teruglevering tijdens een vermogenswijziging eerder. **Werk bij gebruik van de losse regeling ook `custom_templates/vitapower_control.jinja` en `vitapower-pakket.json` bij.** De Marktplaats installeert die twee bestanden niet.
 
-[Voorwaarden en diagnose](docs/releases/0.7.0b4.md) · [Vorige bèta](docs/releases/0.7.0b3.md)
+De [waarschuwing voor de energiezuinige modus](docs/energiezuinige-modus.md) blijft gelden. Wekken op afstand is niet gegarandeerd.
+
+[Installatie, praktijkproef en diagnose](docs/releases/0.7.0b5.md) · [Vorige bèta](docs/releases/0.7.0b4.md)
 
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 
