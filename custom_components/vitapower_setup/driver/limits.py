@@ -43,7 +43,7 @@ BATTERY = {"battery": ("ac_power", 1), "soc": ("state_of_charge", 1),
 
 
 class IdleTransition(HomeAssistantError):
-    """Block a zero write during waiting, checking or DC. Never a dispatch permit."""
+    """Require proof of a still active, owned zero before any idle renewal."""
 
 
 class CeasePower(HomeAssistantError):
@@ -894,7 +894,7 @@ def permit(ctrl, power):
             require(grant is not None and grant == current, "power request superseded")
     b, inv = dev.battery, dev.inverter
     # Firmware may go from checking (7) to waiting (0) before DC (5).
-    # Only observe an idle zero. Nonzero requests still require online (1).
+    # Idle renewal needs both permits and an owned zero. Power still needs online (1).
     idle_transition = (power == 0 and mode in ("Automatisch", "Stand-by")
                        and type(inv.work_mode) is int and inv.work_mode in (0, 5, 7))
     require(type(b.module_count) is int and b.module_count * 4 == profile.kwh

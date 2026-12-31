@@ -1,4 +1,4 @@
-VitaPower NL 0.7.0b2 voor Home Assistant
+VitaPower NL 0.7.0b4 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -180,3 +180,13 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   voorwaarden als bij checking en dc vanzelf aflopen. De driver leest
   de registers zonder te verlengen of vroegtijdig STOP te schrijven.
   De bewaking van de looptijd, het eigendom en alle alarmen blijft actief.
+
+0.7.0b4 – nulopdracht vernieuwen tijdens de overgang naar rust
+- Bij een nieuwe aanvraag van 0 W in Automatisch of Stand-by kan de
+  driver ook tijdens checking (7), waiting (0) en dc (5) zijn eigen
+  actieve, bevestigde nulopdracht vernieuwen. Hij controleert het
+  eigendom, de meetwaarden, het AC-vermogen (−45 tot en met +45 W)
+  en de alarmen. Na het schrijven leest hij de opdracht terug.
+- Elke opdracht geldt maximaal 21 seconden. Zonder een nieuwe aanvraag
+  verlengt de bewaking niets. De grenzen en controles voor laden,
+  ontladen en vrijgeven blijven gelden.
