@@ -437,6 +437,11 @@ class Panel:
                 or self.value("automation.vp_regulate") != "on"
                 or self.value("automation.vp_control_watchdog") != "on"):
             raise ValueError("Regelvoorwaarden gewijzigd tijdens ontwaken")
+        # The locked pre-read can still find the inverter online and keep
+        # the original zero. Do not latch a release before the inactive bit
+        # is visible or the driver has confirmed the handoff.
+        if phase == "releasing" and v["healthy"] and not job.get("wake_phase"):
+            return None
         return phase
 
     def measure(self, now, v):

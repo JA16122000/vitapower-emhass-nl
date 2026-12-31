@@ -14,7 +14,7 @@ from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .panel import panel_state
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,ChargeHandover,IdleTransition,WakeRequired,WakeOnline,NomLimit,SaleHandover,observe_nom_match,permit,require
+from .limits import CeasePower,ChargeHandover,IdleTransition,WakeRequired,KeepZero,NomLimit,SaleHandover,observe_nom_match,permit,require
 
 
 def _number(value):
@@ -522,12 +522,16 @@ class ManagedBus(ReadOnlyBus):
                         try:
                             self.dispatch_trace.check(ctrl, "wake_check", ctrl.setpoint)
                             permit(ctrl, ctrl.setpoint)
-                        except WakeRequired:
-                            pass
+                        except WakeRequired as demand:
+                            if demand.peak == ():
+                                ctrl._idle_peak = None
+                                raise KeepZero("peak_ended") from None
+                            if demand.peak is not None and not ctrl._peak_persists(demand.peak):
+                                raise KeepZero("observe_peak") from None
                         else:
                             # It came online without STOP. Do not convert the
                             # deferred request into power on this read.
-                            raise WakeOnline("VitaPower: already online")
+                            raise KeepZero("online")
                     self.house_grant = None
                     if current[0]!=0:
                         self.dispatch_writes += 1
@@ -647,6 +651,16 @@ class ManagedBus(ReadOnlyBus):
                 self.submit_step = "match_ack"
                 if reply!=self.pending:
                     raise ModbusError('Dispatch readback mismatch')
+                # Solar-only jobs can start online and become idle much
+                # later. Prove overlap of two real, identical zero holds,
+                # including the time spent waiting for the new readback.
+                if refresh and refresh.charge_context:
+                    refresh.continuous_zero = (
+                        current[0] == 1 and current == self.owned
+                        and self.last_ack_command is refresh.previous
+                        and ctrl.device.dispatch_command is refresh.previous
+                        and self.last_seen is refresh.seen and refresh.previous.power == 0
+                        and command.power == 0 and 0 <= readback_done - refresh.seen[0] < refresh.previous.duration)
                 self.owned,self.pending=reply,None
                 self.submit_step = "publish_ack"
                 house = self._confirmed_house(mode, house, command, current, reply, pre_at, readback_done)
@@ -673,8 +687,8 @@ class ManagedBus(ReadOnlyBus):
                 outcome = "accepted"
             except BaseException as error:
                 self.house_grant = None
-                if isinstance(error, WakeOnline):
-                    outcome = "wake_online"
+                if isinstance(error, KeepZero):
+                    outcome = "wake_online" if str(error) == "online" else str(error)
                 elif isinstance(error, WakeRequired):
                     outcome = "wake_required"
                 elif isinstance(error, IdleTransition):

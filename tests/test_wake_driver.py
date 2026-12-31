@@ -94,6 +94,7 @@ class WakeDriverTests(unittest.IsolatedAsyncioTestCase):
             await f.ctrl.async_set_setpoint(direction * 400)
             await f.ctrl.async_set_mode("on")
             self.assertEqual((bus.last_ack_power, len(unit.writes)), (direction * 400, 4))
+            self.assertIsNone(f.ctrl._wake)
 
     async def test_alarm_or_changed_inputs_during_wake_do_not_rearm(self):
         for case in ("alarm", "stale", "limit", "timeout", "job", "disabled"):
@@ -299,3 +300,106 @@ class WakeDriverTests(unittest.IsolatedAsyncioTestCase):
             await f.ctrl.async_set_mode("on")
         self.assertEqual(len(unit.writes), 3)
         self.assertIsNone(bus.owned)
+
+    async def test_late_solar_start_after_online_hold_and_sleep(self):
+        for gap in (False, True):
+            f, unit, bus, wall, clock = await self.hold()
+            self.start(f, wall, "solar")
+            for step in range(6):
+                delay = 23 if gap and step == 2 else 9
+                wall.return_value += delay
+                clock.return_value += delay
+                f.status.last_reported = when(wall.return_value)
+                self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+                f.device.inverter.work_mode = 1 if step < 4 else 0
+                await f.ctrl.async_set_setpoint(0)
+            f.nom_sample(-1000)
+            self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+            if gap:
+                with self.assertRaises(Refused):
+                    await f.ctrl.async_set_setpoint(800)
+                self.assertIsNone(f.ctrl.charging_wake_id)
+            else:
+                await f.ctrl.async_set_setpoint(800)
+                self.assertEqual(f.ctrl.charging_wake_id, "private-test-job")
+
+    async def sleeping_peak(self):
+        f, unit, bus, wall, clock = await self.hold()
+        f.states["input_select.vp_mode"].state = "Automatisch"
+        panel = f.states["sensor.renamed"]
+        panel.state = "Automatisch"
+        panel.attributes.update(peak_allowed=True, peak_floor_pct=20, peak_resume_pct=21)
+        f.plan.attributes["slots"][0].update(forecast_net_w=359)
+        f.nom_sample(1104)
+        self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+        return f, unit, bus, wall, clock
+
+    async def test_sleeping_peak_only_releases_for_distinct_sustained_samples(self):
+        for sustained in (False, True):
+            f, unit, bus, wall, clock = await self.sleeping_peak()
+            before = bus.last_seen
+            for tick in range(3):
+                if tick:
+                    wall.return_value += 1
+                    clock.return_value += 1
+                    self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+                await f.ctrl.async_set_setpoint(-740)
+                self.assertEqual((f.ctrl.setpoint, f.ctrl.mode, bus.released), (0, "on", 0))
+                self.assertIs(bus.last_seen, before)
+                self.assertEqual(len(unit.writes), 2)
+            wall.return_value += 1
+            clock.return_value += 1
+            await f.ctrl.async_set_setpoint(-740)  # no new readings
+            self.assertEqual((len(unit.writes), bus.released), (2, 0))
+            if not sustained:
+                f.nom_sample(359)
+            self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+            await f.ctrl.async_set_setpoint(-740 if sustained else 0)
+            self.assertEqual((len(unit.writes), bus.released, f.ctrl.dispatch_failures),
+                             (3, int(sustained), 0))
+            self.assertEqual(unit.words[0], int(not sustained))
+            if sustained:
+                f.device.inverter.work_mode = 1
+                await f.ctrl._watchdog(None)
+                self.assertEqual(len(unit.writes), 3)
+                await f.ctrl.async_set_setpoint(-600)
+                await f.ctrl.async_set_mode("on")
+                self.assertEqual((bus.last_ack_power, len(unit.writes)), (-600, 4))
+
+    async def test_sleeping_peak_cannot_extend_zero_or_override_safety(self):
+        for case in ("alarm", "foreign", "over", "timeout", "bms", "skew"):
+            with self.subTest(case=case):
+                f, unit, bus, wall, clock = await self.sleeping_peak()
+                await f.ctrl.async_set_setpoint(-740)
+                if case == "timeout":
+                    clock.return_value += 22
+                    wall.return_value += 22
+                    await f.ctrl._watchdog(None)
+                else:
+                    if case == "alarm":
+                        unit.before_read = lambda: setattr(f.device.inverter, "fault", 1)
+                    if case == "foreign":
+                        unit.words[8] += 1
+                    if case == "over":
+                        f.nom_sample(485)
+                        self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+                    if case == "bms":
+                        f.battery.max_discharge_power = 600
+                    if case == "skew":
+                        f.states["sensor.vp_voltage"].attributes["source_reported_ts"] -= 1
+                    with self.assertRaises(Refused):
+                        await f.ctrl.async_set_setpoint(-740)
+                self.assertEqual(len(unit.writes), 2 if case == "foreign" else 3)
+                self.assertIsNone(bus.owned)
+
+    async def test_peak_disappears_during_locked_validation(self):
+        f, unit, bus, wall, clock = await self.sleeping_peak()
+        before = bus.last_seen
+        def drop():
+            f.nom_sample(359)
+            self.fixtures.fixture._fresh_house_sample(f, wall, clock)
+        unit.before_read = drop
+        await f.ctrl.async_set_setpoint(-740)
+        self.assertEqual(f.ctrl.recent_dispatch_events[-1]["kind"], "peak_ended")
+        self.assertEqual((f.ctrl.setpoint, bus.released, len(unit.writes)), (0, 0, 2))
+        self.assertIs(bus.last_seen, before)

@@ -211,10 +211,8 @@ class WakeRequest(unittest.IsolatedAsyncioTestCase):
         self.states["remote_active"] = "on"
         self.assertFalse((await self.tick())["active"])
 
-    async def test_active_job_and_embedded_bus_through_waiting_dc_checking_online(self):
+    async def _embedded_charge(self):
         # Drive the real panel and embedded writer against in-memory registers.
-        # In particular, status/energy changes must not revoke the request,
-        # and no timer may issue the not-yet-online command on its own.
         from test_idle_transition import IdleTransitionTests
         from test_public_limits import when
 
@@ -241,6 +239,44 @@ class WakeRequest(unittest.IsolatedAsyncioTestCase):
         selector = f.states["input_select.vp_mode"]
         selector.state, selector.last_changed = self.mode, when(self.t)
         self.assertEqual(f.plan.attributes["slots"][0]["power_w"], 0)
+        return sim, f, unit, bus, wall, clock, panel, key
+
+    async def test_online_during_pre_read_does_not_latch_a_release_that_never_happened(self):
+        sim, f, unit, bus, wall, clock, panel, key = await self._embedded_charge()
+        read = unit.read_holding_registers
+        deadline = self.p.job["until_ts"]
+        previous = bus.last_seen
+
+        async def during_pre_read(address, count):
+            self.assertEqual((address, count), (0x0880, 9))
+            self.assertEqual(f.ctrl.charging_wake_pending_id, key)
+            self.assertTrue(self.p.snapshot(self.t)["healthy"])
+            await self.p.tick(None)
+            f.device.inverter.work_mode = 1
+            return await read(address, count)
+
+        with patch.object(unit, "read_holding_registers", during_pre_read):
+            await f.ctrl.async_set_setpoint(3200)
+        self.assertIsNone(f.ctrl.charging_wake_pending_id)
+        self.assertIs(bus.last_seen, previous)
+        self.assertEqual((bus.released, bus.last_ack_power, len(unit.writes)), (0, 0, 2))
+        wall.return_value += 1
+        clock.return_value += 1
+        self.t, self.clock = wall.return_value, clock.return_value
+        sim.fixture._fresh_house_sample(f, wall, clock)
+        await self.p.tick(None)
+        self.assertTrue(panel.attributes["active"], panel.attributes.get("last_result"))
+        self.assertNotIn("wake_phase", panel.attributes)
+        self.assertEqual((self.mode, panel.attributes["id"], panel.attributes["until_ts"]),
+                         ("Laden", key, deadline))
+        self.assertEqual(len(unit.writes), 2)
+        await f.ctrl.async_set_setpoint(3000)
+        self.assertEqual((bus.released, bus.last_ack_power, len(unit.writes)), (0, 3000, 3))
+
+    async def test_active_job_and_embedded_bus_through_waiting_dc_checking_online(self):
+        # Status/energy changes must not revoke the request, and no timer
+        # may issue the not-yet-online command on its own.
+        sim, f, unit, bus, wall, clock, panel, key = await self._embedded_charge()
         read = unit.read_holding_registers
 
         async def during_release(address, count):

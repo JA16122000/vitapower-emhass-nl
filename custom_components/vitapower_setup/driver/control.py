@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
-from .limits import ChargeRestriction, IdleTransition, WakeRequired, WakeOnline, require
+from .limits import ChargeRestriction, IdleTransition, WakeRequired, KeepZero, require
 from .vendor.protocol import DispatchCommand, VitaPower
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS
 
@@ -41,6 +41,7 @@ class _IdleRefresh:
     first_idle: bool
     renewed_mode: int | None = None
     charge_context: tuple | None = None
+    continuous_zero: bool = False
 
 
 @dataclass
@@ -130,6 +131,7 @@ class VitaPowerController:
         self._idle_followup = None
         self._idle_refresh = None
         self._charge_hold = None
+        self._idle_peak = None
         self._wake = None
         self.charging_wake_failed_id = None
         self._epoch = 0
@@ -159,6 +161,7 @@ class VitaPowerController:
     def _clear(self, *, keep_wake=False) -> None:
         """Invalidate queued service calls as well as the last power request."""
         self._charge_hold = None
+        self._idle_peak = None
         if not keep_wake:
             self._cancel_wake()
         self._epoch += 1
@@ -302,6 +305,21 @@ class VitaPowerController:
                 require(w.context == self._request_context(), "wake revoked")
             require(0 <= monotonic() - w.since < 20, "wake expired")
 
+    def _peak_persists(self, sample):
+        """Only locked observations of the same live zero can justify a release."""
+        end, forecast, p1, ac = sample
+        key = (self._grant_context, end, forecast, self.device.modbus_unit.last_seen[0])
+        now = monotonic()
+        old = self._idle_peak
+        if (old is None or old[0] != key or not 0 <= now - old[4] <= 2.5
+                or not 0 <= p1 - old[5] <= 2.5 or not 0 <= ac - old[6] <= 2.5):
+            self._idle_peak = (key, now, p1, ac, now, p1, ac)
+            return False
+        if p1 == old[5] or ac == old[6]:
+            return False
+        self._idle_peak = (*old[:4], now, p1, ac)
+        return min(now - old[1], p1 - old[2], ac - old[3]) >= 2.5
+
     async def _await_online(self, requested, started, epoch):
         """A verified end of a zero hold is not an ACK of the requested power.
 
@@ -332,9 +350,9 @@ class VitaPowerController:
             self._wake = wake
             try:
                 await self._release(for_wake=True)
-            except WakeOnline:
-                # The pre-read still proves our original zero and the inverter
-                # is already online. Do not release, write, or extend the hold.
+            except KeepZero as decision:
+                # Already online, or an unconfirmed peak. Do not release,
+                # write, or extend the hold. The request itself is discarded.
                 self._check_ready(epoch)
                 bus.check_wake_zero(self)
                 self._wake = None
@@ -342,7 +360,7 @@ class VitaPowerController:
                 self._grant_context = None
                 self._expires = min(self._expires, bus.last_seen[0] +
                                     bus.last_ack_command.duration + WRITE_TIMEOUT + 1)
-                self._record_event("wake", "wake", "wake_check", "online", requested, started)
+                self._record_event("wake", "wake", "wake_check", str(decision), requested, started)
                 return
             self._check_ready(epoch)
             require(self._wake is wake and wake.context == self._request_context()
@@ -486,6 +504,8 @@ class VitaPowerController:
         epoch = self._epoch
         started = monotonic()
         requested = 0 if self.mode == MODE_OFF else self.setpoint
+        if requested >= 0:
+            self._idle_peak = None
         bus = self.device.modbus_unit
         stage = "identity"
         substage = "identity_wait"
@@ -557,8 +577,12 @@ class VitaPowerController:
                         if mode and mode.state in ("Stand-by", "Automatisch", "Laden"):
                             refresh = _IdleRefresh(command, bus.last_ack_command, bus.last_seen,
                                                    (mode.state, mode.last_changed), first_idle)
-                            if first_idle and mode.state == "Laden":
-                                refresh.charge_context = self._request_context()
+                            if mode.state == "Laden":
+                                context = self._request_context()
+                                intent = context[3][2]
+                                if (intent and intent[0] is True and intent[4] == "charge"
+                                        and type(intent[2]) in (float, int)):
+                                    refresh.charge_context = context
                     if first_idle and refresh is None:
                         raise IdleTransition("VitaPower: idle transition")
                     self._idle_refresh = refresh
@@ -569,7 +593,7 @@ class VitaPowerController:
                         self._charge_owned = None
                         self._sale_owned = None
                     previous_hold, self._charge_hold = self._charge_hold, None
-                    if (refresh and refresh.charge_context and refresh.renewed_mode is not None
+                    if (refresh and refresh.charge_context and refresh.continuous_zero
                             and epoch == self._epoch and refresh.charge_context == self._request_context()):
                         context = refresh.charge_context
                         if (0 <= time() - context[3][2][2] <= 15
@@ -581,6 +605,10 @@ class VitaPowerController:
                             require(self._wake.context == self._grant_context, "wake revoked")
                             self._wake.ack = monotonic()
                             self._record_event("wake", stage, "readback", "ack", power, started)
+                            if self._wake.job is None:
+                                # Automatic demand has no panel waiting for an
+                                # ACK. Its next peak needs an independent run.
+                                self._wake = None
                         else:
                             self._cancel_wake()
                     if refresh is not None and refresh.renewed_mode is not None:

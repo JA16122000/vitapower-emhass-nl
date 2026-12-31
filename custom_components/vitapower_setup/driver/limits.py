@@ -48,10 +48,11 @@ class IdleTransition(HomeAssistantError):
 
 class WakeRequired(HomeAssistantError):
     """Power is forbidden. A qualified demand may end our own idle hold."""
+    peak = None
 
 
-class WakeOnline(HomeAssistantError):
-    """Inverter came online before releasing an owned, still valid hold."""
+class KeepZero(HomeAssistantError):
+    """No release needed after checking the original hold under the lock."""
 
 
 class CeasePower(HomeAssistantError):
@@ -917,8 +918,12 @@ def permit(ctrl, power):
     if dormant and not power and mode == "Laden":
         _operation(h, wizard, timestamp(session), mode)
     idle_transition = dormant and not power and mode in ("Stand-by", "Automatisch", "Laden")
+    peak = (dormant and power < 0 and mode == "Automatisch" and not op.get("active")
+            and row and row.get("lookahead") is True and row["power_w"] == 0
+            and finite(row.get("forecast_net_w")) and op.get("peak_allowed") is True
+            and not recheck_house)
     wake_demand = dormant and power and (
-        (mode == "Laden" and power > 0 and op.get("active"))
+        peak or (mode == "Laden" and power > 0 and op.get("active"))
         or (mode == "Automatisch" and not op.get("active") and row
             and row.get("lookahead") is True and row["power_w"] * power > 0
             and not recheck_charge and not recheck_house))
@@ -1031,5 +1036,20 @@ def permit(ctrl, power):
             return SaleHandover(power, low)
     if wake_demand:
         # This branch never returns permission, even at the second check.
-        raise WakeRequired("VitaPower: inverter not online")
+        demand = WakeRequired("VitaPower: inverter not online")
+        if peak:
+            forecast = row["forecast_net_w"]
+            require(not _automatic_sale(h, row, low, b.soc), "inverter not online")
+            at = float(state(h, "sensor.vp_grid_power").attributes["source_reported_ts"])
+            ac_at = rd.data.captured_s["inverter"]
+            require(0 <= time() - at <= 2.5 and 0 <= monotonic() - ac_at <= 2.5,
+                    "incomplete or old readings")
+            if base - forecast >= 500 and -power <= min(base, base - forecast):
+                demand.peak = (row["end"], forecast, at, ac_at)
+            else:
+                # A real peak can disappear during the locked pre-read.
+                # Never grant the stale wattage or release a verified zero.
+                require(getattr(ctrl, "_wake", None) is not None, "inverter not online")
+                demand.peak = ()
+        raise demand
     return floor(high*2.5)/2.5 if power > 0 else ceil(low*2.5)/2.5
