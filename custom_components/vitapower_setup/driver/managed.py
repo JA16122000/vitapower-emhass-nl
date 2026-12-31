@@ -52,6 +52,99 @@ class DispatchTrace:
         self._steps = deque(maxlen=9)
         self._incidents = deque(maxlen=12)
         self._window_at = None
+        # Keep transitions independently of successful five-second renewals.
+        self._changes = deque(maxlen=24)
+        self._watch = None
+        self._last_ac = None
+
+    def finish(self, result):
+        if self._watch is not None:
+            self._changes[-1]["result"] = result
+            self._watch = None
+
+    def _power_change(self, ctrl, row, now, wall, wait, ack, duration, check):
+        """Observe a matched FC16/FC03 exchange. No HA queue or device clock inferred."""
+        if row["outcome"] != "accepted":
+            if row["outcome"] in ("released", "already_inactive"):
+                self.finish("released")
+            elif row["write_attempted"] or row["outcome"] == "failed":
+                self.finish("unconfirmed")
+            return
+        if not row.get("pre_active"):
+            self.finish("inactive")
+        elif row["previous_w"] == row["requested_w"]:
+            return  # A renewal is neither a new response nor a new baseline.
+        self.finish("superseded")
+        if not (_number(ack) is not None and _number(wait) is not None and 0 < wait <= ack <= now
+                and row.get("post_active") and row["requested_w"] == row.get("post_w")):
+            return
+        entry = {key: row[key] for key in (
+            "previous_w", "requested_w", "pre_active", "pre_at", "bus_wait_ms",
+            "pre_read_ms", "checks_ms", "write_ms", "readback_ms")}
+        entry.update(request_source=None, request_at=None, controller_wait_ms=None,
+                     before_bus_ms=None, request_to_ack_ms=None, ack_at=_stamp(wall-(now-ack)),
+                     first_ac=None, reaction=None, target=None, result="observing")
+        timing = getattr(ctrl, "_trace_request", None)
+        if timing is not None:
+            source, start, entered = timing
+            if (source in ("select", "number") and _number(start) is not None
+                    and _number(entered) is not None and 0 < start <= entered <= wait):
+                entry.update(request_source=source, request_at=_stamp(wall-(now-start)),
+                             controller_wait_ms=round(1000*(entered-start), 1),
+                             before_bus_ms=round(1000*(wait-entered), 1),
+                             request_to_ack_ms=round(1000*(ack-start), 1))
+        # Snapshot taken at the second safety check, just after the pre-read.
+        check = check or {}
+        for key in ("grid_power_age_ms", "voltage_age_ms", "grid_current_age_ms"):
+            age = _number(check.get(key))
+            entry[key] = age if age is not None and 0 <= age <= 5000 else None
+        entry["grid_power"] = (_number(check.get("grid_power"))
+                               if entry["grid_power_age_ms"] is not None else None)
+        # AC and command use opposite sign conventions. Use only a receipt
+        # before ACK as the baseline, never an old coordinator cache.
+        stamp, ac = self._last_ac or (None, None)
+        age = ack-stamp if stamp is not None and 0 <= ack-stamp <= 2.5 else None
+        entry["before_ac_age_ms"] = round(1000*age, 1) if age is not None else None
+        entry["before_ac_w"] = ac if age is not None else None
+        self._changes.append(entry)
+        self._watch = (ack, ack+duration, wall-(now-ack))
+
+    def observe_ac(self, stamp, watts):
+        """Follow distinct inverter receipts, including unchanged W. Never time the source."""
+        now = monotonic()
+        if (_number(stamp) is None or not 0 < stamp <= now or now-stamp > 2.5
+                or _number(watts) is None or abs(watts) > 4500):
+            self._last_ac = None
+            self.finish("invalid_ac")
+            return
+        previous = self._last_ac
+        if previous is not None and stamp <= previous[0]:
+            return
+        self._last_ac = (stamp, watts)
+        if self._watch is None:
+            return
+        ack, deadline, ack_wall = self._watch
+        if stamp <= ack:
+            return
+        if stamp >= deadline:
+            self.finish("observation_ended")
+            return
+        if stamp-max(ack, previous[0] if previous else ack) > 3:
+            self.finish("measurement_gap")
+            return
+        row = self._changes[-1]
+        sample = dict(at=_stamp(ack_wall+(stamp-ack)), after_ack_ms=round(1000*(stamp-ack), 1), ac_w=watts)
+        if row["first_ac"] is None:
+            row["first_ac"] = sample
+        base, goal = row["before_ac_w"], -row["requested_w"]
+        # Movement toward the requested AC power is evidence, not proof of causality.
+        already = base is not None and abs(base-goal) <= 45
+        if (base is not None and not already and row["reaction"] is None and abs(watts-base) >= 45
+                and (watts-base)*(goal-base) > 0):
+            row["reaction"] = sample
+        if abs(watts-goal) <= 45:
+            row["target"] = sample
+            self.finish("in_band_before_ack" if already else "target_seen")
 
     def _step(self, row, trigger=False):
         now = monotonic()
@@ -109,11 +202,13 @@ class DispatchTrace:
                         number = _number(round(1000 * (wall - number), 1))
                     row[key + suffix] = number
             self._step(row)
+            return row
         except Exception:
             self.counters["observer_errors"] += 1
 
     def diagnostics(self):
         return {"recent": [r.copy() for r in self.recent],
+                "power_changes": deepcopy(list(self._changes)),
                 "anomalies": [r.copy() for r in self.anomalies],
                 "incident_windows": deepcopy(list(self._incidents)),
                 "charge_dip_windows": [self._window_summary(w) for w in self._dip_windows],
@@ -195,7 +290,7 @@ class DispatchTrace:
 
     def capture(self, ctrl, previous, command, start, before, pre_at, pre_clock,
                 after, wrote, outcome, stage, *, wait_started=None, write_started=None,
-                readback_started=None, readback_done=None):
+                readback_started=None, readback_done=None, permit_sample=None):
         """A lost grant is observed only at pre-read. Its end time and cause are unknown."""
         now = monotonic()
         elapsed = pre_clock - self._ack_at if pre_clock is not None and self._ack_at is not None else None
@@ -266,6 +361,12 @@ class DispatchTrace:
                 advice = "check_inactive"
         row["renewal_shadow"] = advice
         self.recent.append(row)
+        try:
+            self._power_change(ctrl, row, now, wall, wait_started, readback_done,
+                               command.duration if valid else None, permit_sample)
+        except Exception:
+            self.finish("observer_error")
+            self.counters["observer_errors"] += 1
         self._step(dict(event="transport", **row), inactive or outcome == "released")
         self.counters["observed"] += 1
         if same:
@@ -352,6 +453,15 @@ class ManagedBus(ReadOnlyBus):
     def report(self, report, previous, identity_at):
         """Follow every AC poll during NOM, including ramps, without extra reads."""
         snapshot = super().report(report, previous, identity_at)
+        try:
+            if "inverter" in snapshot.failed:
+                self.dispatch_trace.observe_ac(None, None)
+            elif self.controller is not None and "inverter" in snapshot.updated:
+                self.dispatch_trace.observe_ac(snapshot.captured_s.get("inverter"),
+                                               self.controller.device.inverter.ac_power)
+        except Exception:
+            self.dispatch_trace.finish("observer_error")
+            self.dispatch_trace.counters["observer_errors"] += 1
         if self.nom_mode_since is not None and self.nom_return_at is None:
             if "inverter" in snapshot.failed:
                 self.nom_match_at = self.nom_last_ac = None
@@ -397,6 +507,7 @@ class ManagedBus(ReadOnlyBus):
             extra.configure(False)
 
     def close(self):
+        self.dispatch_trace.finish("closed")
         self.extra_registers.configure(False)
         super().close()
 
@@ -477,6 +588,7 @@ class ManagedBus(ReadOnlyBus):
             require(self._idle_ack(ctrl) == ack and mode and mode.state in ("Automatisch", "Stand-by", "Laden")
                     and abs(ctrl.device.inverter.ac_power) <= 45, "idle AC outside range")
             if not current[0]:
+                self.dispatch_trace.finish("inactive")
                 self._forget_inactive()
                 ctrl.device.dispatch_command = None
                 self.publish(current)
@@ -497,6 +609,7 @@ class ManagedBus(ReadOnlyBus):
             start=monotonic()
             previous = self.last_ack_command
             current = reply = pre_at = pre_clock = None
+            permit_sample = None
             write_started = readback_started = readback_done = None
             writes = self.dispatch_writes
             outcome = "failed"
@@ -571,7 +684,7 @@ class ManagedBus(ReadOnlyBus):
                 refresh = ctrl._idle_refresh
                 idle_mode = None
                 try:
-                    self.dispatch_trace.check(ctrl, "second_permit", -command.power)
+                    permit_sample = self.dispatch_trace.check(ctrl, "second_permit", -command.power)
                     target = permit(ctrl,-command.power)
                 except IdleTransition:
                     if refresh is None or not current[0]:
@@ -704,6 +817,7 @@ class ManagedBus(ReadOnlyBus):
                                                 pre_at, pre_clock, reply,
                                                 self.dispatch_writes != writes,
                                                 outcome, self.submit_step,
+                                                permit_sample=permit_sample,
                                                 wait_started=wait_started, write_started=write_started,
                                                 readback_started=readback_started, readback_done=readback_done)
                 except Exception:

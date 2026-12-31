@@ -374,6 +374,8 @@ script:
     fields:
       force_release:
         description: Een door deze regeling beheerde opdracht teruggeven
+      peak_end_at:
+        description: Alleen naar 0 W op basis van deze ontvangst van de piekmeting
     sequence:
       - variables:
           hw: !include ../vitapower/hardware.yaml
@@ -400,6 +402,16 @@ script:
           physical: >-
             {% from 'vitapower_control.jinja' import flag %}
             {{ (flag|as_function)(hw.remote_active,16,now_s) }}
+      # De extra beoordeling mag na wachtrijvertraging geen andere opdracht
+      # overnemen of verlengen. De gewone regeltik behandelt elke andere uitkomst.
+      - condition: template
+        value_template: >-
+          {% if peak_end_at is not defined %}true{% else %}
+            {% from 'vitapower_control.jinja' import peak_end_current %}
+            {{ mode == 'Automatisch' and enabled and owned and physical == 'on'
+               and native == hw.remote_option and desired is number and desired == 0
+               and (peak_end_current|as_function)(hw,peak_end_at,now_s) }}
+          {% endif %}
       - if:
           - condition: template
             value_template: '{{ desired is not number }}'
@@ -457,9 +469,11 @@ script:
             target: {entity_id: input_boolean.vp_remote_owned}
       - condition: template
         value_template: >-
-          {% from 'vitapower_control.jinja' import permitted %}
+          {% from 'vitapower_control.jinja' import permitted, peak_end_current %}
+          {% set t = as_timestamp(now()) %}
           {{ (owned or is_state(hw.writer_select,hw.release_option))
-             and (permitted|as_function)(hw,now_s,mode,plan_id,desired,as_timestamp(now()),intent=intent) }}
+             and (peak_end_at is not defined or (peak_end_current|as_function)(hw,peak_end_at,t))
+             and (permitted|as_function)(hw,now_s,mode,plan_id,desired,t,intent=intent) }}
       - if:
           - condition: template
             value_template: >-
@@ -479,7 +493,8 @@ script:
             data: {timestamp: '{{ now_s }}'}
       - condition: template
         value_template: >-
-          {{ not is_state(hw.writer_select,hw.remote_option) and states(hw.writer_number)|float(99999) == desired }}
+          {{ peak_end_at is not defined and not is_state(hw.writer_select,hw.remote_option)
+             and states(hw.writer_number)|float(99999) == desired }}
       - condition: template
         value_template: >-
           {% from 'vitapower_control.jinja' import permitted %}
@@ -604,6 +619,13 @@ automation:
         entity_id: sensor.vp_grid_current
         id: load_step
         to:
+      # Eén herberekening zodra de bestaande waarnemer twee onafhankelijke
+      # meetsets heeft bevestigd. Het script bepaalt de actuele opdracht.
+      - trigger: template
+        id: peak_end
+        value_template: >-
+          {% set proof = state_attr('sensor.vp_power_tracking','proof') %}
+          {{ proof is mapping and proof.get('peak_end') is mapping and proof.peak_end.ready is sameas true }}
       - trigger: state
         entity_id: sensor.vp_soc
         attribute: regulation_frame
@@ -650,6 +672,12 @@ automation:
             {{ fast and trigger.to_state is not none and not trigger.to_state.attributes.get('restored',false)
                and states('sensor.vp_p1_status') == 'ok'
                and (frame_ready|as_function)(trigger.to_state.attributes.get('regulation_frame'),as_timestamp(now())) }}
+          {% elif tick == 'peak_end' %}
+            {% set proof = state_attr('sensor.vp_power_tracking','proof') %}
+            {{ selected == 'Automatisch' and row is mapping and row.power_w == 0
+               and states('sensor.vp_p1_status') == 'ok' and states('input_boolean.vp_remote_owned') == 'on'
+               and states('binary_sensor.vp_huispiek') == 'on'
+               and proof is mapping and proof.get('peak_end') is mapping and proof.peak_end.ready is sameas true }}
           {% elif tick == 'new_plan' %}
             {{ selected in ['Automatisch','Verkopen'] }}
           {% elif tick == 'new_command' %}
@@ -664,6 +692,11 @@ automation:
           {% endif %}
     actions:
       - action: script.vp_apply_control
+        data: >-
+          {% if trigger is defined and trigger.id|default('') == 'peak_end' %}
+            {{ dict(peak_end_at=as_timestamp(trigger.to_state.last_updated,0)
+                 if trigger.to_state is defined and trigger.to_state is not none else 0) }}
+          {% else %}{{ {} }}{% endif %}
 
   - id: vp_bundle_control_watchdog
     alias: VP control watchdog
