@@ -345,6 +345,47 @@
   {% endif %}
 {%- endmacro %}
 
+{# One profile table for physical control and the peak observer. Only
+   current() may explicitly opt into a profile-less nonphysical preview. #}
+{% macro profile_ceiling(profile, returns) -%}
+  {% set base = profile.split('@')[0] if profile is string else none %}
+  {% if base in ['plug_4','plug_8','plug_12','plug_16'] %}
+    {% do returns(800) %}
+  {% elif base == 'fixed_4' %}
+    {% do returns(2000) %}
+  {% elif base in ['fixed_8','fixed_12','fixed_16'] %}
+    {% do returns(3680) %}
+  {% else %}
+    {% do returns(none) %}
+  {% endif %}
+{%- endmacro %}
+
+{# The optional sensors are *additional*, independent AC ceilings. As in
+   driver/limits.py, no mapping means the profile applies. A configured
+   sensor must report valid watts, including a binding zero. Never obtain
+   these inputs from the driver's derived display sensors. Keep BMS and AC
+   separate: a BMS change is immaterial only above the full independent
+   ceiling, even when the current user setting is lower. #}
+{% macro power_limits(hw, now_s, profile_limit, returns) -%}
+  {% set get = sample|as_function %}
+  {% set out = namespace(ok=profile_limit is number, effective=[], free=[]) %}
+  {% for side in ['charge','discharge'] %}
+    {% set dc = get(hw[side ~ '_limit'],'W',20,now_s,false) %}
+    {% set id = hw.get(side ~ '_ac_limit') %}
+    {% set extra = get(id,'W',16,now_s,false) if id is string and id else none %}
+    {% if not out.ok or dc is none or not 0 <= dc.value <= 50000
+          or (id is not none and (extra is none or not 0 <= extra.value <= 50000)) %}
+      {% set out.ok = false %}
+    {% else %}
+      {% set cap = [profile_limit,extra.value]|min if extra is not none else profile_limit %}
+      {% set out.effective = out.effective + [[dc.value,cap]|min] %}
+      {% set out.free = out.free + [cap if 0 < cap <= dc.value else none] %}
+    {% endif %}
+  {% endfor %}
+  {% do returns(dict(charge=out.effective[0],discharge=out.effective[1],free=out.free)
+                if out.ok else none) %}
+{%- endmacro %}
+
 {# Only bridge the normal 15 s response window for a nonzero command already
    followed by the inverter. Keep all five source clocks: a busy AC channel
    must not disguise a gap on P1 or vice versa. No new sampling or writes. #}
@@ -465,23 +506,16 @@
             and not house and op.get('active') is sameas false and op.get('kind') != 'sell'
             and op.get('peak_allowed') is sameas true
             and states('input_select.vp_strategy') == 'Vooruit plannen' %}
-        {# Raw pack ratings can move with voltage. Compare the effective
-           ceilings on both sides of the change. All ordinary cap tests
-           and the trim-only restriction outside this peak remain intact. #}
-        {% set caps = namespace(values=[],free=true) %}
-        {% for dc,applied in [(hw.charge_limit,hw.get('charge_ac_limit')),(hw.discharge_limit,hw.get('discharge_ac_limit'))] %}
-          {% set rating = (sample|as_function)(dc,'W',20,now_s,false) %}
-          {% set limit = (sample|as_function)(applied,'W',16,now_s,false) if applied else none %}
-          {% set free = rating is mapping and limit is mapping and 0 < limit.value <= 3680
-               and limit.value <= rating.value <= 50000 %}
-          {% set caps.free = caps.free and free %}
-          {% set caps.values = caps.values + [limit.value if free else none] %}
-        {% endfor %}
-        {% set proof = dict(proof,peak_caps=caps.values) %}
-        {% if not run.trim_only or (run.ok and caps.free and old.get('peak_caps') == caps.values
-              and -watts <= caps.values[1]) %}
-          {% set ending = (peak_end_evidence|as_function)(now_s,proof.since,old if run.ok else none,event,meter,ac,ack,-watts,plan_at) %}
-          {% if ending is mapping %}{% set proof = dict(proof,peak_end=ending) %}{% endif %}
+        {% set profile = hw.get('installation_profile') %}
+        {% set limits = (power_limits|as_function)(hw,now_s,(profile_ceiling|as_function)(profile)) %}
+        {% if limits is mapping and limits.charge > 0 and -watts <= limits.discharge %}
+          {% set sources = [profile,hw.get('charge_ac_limit'),hw.get('discharge_ac_limit')] %}
+          {% set proof = dict(proof,peak_caps=limits.free,peak_sources=sources) %}
+          {% set same = run.ok and old.get('peak_sources') == sources and old.get('peak_caps') == limits.free %}
+          {% if not run.trim_only or (same and none not in limits.free) %}
+            {% set ending = (peak_end_evidence|as_function)(now_s,proof.since,old if same else none,event,meter,ac,ack,-watts,plan_at) %}
+            {% if ending is mapping %}{% set proof = dict(proof,peak_end=ending) %}{% endif %}
+          {% endif %}
         {% endif %}
       {% endif %}
       {% do returns(proof) %}
@@ -1188,20 +1222,8 @@
 {%- endmacro %}
 
 {% macro current(hw, now_s, returns, physical=false, check_wait=false) -%}
-  {# These are limits on both directions for one confirmed inverter on one measured phase. #}
   {% set profile = hw.get('installation_profile') %}
-  {% set base = profile.split('@')[0] if profile is string else none %}
-  {% if base in ['plug_4','plug_8','plug_12','plug_16'] %}
-    {% set limit = 800 %}
-  {% elif base == 'fixed_4' %}
-    {% set limit = 2000 %}
-  {% elif base in ['fixed_8','fixed_12','fixed_16'] %}
-    {% set limit = 3680 %}
-  {% elif not physical and profile is none %}
-    {% set limit = 3680 %}
-  {% else %}
-    {% set limit = none %}
-  {% endif %}
+  {% set limit = 3680 if not physical and profile is none else (profile_ceiling|as_function)(profile) %}
   {% if limit is none or (physical and not (profile_confirmed|as_function)(profile,now_s))
                       or (physical and states('input_select.vp_mode') in ['Automatisch','Verkopen']
                           and state_attr('sensor.vp_plan','installation_profile') != profile) %}
@@ -1363,13 +1385,13 @@
    The rolling one-second tick and a new plan both re-evaluate from scratch.
    This is called only after the normal physical gates, on the same valid
    quarter, with a matching direct transition and an owned command. #}
-{% macro wait_house_plan(hw, now_s, op, fb, meter, ac, soc, caps, profile_limit,
+{% macro wait_house_plan(hw, now_s, op, fb, meter, ac, soc, soc_floor, discharge_cap,
                          branch, main, discharge, inverter_v, returns) -%}
   {% set edge = op.get('house_transition') %}
   {% set manual = edge is mapping and edge.get('from_mode') == 'Ontladen' %}
   {% set change = edge.get('to_ts') if manual else op.get('return_to_auto_ts') %}
   {% set old = (plan_row|as_function)(now_s) %}
-  {% set minimum = ([10,caps[4],op.minimum_pct]|max * 2.5)|round(0,'ceil') / 2.5 %}
+  {% set minimum = ([10,soc_floor,op.minimum_pct]|max * 2.5)|round(0,'ceil') / 2.5 %}
   {% set app = states['input_number.vp_app_discharge_limit_w'] %}
   {% set limit = app.state|float(-1) if app is not none and not app.attributes.get('restored',false) else -1 %}
   {% if change is not number or not 0 <= now_s-change < 1.5 or now_s//900 != change//900
@@ -1386,7 +1408,7 @@
        the tolerance to a hardware, app, group or phase limit. #}
     {% set house = meter.grid+ac %}
     {% set budget = (phase_budget|as_function)(meter.grid,meter.volts,meter.amps,main) %}
-    {% set ceiling = [profile_limit,caps[2],caps[3],discharge,[16,branch]|min * [meter.volts,inverter_v]|min,
+    {% set ceiling = [discharge_cap,discharge,[16,branch]|min * [meter.volts,inverter_v]|min,
                        budget+house,limit if limit > 0 else 3680,-state_attr(hw.writer_number,'min')|float(0)]|min %}
     {% do returns(budget > 0 and ceiling >= -fb.previous and house >= 50
             and house >= -fb.previous - (25 if manual else 0)) %}
@@ -1418,16 +1440,11 @@
   {% set meter = (p1|as_function)(hw, now_s) %}
   {% set start = (session_start|as_function)(now_s) if physical else 0 %}
   {% set get = sample|as_function %}
-  {% set val = namespace(caps=[], healthy=true) %}
-  {% for key,age,unit,lo,hi in [('charge_limit',20,'W',0,50000),
-      ('charge_ac_limit',16,'W',0,50000),('discharge_limit',20,'W',0,50000),
-      ('discharge_ac_limit',16,'W',0,50000),('soc_min',360,'%',0,100),('soc_max',360,'%',0,100)] %}
-    {% set optional = key in ['charge_ac_limit','discharge_ac_limit'] and not hw.get(key) %}
-    {% set item = get(hw[key],unit,age,now_s,false) if not optional else none %}
-    {% if optional %}{% set val.caps=val.caps+[3680] %}
-    {% elif item is none or not lo <= item.value <= hi %}{% set val.healthy=false %}
-    {% else %}{% set val.caps=val.caps+[item.value] %}{% endif %}
-  {% endfor %}
+  {% set limits = (power_limits|as_function)(hw,now_s,profile_limit) %}
+  {% set low = get(hw.soc_min,'%',360,now_s,false) %}
+  {% set high = get(hw.soc_max,'%',360,now_s,false) %}
+  {% set val = namespace(healthy=limits is mapping and low is mapping and high is mapping
+                         and 0 <= low.value < high.value <= 100) %}
   {% set binary = flag|as_function %}
   {% for key in ['battery_fault','battery_warning','inverter_fault','system_fault'] %}
     {% if binary(hw[key],20,now_s) != 'off' or as_timestamp(states[hw[key]].last_reported,0) < start %}
@@ -1537,14 +1554,14 @@
         or requested.attributes.get('min')|float(0) >= 0 or requested.attributes.get('max')|float(0) <= 0
         or requested.attributes.get('step')|float(0) not in [1,10]
         or requested.state|float|abs > 3680 or ack.value|abs > 3680 or ac.value|abs > 4500
-        or not 0 <= soc.value <= 100 or not 0 <= val.caps[4] < val.caps[5] <= 100
+        or not 0 <= soc.value <= 100
         or charge <= 0 or discharge <= 0 or branch <= 0 or main <= 0.5 %}
     {% do returns(none) %}
   {% elif stopping and manual_return %}
     {# No right to send even a zero on a stale plan after manual discharge.
        Veto the write while safe, otherwise preserve the normal release. #}
-    {% if (wait_house_plan|as_function)(hw,now_s,op,fb,meter,ac.value,soc.value,val.caps,
-            profile_limit,branch,main,discharge,inverter_v.value) %}
+    {% if (wait_house_plan|as_function)(hw,now_s,op,fb,meter,ac.value,soc.value,low.value,
+            limits.discharge,branch,main,discharge,inverter_v.value) %}
       {% do returns('wacht_op_huisplan' if check_wait else 0) %}
     {% else %}
       {% do returns(none) %}
@@ -1555,26 +1572,26 @@
        The previous plan's normal 60-second bridge is not charging permission. #}
     {% do returns(0) %}
   {% elif stopping and check_wait and op.get('nom_return_from_ts') is number
-        and (wait_house_plan|as_function)(hw,now_s,op,fb,meter,ac.value,soc.value,val.caps,
-            profile_limit,branch,main,discharge,inverter_v.value) %}
+        and (wait_house_plan|as_function)(hw,now_s,op,fb,meter,ac.value,soc.value,low.value,
+            limits.discharge,branch,main,discharge,inverter_v.value) %}
     {# A non-numeric veto is visible ONLY to permitted() and the diagnostic
        observer. The writer still sees the normal zero, never a release. #}
     {% do returns('wacht_op_huisplan') %}
   {% elif stopping or (timed and (op.until_ts - now_s <= 5 or mode != ('Laden' if op.kind == 'charge' else 'Verkopen')))
-        or (timed and 'stop_pct' in op and (soc.value >= op.stop_pct or val.caps[5] < op.target_pct))
+        or (timed and 'stop_pct' in op and (soc.value >= op.stop_pct or high.value < op.target_pct))
         or (op and not timed and mode == 'Laden') %}
     {# No transient full-power request during start, stop or mode changes.
        The last seconds are reserved for the write timeout and short lease. #}
     {% do returns(0) %}
   {% else %}
-    {% set charge_cap=[profile_limit,val.caps[0],val.caps[1],requested.attributes.get('max',0)|float(0)]|min %}
-    {% set discharge_cap=[profile_limit,val.caps[2],val.caps[3],discharge,-requested.attributes.get('min',0)|float(0)]|min %}
+    {% set charge_cap=[limits.charge,requested.attributes.get('max',0)|float(0)]|min %}
+    {% set discharge_cap=[limits.discharge,discharge,-requested.attributes.get('min',0)|float(0)]|min %}
     {# setpoint already applies the P1 branch limit. NL also checks the voltage at the inverter. #}
     {% if nl %}
       {% set discharge_cap = [discharge_cap, [16,branch]|min * inverter_v.value]|min %}
     {% endif %}
-    {% set minimum = [10,val.caps[4],op.get('minimum_pct',10)]|max %}
-    {% set maximum = val.caps[5] %}
+    {% set minimum = [10,low.value,op.get('minimum_pct',10)]|max %}
+    {% set maximum = high.value %}
     {% set recovery_target = minimum %}
     {% set recovery = false %}
     {% set extra = (sale_watts|as_function)(row, soc.value, minimum, now_s) if economic else 0 %}
