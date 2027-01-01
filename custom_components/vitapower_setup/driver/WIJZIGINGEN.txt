@@ -1,4 +1,4 @@
-VitaPower NL 0.7.0b9 voor Home Assistant
+VitaPower NL 0.7.0b10 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -225,3 +225,12 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   opnieuw bepalen zodra twee meetparen dit bevestigen.
 - De drivercontroles blijven gelijk. Werk ook de regeltemplate en
   het versiegegevensbestand bij.
+
+0.7.0b10 – Wekken, ontlaadgrens en aanvullende uitlezingen
+- Bewaar de oorspronkelijke wekperiode tijdens de controle van een
+  al vrijgegeven omvormer. Observeer zonder nieuwe vermogensopdracht.
+- Gebruik bestaande AC- en DC-metingen bij het wegvallen van de
+  huisontlading aan de ondergrens. De ingestelde reserve blijft gelijk.
+- Onderscheid een gemiste optionele meting van herhaald uitvallen.
+  Ontzie terugkerende time-outmomenten bij aanvullende metingen.
+- Splits langere AC-intervallen in wachttijd en uitleestijd.

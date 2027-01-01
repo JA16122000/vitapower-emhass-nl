@@ -71,6 +71,66 @@ class SignalWatch:
                     observer_gaps=self.breaks, events_dropped=self.omitted)
 
 
+class _FloorDrop:
+    """Distinguish loss of established house supply from a slow start."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.target = self.ack = self.running_at = self.quiet_at = self.first = None
+        self.matches = 0
+
+    def observe(self, now, v, dc, *, duplicate):
+        """Changes can revoke evidence at any time. Only new AC receipts vote."""
+        ack, ac, ta, tg, tc, soc, ts, target = (
+            v.get(k) for k in ("ack", "ac", "ta", "tg", "tc", "soc", "ts", "ack_target"))
+        if (not all(numeric(x) for x in (soc, ts, target)) or not 0 <= now-ts <= 8
+                or not 10 <= target < 100 or not 0 <= soc <= target+.800001
+                or ack > -100 or ac < -45 or v["grid"] < 0
+                or (ac <= 45 and (soc > target+.400001 or v["grid"] < 120))):
+            self.clear()
+            return None
+        if (self.target != target or ack < self.ack or (self.quiet_at is not None and ac > 45)
+                or (self.quiet_at is None and self.running_at is not None and ta-self.running_at > 4)):
+            self.clear()
+        self.target, self.ack = target, ack
+        if self.first and (self.first["ack"] != ack or not dc or not numeric(dc[0]) or abs(dc[0]) > 45):
+            self.first = None
+        if duplicate:
+            return None
+        if ac > 45:
+            if abs(ac+ack) <= max(45, -ack*.15):
+                self.matches += 1
+                self.running_at = ta
+            elif self.matches < 2:
+                self.matches = 0
+            return None
+        if self.matches < 2:
+            self.clear()
+            return None
+        if self.quiet_at is None:
+            self.quiet_at = ta
+        # SOC and DC are published together from the battery group. A new
+        # raw DC may already be visible before the normalized SOC catches up.
+        if not dc or not all(numeric(x) for x in dc) or abs(dc[0]) > 45:
+            self.first = None
+            return None
+        watts, td = dc
+        if not (0 <= now-td <= 8 and abs(ts-td) <= .5 and min(td, ts, tc) >= self.quiet_at):
+            return None
+        if self.first is None:
+            self.first = dict(ack=ack, through=max(ta, tg, tc, ts, td), td=td, watts=watts)
+            return None
+        # No second vote from a replayed battery reading or a new heartbeat.
+        if (watts == 0 and min(ta, tg, tc, ts, td) > self.first["through"]
+                and min(ta-self.quiet_at, td-self.first["td"]) >= 3.2):
+            return dict(proof="house_ac_dc_stop", dc_w=watts, first_dc_w=self.first["watts"],
+                        dc_interval_s=round(td-self.first["td"], 3),
+                        quiet_s=round(ta-self.quiet_at, 3))
+        return None
+
+
 class DischargeWatch:
     """Compare acknowledged discharge with fresh AC. Only restrict the single writer.
 
@@ -91,6 +151,7 @@ class DischargeWatch:
         self.cutoff = None
         self.held_floor = self.above_ts = None
         self.near_since = self.near_target = None
+        self.drop = _FloorDrop()
 
     def clear(self, status="idle"):
         self.status = status
@@ -127,20 +188,31 @@ class DischargeWatch:
         self.last = dict(at=now, result="interrupted" if interrupted else "blocked",
                          requested_w=self.request, retry_limit_w=self.retry_limit)
 
-    def observe(self, now, v, *, auto, allowed, valid, reset=False, guard_floor=False):
+    def observe(self, now, v, *, auto, allowed, valid, reset=False, guard_floor=False,
+                house_floor=False, floor_dc=None):
         ac, ack, ta, tg, tc = (v.get(k) for k in ("ac", "ack", "ta", "tg", "tc"))
         guarded = self.status in ("near_floor", "retry_wait", "retry", "blocked")
         if reset or (guarded and not auto):
+            self.drop.clear()
             self.clear()
             self.held_floor = self.above_ts = None
             self.rearming = False
             self.normal_since = None
             self.last_ac = None
             return self.report(now, ac)
-        fresh = (valid and all(numeric(x) for x in (ac, ack, ta, tg, tc, v.get("grid")))
-                 and 0 <= now-ta <= 2.5 and 0 <= now-tg <= 2.5
-                 and abs(ta-tg) <= 2 and 0 <= now-tc <= 8)
+        feedback = (valid and all(numeric(x) for x in (ac, ack, ta, tg, tc, v.get("grid")))
+                    and 0 <= now-tg <= 2.5 and 0 <= now-tc <= 8)
+        fresh = feedback and 0 <= now-ta <= 2.5 and abs(ta-tg) <= 2
         gap = self.last_ac is not None and (not numeric(ta) or ta < self.last_ac or ta-self.last_ac > 4)
+        # Measure continuity on the source clock. A repeated AC receipt
+        # cannot vote or restart the clock while waiting for the next one.
+        duplicate = ta == self.last_ac
+        proof = None
+        if (auto and house_floor and guard_floor and feedback and not (guarded or gap)
+                and (fresh or (duplicate and 0 <= now-ta <= 4))):
+            proof = self.drop.observe(now, v, floor_dc, duplicate=duplicate)
+        else:
+            self.drop.clear()
         if not fresh or gap:
             self.near_since = self.near_target = self.above_ts = None
             self.normal_since = None
@@ -158,7 +230,7 @@ class DischargeWatch:
         # physical reading is still current. Do not start another ramp.
         if self.status == "retry" and self.retry_limit is not None and ack == 0:
             self.block(now, interrupted=True)
-        if self.last_ac == ta:
+        if duplicate:
             return self.report(now, ac)
         self.last_ac = ta
         soc, target = v.get("soc"), v.get("ack_target")
@@ -255,11 +327,13 @@ class DischargeWatch:
                 self.near_target, self.near_since = target, ta
         else:
             self.near_since = self.near_target = None
-        if self.status == "stalled" and self.near_since is not None and ta-self.near_since >= 20:
+        if proof or (self.status == "stalled" and self.near_since is not None and ta-self.near_since >= 20):
+            if self.status != "stalled":
+                self.events += 1
             self.status, self.cutoff, self.held_floor = "near_floor", target, target
             self.above_ts = None
             self.last = dict(at=now, result="near_floor", requested_w=-ack, ac_w=ac,
-                             grid_w=v["grid"], soc_pct=soc, target_pct=target)
+                             grid_w=v["grid"], soc_pct=soc, target_pct=target, **(proof or {}))
             return self.report(now, ac)
         eligible = auto and allowed and abs(ac) <= 45 and v["grid"] >= 120 and ack <= -100
         if not eligible:

@@ -33,6 +33,7 @@ class ReadOnlyBus:
         self.failures = 0
         self.timings = deque(maxlen=128)
         self.ac_receipts = deque(maxlen=181)
+        self.ac_gaps = deque(maxlen=64)
         self.ac_median_ms = None
         self.listeners = set()
 
@@ -77,6 +78,16 @@ class ReadOnlyBus:
                     raise ModbusError("Missing or invalid register block")
                 stamp = (seq, end, dt_util.now())
                 if address == 0x0400 and count >= 14:
+                    # Distinguish time before this FC03 (other work, scheduling,
+                    # waiting for the lock) from time inside the read. Neither
+                    # is an inverter sampling timestamp. Keep no register data.
+                    if self.ac_receipts and end - self.ac_receipts[-1] > 3:
+                        previous = self.ac_receipts[-1]
+                        self.ac_gaps.append((
+                            stamp[2], round(1000 * (end - previous), 2),
+                            round(1000 * (start - previous), 2),
+                            round(1000 * (end - start), 2),
+                        ))
                     self.ac_receipts.append(end)
                     if len(self.ac_receipts) >= 2:
                         from statistics import median

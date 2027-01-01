@@ -14,7 +14,8 @@ from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .panel import panel_state
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import CeasePower,ChargeHandover,IdleTransition,WakeRequired,KeepZero,NomLimit,SaleHandover,observe_nom_match,permit,require
+from .limits import (CeasePower, ChargeHandover, IdleTransition, WakeObservation, WakeRequired,
+                     KeepZero, NomLimit, SaleHandover, observe_nom_match, permit, require)
 
 
 def _number(value):
@@ -56,6 +57,31 @@ class DispatchTrace:
         self._changes = deque(maxlen=24)
         self._watch = None
         self._last_ac = None
+        self._wake_windows = deque(maxlen=6)
+        self._wake_phase = None
+
+    def _wake_change(self, ctrl, row, ack, now, wall):
+        """Separate AC receipts after verified STOP from those after zero ACK."""
+        wake = getattr(ctrl, "_wake", None)
+        if (wake is not None and row["outcome"] == "released" and row["previous_w"] == 0
+                and row.get("post_active") is False and ack is not None):
+            self._wake_windows.append(dict(released_at=_stamp(wall-(now-ack)),
+                                           zero_ack_at=None, power_ack_at=None, power_w=None,
+                                           released_peak=None, zero_peak=None))
+            self._wake_phase = (ack, wake.deadline)
+        elif self._wake_phase is not None:
+            start, deadline = self._wake_phase
+            window = self._wake_windows[-1]
+            if row["outcome"] == "accepted" and ack is not None and start <= ack < deadline:
+                if row["post_w"] == 0:
+                    if window["zero_ack_at"] is None:
+                        window["zero_ack_at"] = _stamp(wall-(now-ack))
+                        self._wake_phase = (ack, deadline)
+                    return
+                window.update(power_ack_at=_stamp(wall-(now-ack)), power_w=row["post_w"])
+            elif not row["write_attempted"] and row["outcome"] != "failed" and now < deadline:
+                return
+            self._wake_phase = None
 
     def finish(self, result):
         if self._watch is not None:
@@ -121,6 +147,15 @@ class DispatchTrace:
         if previous is not None and stamp <= previous[0]:
             return
         self._last_ac = (stamp, watts)
+        if self._wake_phase is not None:
+            start, deadline = self._wake_phase
+            if stamp >= deadline:
+                self._wake_phase = None
+            elif stamp > start:
+                window = self._wake_windows[-1]
+                key = "released_peak" if window["zero_ack_at"] is None else "zero_peak"
+                if window[key] is None or abs(watts) > abs(window[key]["ac_w"]):
+                    window[key] = dict(at=_stamp(time()-(now-stamp)), ac_w=watts)
         if self._watch is None:
             return
         ack, deadline, ack_wall = self._watch
@@ -164,6 +199,8 @@ class DispatchTrace:
     def decision(self, event):
         """Only controller-defined codes, never operation IDs or exception text."""
         try:
+            if event["event"] == "failure":
+                self._wake_phase = None
             self._step(event, event["event"] == "failure"
                        or (event["event"] == "idle_zero" and event["kind"] == "inactive")
                        or (event["event"] == "wake" and event["kind"] == "released"))
@@ -209,6 +246,7 @@ class DispatchTrace:
     def diagnostics(self):
         return {"recent": [r.copy() for r in self.recent],
                 "power_changes": deepcopy(list(self._changes)),
+                "wake_windows": deepcopy(list(self._wake_windows)),
                 "anomalies": [r.copy() for r in self.anomalies],
                 "incident_windows": deepcopy(list(self._incidents)),
                 "charge_dip_windows": [self._window_summary(w) for w in self._dip_windows],
@@ -364,6 +402,7 @@ class DispatchTrace:
         try:
             self._power_change(ctrl, row, now, wall, wait_started, readback_done,
                                command.duration if valid else None, permit_sample)
+            self._wake_change(ctrl, row, readback_done, now, wall)
         except Exception:
             self.finish("observer_error")
             self.counters["observer_errors"] += 1
@@ -569,21 +608,34 @@ class ManagedBus(ReadOnlyBus):
                 and self.last_seen is not None and 0 <= monotonic() - self.last_seen[0] < ack.duration,
                 "missing zero proof")
 
-    async def observe_idle_zero(self):
+    async def observe_idle_zero(self, *, wake=None):
         """Recheck under the bus lock without dispatching, stopping or renewing."""
         async with self._io:
             ctrl = self.controller
             require(not self._closed and ctrl is not None, "link closed")
             ack = self._idle_ack(ctrl)
+            if wake is not None:
+                require(ack is None and ctrl._wake is wake and wake.released and wake.ack is None
+                        and not wake.job and ctrl.device.dispatch_command is None, "wake revoked")
             current = await self._readback()
             require(not self._closed and ctrl is self.controller, "link closed")
             # Recheck alarms, identity, metering and grant after the await.
             # Even a return to online here needs a *new* request to write.
             try:
-                self.dispatch_trace.check(ctrl, "idle_check", 0)
+                self.dispatch_trace.check(ctrl, "wake_observe" if wake else "idle_check", 0)
                 permit(ctrl, 0)
+            except WakeObservation:
+                if wake is None:
+                    raise
             except IdleTransition:
-                pass
+                if wake is not None:
+                    raise
+            if wake is not None:
+                require(ctrl._wake is wake and wake.context == ctrl._request_context()
+                        and not current[0] and self._idle_ack(ctrl) is None
+                        and ctrl.device.dispatch_command is None, "ownership change")
+                self.publish(current)
+                return None
             mode = ctrl.hass.states.get("input_select.vp_mode")
             require(self._idle_ack(ctrl) == ack and mode and mode.state in ("Automatisch", "Stand-by", "Laden")
                     and abs(ctrl.device.inverter.ac_power) <= 45, "idle AC outside range")
@@ -686,6 +738,13 @@ class ManagedBus(ReadOnlyBus):
                 try:
                     permit_sample = self.dispatch_trace.check(ctrl, "second_permit", -command.power)
                     target = permit(ctrl,-command.power)
+                except WakeObservation as observation:
+                    # The mode changed during this very FC03. Reuse its
+                    # locked result without polling again or issuing FC16.
+                    require(not current[0] and self._idle_ack(ctrl) is None, "ownership change")
+                    self.publish(current)
+                    observation.verified_inactive = True
+                    raise
                 except IdleTransition:
                     if refresh is None or not current[0]:
                         raise
@@ -804,6 +863,8 @@ class ManagedBus(ReadOnlyBus):
                     outcome = "wake_online" if str(error) == "online" else str(error)
                 elif isinstance(error, WakeRequired):
                     outcome = "wake_required"
+                elif isinstance(error, WakeObservation):
+                    outcome = "wake_observe"
                 elif isinstance(error, IdleTransition):
                     outcome = "idle_transition"
                 elif isinstance(error, CeasePower):

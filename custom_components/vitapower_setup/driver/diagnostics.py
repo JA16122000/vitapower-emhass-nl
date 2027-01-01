@@ -82,6 +82,11 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         "last_gap_at": runtime.readings.ac_last_gap_at,
         "max_interval_ms": runtime.readings.ac_max_interval_ms,
         "interleaved_polls": runtime.readings.ac_interleaved_polls,
+        "recent_gaps": [
+            {"received_at": received.isoformat(timespec="milliseconds"),
+             "interval_ms": gap, "before_read_ms": before, "read_ms": read}
+            for received, gap, before, read in getattr(bus, "ac_gaps", ())
+        ],
         "source_time": "unknown",
     }
     output["recent_reads"] = [

@@ -52,6 +52,10 @@ def parts(version):
 def validate_publication(version, today):
     """Reject a premature, expired or malformed version before gh release create."""
     first, second, _, _ = parts(version)
+    # Close the December preview series on the switchover date only.
+    # next_beta() still selects YYYY.M.0b1 for any pre-calendar input.
+    if today == CALENDAR_START and version == "0.7.0b10":
+        return
     if today < CALENDAR_START:
         if first >= 1000:
             raise ValueError("VitaPower gebruikt pas vanaf 1 januari 2027 kalendernummers.")

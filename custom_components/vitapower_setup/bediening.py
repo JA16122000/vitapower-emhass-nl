@@ -267,8 +267,8 @@ class Panel:
                                volts=volts, amps=amps, p1_at=v.get("tg"),
                                main_a=number(self.value("input_number.vp_main_limit_a")), fuse_a=fuse)
 
-    def dispatch_target(self, now):
-        """Resolve this inverter's current goal even if the sensor has been renamed."""
+    def _driver_sensor(self, now, key, unit):
+        """Resolve a current sensor on this inverter, including renamed entities."""
         registry = er.async_get(self.hass)
         eid = self.hw.get("remote_active")
         source = registry.async_get(eid) if eid else None
@@ -277,16 +277,32 @@ class Panel:
                 or not source.unique_id.endswith("_dispatch_active")):
             return None
         serial = source.unique_id.removesuffix("_dispatch_active")
-        name = registry.async_get_entity_id("sensor", DRIVER, f"{serial}_dispatch_soc_target")
+        name = registry.async_get_entity_id("sensor", DRIVER, f"{serial}_{key}")
         row = registry.async_get(name) if name else None
         if (not row or row.disabled_by or row.config_entry_id != source.config_entry_id
                 or row.device_id != source.device_id):
             return None
         sensor = self.entity(name)
-        if (not sensor or sensor.attributes.get("unit_of_measurement") != "%"
+        if (not sensor or sensor.attributes.get("unit_of_measurement") != unit
                 or not 0 <= now-sensor.last_reported.timestamp() <= 10):
             return None
-        return number(sensor.state)
+        return sensor
+
+    def dispatch_target(self, now):
+        sensor = self._driver_sensor(now, "dispatch_soc_target", "%")
+        return number(sensor.state) if sensor else None
+
+    def _floor_dc(self, now):
+        """Optional corroboration from the battery group. Never poll the inverter."""
+        # Driver battery_power is DC. The normalized vp_battery_power is AC.
+        try:
+            sensor = self._driver_sensor(now, "battery_power", "W")
+            if sensor:
+                return number(sensor.state), sensor.last_reported.timestamp()
+        except (AttributeError, TypeError, ValueError, OSError, OverflowError):
+            # An incomplete optional reading cannot block the normal brake.
+            return None
+        return None
 
     def observe_charge(self, now, v, mode, recovery_w):
         """Read-only diagnostic path. No extra polling, writes or control calls."""
@@ -1015,8 +1031,12 @@ class Panel:
                         and numeric(v.get("grid")) and v["grid"] >= 0)
         allowed = (policy == "Uit" and house and valid and v["soc"] > floor_pct+.400001
                    and (v.get("ack") == 0 or matched))
+        house_floor = (valid and house and matched and (policy == "Uit" or button_floor)
+                       and numeric(v.get("ack")) and v["ack"] <= -100 and v["soc"] <= floor_pct+.800001
+                       and number(self.value(self.hw.get("writer_number"))) == v["ack"])
+        dc = self._floor_dc(now) if house_floor and abs(v["ac"]) <= 45 else None
         a["discharge_watch"] = self.discharge_watch.observe(
-            now, v, auto=auto, allowed=allowed, valid=valid,
+            now, v, auto=auto, allowed=allowed, valid=valid, house_floor=house_floor, floor_dc=dc,
             guard_floor=(auto and policy == "Uit") or button_floor,
             reset=mode in ("Stand-by", "Laden") or (auto and scheduled and v.get("ack", None) == 0
                                                    and self.discharge_watch.status not in ("blocked", "near_floor")))

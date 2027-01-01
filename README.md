@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.7.0b9**. [Bèta voor handmatige installatie](docs/releases/0.7.0b9.md)
+De huidige pakketversie is **0.7.0b10**. [Bèta voor handmatige installatie](docs/releases/0.7.0b10.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,17 +136,19 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b9](docs/releases/0.7.0b9.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b10](docs/releases/0.7.0b10.md#bijwerken).
 
-## Nieuw in 0.7.0b9 · Als een huispiek in delen wegvalt
+## Nieuw in 0.7.0b10 · Wekken, ontlaadgrens en aanvullende metingen
 
-Soms daalt het verbruik opnieuw terwijl de accu de eerste verlaging nog uitvoert. De regeling kan nu met twee nieuwe metingen bepalen hoeveel ondersteuning nog nodig is. Ze rekent vanaf het oude, stabiele vermogen. Zo wordt de eerste verlaging niet dubbel afgetrokken.
+Met 0.7.0b10 sluiten we op 1 januari de bètareeks van december af. Volgende uitgaven gebruiken de nieuwe kalendernummering.
 
-**Vanaf b6, b7 of b8** neem je bij de uitgebreide regeling ook `custom_templates/vitapower_control.jinja` en `vitapower-pakket.json` over uit de installatie-ZIP. Gebruik je een oudere versie, neem dan ook `packages/vitapower_control.yaml` over.
+Tijdens het wekken kan de omvormer al vermogen leveren voordat de sturing terug is. De driver houdt die fase apart bij. Valt de huisontlading bij de ondergrens weg, dan kan de regeling dit eerder herkennen met de bestaande AC- en DC-metingen. Na één gemiste extra meting kan een eerder goed gelezen register al op zijn volgende gewone beurt terugkomen.
+
+**Vanaf b9** werk je bij de uitgebreide regeling naast de integratie alleen `vitapower-pakket.json` bij. Vanaf b6, b7 of b8 neem je ook `custom_templates/vitapower_control.jinja` over. Gebruik je een oudere versie, neem dan ook `packages/vitapower_control.yaml` over.
 
 De [waarschuwing voor de energiezuinige modus](docs/energiezuinige-modus.md) blijft gelden.
 
-[Installatie en testresultaten](docs/releases/0.7.0b9.md) · [Vorige bèta](docs/releases/0.7.0b8.md)
+[Installatie en testresultaten](docs/releases/0.7.0b10.md) · [Vorige bèta](docs/releases/0.7.0b9.md)
 
 ## Nieuw in 0.6.26 · Doorleveren bij een standwissel
 

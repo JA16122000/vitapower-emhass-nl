@@ -46,6 +46,11 @@ class IdleTransition(HomeAssistantError):
     """Require proof of a still active, owned zero before any idle renewal."""
 
 
+class WakeObservation(HomeAssistantError):
+    """Observe an already released automatic wake. Never a zero permit."""
+    verified_inactive = False
+
+
 class WakeRequired(HomeAssistantError):
     """Power is forbidden. A qualified demand may end our own idle hold."""
     peak = None
@@ -940,7 +945,16 @@ def permit(ctrl, power):
     main = min(profile.fuse_a, value(h, "input_number.vp_main_limit_a", 63))
     branch = min(16, value(h, "input_number.vp_branch_limit_a", 16))
     require(207 <= inv.grid_voltage <= 253 and main > 0.5 and branch > 0, "AC supply")
-    if dormant and (not wake_demand or not getattr(getattr(ctrl, "_wake", None), "released", False)):
+    wake = getattr(ctrl, "_wake", None)
+    if idle_transition and mode == "Automatisch" and wake and wake.released and wake.ack is None:
+        # Once our zero is released the inverter can move during checking.
+        # This branch cannot renew a hold, claim dispatch or apply any watts.
+        require(not wake.job and wake.context == ctrl._request_context()
+                and ctrl.mode == "on" and ctrl.setpoint == 0 and ctrl._holding_owned is None
+                and dev.dispatch_command is None and dev.modbus_unit.owned is dev.modbus_unit.pending is None,
+                "wake revoked")
+        raise WakeObservation("VitaPower: observe released wake")
+    if dormant and (not wake_demand or not getattr(wake, "released", False)):
         require(abs(inv.ac_power) <= 45, "idle AC outside range")
     if idle_transition:
         raise IdleTransition("VitaPower: idle transition")

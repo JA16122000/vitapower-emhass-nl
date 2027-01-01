@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
-from .limits import ChargeRestriction, IdleTransition, WakeRequired, KeepZero, require
+from .limits import ChargeRestriction, IdleTransition, WakeObservation, WakeRequired, KeepZero, require
 from .vendor.protocol import DispatchCommand, VitaPower
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS
 
@@ -51,6 +51,10 @@ class _Wake:
     since: float
     released: bool = False
     ack: float | None = None
+
+    @property
+    def deadline(self):
+        return self.since + 20
 
     @property
     def job(self):
@@ -304,7 +308,7 @@ class VitaPowerController:
         if w and w.ack is None:
             if w.job:
                 require(w.context == self._request_context(), "wake revoked")
-            require(0 <= monotonic() - w.since < 20, "wake expired")
+            require(w.since <= monotonic() < w.deadline, "wake expired")
 
     def _peak_persists(self, sample):
         """Only locked observations of the same live zero can justify a release."""
@@ -640,6 +644,21 @@ class VitaPowerController:
                 except WakeRequired:
                     stage, substage = "wake", "release"
                     await self._await_online(requested, started, epoch)
+                except WakeObservation as observation:
+                    # The regulator may ask for zero while our prior STOP is
+                    # still waking the inverter. Keep only the original clock
+                    # and context, never a grant or a queued power request.
+                    stage, substage = "wake", "observe"
+                    require(not requested and self._wake is not None, "wake revoked")
+                    if not observation.verified_inactive:
+                        await bus.observe_idle_zero(wake=self._wake)
+                    self._check_ready(epoch)
+                    self._clear(keep_wake=True)
+                    if renewing:
+                        self._idle_followup = monotonic()
+                    event = self._record_event("wake", stage, substage, "waiting", 0, started)
+                    event.update(work_mode=self.device.inverter.work_mode, write_attempted=False,
+                                 measured_ac_w=self.device.inverter.ac_power)
                 except IdleTransition:
                     # Either permit can see the transition. A safety stop or
                     # a requested transfer must never become a quiet refresh.
@@ -730,7 +749,7 @@ class VitaPowerController:
         async with self._lock:
             if self._stopping and not self._release_pending:
                 return
-            if self._wake and self._wake.ack is None and not 0 <= monotonic() - self._wake.since < 20:
+            if self._wake and self._wake.ack is None and not self._wake.since <= monotonic() < self._wake.deadline:
                 # Invalidate a number action already queued for select, too.
                 self._clear()
             if self.mode != MODE_AUTO and self._duration() < 1:

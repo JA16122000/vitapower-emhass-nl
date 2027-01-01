@@ -76,6 +76,7 @@ class UpstreamReleaseTest(unittest.TestCase):
 
     def test_calendar_beta_starts_over_each_month_and_year(self):
         jan = date(2027, 1, 1)
+        self.assertEqual(release.next_beta("0.7.0b10", jan), "2027.1.0b1")
         self.assertEqual(release.next_beta("0.6.15", jan), "2027.1.0b1")
         self.assertEqual(release.next_beta("0.6.16b2", jan), "2027.1.0b1")
         self.assertEqual(release.next_beta("2027.1.0b9", jan), "2027.1.0b10")
@@ -90,10 +91,12 @@ class UpstreamReleaseTest(unittest.TestCase):
         for today, version, accepted in (
             (dec, "0.6.15", True), (dec, "2027.1.0b1", False), (dec, "2027.1.0", False),
             (jan, "2027.1.0b1", True), (jan, "2027.1.0", True), (jan, "0.6.16", False),
+            (jan, "0.7.0b10", True), (jan, "0.7.0b11", False), (jan, "0.7.0", False),
+            (date(2027, 1, 2), "0.7.0b10", False),
             (jan, "2027.01.0", False), (jan, "2027.1.0b0", False), (jan, "2027.13.0", False),
             (jan, "2027.0.0", False), (jan, "2027.1.0-rc1", False), (jan, "2027.2.0", False),
         ):
-            notes, out = self.root / (version + ".md"), self.root / (version + ".txt")
+            notes, out = self.root / (version + ".md"), self.root / (today.isoformat() + "-" + version + ".txt")
             notes.write_text("Uitgave", encoding="utf-8")
             argv = ["tool", "--github-notes", str(notes), "--output", str(out)]
             with self.subTest(version=version, today=today), patch.object(release, "release_date", return_value=today), \
