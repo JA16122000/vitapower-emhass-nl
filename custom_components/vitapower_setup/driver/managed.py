@@ -156,13 +156,25 @@ class DispatchTrace:
         self._changes.append(entry)
         self._watch = (ack, ack+duration, wall-(now-ack))
 
-    def observe_ac(self, stamp, watts, *, online=False):
+    def observe_ac(self, stamp, watts, *, online=False, failed=False):
         """Follow distinct inverter receipts, including unchanged W. Never time the source."""
         now = monotonic()
-        if (_number(stamp) is None or not 0 < stamp <= now or now-stamp > 2.5
-                or _number(watts) is None or abs(watts) > 4500):
+        reason = None
+        if stamp is None:
+            reason = "read_failed" if failed else "missing_stamp"
+        elif _number(stamp) is None or stamp <= 0:
+            reason = "invalid_stamp"
+        elif stamp > now:
+            reason = "future_stamp"
+        elif now-stamp > 2.5:
+            reason = "receipt_too_old"
+        elif _number(watts) is None or abs(watts) > 4500:
+            reason = "invalid_watts"
+        if reason is not None:
             self._last_ac = None
             self._wake_charge = None
+            if self._watch is not None:
+                self._changes[-1]["invalid_ac_reason"] = reason
             self.finish("invalid_ac")
             return
         previous = self._last_ac
@@ -266,7 +278,9 @@ class DispatchTrace:
             now, wall = monotonic(), time()
             selector = getattr(states.get("input_select.vp_mode"), "state", None)
             inv, b = dev.inverter, dev.battery
+            verified = getattr(getattr(ctrl.readings, "firmware", None), "verified", None)
             row = dict(at=_stamp(wall), event="check", stage=stage, requested_w=watts,
+                       firmware_verified=verified if type(verified) is bool else None,
                        selector=selector if selector in ("Automatisch", "Stand-by", "Ontladen",
                              "Laden", "Verkopen", "NOM") else None,
                        work_mode=_number(inv.work_mode), measured_ac_w=_number(inv.ac_power),
@@ -550,7 +564,7 @@ class ManagedBus(ReadOnlyBus):
         snapshot = super().report(report, previous, identity_at)
         try:
             if "inverter" in snapshot.failed:
-                self.dispatch_trace.observe_ac(None, None)
+                self.dispatch_trace.observe_ac(None, None, failed=True)
             elif self.controller is not None and "inverter" in snapshot.updated:
                 inverter = self.controller.device.inverter
                 self.dispatch_trace.observe_ac(snapshot.captured_s.get("inverter"), inverter.ac_power,
@@ -594,11 +608,11 @@ class ManagedBus(ReadOnlyBus):
         if (address != extra.candidate(ctrl.device.battery.module_count)
                 or not ctrl.readings.firmware.verified or ctrl.readings.firmware.checking):
             return
-        async with self._io:
+        async with self.bus_timing.track(self._io, "optional", address) as use:
             if (self._closed or ctrl.busy or deadline - monotonic() < TIMEOUT_S + 0.15
                     or previous != (self.sequence, self.dispatch_reads, self.failures)):
                 return
-            await extra._read_one(self._writer, address)
+            await extra._read_one(self._writer, address, timing=use)
         if self._closed or ctrl.hass.states.get(ENABLE_ENTITY) is not state:
             extra.configure(False)
 
@@ -684,14 +698,16 @@ class ManagedBus(ReadOnlyBus):
 
     async def observe_idle_zero(self, *, wake=None):
         """Recheck under the bus lock without dispatching, stopping or renewing."""
-        async with self._io:
+        async with self.bus_timing.track(self._io, "idle", DISPATCH_ADDRESS) as use:
             ctrl = self.controller
             require(not self._closed and ctrl is not None, "link closed")
             ack = self._idle_ack(ctrl)
             if wake is not None:
                 require(ack is None and ctrl._wake is wake and wake.released and wake.ack is None
                         and not wake.job and ctrl.device.dispatch_command is None, "wake revoked")
+            use.mark("read")
             current = await self._readback()
+            use.mark("local")
             require(not self._closed and ctrl is self.controller, "link closed")
             # Recheck alarms, identity, metering and grant after the await.
             # Even a return to online here needs a *new* request to write.
@@ -729,7 +745,8 @@ class ManagedBus(ReadOnlyBus):
         """Only dispatch and releasing our own grant may reach FC16."""
         self.submit_step = "bus_wait"
         wait_started = monotonic()
-        async with self._io:
+        action = "release" if command is None else "dispatch"
+        async with self.bus_timing.track(self._io, action, DISPATCH_ADDRESS) as use:
             require(not self._closed and self.controller is not None, 'link closed')
             ctrl=self.controller
             start=monotonic()
@@ -741,8 +758,10 @@ class ManagedBus(ReadOnlyBus):
             outcome = "failed"
             try:
                 self.submit_step = "pre_read"
+                use.mark("pre_read", start)
                 current=await self._readback()
                 pre_clock = monotonic()
+                use.mark("local", pre_clock)
                 pre_at = time()
                 self.submit_step = "ownership"
                 require(not self._closed, 'link closed')
@@ -778,11 +797,14 @@ class ManagedBus(ReadOnlyBus):
                         self.dispatch_writes += 1
                         self.submit_step = "release_write"
                         write_started = monotonic()
+                        use.mark("write", write_started)
                         await self._writer.write_registers(DISPATCH_ADDRESS,list(STOP_REGISTERS))
                         self.submit_step = "release_readback"
                         readback_started = monotonic()
+                        use.mark("readback", readback_started)
                         reply=await self._readback()
                         readback_done = monotonic()
+                        use.mark("local", readback_done)
                         if reply[0]!=0:
                             raise ModbusError('Release unconfirmed')
                     self._forget_inactive()
@@ -921,15 +943,19 @@ class ManagedBus(ReadOnlyBus):
                 self.dispatch_writes += 1
                 self.submit_step = "write"
                 write_started = monotonic()
+                use.mark("write", write_started)
                 await self._writer.write_registers(DISPATCH_ADDRESS,list(words))
+                use.mark("local")
                 # A concurrent explicit release invalidates the grant before
                 # waiting for this lock. Do not reserve time for a revoked ACK.
                 ctrl._check_ready(epoch)
                 write_by = ctrl._begin_confirmation(command.duration)
                 self.submit_step = "readback"
                 readback_started = monotonic()
+                use.mark("readback", readback_started)
                 reply=await self._readback()
                 readback_done = monotonic()
+                use.mark("local", readback_done)
                 completed = ctrl._check_io_time()
                 if completed >= write_by:
                     late_ack_ms = round(1000 * (completed - write_by), 1)
@@ -977,6 +1003,7 @@ class ManagedBus(ReadOnlyBus):
                     refresh.renewed_mode = idle_mode
                 outcome = "accepted"
             except BaseException as error:
+                use.mark("local")
                 self.house_grant = None
                 if isinstance(error, KeepZero):
                     outcome = "wake_online" if str(error) == "online" else str(error)

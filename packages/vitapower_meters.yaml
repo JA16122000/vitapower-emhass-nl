@@ -46,9 +46,9 @@ template:
           {{ states('input_select.vp_mode') == 'NOM' and states('input_boolean.vp_control_enabled') == 'on'
              and states('input_boolean.vp_control_paused') == 'off' and states('sensor.vp_p1_status') == 'ok'
              and (nom_feedback|as_function)(as_timestamp(now())) }}
-      # Een terugmelding of overgang over de AC-tolerantie kan vóór de
-      # secondeklok binnenkomen. Neem alleen de meetset over. Dit levert
-      # geen regulation_frame op en geeft geen opdracht aan de accu.
+      # Ook bij dreigend verlies van een bevestigde ontlading binnen de
+      # AC-band mag één nieuwe bronmelding vóór de secondeklok door.
+      # Dit levert geen regulation_frame op en geeft geen opdracht aan de accu.
       - trigger: template
         id: auto_feedback
         value_template: >-
@@ -59,7 +59,7 @@ template:
              and states('input_boolean.vp_remote_owned') == 'on'
              and states('sensor.vp_p1_status') == 'ok'
              and states('sensor.vp_confirmed_setpoint')|float(1) <= 0
-             and (nom_feedback|as_function)(as_timestamp(now())) }}
+             and (nom_feedback|as_function)(as_timestamp(now()),auto=true) }}
     variables: !include ../vitapower/meters.yaml
     sensor:
       # Houd de drie P1-waarden bijeen. Publiceer de accustand pas na de

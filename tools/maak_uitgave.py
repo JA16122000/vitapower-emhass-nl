@@ -25,6 +25,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_b5_ac.py", "test_b5_bus.py", "test_b5_readiness.py", "test_b5_shadow.py",
     "test_b4_confirmation.py", "test_b4_peak_idle.py",
     "test_b3_ramp.py", "test_b3_rolling.py", "test_b3_transition_gate.py",
     "test_b2_ac_timing.py", "test_b2_peak_transition.py",
@@ -192,6 +193,7 @@ PUBLIC_DOCS = (
     "docs/releases/2027.1.0b1.md",
     "docs/releases/2027.1.0b2.md",
     "docs/releases/2027.1.0b3.md",
+    "docs/releases/2027.1.0b4.md",
 )
 
 

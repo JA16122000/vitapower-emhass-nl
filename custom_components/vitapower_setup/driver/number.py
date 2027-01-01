@@ -15,7 +15,8 @@ from homeassistant.const import UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DRIVER_VERSION, MAX_CHARGE_W
+from .const import DRIVER_VERSION, MAX_CHARGE_W, MODE_AUTO
+from .limits import start_readings_until
 from .coordinator import VitaPowerConfigEntry, VitaPowerRuntimeData
 from .entity import VitaPowerEntity, VitaPowerEntityDescription
 from .vendor.protocol import MAX_DISPATCH_POWER
@@ -59,6 +60,8 @@ class VitaPowerSetpointNumber(VitaPowerEntity, RestoreNumber):
     """
 
     entity_description: VitaPowerNumberDescription
+    # A moving cache deadline is useful only to live automation.
+    _unrecorded_attributes = frozenset({"start_readings_until"})
 
     def __init__(
         self,
@@ -86,6 +89,8 @@ class VitaPowerSetpointNumber(VitaPowerEntity, RestoreNumber):
         attributes["nom_supported"] = True
         attributes["house_dispatch"] = self._controller.device.modbus_unit.house_dispatch()
         attributes.update(driver=f"VitaPower NL {DRIVER_VERSION}", bron_grenzen="lokaal", app_grenzen="onbekend")
+        if self._controller.mode == MODE_AUTO:
+            attributes["start_readings_until"] = start_readings_until(self._controller)
         # One attribute change per observed loss, not per periodic renewal.
         trace = self._controller.device.modbus_unit.dispatch_trace
         if trace.last_charge_end is not None:

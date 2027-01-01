@@ -232,7 +232,7 @@ class ExtraRegisters:
                     return address
         return None
 
-    async def _read_one(self, unit, address):
+    async def _read_one(self, unit, address, *, timing=None):
         """Caller owns the managed bus lock. No retries or shared failure stamps."""
         count, interval, keys = _BLOCKS[address]
         started = monotonic()
@@ -257,7 +257,13 @@ class ExtraRegisters:
         details = {}
         try:
             async with asyncio.timeout(TIMEOUT_S):
-                words = await unit.read_holding_registers(address, count)
+                if timing is not None:
+                    timing.mark("read")
+                try:
+                    words = await unit.read_holding_registers(address, count)
+                finally:
+                    if timing is not None:
+                        timing.mark("local")
         except TimeoutError:
             kind = "timeout"
         except Exception:

@@ -42,6 +42,9 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         if observer is not None:
             output[key] = observer.summary()
     output["failed_requests"] = bus.failures
+    timing = getattr(bus, "bus_timing", None)
+    if timing is not None:
+        output["bus_timing"] = timing.summary()
     # Logical calls started, not TCP packets or lower-layer retries.
     output["driver_version"] = DRIVER_VERSION
     if runtime.controller is not None:
