@@ -1,8 +1,8 @@
 # Downloads van VitaPower met EMHASS
 
-**Downloadtotaal** 85
+**Downloadtotaal** 88
 
-Voor **30 van de 82** versies is een teller beschikbaar.
+Voor **31 van de 83** versies is een teller beschikbaar.
 
 [Download de tabel als CSV](downloads.csv)
 
@@ -12,7 +12,8 @@ GitHub telt elke download van `vitapower_setup.zip`, ook bij updates en herhaald
 
 | Versie | Kanaal | Publicatie (UTC) | Downloads |
 | :--- | :--- | :--- | ---: |
-| [v2027.1.0b4](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b4) | bèta | 2027-01-01 13:50 | 0 |
+| [v2027.1.0b5](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b5) | bèta | 2027-01-01 15:14 | 0 |
+| [v2027.1.0b4](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b4) | bèta | 2027-01-01 13:50 | 2 |
 | [v2027.1.0b3](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b3) | bèta | 2027-01-01 12:27 | 2 |
 | [v2027.1.0b2](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b2) | bèta | 2027-01-01 11:40 | 3 |
 | [v2027.1.0b1](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b1) | bèta | 2027-01-01 10:09 | 2 |
@@ -26,7 +27,7 @@ GitHub telt elke download van `vitapower_setup.zip`, ook bij updates en herhaald
 | [v0.7.0b3](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.7.0b3) | bèta | 2026-12-30 22:50 | 2 |
 | [v0.7.0b2](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.7.0b2) | bèta | 2026-12-30 21:54 | 2 |
 | [v0.7.0b1](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.7.0b1) | bèta | 2026-12-30 21:35 | 2 |
-| [v0.6.27](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.27) | stabiel | 2026-12-30 01:47 | 9 |
+| [v0.6.27](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.27) | stabiel | 2026-12-30 01:47 | 10 |
 | [v0.6.26](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.26) | stabiel | 2026-12-29 19:51 | 6 |
 | [v0.6.25](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.25) | stabiel | 2026-12-29 17:54 | 1 |
 | [v0.6.24](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.6.24) | stabiel | 2026-12-29 11:30 | 3 |
