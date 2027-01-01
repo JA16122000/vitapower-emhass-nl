@@ -10,9 +10,9 @@ Met deze integratie volg je je **AlphaESS VitaPower 3600 AC** in Home Assistant.
 
 Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen, meetvoorbeelden en suggesties zijn welkom.
 
-> **Vanaf 1 januari 2027 veranderen onze versienummers.** We gebruiken dan jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
+> **Sinds 1 januari 2027 hebben we nieuwe versienummers.** We gebruiken jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **0.7.0b10**. [Bèta voor handmatige installatie](docs/releases/0.7.0b10.md)
+De huidige pakketversie is **2027.1.0b1**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b1.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,7 +136,13 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 0.7.0b10](docs/releases/0.7.0b10.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b1](docs/releases/2027.1.0b1.md#bijwerken).
+
+## Nieuw in 2027.1.0b1 · Rust en hervatten
+
+Een korte huispiek die alweer wegvalt of een heel klein automatisch laadplan hoeft de wachtende omvormer niet meer te wekken. Bij een echte wekactie vraagt de driver de bestaande automatisering één keer om opnieuw te rekenen zodra de omvormer online is. De diagnose laat ook zien of de accu na een bevestigde laadopdracht nog kort stroom leverde.
+
+Vanaf 0.7.0b10 volstaat de integratie-update voor de regeling. Alleen het versiebestand van de losse installatie is gewijzigd. [Voorwaarden, proeven en bijwerken](docs/releases/2027.1.0b1.md)
 
 ## Nieuw in 0.7.0b10 · Wekken, ontlaadgrens en aanvullende metingen
 

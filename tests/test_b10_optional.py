@@ -11,8 +11,10 @@ import test_embedded_driver as embedded
 class OptionalPolling(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         lab = embedded.EmbeddedDriver()
+        # The nested case has no asyncio runner. Close its module patches
+        # on the active case, before the next test starts.
+        lab.addCleanup = self.addCleanup
         lab.setUp()
-        self.addCleanup(lab.doCleanups)
         managed = import_module(embedded.MODULE + ".managed")
         self.reg = import_module(embedded.MODULE + ".extra_registers")
         self.bus = managed.ManagedBus(NS(read_holding_registers=self.read))

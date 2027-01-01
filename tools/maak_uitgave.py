@@ -16,6 +16,7 @@ INSTALL_NAME = "Home-Assistant-installatie.zip"
 SOURCE_NAME = f"AlphaESS-VitaPower-EMHASS-NL-{VERSION}-GitHub.zip"
 PREFIX = "vitapower-emhass-nl/"
 TOOLS = (
+    "dc_poll_budget.py",
     "current_lead.py", "dispatch_latency.py", "optional_read_window.py", "cycle_evidence.py",
     "downloadstatistieken.py", "maak_release_zip.py", "integratiebestanden.json",
     "installeren.py", "maak_installatiemap.py", "maak_handleiding.py", "maak_marktplaatspakket.py", "maak_uitgave.py",
@@ -24,6 +25,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_b1_idle_wake.py", "test_b1_online.py", "test_b1_dc.py",
     "test_b10_floor.py",
     "test_b10_intervals.py",
     "test_b10_optional.py",
@@ -183,6 +185,7 @@ PUBLIC_DOCS = (
     "docs/releases/0.7.0b7.md",
     "docs/releases/0.7.0b8.md",
     "docs/releases/0.7.0b9.md",
+    "docs/releases/0.7.0b10.md",
 )
 
 

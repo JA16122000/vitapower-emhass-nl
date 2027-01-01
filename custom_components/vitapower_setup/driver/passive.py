@@ -10,6 +10,10 @@ from homeassistant.util import dt as dt_util
 from modbus_connection import ModbusError
 from .vendor.protocol.model import READABLE_RANGES
 
+# A live DC reading ends at 0x0126. The charge and discharge limits at
+# 0x012C/0x012D must belong to the same transaction as the SOC and DC data.
+_BATTERY_BLOCK = range(0x0100, 0x012E)
+
 
 @dataclass(frozen=True, slots=True)
 class ReadingReport:
@@ -33,6 +37,7 @@ class ReadOnlyBus:
         self.failures = 0
         self.timings = deque(maxlen=128)
         self.ac_receipts = deque(maxlen=181)
+        self.dc_receipts = deque(maxlen=61)
         self.ac_gaps = deque(maxlen=64)
         self.ac_median_ms = None
         self.listeners = set()
@@ -77,6 +82,10 @@ class ReadOnlyBus:
                         or any(type(w) is not int or not 0 <= w <= 65535 for w in block)):
                     raise ModbusError("Missing or invalid register block")
                 stamp = (seq, end, dt_util.now())
+                if address == _BATTERY_BLOCK.start and count >= len(_BATTERY_BLOCK):
+                    # Receipt clocks only. No assumption of simultaneous AC/DC
+                    # sampling and no further transaction on the shared unit.
+                    self.dc_receipts.append((end, self.ac_receipts[-1] if self.ac_receipts else None))
                 if address == 0x0400 and count >= 14:
                     # Distinguish time before this FC03 (other work, scheduling,
                     # waiting for the lock) from time inside the read. Neither
@@ -119,7 +128,9 @@ class ReadOnlyBus:
             receipt = self._received.get(address)
             if (key in updated and key not in failed and receipt is not None
                     and receipt[0] > previous and not self._closed):
-                captured[key] = receipt[1]
                 if key == "battery":
+                    if any(self._received.get(addr) is not receipt for addr in _BATTERY_BLOCK):
+                        continue
                     wall = receipt[2]
+                captured[key] = receipt[1]
         return ReadingReport(updated, failed, captured, {}, wall)

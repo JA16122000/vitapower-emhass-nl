@@ -59,15 +59,19 @@ class DispatchTrace:
         self._last_ac = None
         self._wake_windows = deque(maxlen=6)
         self._wake_phase = None
+        self._wake_charge = None
 
     def _wake_change(self, ctrl, row, ack, now, wall):
         """Separate AC receipts after verified STOP from those after zero ACK."""
         wake = getattr(ctrl, "_wake", None)
+        if self._wake_charge is not None and (row["write_attempted"] or row["outcome"] == "failed"):
+            self._wake_charge = None
         if (wake is not None and row["outcome"] == "released" and row["previous_w"] == 0
                 and row.get("post_active") is False and ack is not None):
             self._wake_windows.append(dict(released_at=_stamp(wall-(now-ack)),
                                            zero_ack_at=None, power_ack_at=None, power_w=None,
-                                           released_peak=None, zero_peak=None))
+                                           released_peak=None, zero_peak=None, online_at=None,
+                                           charge_discharge_peak=None, first_nonpositive_at=None))
             self._wake_phase = (ack, wake.deadline)
         elif self._wake_phase is not None:
             start, deadline = self._wake_phase
@@ -79,6 +83,11 @@ class DispatchTrace:
                         self._wake_phase = (ack, deadline)
                     return
                 window.update(power_ack_at=_stamp(wall-(now-ack)), power_w=row["post_w"])
+                if row["post_w"] > 0:
+                    # A charge ACK can precede the last positive AC receipt.
+                    # Stop on the next write, a gap, or the first nonpositive
+                    # sample. Do not attribute later household use to waking.
+                    self._wake_charge = (ack, ack + row["requested_duration_s"], wall-(now-ack))
             elif not row["write_attempted"] and row["outcome"] != "failed" and now < deadline:
                 return
             self._wake_phase = None
@@ -135,12 +144,13 @@ class DispatchTrace:
         self._changes.append(entry)
         self._watch = (ack, ack+duration, wall-(now-ack))
 
-    def observe_ac(self, stamp, watts):
+    def observe_ac(self, stamp, watts, *, online=False):
         """Follow distinct inverter receipts, including unchanged W. Never time the source."""
         now = monotonic()
         if (_number(stamp) is None or not 0 < stamp <= now or now-stamp > 2.5
                 or _number(watts) is None or abs(watts) > 4500):
             self._last_ac = None
+            self._wake_charge = None
             self.finish("invalid_ac")
             return
         previous = self._last_ac
@@ -153,9 +163,25 @@ class DispatchTrace:
                 self._wake_phase = None
             elif stamp > start:
                 window = self._wake_windows[-1]
+                if online and window["online_at"] is None:
+                    window["online_at"] = _stamp(time()-(now-stamp))
                 key = "released_peak" if window["zero_ack_at"] is None else "zero_peak"
                 if window[key] is None or abs(watts) > abs(window[key]["ac_w"]):
                     window[key] = dict(at=_stamp(time()-(now-stamp)), ac_w=watts)
+        if self._wake_charge is not None:
+            start, end, wall = self._wake_charge
+            window = self._wake_windows[-1]
+            if stamp >= end or stamp - max(start, previous[0] if previous else start) > 3:
+                self._wake_charge = None
+            elif stamp > start:
+                received = _stamp(wall+(stamp-start))
+                peak = window["charge_discharge_peak"]
+                if watts <= 0:
+                    window["first_nonpositive_at"] = received
+                    self._wake_charge = None
+                elif peak is None or watts > peak["ac_w"]:
+                    window["charge_discharge_peak"] = dict(at=received, ac_w=watts,
+                                                            after_ack_ms=round((stamp-start)*1000, 1))
         if self._watch is None:
             return
         ack, deadline, ack_wall = self._watch
@@ -201,6 +227,7 @@ class DispatchTrace:
         try:
             if event["event"] == "failure":
                 self._wake_phase = None
+                self._wake_charge = None
             self._step(event, event["event"] == "failure"
                        or (event["event"] == "idle_zero" and event["kind"] == "inactive")
                        or (event["event"] == "wake" and event["kind"] == "released"))
@@ -496,8 +523,9 @@ class ManagedBus(ReadOnlyBus):
             if "inverter" in snapshot.failed:
                 self.dispatch_trace.observe_ac(None, None)
             elif self.controller is not None and "inverter" in snapshot.updated:
-                self.dispatch_trace.observe_ac(snapshot.captured_s.get("inverter"),
-                                               self.controller.device.inverter.ac_power)
+                inverter = self.controller.device.inverter
+                self.dispatch_trace.observe_ac(snapshot.captured_s.get("inverter"), inverter.ac_power,
+                                               online=type(inverter.work_mode) is int and inverter.work_mode == 1)
         except Exception:
             self.dispatch_trace.finish("observer_error")
             self.dispatch_trace.counters["observer_errors"] += 1
@@ -691,6 +719,8 @@ class ManagedBus(ReadOnlyBus):
                             if demand.peak == ():
                                 ctrl._idle_peak = None
                                 raise KeepZero("peak_ended") from None
+                            if demand.defer:
+                                raise KeepZero(demand.defer) from None
                             if demand.peak is not None and not ctrl._peak_persists(demand.peak):
                                 raise KeepZero("observe_peak") from None
                         else:
@@ -735,6 +765,28 @@ class ManagedBus(ReadOnlyBus):
                 # still match the current policy and the live BMS cutoffs.
                 refresh = ctrl._idle_refresh
                 idle_mode = None
+                deferred = None
+                if refresh is not None and refresh.deferred_w:
+                    # Do not hide a newly invalid request behind a 0 W write.
+                    # Recheck the original demand as well as the idle permit.
+                    self.check_wake_zero(ctrl)
+                    require(current == self.owned and ctrl._request_context() == ctrl._grant_context,
+                            "request superseded")
+                    try:
+                        permit(ctrl, refresh.deferred_w, rechecking_peak=refresh.deferred_w < 0)
+                    except WakeRequired as demand:
+                        if demand.peak:
+                            # A rise between checks needs a new series.
+                            ctrl._peak_persists(demand.peak)
+                            raise KeepZero("observe_peak") from None
+                        if demand.peak == () and not demand.defer:
+                            # The original watts no longer fit. No renewal.
+                            raise KeepZero("peak_ended") from None
+                        require(bool(demand.defer), "request superseded")
+                        deferred = demand.defer
+                    else:
+                        # Back online: the next request must decide the watts.
+                        raise KeepZero("online")
                 try:
                     permit_sample = self.dispatch_trace.check(ctrl, "second_permit", -command.power)
                     target = permit(ctrl,-command.power)
@@ -765,6 +817,10 @@ class ManagedBus(ReadOnlyBus):
                             and mode and (mode.state, mode.last_changed) == refresh.selector,
                             "ownership change")
                     require(0 <= monotonic() - self.last_seen[0] < ack.duration, "grant expired")
+                    # A deferred request differs from the held 0 W on every
+                    # regulator tick. Stick to the usual five-second refresh.
+                    if deferred and monotonic() - self.last_seen[0] < min(5, ack.duration / 2):
+                        raise KeepZero(deferred)
                     idle_mode = ctrl.device.inverter.work_mode
                     target = None
                 else:

@@ -33,7 +33,7 @@ WRITE_TIMEOUT = 3
 
 @dataclass
 class _IdleRefresh:
-    """Proof bound to one fresh zero request. Never passed to a timer."""
+    """Proof bound to one fresh number request narrowed to zero. Never a timer."""
     command: DispatchCommand
     previous: DispatchCommand
     seen: tuple
@@ -42,6 +42,7 @@ class _IdleRefresh:
     renewed_mode: int | None = None
     charge_context: tuple | None = None
     continuous_zero: bool = False
+    deferred_w: int = 0
 
 
 @dataclass
@@ -51,6 +52,7 @@ class _Wake:
     since: float
     released: bool = False
     ack: float | None = None
+    online_seen: bool = False
 
     @property
     def deadline(self):
@@ -325,6 +327,61 @@ class VitaPowerController:
         self._idle_peak = (*old[:4], now, p1, ac)
         return min(now - old[1], p1 - old[2], ac - old[3]) >= 2.5
 
+    async def async_online_observed(self):
+        """Give the existing HA regulator one fresh evaluation on return to online.
+
+        Called after coordinator publication. Never queue watts, take ownership
+        here, send another STOP or extend the wake deadline. If HA is already
+        evaluating or the intent is no longer current, leave the regular tick
+        in charge. A skipped edge cannot turn into a delayed retry.
+        """
+        wake = self._wake
+        if (not wake or not wake.released or wake.ack is not None or wake.online_seen
+                or type(self.device.inverter.work_mode) is not int or self.device.inverter.work_mode != 1):
+            return
+        wake.online_seen = True
+        bus = self.device.modbus_unit
+        now = monotonic()
+        captured = self.readings.data.captured_s.get("inverter")
+        if (self.busy or not self._started or self._stopping or self.hass.is_stopping
+                or self._release_pending or self.mode != MODE_AUTO or self.setpoint
+                or self.device.dispatch_command is not None or bus.pending is not None
+                or bus.owned is not None or bus._closed or bus.controller is not self
+                or not self.readings.last_update_success or self.readings.data.failed
+                or not self.readings.firmware.verified or self.readings.firmware.checking
+                or type(captured) not in (int, float)
+                or not wake.since < captured <= now < wake.deadline or now-captured > 2.5
+                or wake.context != self._request_context()):
+            return
+        for entity, expected in (
+            ("input_boolean.vp_control_enabled", "on"), ("input_boolean.vp_control_paused", "off"),
+            ("input_boolean.vp_calibration_hold", "off"), ("input_boolean.vp_remote_owned", "on"),
+            ("sensor.vp_p1_status", "ok"), ("automation.vp_control_watchdog", "on"),
+            ("automation.vp_regulate", "on"), ("script.vp_apply_control", "off"),
+        ):
+            item = self.hass.states.get(entity)
+            if (not item or item.state != expected or item.attributes.get("restored")
+                    or (entity == "automation.vp_regulate" and item.attributes.get("current", 0) != 0)):
+                return
+        # Same queued automation as the normal tick. Its conditions, the
+        # script's checks and both driver permits still run on current data.
+        await self.hass.services.async_call(
+            "automation", "trigger", {"entity_id": "automation.vp_regulate", "skip_condition": False},
+            blocking=False)
+        bus.dispatch_trace.counters["wake_online_requests"] += 1
+
+    def _keep_zero(self, decision, requested, started, epoch):
+        """Discard the request. Keep only the remaining time of the live ACK."""
+        self._check_ready(epoch)
+        bus = self.device.modbus_unit
+        bus.check_wake_zero(self)
+        self._wake = None
+        self.setpoint = 0
+        self._grant_context = None
+        self._expires = min(self._expires, bus.last_seen[0] +
+                            bus.last_ack_command.duration + WRITE_TIMEOUT + 1)
+        self._record_event("wake", "wake", "wake_check", str(decision), requested, started)
+
     async def _await_online(self, requested, started, epoch):
         """A verified end of a zero hold is not an ACK of the requested power.
 
@@ -356,16 +413,7 @@ class VitaPowerController:
             try:
                 await self._release(for_wake=True)
             except KeepZero as decision:
-                # Already online, or an unconfirmed peak. Do not release,
-                # write, or extend the hold. The request itself is discarded.
-                self._check_ready(epoch)
-                bus.check_wake_zero(self)
-                self._wake = None
-                self.setpoint = 0
-                self._grant_context = None
-                self._expires = min(self._expires, bus.last_seen[0] +
-                                    bus.last_ack_command.duration + WRITE_TIMEOUT + 1)
-                self._record_event("wake", "wake", "wake_check", str(decision), requested, started)
+                self._keep_zero(decision, requested, started, epoch)
                 return
             self._check_ready(epoch)
             require(self._wake is wake and wake.context == self._request_context()
@@ -542,9 +590,22 @@ class VitaPowerController:
                 try:
                     substage = "first_permit"
                     first_idle = False
+                    deferred_w = 0
                     try:
                         bus.dispatch_trace.check(self, "first_permit", power)
                         target = permit(self,power)
+                    except WakeRequired as demand:
+                        if not (demand.defer and renewing and self._wake is None
+                                and self.mode == "on" and self._holding_owned is None):
+                            raise
+                        # Only a fresh number action can reaffirm an existing
+                        # zero. Recheck the original demand under the bus lock.
+                        bus.check_wake_zero(self)
+                        self._idle_peak = None
+                        deferred_w = power
+                        self.setpoint = power = 0
+                        first_idle = True
+                        target = None
                     except IdleTransition:
                         # Only a fresh number action may renew an existing zero.
                         # With no owned ACK keep the inactive/select handling below.
@@ -580,14 +641,15 @@ class VitaPowerController:
                     self._charge_owned = bus.owned if handover and power > 0 else None
                     self._sale_owned = (bus.owned, target) if handover and power < 0 else None
                     refresh = None
-                    if (renewing and requested == power == 0 and self.mode == "on"
+                    if (renewing and power == 0 and (not requested or deferred_w) and self.mode == "on"
                             and bus.last_ack_command is not None and bus.last_ack_power == 0
                             and bus.last_seen is not None):
                         # Pin the prior ACK even when only the second check sees sleep.
                         mode = self.hass.states.get("input_select.vp_mode")
                         if mode and mode.state in ("Stand-by", "Automatisch", "Laden"):
                             refresh = _IdleRefresh(command, bus.last_ack_command, bus.last_seen,
-                                                   (mode.state, mode.last_changed), first_idle)
+                                                   (mode.state, mode.last_changed), first_idle,
+                                                   deferred_w=deferred_w)
                             if mode.state == "Laden":
                                 context = self._request_context()
                                 intent = context[3][2]
@@ -599,6 +661,10 @@ class VitaPowerController:
                     self._idle_refresh = refresh
                     try:
                         await self._submit(command)
+                    except KeepZero as decision:
+                        require(bool(deferred_w), "request superseded")
+                        self._keep_zero(decision, requested, started, epoch)
+                        return
                     finally:
                         self._idle_refresh = None
                         self._charge_owned = None
@@ -627,6 +693,8 @@ class VitaPowerController:
                         event = self._record_event("idle_zero", stage, origin, "renewed", 0, started)
                         event.update(work_mode=refresh.renewed_mode, write_attempted=True,
                                      duration_s=bus.last_ack_command.duration)
+                        if deferred_w:
+                            event["deferred_w"] = deferred_w
                     grant = self._grant_context
                     self._sale_ack = (grant[:8] if epoch == self._epoch and power < 0 and grant
                                       and len(grant) == 14 and grant[0][0] == "Verkopen" else None)
@@ -641,7 +709,10 @@ class VitaPowerController:
                             stage, "first_permit" if handover or nom_limited else "second_permit",
                             "nom" if nom else "plan", requested, started)
                         event["confirmed_w"] = bus.last_ack_power
-                except WakeRequired:
+                except WakeRequired as demand:
+                    if demand.peak == ():
+                        # A new rise under the lock starts a fresh series.
+                        self._idle_peak = None
                     stage, substage = "wake", "release"
                     await self._await_online(requested, started, epoch)
                 except WakeObservation as observation:

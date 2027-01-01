@@ -54,6 +54,7 @@ class WakeObservation(HomeAssistantError):
 class WakeRequired(HomeAssistantError):
     """Power is forbidden. A qualified demand may end our own idle hold."""
     peak = None
+    defer = None
 
 
 class KeepZero(HomeAssistantError):
@@ -839,7 +840,7 @@ def _nom_limit(ctrl, power, base, target, ceiling, edge=None):
     return target
 
 
-def permit(ctrl, power):
+def permit(ctrl, power, *, rechecking_peak=False):
     ctrl._house_candidate = None
     if getattr(ctrl, "_wake", None) is not None:
         ctrl._check_wake()
@@ -1058,12 +1059,25 @@ def permit(ctrl, power):
             ac_at = rd.data.captured_s["inverter"]
             require(0 <= time() - at <= 2.5 and 0 <= monotonic() - ac_at <= 2.5,
                     "incomplete or old readings")
-            if base - forecast >= 500 and -power <= min(base, base - forecast):
+            fits = -power <= min(base, base - forecast)
+            if base - forecast >= 500 and fits:
                 demand.peak = (row["end"], forecast, at, ac_at)
             else:
-                # A real peak can disappear during the locked pre-read.
-                # Never grant the stale wattage or release a verified zero.
-                require(getattr(ctrl, "_wake", None) is not None, "inverter not online")
+                # A tapering request can still fit the current excess but no
+                # longer justify waking. Verify the owned zero under the lock
+                # just as for a peak that disappears during the pre-read.
+                # An oversized first request still fails the normal checks.
+                require(fits or wake is not None or rechecking_peak, "inverter not online")
                 demand.peak = ()
+                if fits and base - forecast > 100:
+                    # HA may keep tracking the residual above the 100 W
+                    # end threshold indefinitely. It cannot start a wake.
+                    demand.defer = "peak_ended"
+        elif (mode == "Automatisch" and 0 < power <= row["power_w"] < 50
+              and op["recovery_w"] == 0 and b.soc > max(10, dev.settings.discharge_cutoff_soc)
+              and not getattr(wake, "released", False)):
+            # Below the first 10 W step outside the 45 W idle band. Only a
+            # tiny *plan* qualifies, never manual, recovery or capped charging.
+            demand.defer = "small_charge"
         raise demand
     return floor(high*2.5)/2.5 if power > 0 else ceil(low*2.5)/2.5

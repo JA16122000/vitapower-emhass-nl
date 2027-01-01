@@ -160,7 +160,7 @@ class PassiveLog(unittest.IsolatedAsyncioTestCase):
             name + ".coordinator": NS(VitaPowerConfigEntry=object),
         }):
             spec.loader.exec_module(diag)
-        bus = NS(sequence=12, failures=0, ac_receipts=[], timings=[])
+        bus = NS(sequence=12, failures=0, ac_receipts=[], dc_receipts=[], timings=[])
         readings = NS(device=NS(modbus_unit=bus), data=None, last_update_success=False,
                       _period=1, ac_gaps_over_3s=0, ac_last_gap_at=None,
                       ac_max_interval_ms=0, ac_interleaved_polls=0)
