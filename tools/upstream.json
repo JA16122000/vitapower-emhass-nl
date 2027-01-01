@@ -11,7 +11,7 @@
   },
   "emhass_app": {
     "repository": "davidusb-geek/emhass-add-on",
-    "tag": "v0.21.0",
-    "sha": "b553bf203561de184f0cc2ccc6c4eae823e6096f"
+    "tag": "v0.22.0",
+    "sha": "d60f534fcae2e23b178cd2aa77f315e0b8516b1c"
   }
 }
