@@ -130,7 +130,11 @@ async def async_prepare(hass, entry):
             timedelta(seconds=SETTINGS_SCAN_INTERVAL))
         await readings.async_config_entry_first_refresh()
         _complete(readings, {"battery", "inverter", "dispatch", "system"})
-        if not read_only and device.dispatch.active is not False:
+        hold = None
+        if not read_only:
+            from .zero_restart import consume
+            hold = await consume(hass, entry, bus, device)
+        if not read_only and device.dispatch.active is not False and hold is None:
             from .restart import finish_bridge
             if (device.dispatch.active is not True
                     or not await finish_bridge(hass, entry, bus)):
@@ -147,11 +151,17 @@ async def async_prepare(hass, entry):
         if not read_only:
             # Two neutral readbacks, with the settings read in between.
             dispatch = await bus.read_holding_registers(0x0880, 9)
-            if dispatch[0] != 0:
+            if hold is None and dispatch[0] != 0:
                 raise ConfigEntryNotReady("Waiting for neutral dispatch")
             from .control import VitaPowerController
             controller = VitaPowerController(hass, entry, readings)
             bus.controller = controller
+            if hold is not None:
+                from .zero_restart import accept
+                try:
+                    accept(controller, hold, dispatch)
+                except HomeAssistantError as exc:
+                    raise ConfigEntryNotReady("Waiting for dispatch to end") from exc
         owner.check()
         entry.runtime_data["driver"] = VitaPowerRuntimeData(readings, settings, controller)
         entry.runtime_data["driver_link"] = owner

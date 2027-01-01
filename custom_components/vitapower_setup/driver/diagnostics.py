@@ -47,6 +47,8 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         output["bus_timing"] = timing.summary()
     # Logical calls started, not TCP packets or lower-layer retries.
     output["driver_version"] = DRIVER_VERSION
+    if entry.runtime_data.get("zero_restart_status"):
+        output["zero_restart"] = dict(entry.runtime_data["zero_restart_status"])
     if runtime.controller is not None:
         output.update(accepted=bus.accepted, released=bus.released, rejected=bus.rejected,
                       last_ack_ms=bus.last_ack_ms, last_ack_power=bus.last_ack_power,

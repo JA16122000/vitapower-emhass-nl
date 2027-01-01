@@ -46,6 +46,7 @@
   "driver/vendor/protocol/model.py",
   "driver/vendor/protocol/py.typed",
   "driver/vendor/protocol/settings.py",
+  "driver/zero_restart.py",
   "emhass_app.py",
   "ev_priority.py",
   "frontend.py",
