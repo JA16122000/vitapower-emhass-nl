@@ -281,7 +281,7 @@
   {% do returns(grid <= -100 and 45 <= grid + watts <= forecast + 100 - 45) %}
 {%- endmacro %}
 
-{% macro peak_forecast(now_s, returns) -%}
+{% macro peak_forecast(now_s, returns, opening=false) -%}
   {% set slots = state_attr('sensor.vp_plan','slots') %}
   {% set row = slots[0] if slots is sequence and slots is not mapping and slots|length else none %}
   {% set forecast = row.get('forecast_net_w') if row is mapping else none %}
@@ -291,7 +291,8 @@
   {% if forecast is not number or forecast is boolean or forecast < 0
         or row.get('power_w') != 0 or row.power_w is boolean
         or row.get('lookahead') is not sameas true or 'sale' in row
-        or states('binary_sensor.vp_huispiek') != 'on' or states('sensor.vp_p1_status') != 'ok'
+        or states('binary_sensor.vp_huispiek') not in (['off','on'] if opening else ['on'])
+        or states('sensor.vp_p1_status') != 'ok'
         or (timestamp|as_function)(row.get('start')) != q or (timestamp|as_function)(row.get('end')) != q+900
         or not (policy == 'Uit' or (policy == 'Alleen met knop' and button is not none
             and not button.attributes.get('restored',false)
@@ -398,7 +399,7 @@
 {# A newer raw report can arrive while the normalised frame is queued.
    Raw data can only veto. A newer grid reading within 5 W must
    independently imply the same end and preserve the rounded bound. #}
-{% macro peak_sources_match(now_s, end, watts, returns) -%}
+{% macro peak_sources_match(now_s, end, watts, returns, observed_at=none) -%}
   {% from 'vp_meter.jinja' import reading %}
   {% set check = namespace(ok=true) %}
   {% for id in ['sensor.vp_grid_power','sensor.vp_battery_power','sensor.vp_confirmed_setpoint'] %}
@@ -409,6 +410,13 @@
     {% set latest = as_timestamp(raw.last_reported,0) if raw is not none else 0 %}
     {% set value = (reading|as_function)(source,'power') if raw is not none else none %}
     {% set normal = states(id)|float(none) %}
+    {# A delayed normalized publication may postdate the idle observer even
+       if its source receipt is older. Wait for its continuity check. #}
+    {% if observed_at is number %}
+      {% set item = states[id] %}
+      {% set check.ok = check.ok and item is not none and
+           at <= as_timestamp(item.last_updated|default(item.last_reported),0) <= observed_at %}
+    {% endif %}
     {% set check.ok = check.ok and 0 < at <= latest <= now_s and value is number and normal is number
         and (value == normal or (end is mapping and id == 'sensor.vp_grid_power' and latest > at and (value-normal)|abs <= 5
              and (peak_export|as_function)(value,watts,end.forecast)
@@ -791,6 +799,12 @@
         if requested.state|float == 0 and idle is not none and idle.state == 'on'
         and as_timestamp(idle.last_reported,0) >= [ac.at,meter.at]|max
         and (idle_import|as_function)(hw,now_s,idle) else none %}
+    {# A confirmed zero has no discharge tracking anchor. Reuse the continuous
+       idle observation, but only for an unambiguous zero-plan peak. A newer
+       raw reading can veto a stale rise at any of the writer's checks. #}
+    {% set idle_forecast = (peak_forecast|as_function)(now_s,opening=true)
+        if idle_since is number and idle_since >= start and meter.grid >= 500
+        and (peak_sources_match|as_function)(now_s,none,0,observed_at=as_timestamp(idle.last_reported,0)) else none %}
     {% set status = states['sensor.vp_p1_status'] %}
     {% set window = status.attributes.get('charge_window') if status is not none and status.state == 'ok'
         and not status.attributes.get('restored',false) else none %}
@@ -849,7 +863,8 @@
         stable_power=running and not trim_only,stable_trim=trim_only,house_ac_since=first if verified and matched else none,
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
-        tracking_since=anchor if tracked else none,idle_since=idle_since,ack_at=ack.at,house_step=step,peak_end=peak_end,peak_follow=follow,peak_change=change)) %}
+        tracking_since=anchor if tracked else none,idle_since=idle_since,idle_forecast=idle_forecast,
+        ack_at=ack.at,house_step=step,peak_end=peak_end,peak_follow=follow,peak_change=change)) %}
   {% endif %}
 {%- endmacro %}
 
@@ -898,7 +913,7 @@
 {%- endmacro %}
 
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
-{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false, trim_stalled=false, running_correction=false, house=false) -%}
+{% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false, trim_stalled=false, running_correction=false, house=false, resume_peak=false) -%}
   {% set previous_w = [0, -fb.previous] | max %}
   {% set hold = [previous_w, ceiling] | min %}
   {% set ack = (fb.accepted - fb.previous)|abs <= 1 %}
@@ -912,7 +927,7 @@
      beginning of a continuously verified AC plateau instead. Require a
      subsequent AC sample and an independently fresh P1 telegram. Never
      shorten the guard for a pending transition, sale or charge reversal. #}
-  {% set idle = resume_house and fb.previous == 0 and fb.accepted == 0 and grid >= 100
+  {% set idle = (resume_house or resume_peak) and fb.previous == 0 and fb.accepted == 0 and grid >= 100
         and physical_grid is number and physical_grid >= 100 %}
   {% set since = fb.get('idle_since') if idle else fb.get('tracking_since') %}
   {# Both clocks must still clear 3.2 s, and all ordinary limits apply.
@@ -1088,8 +1103,13 @@
           {% set feedback = dict(feedback,peak_step=end.step) %}
         {% endif %}
       {% endif %}
+      {# Require the full start threshold on both measured import above
+         forecast and AC-adjusted demand. Never start on the active peak's
+         lower continuation threshold or the tail of a previous command. #}
+      {% set resume = row.power_w == 0 and error >= 500 and target >= 500
+          and feedback.get('idle_forecast') == row.forecast_net_w %}
       {% do returns((discharge_request|as_function)(target,3680,error,ac.value,feedback,stop=target==0,observe_rise=true,physical_grid=grid.value,
-          fast_follow=row.power_w==0,trim_stalled=true)) %}
+          fast_follow=row.power_w==0,trim_stalled=true,resume_peak=resume)) %}
     {% else %}
       {% do returns(target) %}
     {% endif %}

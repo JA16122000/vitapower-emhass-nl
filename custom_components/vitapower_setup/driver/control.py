@@ -29,6 +29,9 @@ _LOGGER = logging.getLogger(__name__)
 # The HA regulator reaffirms unchanged requests at least every ten seconds.
 LEASE_SECONDS = 25
 WRITE_TIMEOUT = 3
+# One final FC03 can use the remaining second of the 25 s grant after
+# reserving 3 s for FC16 and 21 s for the command. Never used for writes.
+ACK_WINDOW = 1
 
 
 @dataclass
@@ -117,6 +120,7 @@ class VitaPowerController:
         self.mode = MODE_AUTO
         self.setpoint = 0
         self._lock = asyncio.Lock()
+        self._write_timer: asyncio.Timeout | None = None
         self._trace_request = None
         self._grant_context = None
         self._identity_wait = None
@@ -545,6 +549,25 @@ class VitaPowerController:
         # There is no intervening await between a matching ACK and this update.
         self.device.dispatch_command = self.device.modbus_unit.last_ack_command
 
+    def _check_io_time(self) -> float:
+        """Also enforce the deadline when synchronous work delays cancellation."""
+        timer = self._write_timer
+        now = asyncio.get_running_loop().time()
+        if timer is None or timer.expired() or now >= timer.when():
+            raise TimeoutError
+        return now
+
+    def _begin_confirmation(self, duration: int) -> float:
+        """Only after a completed write, protect its one in-flight readback."""
+        now = self._check_io_time()
+        timer = self._write_timer
+        write_by = timer.when()
+        # Don't start a second clock for short-lived grants. Their hardware
+        # deadline could already be too close. Neither lease clock is moved.
+        if duration > WRITE_TIMEOUT + ACK_WINDOW and write_by - now < ACK_WINDOW:
+            timer.reschedule(now + ACK_WINDOW)
+        return write_by
+
     def _record_event(self, event, stage, substage, kind, watts, started):
         row = {
             "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -569,9 +592,10 @@ class VitaPowerController:
         # Only the holder of the controller lock can set these observer clocks.
         self._trace_request = timing
         try:
-            # One deadline for waiting, both permit checks, the write and ACK.
-            # The controller lock prevents a second refresh from starting.
-            async with asyncio.timeout(WRITE_TIMEOUT):
+            # One deadline through the completed write, including all waits.
+            # Only the subsequent read can reserve its own completion window.
+            async with asyncio.timeout(WRITE_TIMEOUT) as timer:
+                self._write_timer = timer
                 if self.readings.firmware.checking:
                     self.identity_waits += 1
                     self._identity_wait = asyncio.Event()
@@ -811,6 +835,7 @@ class VitaPowerController:
                 raise HomeAssistantError('VitaPower: dispatch refused or unconfirmed') from err
             raise
         finally:
+            self._write_timer = None
             self._trace_request = None
             self._holding_owned = None
             self._nom_return_at = None

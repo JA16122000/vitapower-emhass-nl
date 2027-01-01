@@ -5,32 +5,63 @@ template:
         event: start
       - trigger: state
         entity_id: input_select.vp_price_source
-        to: "Tibber (EUR)"
       - trigger: time_pattern
         minutes: "/30"
     variables: !include ../vitapower/tibber.yaml
-    conditions:
-      - condition: state
-        entity_id: input_select.vp_price_source
-        state: "Tibber (EUR)"
-      - condition: template
-        value_template: >-
-          {{ home_name is string and home_name | trim | length > 0
-             and price_sensor is string and price_sensor.startswith('sensor.')
-             and has_value(price_sensor)
-             and state_attr(price_sensor, 'unit_of_measurement') in ['EUR/kWh', '€/kWh'] }}
     actions:
-      - action: tibber.get_prices
-        data:
-          start: "{{ today_at().isoformat() }}"
-          end: "{{ (today_at() + timedelta(days=2) - timedelta(seconds=1)).isoformat() }}"
-        response_variable: result
-        continue_on_error: true
+      - variables:
+          sources: !include ../vitapower/prijsbronnen.yaml
+          result: {}
+      # Een eigen EUR-sensor kan de valuta bevestigen. De actie vereist
+      # daarnaast altijd een geladen koppeling van Tibber zelf.
+      - variables:
+          tibber_entry: >-
+            {%- set provider = states('input_select.vp_price_source') -%}
+            {%- set profile = sources.get(provider) if sources is mapping else none -%}
+            {%- if provider == 'Tibber (EUR)' and not state_attr('input_select.vp_price_source', 'restored')
+                   and profile is mapping and profile.get('entity') == 'sensor.vp_tibber_raw'
+                   and home_name is string and home_name | trim | length > 0
+                   and price_sensor is string and price_sensor.startswith('sensor.')
+                   and has_value(price_sensor) and not state_attr(price_sensor, 'restored')
+                   and state_attr(price_sensor, 'unit_of_measurement') in ['EUR/kWh', '€/kWh'] -%}
+              {%- set own = config_entry_id(price_sensor) -%}
+              {%- if own is string and config_entry_attr(own, 'domain') == 'tibber' -%}
+                {{ own }}
+              {%- else -%}
+                {%- for entity in integration_entities('tibber') -%}
+                  {%- set entry = config_entry_id(entity) -%}
+                  {%- if entry is string and config_entry_attr(entry, 'domain') == 'tibber'
+                         and config_entry_attr(entry, 'state') == 'loaded' -%}
+                    {{ entry }}{% break %}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+            {%- endif -%}
+      - variables:
+          price_action: >-
+            {{ 'tibber.get_prices' if tibber_entry is string and tibber_entry
+               and config_entry_attr(tibber_entry, 'state') == 'loaded'
+               and config_entry_attr(tibber_entry, 'disabled_by') is none else '' }}
+      - if:
+          - condition: template
+            value_template: "{{ price_action != '' and is_state('input_select.vp_price_source', 'Tibber (EUR)') }}"
+        then:
+          - action: "{{ price_action }}"
+            data:
+              start: "{{ today_at().isoformat() }}"
+              end: "{{ (today_at() + timedelta(days=2) - timedelta(seconds=1)).isoformat() }}"
+            response_variable: result
+            continue_on_error: true
       - variables:
           prices: >-
             {%- set homes = result.get('prices', {}) if result is defined and result is mapping else {} -%}
-            {%- if homes is mapping and state_attr(price_sensor, 'unit_of_measurement') in ['EUR/kWh', '€/kWh'] -%}
-              {{ homes.get(home_name, []) }}
+            {%- if homes is mapping and homes and is_state('input_select.vp_price_source', 'Tibber (EUR)')
+                   and config_entry_attr(tibber_entry, 'state') == 'loaded'
+                   and config_entry_attr(tibber_entry, 'disabled_by') is none
+                   and has_value(price_sensor) and not state_attr(price_sensor, 'restored')
+                   and state_attr(price_sensor, 'unit_of_measurement') in ['EUR/kWh', '€/kWh'] -%}
+              {%- set rows = homes.get(home_name) -%}
+              {{ rows if rows is sequence and rows is not string and rows is not mapping else [] }}
             {%- else -%}
               {{ [] }}
             {%- endif -%}

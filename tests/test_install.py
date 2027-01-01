@@ -7,11 +7,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-from installeren import PRIOR_HASHES, ROOT, digest, files, install, prior_hashes, driver_files
+from installeren import PRIOR_HASHES, ROOT, digest, files, install, prior_hashes, driver_files, main as install_cli
 from maak_installatiemap import build
 from maak_uitgave import INSTALL_NAME, PREFIX, SOURCE_NAME, distribution, source_files
 
@@ -46,6 +47,24 @@ class Install(unittest.TestCase):
         self.assertIn("vitapower/marktcontract.yaml", both)
         self.assertIn("packages/vitapower_nordpool.yaml", both)
         self.assertNotIn("packages/vitapower_nordpool.yaml", paths)
+
+    def test_cli_update_follows_installed_optional_adapters_and_preserves_user_changes(self):
+        packages = self.dst / "packages"
+        packages.mkdir(parents=True)
+        for current, other in (("tibber", "nordpool"), ("nordpool", "tibber")):
+            name = f"vitapower_{current}.yaml"
+            path = packages / name
+            path.write_text("original from previous version")
+            known = {f"packages/{name}": {digest(path)}}
+            with patch("installeren.prior_hashes", return_value=known), \
+                    patch.object(sys, "argv", ["installeren.py", str(self.dst), "--bijwerken"]):
+                install_cli()
+                self.assertEqual(path.read_bytes(), (ROOT / "optional" / name).read_bytes())
+                self.assertFalse((packages / f"vitapower_{other}.yaml").exists())
+                path.write_text("own settings")
+                install_cli()
+                self.assertEqual(path.read_text(), "own settings")
+                path.unlink()
 
     def test_dry_run_and_existing_config(self):
         copies = [(self.src, Path("a")), (self.src, Path("b"))]

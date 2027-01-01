@@ -1,4 +1,4 @@
-VitaPower NL 2027.1.0b3 voor Home Assistant
+VitaPower NL 2027.1.0b4 voor Home Assistant
 Januari 2027
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -257,3 +257,12 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   terugmelding en controleren een tussenstap direct voor het schrijven.
 - De ingebouwde driver behoudt de controle op eigendom, het uitleesritme
   en de looptijd van de opdrachten. Geen wijziging aan de firmware.
+
+2027.1.0b4 – Bevestiging van opdrachten en een tweede huispiek
+- Een voltooide schrijfopdracht kan de lopende controlelezing afmaken.
+  Bij een late reactie controleert de driver de negen registers, de
+  actuele toestemming en het eigendom opnieuw. De opdracht wordt
+  niet herhaald. Een onzekere uitkomst blijft tot vrijgave leiden.
+- De diagnose toont de vertraging van een late bevestiging in milliseconden.
+- De regelbestanden herkennen een nieuwe piek na gemeten rust bij 0 W.
+  De optionele prijsbronnen controleren de gekozen koppeling.

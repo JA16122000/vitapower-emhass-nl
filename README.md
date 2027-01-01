@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Sinds 1 januari 2027 hebben we nieuwe versienummers.** We gebruiken jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **2027.1.0b3**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b3.md)
+De huidige pakketversie is **2027.1.0b4**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b4.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,7 +136,13 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b3](docs/releases/2027.1.0b3.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b4](docs/releases/2027.1.0b4.md#bijwerken).
+
+## Nieuw in 2027.1.0b4 · Bevestiging van opdrachten en een tweede huispiek
+
+De driver kan een vertraagd antwoord op een al geschreven opdracht controleren zonder opnieuw te schrijven. Na een bevestigde nulopdracht kan de regeling een tweede huispiek eerder oppakken als de metingen aantonen dat de accu in rust is. De optionele prijskoppelingen controleren eerst of je ze gebruikt en of Home Assistant ze heeft geladen.
+
+**Gebruik je de sturing?** Werk de regeltemplate, het pakketbestand en de aanwezige prijsbestanden voor Tibber en Nord Pool bij. [Meetresultaten en installatie](docs/releases/2027.1.0b4.md#bijwerken)
 
 ## Nieuw in 2027.1.0b3 · Reageren op opeenvolgende metingen
 

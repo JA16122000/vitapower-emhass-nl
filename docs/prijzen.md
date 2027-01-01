@@ -27,7 +27,13 @@ Controleer je **contractproduct**, afrekeninterval en inkooptarief in de leveran
 3. Controleer in de installatiehulp de woningsleutel en de bijbehorende stroomprijssensor. Vul `home_name` en `price_sensor` in `vitapower/tibber.yaml` in. Het pakket `packages/vitapower_tibber.yaml` leest deze gegevens na het laden van de pakketten in.
 4. Kies **Tibber (EUR)**. De adapter vraagt bij deze keuze en daarna elk half uur de gepubliceerde prijzen voor vandaag en morgen op. De algemene prijssensor neemt ze binnen een minuut over. Bij een leeg antwoord, verkeerde woningsleutel, onbekende valuta of uurprijzen verschijnt geen geldige reeks.
 
+De adapter vraagt alleen prijzen op als Home Assistant Tibber heeft geladen en het gekozen profiel naar `sensor.vp_tibber_raw` verwijst. Een eigen EUR-sensor kan de valuta aangeven, maar de koppeling met Tibber blijft nodig. Bij een bronwissel worden oude antwoorden verworpen. Na tijdelijk uitvallen van de koppeling volgt bij de volgende halfuurcontrole een nieuwe beoordeling.
+
 De Tibber-adapter is gecontroleerd aan de hand van het antwoordformaat van de standaardintegratie en met gesimuleerde kwartierprijzen. Een praktijktest met een persoonlijk Tibber-contract staat nog open.
+
+### Bestaande pakketten bijwerken
+
+Gebruik je een andere bron zoals Zonneplan? Laat Tibber en Nord Pool dan gerust ongeconfigureerd. Voor de vernieuwde broncontrole moeten de geïnstalleerde pakketten `packages/vitapower_tibber.yaml` en `packages/vitapower_nordpool.yaml` zelf zijn bijgewerkt. Bij handmatige installatie neem je de betreffende bestanden uit `Home-Assistant-installatie.zip` over. Bewaar je persoonlijke gegevens in `vitapower/`. De opdracht `tools/installeren.py --bijwerken` neemt eerder geïnstalleerde adapters automatisch mee en bewaart eigen aanpassingen. Vergelijk een zelf aangepast pakket met de nieuwe versie en neem de broncontrole daarin over.
 
 ## Andere leverancier met eigen prijssensor
 
