@@ -1050,11 +1050,15 @@
   {% else %}
     {% set net = grid.value + ac.value %}
     {% set excess = net - row.forecast_net_w %}
-    {# A carry-over into a scheduled charge must still qualify as a
-       peak. Only an idle slot retains the lower continuation threshold.
-       The normal feedback gate still verifies the stop and charge. #}
+    {# A small, physically confirmed tail must not hold a new charge slot
+       indefinitely. Preserve normal trim and stall handling while a
+       larger request is pending or its AC response has not arrived. #}
+    {% set tail = active and row.power_w > 0 and feedback is mapping and feedback.remote
+        and -500 < feedback.previous <= -50 and feedback.accepted == feedback.previous
+        and (ac.value + feedback.previous)|abs <= 45
+        and [grid.at,ac.at]|min >= [feedback.command_at,feedback.accepted_at]|max + 3.2 %}
     {% set target = [net,excess]|min if net > 0 and
-         (excess >= 500 or (active and row.power_w <= 0 and excess > 100)) else 0 %}
+         (excess >= 500 or (active and not tail and excess > 100)) else 0 %}
     {% if feedback is mapping and (active or target > 0) %}
       {# Assess the end threshold through the same pending-command observation
          as ordinary discharge. A mixed AC/P1 pair must not turn the peak off
