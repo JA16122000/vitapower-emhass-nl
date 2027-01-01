@@ -1,8 +1,8 @@
 # Downloads van VitaPower met EMHASS
 
-**Downloadtotaal** 83
+**Downloadtotaal** 85
 
-Voor **29 van de 81** versies is een teller beschikbaar.
+Voor **30 van de 82** versies is een teller beschikbaar.
 
 [Download de tabel als CSV](downloads.csv)
 
@@ -12,7 +12,8 @@ GitHub telt elke download van `vitapower_setup.zip`, ook bij updates en herhaald
 
 | Versie | Kanaal | Publicatie (UTC) | Downloads |
 | :--- | :--- | :--- | ---: |
-| [v2027.1.0b3](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b3) | bèta | 2027-01-01 12:27 | 0 |
+| [v2027.1.0b4](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b4) | bèta | 2027-01-01 13:50 | 0 |
+| [v2027.1.0b3](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b3) | bèta | 2027-01-01 12:27 | 2 |
 | [v2027.1.0b2](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b2) | bèta | 2027-01-01 11:40 | 3 |
 | [v2027.1.0b1](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v2027.1.0b1) | bèta | 2027-01-01 10:09 | 2 |
 | [v0.7.0b10](https://github.com/JA16122000/vitapower-emhass-nl/releases/tag/v0.7.0b10) | bèta | 2027-01-01 01:03 | 3 |
