@@ -24,6 +24,10 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_b10_floor.py",
+    "test_b10_intervals.py",
+    "test_b10_optional.py",
+    "test_b10_wake.py",
     "test_b9_peak.py",
     "test_b8_limits.py",
     "test_b7_peak.py",
@@ -178,6 +182,7 @@ PUBLIC_DOCS = (
     "docs/releases/0.7.0b6.md",
     "docs/releases/0.7.0b7.md",
     "docs/releases/0.7.0b8.md",
+    "docs/releases/0.7.0b9.md",
 )
 
 

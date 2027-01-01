@@ -10,10 +10,14 @@ import asyncio
 import re
 from collections import Counter, deque
 from datetime import datetime, timezone
+from math import remainder
 from time import monotonic
 
 ENABLE_ENTITY = "input_boolean.vp_extra_diagnostiek"
 TIMEOUT_S = 0.30
+_MIN_SPACING = 4
+_BACKOFF = 300
+_EVIDENCE = 8
 _MODULES = tuple(0x02E0 + 16 * i for i in range(12))
 # Only these exact FC03 requests are eligible. Never bridge 012E, 0448 or 0449.
 # (word count, minimum interval, field names)
@@ -29,6 +33,24 @@ _BLOCKS = {
 }
 _TTL = {key: 3 * interval for _, interval, keys in _BLOCKS.values() for key in keys}
 _READ_ERRORS = ("timeout", "transport", "invalid_response")
+
+
+def _timeout_period(misses):
+    """Require a common phase across different blocks, without a device-specific period."""
+    if len(misses) < _EVIDENCE or len({address for _, address in misses}) < 2:
+        return None
+    offsets = [start - misses[0][0] for start, _ in misses]
+    span = offsets[-1]
+    if not 0 < span <= 4 * 3600:
+        return None
+    # Try the longest recurrence first. At most 1,800 integer cycle counts,
+    # only after a timeout, outside the IO lock. Discard short aliases.
+    for cycles in range(1, int(span / (2 * _MIN_SPACING)) + 1):
+        period = span / cycles
+        if abs(remainder(offsets[1], period)) <= TIMEOUT_S and all(
+                abs(remainder(t, period)) <= TIMEOUT_S for t in offsets[2:-1]):
+            return period
+    return None
 
 
 def _signed(n: int, bits: int) -> int:
@@ -86,14 +108,25 @@ class ExtraRegisters:
         # Keep timeout evidence apart from recoveries, including its response
         # length for comparison with FC03 warnings. No register values or IDs.
         self._timeouts = deque(maxlen=64)
+        self._misses = deque(maxlen=_EVIDENCE)
+        self._period = None
+        self._deferred = None
+        self._deferrals = 0
         self._events_dropped = 0
         self._unresolved = {}
 
     def configure(self, enabled, revision=None):
         if not enabled or self.enabled != enabled or self._revision != revision:
+            # A session change also revokes a single missed sample's
+            # eligibility for the next regular slot. Keep the long cooldown.
+            for address, (failed, _) in self._unresolved.items():
+                self._retry_after[address] = max(self._retry_after.get(address, 0), failed + _BACKOFF)
             self._data.clear()
             self._due.clear()
             self._unresolved.clear()
+            self._misses.clear()
+            self._period = None
+            self._deferred = None
             self.enabled = enabled
             self._revision = revision
 
@@ -121,6 +154,9 @@ class ExtraRegisters:
             "events_dropped": self._events_dropped,
             "timeouts": [row.copy() for row in self._timeouts],
             "timeouts_dropped": max(0, self._errors_by_kind["timeout"] - len(self._timeouts)),
+            "phase_deferrals": self._deferrals,
+            "timeout_period_s": (round(self._period, 6) if self._period is not None
+                                 and 0 <= monotonic() - self._misses[-1][0] <= 3600 else None),
             "last_error": self.last_error,
             "last_error_age_s": (None if self._last_error_at is None else
                                  round(monotonic() - self._last_error_at, 1)),
@@ -186,7 +222,10 @@ class ExtraRegisters:
             self._due.pop(address, None)
             self._unresolved.pop(address, None)
         if now >= self._next:
-            for address in _BLOCKS:
+            # Preserve the next eligible optional slot even if another
+            # diagnostic block becomes due during the one-slot deferral.
+            order = _BLOCKS if self._deferred is None else (self._deferred, *_BLOCKS)
+            for address in order:
                 if address in _MODULES[n:]:
                     continue
                 if now >= max(self._due.get(address, 0.0), self._retry_after.get(address, 0.0)):
@@ -197,7 +236,18 @@ class ExtraRegisters:
         """Caller owns the managed bus lock. No retries or shared failure stamps."""
         count, interval, keys = _BLOCKS[address]
         started = monotonic()
-        self._next = started + 4
+        # Evaluate at actual dispatch, after all priority and quiet-time
+        # checks. Yield at most one eligible slot. The next opportunity
+        # goes through all checks again, with no queued work or extra IO.
+        if interval < _BACKOFF and self._period is not None and self._deferred is None:
+            age = started - self._misses[-1][0]
+            if 0 <= age <= 3600 and abs(remainder(age, self._period)) <= TIMEOUT_S:
+                self._deferred = address
+                self._deferrals += 1
+                return
+        if self._deferred == address:
+            self._deferred = None
+        self._next = started + _MIN_SPACING
         self.reads += 1
         if address not in self._blocks:
             self._blocks[address] = Counter(reads=0, ok=0, timeout=0, transport=0,
@@ -243,11 +293,19 @@ class ExtraRegisters:
                         details["detail"] = "blank"
                     else:
                         details["detail"] = "unexpected_format"
-        self._error(kind, address, started, max(300, interval), **details)
+        backoff = max(_BACKOFF, interval)
+        if kind == "timeout" and interval < _BACKOFF:
+            if self.enabled and monotonic() - started >= TIMEOUT_S:
+                self._misses.append((started, address))
+            # A recently validated block may miss ONE sample and still
+            # use its ordinary cadence. Eviction below makes a second
+            # miss, a stale block or an unsupported address back off.
+            if all(self.value(key) is not None for key in keys):
+                backoff = interval
+        self._error(kind, address, started, backoff, **details)
         for key in keys:
             self._data.pop(key, None)
-        # Unsupported addresses must never cause a burst of retries.
-        self._retry_after[address] = monotonic() + max(300, interval)
+        self._retry_after[address] = monotonic() + backoff
 
     async def after_poll(self, coordinator, healthy, deadline):
         """Spend only spare time after a healthy, AC-only refresh."""
@@ -266,7 +324,10 @@ class ExtraRegisters:
                 return
             address = self.candidate(coordinator.device.battery.module_count)
             if address is not None and deadline - monotonic() >= TIMEOUT_S + 0.30:
+                previous = self._misses[-1] if self._misses else None
                 await bus._poll_extra(address, deadline)
+                if self._misses and self._misses[-1] != previous:
+                    self._period = _timeout_period(self._misses)
         except Exception:
             self._error("observer")
             self.configure(False)
