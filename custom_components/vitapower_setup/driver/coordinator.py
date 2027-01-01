@@ -112,6 +112,15 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
             except Exception:
                 _LOGGER.exception("VitaPower refresh failed")
                 healthy = False
+            if healthy:
+                controller = getattr(self.device.modbus_unit, "controller", None)
+                if controller is not None and getattr(controller, "_wake", None) is not None:
+                    try:
+                        await controller.async_online_observed()
+                    except Exception:
+                        # Optional, one-shot signal. Its failure is not a
+                        # Modbus error and must never slow the AC clock.
+                        _LOGGER.exception("VitaPower online evaluation unavailable")
             # Start-to-start cadence. Never queue catch-up reads after a slow reply.
             now = monotonic()
             if healthy:

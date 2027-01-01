@@ -1,4 +1,4 @@
-VitaPower NL 0.7.0b10 voor Home Assistant
+VitaPower NL 2027.1.0b1 voor Home Assistant
 December 2026
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -234,3 +234,13 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
 - Onderscheid een gemiste optionele meting van herhaald uitvallen.
   Ontzie terugkerende time-outmomenten bij aanvullende metingen.
 - Splits langere AC-intervallen in wachttijd en uitleestijd.
+
+2027.1.0b1 – Rust en hervatten
+- Controleer een aflopende piek ook bij de eerste beoordeling. Behoud
+  uitsluitend een geverifieerde eigen nul bij een passende restvraag of
+  een klein automatisch laadplan zonder herstelvraag.
+- Vraag na een noodzakelijke wekactie bij de eerste online-meting één
+  nieuwe beoordeling aan bij de bestaande regeling. Geen herhaling van
+  een eerdere vermogensopdracht en geen nieuwe schrijftoegang.
+- Meet afgifte na een bevestigde laadopdracht afzonderlijk. Bewaak de
+  ontvangst van het volledige accublok en toon de intervallen in dc_poll.

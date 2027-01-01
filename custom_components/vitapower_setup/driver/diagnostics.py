@@ -89,6 +89,17 @@ async def async_get_config_entry_diagnostics(hass, entry: VitaPowerConfigEntry) 
         ],
         "source_time": "unknown",
     }
+    # Only complete battery replies count. Neither interval nor relative
+    # arrival time is evidence of simultaneous sampling inside the inverter.
+    dc = list(bus.dc_receipts)
+    output["dc_poll"] = {
+        "receipt_age_ms": round(1000 * (now - dc[-1][0]), 1) if dc else None,
+        "intervals_ms": [round(1000 * (b[0] - a[0]), 2) for a, b in zip(dc, dc[1:])],
+        "since_previous_ac_ms": [
+            round(1000 * (end - ac), 2) if ac is not None else None for end, ac in dc
+        ],
+        "source_time": "unknown",
+    }
     output["recent_reads"] = [
         {"sequence": seq, "start_register": addr, "words": count,
          "elapsed_ms": round((end-start)*1000, 3), "ok": ok}
