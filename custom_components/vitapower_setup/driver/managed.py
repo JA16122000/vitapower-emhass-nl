@@ -109,6 +109,7 @@ class DispatchTrace:
             self.finish("inactive")
         elif row["previous_w"] == row["requested_w"]:
             return  # A renewal is neither a new response nor a new baseline.
+        prior_watch = self._watch
         self.finish("superseded")
         if not (_number(ack) is not None and _number(wait) is not None and 0 < wait <= ack <= now
                 and row.get("post_active") and row["requested_w"] == row.get("post_w")):
@@ -119,6 +120,17 @@ class DispatchTrace:
         entry.update(request_source=None, request_at=None, controller_wait_ms=None,
                      before_bus_ms=None, request_to_ack_ms=None, ack_at=_stamp(wall-(now-ack)),
                      first_ac=None, reaction=None, target=None, result="observing")
+        # A second cut can precede any visible effect of the first. Mark the
+        # overlap without linking entire records or attributing AC to a command.
+        timing_ac = entry["ac_timing"] = dict(receipts=0, max_interval_ms=None,
+            before_reaction=None, reaction_to_target_ms=None, unfinished_change=None)
+        if prior_watch is not None and prior_watch[0] <= ack < prior_watch[1]:
+            prior = self._changes[-1]
+            if prior["requested_w"] == row["previous_w"] == row.get("pre_w"):
+                timing_ac["unfinished_change"] = dict(
+                    ack_at=prior["ack_at"], requested_w=prior["requested_w"],
+                    ack_to_ack_ms=round(1000*(ack-prior_watch[0]), 1),
+                    reaction_seen=prior["reaction"] is not None)
         timing = getattr(ctrl, "_trace_request", None)
         if timing is not None:
             source, start, entered = timing
@@ -195,6 +207,13 @@ class DispatchTrace:
             return
         row = self._changes[-1]
         sample = dict(at=_stamp(ack_wall+(stamp-ack)), after_ack_ms=round(1000*(stamp-ack), 1), ac_w=watts)
+        timing_ac = row["ac_timing"]
+        timing_ac["receipts"] += 1
+        # Only actual intervals between distinct post-ACK receipts. The ACK
+        # itself is not a power measurement. first_ac gives the initial delay.
+        if previous and previous[0] > ack:
+            timing_ac["max_interval_ms"] = max(timing_ac["max_interval_ms"] or 0,
+                                               round(1000*(stamp-previous[0]), 1))
         if row["first_ac"] is None:
             row["first_ac"] = sample
         base, goal = row["before_ac_w"], -row["requested_w"]
@@ -203,8 +222,14 @@ class DispatchTrace:
         if (base is not None and not already and row["reaction"] is None and abs(watts-base) >= 45
                 and (watts-base)*(goal-base) > 0):
             row["reaction"] = sample
+            if previous and previous[0] > ack:
+                timing_ac["before_reaction"] = dict(
+                    after_ack_ms=round(1000*(previous[0]-ack), 1), ac_w=previous[1])
         if abs(watts-goal) <= 45:
             row["target"] = sample
+            if row["reaction"] is not None:
+                timing_ac["reaction_to_target_ms"] = round(
+                    sample["after_ack_ms"]-row["reaction"]["after_ack_ms"], 1)
             self.finish("in_band_before_ack" if already else "target_seen")
 
     def _step(self, row, trigger=False):

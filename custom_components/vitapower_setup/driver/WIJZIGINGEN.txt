@@ -1,5 +1,5 @@
-VitaPower NL 2027.1.0b1 voor Home Assistant
-December 2026
+VitaPower NL 2027.1.0b2 voor Home Assistant
+Januari 2027
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
 AlphaESS VitaPower Modbus-integratie. De code draait als onderdeel van
@@ -244,3 +244,10 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   een eerdere vermogensopdracht en geen nieuwe schrijftoegang.
 - Meet afgifte na een bevestigde laadopdracht afzonderlijk. Bewaak de
   ontvangst van het volledige accublok en toon de intervallen in dc_poll.
+
+2027.1.0b2 – AC-reactie bij opeenvolgende vermogensopdrachten
+- Registreer de laatste meting voor de eerste zichtbare verandering, het
+  aantal AC-metingen, het grootste ontvangstinterval en de tijd vanaf de
+  verandering tot het gevraagde vermogen binnen de tolerantie ligt.
+- Maak zichtbaar wanneer een eerdere opdracht nog liep bij de nieuwe
+  bevestiging. Het uitleesritme en de Modbus-opdrachten blijven gelijk.
