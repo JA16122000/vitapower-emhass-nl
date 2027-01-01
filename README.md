@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Sinds 1 januari 2027 hebben we nieuwe versienummers.** We gebruiken jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **2027.1.0b6**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b6.md)
+De huidige pakketversie is **2027.1.0b7**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b7.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
