@@ -501,7 +501,7 @@
   {% set generated = as_timestamp(state_attr('sensor.vp_plan','generated_at'),0) %}
   {% set accepted = as_timestamp(states['sensor.vp_confirmed_setpoint'].last_changed,0) %}
   {% set begins = [accepted,generated]|max %}
-  {% set rising = forecast is number and not trim and 0 <= ac.value <= watts+45
+  {% set rising = forecast is number and not trim and -45 <= ac.value <= watts+45
        and meter.grid-forecast >= watts+500 %}
   {% set partial = forecast is number and (ac.value-watts)|abs <= 45 and meter.grid <= -500
        and watts+meter.grid-45 > forecast+100 and watts+meter.grid+45-forecast < 500 %}
@@ -523,31 +523,60 @@
                        stamp(states['sensor.vp_grid_current'],true),ac.at,ack.at] %}
       {% set prev = prior.attributes.get('proof') %}
       {% set old = prev.get('transition') if prev is mapping else none %}
-      {% set pair = old.pair if old is mapping and old.key == key and prior.state|float(none) == -watts
-          and 0 <= now_s-as_timestamp(prior.last_reported,0) <= 2.5
-          and 0 <= meter.at-old.pair[0] <= 2.5 and 0 <= ac.at-old.pair[2] <= 2.5 else none %}
-      {% set valid = namespace(ok=true) %}
-      {% if pair is not none %}
+      {% set same = old is mapping and old.key == key and prior.state|float(none) == -watts
+          and 0 <= now_s-as_timestamp(prior.last_reported,0) <= 2.5 %}
+      {% set valid = namespace(ok=true,pairs=[]) %}
+      {% if same %}
         {% for t in clocks %}
           {% set valid.ok = valid.ok and 0 <= t-old.clocks[loop.index0] <= (8 if loop.last else 2.5) %}
         {% endfor %}
+        {# Retain complete anchors in a rolling 2.5 s window. A late ACK
+           can confirm two recent pairs even when the oldest one expired.
+           Partial publications can tighten every bound, never add a pair. #}
+        {% for p in old.get('pairs',[]) %}
+          {% if 0 <= meter.at-p[0] <= 2.5 and 0 <= ac.at-p[2] <= 2.5 %}
+            {% set valid.pairs = valid.pairs + [[p[0],p[1],p[2],[p[3],meter.grid|abs]|min]] %}
+          {% endif %}
+        {% endfor %}
       {% endif %}
-      {# A new telegram can precede the normalized AC publication. Carry
-         the first pair through that gap. Intermediate data can invalidate
-         or tighten the bound but cannot advance the pair or allow a step. #}
       {% set complete = now_s-[meter.at,ac.at]|min <= 1.5 and (meter.at-ac.at)|abs <= 1 %}
-      {% if not valid.ok or (not complete and pair is none) %}
+      {% set idle = old.get('idle') if same else none %}
+      {% if not valid.ok or (not complete and (not valid.pairs or idle is number)) %}
         {% do returns(none) %}
+      {% elif rising and ac.value <= 0 %}
+        {# A post-command idle sample is timing evidence only. It cannot
+           count as a positive AC measurement or allow a request. #}
+        {% do returns(dict(key=key,clocks=clocks,pairs=[],idle=ac.at,
+             floor=meter.grid,step=none,forecast=forecast) if complete else none) %}
       {% else %}
-        {% set floor = [meter.grid|abs,old.floor]|min if pair is not none else meter.grid|abs %}
-        {% set pair = pair or [meter.at,clocks[0],ac.at] %}
+        {% set ramp = old.get('ramp') if valid.pairs else none %}
+        {% if idle is number and ac.at > idle and ac.value > 45 %}
+          {% set ramp = dict(idle=idle,after=([idle]+clocks[:3])|max,first=ac.value,high=ac.value) %}
+        {% elif ramp is mapping %}
+          {% set ramp = dict(ramp,high=ac.value) if ac.value >= ramp.high else none %}
+        {% endif %}
+        {# At most four distinct P1 anchors. Duplicate observer events and
+           writer revalidation must produce the same proof. #}
+        {% set tail = valid.pairs[-1] if valid.pairs else none %}
+        {% if complete and (tail is none or (meter.at >= tail[0]+0.8 and clocks[0] >= tail[1]+0.8
+              and ac.at > tail[2])) %}
+          {% set valid.pairs = valid.pairs + [[meter.at,clocks[0],ac.at,meter.grid|abs]] %}
+        {% endif %}
+        {% set pair = valid.pairs[0] %}
+        {% set floor = pair[3] %}
+        {# A readback between the first P1 telegram and positive AC is
+           valid only for a measured rise from idle, with two increasing
+           positive AC receipts after it and no intervening reversal. #}
+        {% set advancing = rising and ramp is mapping and 0 < ac.at-ramp.idle <= 2.5
+            and ramp.after < ack.at < pair[2] and ac.value > ramp.first %}
         {% set confirmed = complete and meter.at >= pair[0]+0.8 and clocks[0] >= pair[1]+0.8
-            and ac.at > pair[2] and ack.at > [pair[0],pair[2]]|max %}
+            and ac.at > pair[2] and (ack.at > [pair[0],pair[2]]|max or advancing) %}
         {% set bound = ((floor-forecast)/10)|round(0,'floor')|int * 10 if rising else
              ((watts+45-floor-forecast)/10)|round(0,'ceil')|int * 10 %}
         {% set step = bound if confirmed and ((rising and watts+500 <= bound <= limits.discharge)
               or (partial and 100 < bound < 500 and meter.at >= accepted+3.2 and ac.at >= accepted+3.2)) else none %}
-        {% do returns(dict(key=key,clocks=clocks,pair=pair,floor=floor,step=step,forecast=forecast)) %}
+        {% set result = dict(key=key,clocks=clocks,pairs=valid.pairs,floor=floor,step=step,forecast=forecast) %}
+        {% do returns(dict(result,ramp=ramp) if ramp is mapping else result) %}
       {% endif %}
     {% endif %}
   {% endif %}
@@ -844,6 +873,30 @@
   {% endif %}
 {%- endmacro %}
 
+{# A transition notification is not a general dispatch trigger. Only the
+   exact observed step may run. In particular it may not refresh the old
+   command, take over a new plan or reopen control after a release. #}
+{% macro peak_transition_current(hw, stamp, now_s, desired, returns) -%}
+  {% set tracker = states['sensor.vp_power_tracking'] %}
+  {% set proof = state_attr('sensor.vp_power_tracking','proof') %}
+  {% set change = proof.get('transition') if proof is mapping else none %}
+  {% if stamp is not number or not 0 < stamp <= now_s <= stamp+1.5
+        or tracker is none or as_timestamp(tracker.last_updated,0) != stamp
+        or desired is not number or desired >= -50 or change is not mapping or change.get('step') != -desired
+        or states('input_select.vp_mode') != 'Automatisch' or states('input_boolean.vp_remote_owned') != 'on'
+        or states(hw.writer_select) != hw.remote_option or states('binary_sensor.vp_huispiek') != 'on' %}
+    {% do returns(false) %}
+  {% else %}
+    {% set meter = (p1|as_function)(hw,now_s) %}
+    {% set ac = (sample|as_function)('sensor.vp_battery_power','W',2.5,now_s,true,require_report=true) %}
+    {% set fb = (feedback_context|as_function)(hw,meter,ac,now_s,start=(session_start|as_function)(now_s)) %}
+    {# If another independent P1 telegram could already be due, leave
+       this evaluation to the normal loop, including at the last gate. #}
+    {% do returns(fb is mapping and fb.remote and fb.peak_change == change and 0 <= now_s-fb.meter_at < 0.8
+          and fb.previous == fb.accepted and fb.previous <= -50 and fb.previous != desired) %}
+  {% endif %}
+{%- endmacro %}
+
 {# target and actual AC are discharge-positive. Both request and confirmation are charge-positive. #}
 {% macro discharge_request(target, ceiling, grid, ac, fb, returns, stop=false, observe_rise=false, physical_grid=none, fast_follow=false, resume_house=false, trim_stalled=false, running_correction=false, house=false) -%}
   {% set previous_w = [0, -fb.previous] | max %}
@@ -997,7 +1050,11 @@
   {% else %}
     {% set net = grid.value + ac.value %}
     {% set excess = net - row.forecast_net_w %}
-    {% set target = [net,excess]|min if net > 0 and (excess >= 500 or (active and excess > 100)) else 0 %}
+    {# A carry-over into a scheduled charge must still qualify as a
+       peak. Only an idle slot retains the lower continuation threshold.
+       The normal feedback gate still verifies the stop and charge. #}
+    {% set target = [net,excess]|min if net > 0 and
+         (excess >= 500 or (active and row.power_w <= 0 and excess > 100)) else 0 %}
     {% if feedback is mapping and (active or target > 0) %}
       {# Assess the end threshold through the same pending-command observation
          as ordinary discharge. A mixed AC/P1 pair must not turn the peak off
