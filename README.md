@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Sinds 1 januari 2027 hebben we nieuwe versienummers.** We gebruiken jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **2027.1.0b1**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b1.md)
+De huidige pakketversie is **2027.1.0b2**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b2.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,7 +136,13 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b1](docs/releases/2027.1.0b1.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b2](docs/releases/2027.1.0b2.md#bijwerken).
+
+## Nieuw in 2027.1.0b2 · Piekopvang in stappen
+
+Als een apparaat in stappen opwarmt, kan de accu na twee passende metingen eerder bijspringen. Neemt de vraag al tijdens het opbouwen af, dan kan de regeling ook eerder een deel van de ontlading terugnemen. De diagnose toont hoe lang de omvormer na een bevestiging nodig had voor de eerste zichtbare verandering en voor het bereiken van het doel.
+
+**Gebruik je de sturing?** Werk ook het losse bestand `custom_templates/vitapower_control.jinja` en de versie in `vitapower-pakket.json` bij. [Meetresultaten en installatie](docs/releases/2027.1.0b2.md#bijwerken)
 
 ## Nieuw in 2027.1.0b1 · Rust en hervatten
 
