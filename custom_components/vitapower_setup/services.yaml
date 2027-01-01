@@ -85,3 +85,14 @@ opdracht:
       name: Maximaal wachten op goedkopere laadbeurt in minuten
       selector:
         number: {min: 0, max: 120, step: 1, mode: box}
+
+prepare_zero_restart:
+  name: Eenmalige 0 W-overbrugging voorbereiden
+  description: Alleen voor een geplande Core-herstart tijdens bevestigde slaap. Wacht op bevestiging en begin de herstart binnen 30 seconden. Deze actie herstart zelf niets.
+  fields:
+    entry_id:
+      name: VitaPower-installatie
+      required: true
+      selector:
+        config_entry:
+          integration: vitapower_setup

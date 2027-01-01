@@ -1,9 +1,9 @@
-"""VitaPower 0.7 lab only. Use uid 65534, --network none, empty tmpfs /config, /qa:ro.
+"""VitaPower restart lab only. Use uid 65534, --network none, empty tmpfs /config, /qa:ro.
 
 Run /qa/tests/restart_core_lab.py [basic|faults|expire]. The outer process moves
 only the *simulated inverter's* register values, expiry and guard between boots.
 Only the isolated bridge scenarios replace the adapter's missing guard.
-The stock scenarios use the shipped adapter, including its refusal to bridge.
+Stock and sleep use the shipped adapter. Run sleep at minute 0–3 of a quarter.
 HA storage, Core shutdown, control permits and service handling are real.
 """
 import asyncio
@@ -41,6 +41,7 @@ from public_driver_core_smoke import MemoryUnit, install_monitor, SERIAL
 
 GROUPS = {
     # (expected boot condition, simulated grant and shutdown)
+    "sleep": [("new", "stock_sleep"), ("sleep", "stock_resume")],
     "stock": [("new", "stock_zero"), ("neutral", "stock_charge"),
               ("neutral", "stock_halt"), ("neutral", "stock_idle")],
     "basic": [("new", "ordinary"), ("neutral", "zero"), ("zero", "charge"), ("charge", "idle")],
@@ -87,6 +88,8 @@ class Inverter(MemoryUnit):
         # Two modules at 50%, no hardware faults, AC at 230 V.
         self.words.update({0x0118: 2, 0x0119: 80})
         self.seed(previous.get("words", STOP), previous.get("expires", 0))
+        if boot == "sleep":
+            self.words[0x0440] = 0
         if boot == "replaced":
             assert self.current()[0]
             self.seed((1, 0, 33500, 0, 32000, 2, 50, 0, 180, 255), time.time() + 180)
@@ -126,7 +129,7 @@ class Inverter(MemoryUnit):
         words = tuple(words)
         self.writes.append(words)
         assert not self.closed and address == ADDR and len(words) == 10
-        assert words == STOP or (words[0] == 1 and words[7] == 0 and 1 <= words[8] <= 300)
+        assert words == STOP or (words[0] == 1 and words[7] == 0 and (1 <= words[8] <= 300 or (words[8] == 600 and words[1:3] == (0, 32000))))
         if not self.refuse:
             self.seed(words, time.time() + words[8] if words[0] else 0)
 
@@ -179,6 +182,25 @@ def set_inputs(hass, entry, power):
         op.update(id="lab-charge", kind="charge", started_ts=now-1, until_ts=now+600,
                   source="mixed", power_w=power, target_pct=96, override=False)
     put(entity("sensor", "bediening", entry.entry_id), mode, **op)
+
+
+def idle_inputs(hass, entry):
+    set_inputs(hass, entry, 0)
+    put = hass.states.async_set
+    put("input_select.vp_mode", "Automatisch")
+    put("sensor.vp_control_advice", "0")
+    put("sensor.vp_p1_status", "ok")
+    put("input_select.vp_price_source", "Test")
+    put("sensor.vp_prices", "96", {"source": "Test"})
+    now = time.time()
+    edge = int(now // 900) * 900
+    def iso(t):
+        return datetime.fromtimestamp(t, timezone.utc).isoformat()
+    put("sensor.vp_plan", "ready", dict(valid=True, installation_profile=PROFILE,
+        session_id=hass.states.get("input_text.vp_plan_session").state, price_source="Test",
+        prices_updated_at=hass.states.get("sensor.vp_prices").last_updated.isoformat(),
+        solve_started_at=iso(now), generated_at=iso(now), valid_until=iso(edge+900),
+        slots=[dict(start=iso(edge), end=iso(edge+900), power_w=0, band="middle", lookahead=True)]))
 
 
 async def exercise(boot, action, previous):
@@ -256,7 +278,7 @@ async def exercise(boot, action, previous):
             if time.monotonic()-start_wait >= .2:
                 report("waited for verified firmware", round(time.monotonic()-start_wait, 2))
             assert ctrl.readings.firmware.verified, ctrl.readings.firmware.status
-            assert ctrl.setpoint == 0 and ctrl.mode == "auto"
+            assert ctrl.setpoint == 0 and ctrl.mode == ("on" if boot == "sleep" else "auto")
             verified = entry.runtime_data.get("restart_verified") is True
             if stock:
                 # The fake unit deliberately advertises a guard. The unmodified
@@ -264,7 +286,10 @@ async def exercise(boot, action, previous):
                 assert not hass.services.has_service(DOMAIN, "prepare_restart")
                 assert not verified and unit.vp_restart_guard is not None
                 assert ctrl.device.modbus_unit._writer.restart_guard is None
-            if boot in ("zero", "charge"):
+            if boot == "sleep":
+                assert not unit.writes and unit.feedback[:3] == [1, 1, 1], unit.feedback
+                assert ctrl.zero_handoff and ctrl.zero_handoff.valid()
+            elif boot in ("zero", "charge"):
                 assert active_before[0] and 21 < active_before[8] <= 120
                 assert 32000 - active_before[2] == (3200 if boot == "charge" else 0)
                 assert unit.writes == [STOP] and verified, (unit.writes, verified)
@@ -274,12 +299,33 @@ async def exercise(boot, action, previous):
                 assert unit.feedback[:2] == [0, 0] and not unit.writes, unit.feedback
                 if boot == "expired":
                     assert not verified
-            report("boot", boot, "firmware_verified", True, "handoff_verified", verified, "startup_writes", len(unit.writes),
+            report("boot", boot, "firmware_verified", True, "guard_handoff", verified,
+                   "zero_handoff", ctrl.zero_handoff is not None, "startup_writes", len(unit.writes),
                    "feedback", unit.feedback[:7], "elapsed_since_shutdown_s",
                    round(time.time()-previous["saved"], 2) if previous else 0)
             start = len(unit.writes)
             power = 0 if action in ("zero", "expire", "stock_zero", "stock_halt") else 3200
-            if action not in ("idle", "stock_idle"):
+            if action in ("stock_sleep", "stock_resume"):
+                assert hass.services.has_service(DOMAIN, "prepare_zero_restart")
+                idle_inputs(hass, entry)
+                await ctrl.async_set_setpoint(0)
+                if action == "stock_sleep":
+                    await ctrl.async_set_mode("on")
+                    unit.words[0x0440] = 0
+                    async with asyncio.timeout(7):
+                        while ctrl.device.inverter.work_mode != 0:
+                            await asyncio.sleep(.1)
+                    idle_inputs(hass, entry)
+                    await ctrl.async_set_setpoint(0)
+                    await hass.services.async_call(DOMAIN, "prepare_zero_restart", {"entry_id": eid}, blocking=True)
+                    assert unit.current()[8] == 600
+                    await ctrl.async_set_setpoint(0)
+                else:
+                    assert len(unit.writes) == 1 and 0 < unit.current()[8] <= 21
+                assert all(x[0] == 1 and x[2] == 32000 for x in unit.writes)
+                report(action, "confirmed without STOP", [x[8] for x in unit.writes])
+                start = len(unit.writes)
+            elif action not in ("idle", "stock_idle"):
                 set_inputs(hass, entry, power)
                 await ctrl.async_set_setpoint(power)
                 await ctrl.async_set_mode("on")
@@ -313,7 +359,9 @@ async def exercise(boot, action, previous):
     assert unit.closed
     final = unit.current()
     writes = unit.writes[start:]
-    if action in ("zero", "charge", "expire"):
+    if action == "stock_sleep":
+        assert not writes and final[0] == 1 and final[8] == 600
+    elif action in ("zero", "charge", "expire"):
         assert len(writes) == 1 and writes[0] == final and final[0], writes
         assert final[:8] == first[:8] and 21 < final[8] <= (30 if action == "expire" else 120)
         assert unit.vp_restart_guard.proof
@@ -340,7 +388,7 @@ def run(group):
         installation_profile=PROFILE, capacity_wh=8000, charge_w=3200, discharge_w=3680)}))
     (CONFIG / "configuration.yaml").write_text("homeassistant:\n  time_zone: Europe/Amsterdam\nfrontend:\n")
     version = json.loads((ROOT / "manifest.json").read_text())["version"]
-    assert version.startswith("0.7.0"), version
+    assert version.startswith(("0.7.0", "2027.")), version
     report("Core", getattr(ha_const, "__version__", "unknown"), "integration", version,
            "network=none synthetic Modbus, guard and HA inputs;", group)
     prev = {}

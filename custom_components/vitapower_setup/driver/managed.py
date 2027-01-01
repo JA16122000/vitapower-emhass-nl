@@ -682,7 +682,9 @@ class ManagedBus(ReadOnlyBus):
             require(ack is None or (type(ack) is DispatchCommand and ack.power == 0),
                     "missing zero proof")
             return None
-        require(type(ack) is DispatchCommand and ack.power == 0 and 1 <= ack.duration <= 21
+        require(type(ack) is DispatchCommand and ack.power == 0
+                and (1 <= ack.duration <= 21 or (ctrl.zero_handoff is not None
+                     and ctrl.zero_handoff.matches(ctrl, ack)))
                 and self.owned == tuple(ack.registers()[:9]) and self.last_ack_command == ack
                 and self.last_ack_power == 0 and self.last_seen is not None, "missing zero proof")
         return ack
@@ -690,7 +692,9 @@ class ManagedBus(ReadOnlyBus):
     def check_wake_zero(self, ctrl):
         """Require the previous live ACK, not just a zero number entity."""
         ack = ctrl.device.dispatch_command
-        require(type(ack) is DispatchCommand and ack.power == 0 and 1 <= ack.duration <= 21
+        require(type(ack) is DispatchCommand and ack.power == 0
+                and (1 <= ack.duration <= 21 or (ctrl.zero_handoff is not None
+                     and ctrl.zero_handoff.matches(ctrl, ack)))
                 and ack is self.last_ack_command and self.last_ack_power == 0
                 and self.pending is None and self.owned == tuple(ack.registers()[:9])
                 and self.last_seen is not None and 0 <= monotonic() - self.last_seen[0] < ack.duration,

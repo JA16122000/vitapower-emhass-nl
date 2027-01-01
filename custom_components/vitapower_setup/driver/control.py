@@ -17,7 +17,7 @@ from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF
+from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF, MODE_ON
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
 from .limits import ChargeRestriction, IdleTransition, WakeObservation, WakeRequired, KeepZero, require
@@ -138,6 +138,7 @@ class VitaPowerController:
         self._sale_ack = None
         self._started = False
         self._stopping = False
+        self.zero_handoff = None
         self._release_pending = True
         self._idle_followup = None
         self._idle_refresh = None
@@ -156,6 +157,11 @@ class VitaPowerController:
         """Discard values independently restored by HA's number and select."""
         self._clear()
         self._started = True
+        if self.zero_handoff is not None:
+            # Only a verified, already active zero. No restored request or
+            # software lease. Wait for HA's normal guarded recovery.
+            self.mode = MODE_ON
+            self._notify()
         self.entry.async_on_unload(
             async_track_time_interval(self.hass, self._watchdog, timedelta(seconds=5))
         )
@@ -439,6 +445,7 @@ class VitaPowerController:
         """Only release an owned or in-flight command, never an unknown one."""
         # For a planned handoff the controller lock remains held and the bus
         # must revalidate the demand under its lock before writing STOP.
+        handoff, self.zero_handoff = self.zero_handoff, None
         self._release_pending = not for_wake
         bus=self.device.modbus_unit
         if bus.owned is None and bus.pending is None and self.device.dispatch_command is None:
@@ -455,6 +462,9 @@ class VitaPowerController:
         except (ModbusError, TimeoutError) as err:
             raise HomeAssistantError("VitaPower release could not be verified") from err
         self._release_pending = False
+        if handoff is not None:
+            from .zero_restart import forget
+            await forget(self, handoff)
 
     async def async_apply(self) -> None:
         """Integration setup performs only a release, even after an unclean stop."""
@@ -489,6 +499,10 @@ class VitaPowerController:
         async with self._lock:
             entered = monotonic()
             self._check_ready(epoch)
+            if not setpoint and self.zero_handoff and self.zero_handoff.preparing():
+                # Do not let a queued five-second refresh shorten the hold
+                # between its verified echo and the planned Core shutdown.
+                return
             w = self._wake
             if w and (w.ack is not None or not w.job) and w.context != self._request_context():
                 self._wake = None
@@ -513,6 +527,10 @@ class VitaPowerController:
         if mode not in CONTROL_MODES:
             raise HomeAssistantError("VitaPower: unsupported mode")
         if mode == MODE_AUTO:
+            if (self.zero_handoff and self.hass.is_stopping
+                    and self.zero_handoff.preparing() and (self.mode == MODE_ON or self._stopping)
+                    and self.zero_handoff.matches(self, self.device.dispatch_command)):
+                return
             # Synchronously revoke grants already waiting on the I/O lock.
             needs_stop = self._release_pending or self.mode != MODE_AUTO or self.device.dispatch_command is not None
             self._clear()
@@ -548,6 +566,14 @@ class VitaPowerController:
         # The vendor API caches the input immediately after submit returns.
         # There is no intervening await between a matching ACK and this update.
         self.device.dispatch_command = self.device.modbus_unit.last_ack_command
+        if self.zero_handoff is not None:
+            handoff, self.zero_handoff = self.zero_handoff, None
+            self.entry.runtime_data["zero_restart_status"].update(
+                stage="resumed", resumed=time(), first_w=-command.power,
+                first_duration_s=self.device.dispatch_command.duration)
+            if handoff.outgoing:
+                from .zero_restart import forget
+                await forget(self, handoff)
 
     def _check_io_time(self) -> float:
         """Also enforce the deadline when synchronous work delays cancellation."""
@@ -848,6 +874,12 @@ class VitaPowerController:
             if self._wake and self._wake.ack is None and not self._wake.since <= monotonic() < self._wake.deadline:
                 # Invalidate a number action already queued for select, too.
                 self._clear()
+            if (self.zero_handoff and self.zero_handoff.matches(self, self.device.dispatch_command)
+                    and not self._release_pending and self.mode == MODE_ON and self.setpoint == 0
+                    and (self.zero_handoff.preparing() or not self.zero_handoff.outgoing)):
+                # The hardware timer is already running. A watchdog never
+                # sends a renewal. A manual release remains available.
+                return
             if self.mode != MODE_AUTO and self._duration() < 1:
                 self._release_pending = True
                 self._clear()
@@ -860,6 +892,15 @@ class VitaPowerController:
     async def _shutdown(self) -> None:
         """Confirm release before Core's STOP listeners close shared Modbus IO."""
         try:
+            if self.zero_handoff is not None:
+                async with self._lock:
+                    if (self.zero_handoff and self.zero_handoff.preparing()
+                            and self.zero_handoff.matches(self, self.device.dispatch_command)
+                            and not self._release_pending and self.mode == MODE_ON and self.setpoint == 0
+                            and self.device.modbus_unit.pending is None):
+                        self._stopping = True
+                        self._clear()
+                        return
             if (getattr(self.entry, "runtime_data", None) or {}).get("restart_armed_until") and not self._stopping:
                 from .restart import try_bridge
                 async with self._lock:

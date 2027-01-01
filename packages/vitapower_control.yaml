@@ -424,7 +424,10 @@ script:
             value_template: '{{ desired is not number }}'
         then:
           - condition: template
-            value_template: '{{ owned }}'
+            value_template: >-
+              {% from 'vitapower_control.jinja' import zero_handoff %}
+              {{ owned and not (is_state('input_boolean.vp_control_paused','on')
+                  and (zero_handoff|as_function)(hw,now_s)) }}
           - if:
               - condition: template
                 value_template: >-
@@ -788,8 +791,9 @@ automation:
       - if:
           - condition: template
             value_template: >-
-              {% from 'vitapower_control.jinja' import neutral, released %}
-              {{ reason != 'shutdown' and not (released|as_function)(hw,now_s) and (neutral|as_function)(hw,now_s) }}
+              {% from 'vitapower_control.jinja' import neutral, released, zero_handoff %}
+              {{ reason != 'shutdown' and not (released|as_function)(hw,now_s)
+                 and ((neutral|as_function)(hw,now_s) or (zero_handoff|as_function)(hw,now_s,verified=true)) }}
         then:
           - action: input_text.set_value
             target: {entity_id: input_text.vp_release_session}
@@ -852,7 +856,7 @@ automation:
           - action: logbook.log
             data:
               name: VitaPower-sturing
-              message: Automatisch hervat na bevestigde vrijgave en twintig seconden geldige regelvoorwaarden.
+              message: Automatisch hervat na bevestigde vrijgave of 0 W-overdracht en twintig seconden geldige regelvoorwaarden.
               entity_id: input_boolean.vp_control_enabled
       - if:
           - condition: template

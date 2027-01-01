@@ -57,6 +57,8 @@ async def async_setup_entry(hass, entry):
         if runtime is not None and runtime.controller is not None:
             from .driver.restart import register_prepare
             register_prepare(hass, entry)
+            from .driver.zero_restart import register
+            register(hass, entry)
             if config.get("restart_verified") is True:
                 from .startup import async_watch_clean_start
                 async_watch_clean_start(hass, entry)

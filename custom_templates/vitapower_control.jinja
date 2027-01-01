@@ -2037,13 +2037,40 @@
         and not (renewal_overlap|as_function)(hw,assessed,mode,plan_id,desired,now_s)) %}
 {%- endmacro %}
 
+{# Only the driver can set this one-use marker. An active zero never
+   counts as a physically released inverter for ordinary commissioning. #}
+{% macro zero_handoff(hw, now_s, returns, verified=false) -%}
+  {% set n = states[hw.writer_number] %}
+  {% set until = n.attributes.get('zero_restart_until') if n is not none else none %}
+  {% set phase = n.attributes.get('zero_restart_phase') if n is not none else none %}
+  {% set ok = until is number and 0 < until-now_s <= 600 and phase in ['prepared','observed']
+      and (guarded|as_function)(hw) and n.state|float(1) == 0
+      and states('input_boolean.vp_control_enabled') == 'on'
+      and states('input_boolean.vp_calibration_hold') == 'off'
+      and states('input_boolean.vp_remote_owned') == 'on'
+      and states('input_select.vp_mode') == 'Automatisch' %}
+  {% if ok and verified %}
+    {% set start = (session_start|as_function)(now_s) %}
+    {% set ack = (sample|as_function)('sensor.vp_confirmed_setpoint','W',7,now_s,true) %}
+    {% set ac = (sample|as_function)('sensor.vp_battery_power','W',5,now_s,true) %}
+    {% set ok = phase == 'observed' and start > 0 and until-600 <= start
+        and states(hw.writer_select) == hw.remote_option and not state_attr(hw.writer_select,'restored')
+        and (flag|as_function)(hw.remote_active,7,now_s) == 'on'
+        and as_timestamp(states[hw.remote_active].last_reported,0) >= start
+        and ack is mapping and ack.at >= start and ack.value == 0
+        and ac is mapping and ac.at >= start and ac.value == 0 %}
+  {% endif %}
+  {% do returns(ok) %}
+{%- endmacro %}
+
 {% macro recovery_healthy(hw, now_s, returns) -%}
   {# Observe recovery without sending a command or changing the user's master switch. #}
   {% do returns(states('input_boolean.vp_control_enabled') == 'on'
       and states('input_boolean.vp_control_paused') == 'on'
-      and states('input_boolean.vp_remote_owned') == 'off'
       and states('automation.vp_regulate') == 'on'
-      and (neutral|as_function)(hw,now_s) and (released|as_function)(hw,now_s)
+      and ((states('input_boolean.vp_remote_owned') == 'off' and (neutral|as_function)(hw,now_s))
+           or (zero_handoff|as_function)(hw,now_s,verified=true))
+      and (released|as_function)(hw,now_s)
       and (current|as_function)(hw,now_s,physical=true) is number and now_s % 900 < 896) %}
 {%- endmacro %}
 

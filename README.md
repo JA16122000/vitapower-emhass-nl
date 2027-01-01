@@ -12,7 +12,7 @@ Ik ontwikkel en onderhoud dit project vrijwillig in mijn vrije tijd. Ervaringen,
 
 > **Sinds 1 januari 2027 hebben we nieuwe versienummers.** We gebruiken jaar, maand en volgnummer. De eerste stabiele versie van januari wordt **2027.1.0**. De toevoeging **b1** in **2027.1.0b1** betekent eerste bèta. [Zo werken de nieuwe versies](docs/bijwerken.md#versienummers-vanaf-2027)
 
-De huidige pakketversie is **2027.1.0b7**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b7.md)
+De huidige pakketversie is **2027.1.0b8**. [Bèta voor handmatige installatie](docs/releases/2027.1.0b8.md)
 
 <!-- ha-marketplace:exclude-start -->
 [![Pakketcontrole](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml/badge.svg?branch=main)](https://github.com/JA16122000/vitapower-emhass-nl/actions/workflows/controle.yml)
@@ -136,7 +136,19 @@ Op de kaart **Prijsbron en regeling** kies je je strategie. Onderaan kun je voor
 
 ## Eerdere wijzigingen
 
-Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b5](docs/releases/2027.1.0b5.md#bijwerken).
+Hier lees je wat er per versie veranderde. **Sinds 0.6.24** werk je de integratie, de ingebouwde driver en de dashboardkaart samen bij via de Marktplaats (HACS). Je beheert de losse bestanden voor de planning en sturing zelf. Lees de [instructies voor de stabiele versie](docs/bijwerken.md) of de [stappen voor bèta 2027.1.0b8](docs/releases/2027.1.0b8.md#bijwerken).
+
+## Nieuw in 2027.1.0b8 · Herstarten tijdens de slaapstand
+
+Bij een geplande Core-herstart kun je een bevestigde nulopdracht eenmalig tien minuten laten gelden. De eerste installatie vereist nog de bestaande onderhoudsprocedure. [Voorwaarden en stappen](docs/releases/2027.1.0b8.md#bijwerken)
+
+## Nieuw in 2027.1.0b7 · EMHASS-app
+
+[Ondersteuning voor de officiële app 0.22.0](docs/releases/2027.1.0b7.md). De app werk je afzonderlijk bij.
+
+## Nieuw in 2027.1.0b6 · EMHASS
+
+[Voorbereiding op EMHASS 0.22.0](docs/releases/2027.1.0b6.md). De officiële app heeft een eigen versie.
 
 ## Nieuw in 2027.1.0b5 · Meetvertraging en hervatten na een onderbreking
 

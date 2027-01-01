@@ -89,6 +89,10 @@ class VitaPowerSetpointNumber(VitaPowerEntity, RestoreNumber):
         attributes["nom_supported"] = True
         attributes["house_dispatch"] = self._controller.device.modbus_unit.house_dispatch()
         attributes.update(driver=f"VitaPower NL {DRIVER_VERSION}", bron_grenzen="lokaal", app_grenzen="onbekend")
+        hold = self._controller.zero_handoff
+        if hold and hold.matches(self._controller, self._controller.device.dispatch_command):
+            attributes["zero_restart_until"] = hold.issued + hold.command.duration
+            attributes["zero_restart_phase"] = "prepared" if hold.outgoing else "observed"
         if self._controller.mode == MODE_AUTO:
             attributes["start_readings_until"] = start_readings_until(self._controller)
         # One attribute change per observed loss, not per periodic renewal.

@@ -1,4 +1,4 @@
-VitaPower NL 2027.1.0b5 voor Home Assistant
+VitaPower NL 2027.1.0b8 voor Home Assistant
 Januari 2027
 
 Deze lokale driver van VitaPower met EMHASS NL is afgeleid van de
@@ -274,3 +274,9 @@ In die modus ontbreken de bediening en de schrijfacties via Modbus.
   nulopdracht. De controles voor het schrijven blijven van kracht.
 - De automatische regeling kan een nieuwe AC-meting eerder verwerken.
   De diagnose volgt kleine beginpieken zonder een opdracht te geven.
+
+2027.1.0b8 – Geplande Core-herstart tijdens slaap
+- Afzonderlijke beheeractie voor één bevestigde nulopdracht van 600 s.
+- Bij een geldige overdracht controleert de driver de actieve opdracht
+  zonder STOP. De reguliere looptijd blijft maximaal 21 seconden.
+- Diagnose van voorbereiding, terugkomst en eerste normale bevestiging.
