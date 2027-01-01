@@ -961,7 +961,7 @@ class SaleTail:
 
 
 class PeakTiming:
-    """Observe net export during automatic peak support, without data or control I/O.
+    """Observe small start candidates and export during automatic peak support.
 
     All times are HA Unix seconds. Only store numbers and fixed labels, never
     the HA context, command ID, entity IDs, complete states or raw diagnostics.
@@ -976,27 +976,127 @@ class PeakTiming:
     OWN = "input_boolean.vp_remote_owned"
     P1 = "sensor.vp_p1_status"
     MODE = "input_select.vp_mode"
-    WATCH = (GRID, ACK, POWER, SCRIPT, RETRY, OWN, P1, MODE)
+    CURRENT = "sensor.vp_grid_current"
+    WATCH = (GRID, ACK, POWER, SCRIPT, RETRY, OWN, P1, MODE, CURRENT)
 
     def __init__(self):
         self.events = deque(maxlen=12)
         self.current = None
         self.errors = self.dropped = 0
+        self._through = 0
+        self._above = False
+        self._pending = None
+        self._starts = dict(small=0, large=0, gone=0, missing=0, plan_changed=0, last=None)
 
     @staticmethod
-    def _watts(state):
-        if not state or state.attributes.get("restored") or state.attributes.get("unit_of_measurement") != "W":
+    def _reading(state, unit):
+        if not state or state.attributes.get("restored") or state.attributes.get("unit_of_measurement") != unit:
             return None
         try:
-            watts = float(state.state)
+            value = float(state.state)
         except (TypeError, ValueError, OverflowError):
             return None
-        return watts if isfinite(watts) else None
+        return value if isfinite(value) else None
+
+    @classmethod
+    def _watts(cls, state):
+        return cls._reading(state, "W")
 
     @staticmethod
     def _clock(state, now, age, key="source_reported_ts"):
         value = state.attributes.get(key) if state and not state.attributes.get("restored") else None
         return value if numeric(value) and 0 < value and 0 <= now-value <= age else None
+
+    def _opening_allowed(self, states, now):
+        # vp_huispiek can lag a short step by two seconds. Count only candidates,
+        # without inferring an actual dispatch from the size of the P1 step.
+        for eid, value in (
+                (self.MODE, "Automatisch"), (self.OWN, "on"), (self.P1, "ok"),
+                ("input_boolean.vp_control_enabled", "on"), ("input_boolean.vp_control_paused", "off"),
+                ("input_select.vp_strategy", "Vooruit plannen")):
+            s = states.get(eid)
+            if not s or s.state != value or s.attributes.get("restored"):
+                return False
+        ack, panel = states.get(self.ACK), states.get("sensor.vp_bediening")
+        peak = states.get("binary_sensor.vp_huispiek")
+        if (self._watts(ack) != 0 or self._clock(ack, now, 16) is None
+                or not panel or panel.attributes.get("restored") or panel.attributes.get("active") is not False
+                or panel.attributes.get("peak_allowed") is not True
+                or not peak or peak.attributes.get("restored") or peak.state not in ("on", "off")):
+            return False
+        return True
+
+    @staticmethod
+    def _plan_forecast(states, now, first_source):
+        quarter = now//900*900
+        policy = states.get("input_select.vp_netverkoop")
+        button = states.get("input_button.vp_netexport_kwartier")
+        if (not policy or policy.attributes.get("restored") or not (policy.state == "Uit"
+                or (policy.state == "Alleen met knop" and button and not button.attributes.get("restored")
+                    and (button.state == "unknown" or 0 < stamp(button.state) < quarter)))):
+            return None
+        plan, session = states.get("sensor.vp_plan"), states.get("input_text.vp_plan_session")
+        if (not plan or plan.attributes.get("restored") or plan.state != "ready"
+                or plan.attributes.get("valid") is not True or not session or session.attributes.get("restored")
+                or plan.attributes.get("session_id") != session.state):
+            return None
+        began = stamp(plan.attributes.get("solve_started_at"))
+        if (not 0 < stamp(session.state) <= began or stamp(plan.attributes.get("valid_until")) != quarter+900
+                or not quarter <= began <= stamp(plan.attributes.get("generated_at")) <= first_source):
+            return None
+        slots = plan.attributes.get("slots")
+        if not isinstance(slots, (list, tuple)) or not slots or not isinstance(slots[0], Mapping):
+            return None
+        row = slots[0]
+        forecast = row.get("forecast_net_w")
+        if (row.get("lookahead") is True and "sale" not in row and numeric(row.get("power_w"))
+                and row["power_w"] == 0 and numeric(forecast) and forecast >= 0
+                and stamp(row.get("start")) == quarter and stamp(row.get("end")) == quarter+900):
+            return forecast, began
+        return None
+
+    def _observe_start(self, states, current):
+        """Current is published last in the normalized W/V/A set. No script or ACK is a P1 vote."""
+        now = current.last_updated.timestamp()
+        power, voltage = states.get(self.GRID), states.get("sensor.vp_voltage")
+        clocks = [self._clock(s, now, 5) for s in (power, voltage, current)]
+        if None in clocks or min(clocks) <= self._through or max(clocks)-min(clocks) > .6:
+            return
+        grid, volts, amps = self._watts(power), self._reading(voltage, "V"), self._reading(current, "A")
+        if (None in (grid, volts, amps) or not 207 <= volts <= 253 or not 0 <= amps <= 100
+                or abs(grid) > (amps+1)*volts):
+            return
+        at = self._through = max(clocks)
+        # A new edge depends on the current plan and P1, even while the ACK
+        # prevents opening. Losing permission alone cannot rearm a high load.
+        plan = self._plan_forecast(states, now, min(clocks))
+        was_above = self._above
+        if plan is not None:
+            self._above = grid-plan[0] >= 500
+        if self._pending:
+            # Keep the original forecast, even if a plan or ACK changed in the meantime.
+            first = dict(self._pending)
+            began = first.pop("plan_ts")
+            elapsed = at-first["p1_ts"]
+            extra = grid-first["forecast_w"]
+            if elapsed <= 1.5:
+                result = "large" if extra >= 1000 else "small" if extra >= 500 else "gone"
+                first.update(next_excess_w=extra, interval_ms=round(elapsed*1000))
+                if plan != (first["forecast_w"], began):
+                    first["comparison"] = result
+                    result = "plan_changed"
+            else:
+                result = "missing"
+            self._starts[result] += 1
+            self._starts["last"] = dict(first, result=result)
+            self._pending = None
+            return
+        if plan is None or was_above:
+            return
+        forecast, began = plan
+        extra = grid-forecast
+        if 500 <= extra < 1000 and self._opening_allowed(states, now):
+            self._pending = dict(p1_ts=at, forecast_w=forecast, excess_w=extra, plan_ts=began)
 
     def _end(self, now, reason):
         if len(self.events) == self.events.maxlen:
@@ -1006,10 +1106,16 @@ class PeakTiming:
 
     def changed(self, states, event):
         """One malformed update can only invalidate the current observation."""
+        shadow = isinstance(event, Mapping) and event.get("entity_id") == self.CURRENT
         try:
+            if shadow:
+                if event.get("new_state"):
+                    self._observe_start(states, event["new_state"])
+                return
             self._record(states, event)
         except (AttributeError, TypeError, ValueError, IndexError, KeyError, OverflowError):
-            self.current = None
+            if not shadow:
+                self.current = None
             self.errors += 1
 
     def _record(self, states, event):
@@ -1076,7 +1182,12 @@ class PeakTiming:
                                            ac_ts=self._clock(ac, now, 16), ac_w=self._watts(ac),
                                            tracker_ts=matched, ack_ts=self._clock(ack, now, 16)))
 
-    def summary(self):
+    def summary(self, now=None):
         from copy import deepcopy
+        from time import time
+        starts = dict(self._starts, pending=self._pending)
+        # Account for complete silence at download time, without a timer or mutating the observer.
+        if self._pending and (time() if now is None else now) > self._pending["p1_ts"]+1.5:
+            starts.update(missing=starts["missing"]+1, last=dict(self._pending, result="missing"), pending=None)
         return deepcopy(dict(time_basis="HA Unix seconds", active=self.current,
-                             events=list(self.events), dropped=self.dropped, errors=self.errors))
+                             events=list(self.events), dropped=self.dropped, errors=self.errors, small_start=starts))

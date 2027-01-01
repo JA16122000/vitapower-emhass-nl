@@ -456,6 +456,17 @@ script:
               - action: input_boolean.turn_off
                 target: {entity_id: input_boolean.vp_remote_owned}
           - stop: 'Opdracht vrijgegeven'
+      # Bij vrijgegeven sturing geen nieuwe nulopdracht op een reeds
+      # verlopen meetset. Dit is alleen een veto. De vrijgave hierboven,
+      # actieve opdrachten en beide drivercontroles blijven ongewijzigd.
+      - condition: template
+        value_template: >-
+          {% set until = state_attr(hw.writer_number,'start_readings_until') %}
+          {% set t = as_timestamp(now()) %}
+          {{ native in [hw.release_option,hw.remote_option] and is_number(states(hw.writer_number))
+             and (native != hw.release_option or physical == 'on' or desired != 0
+                  or mode != 'Automatisch' or until is none
+                  or (until is number and 0 < until-t <= 10)) }}
       # Overname uitsluitend vanuit lokale auto, zonder bestaande externe opdracht.
       - condition: template
         value_template: >-

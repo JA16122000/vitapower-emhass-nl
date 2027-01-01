@@ -120,10 +120,10 @@
 
 {# Capture the actual readback and entry into / exit from the NOM band.
    This trigger only copies data. It cannot dispatch or advance P1. #}
-{% macro nom_feedback(now_s, returns) -%}
+{% macro nom_feedback(now_s, returns, auto=false) -%}
   {% set prev = states('sensor.vp_confirmed_setpoint')|float(none) %}
   {% set old_ac = states('sensor.vp_battery_power')|float(none) %}
-  {% set data = namespace(ok=prev is number and old_ac is number, watts=[]) %}
+  {% set data = namespace(ok=prev is number and old_ac is number, watts=[], stamps=[], p1=[]) %}
   {% for id in ['sensor.vp_confirmed_setpoint','sensor.vp_battery_power'] %}
     {% set src = state_attr(id,'source_entity') %}
     {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
@@ -133,16 +133,45 @@
     {% set data.ok = data.ok and value is number and 0 <= now_s-at <= (8 if loop.first else 2.5)
           and at >= state_attr(id,'source_reported_ts')|float(0) %}
     {% set data.watts = data.watts + [value] %}
+    {% set data.stamps = data.stamps + [at] %}
   {% endfor %}
   {% set edge = data.ok and (prev != data.watts[0]
         or ((old_ac+prev)|abs <= 45) != ((data.watts[1]+prev)|abs <= 45)) %}
-  {% for id in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current'] if edge %}
+  {# In automatic discharge only, copy an in-band report arriving in the
+     last half-second of the tracking interval. The sampler can re-report
+     an unchanged mirror every second, so use the observer's own clock.
+     Neither a real gap nor an already published report qualifies. #}
+  {% set ac_at = data.stamps[1] %}
+  {% set gap = false %}
+  {% if auto and data.ok and not edge and -3680 <= prev <= -50 and (old_ac+prev)|abs <= 45 %}
+    {% set old = state_attr('sensor.vp_battery_power','source_reported_ts')|float(0) %}
+    {% if 0 < old < ac_at and ac_at-old <= 2.5 %}
+      {% set track = states['sensor.vp_peak_tracking'] %}
+      {% set tick = as_timestamp(track.last_reported,0) if track is not none else 0 %}
+      {% set gap = old <= tick and ac_at-tick >= 2 and now_s-tick <= 2.5
+          and track.state|float(none) == -prev and not track.attributes.get('restored',false)
+          and not state_attr('sensor.vp_battery_power','restored')
+          and not state_attr('sensor.vp_confirmed_setpoint','restored')
+          and data.stamps[0] == state_attr('sensor.vp_confirmed_setpoint','source_reported_ts')
+          and states('binary_sensor.vp_dispatch_confirmed') == 'on'
+          and not state_attr('binary_sensor.vp_dispatch_confirmed','restored')
+          and not state_attr('sensor.vp_p1_status','restored') %}
+    {% endif %}
+  {% endif %}
+  {% for id,kind in [('sensor.vp_grid_power','power'), ('sensor.vp_voltage','voltage'),
+                     ('sensor.vp_grid_current','current')] if edge or gap %}
     {% set src = state_attr(id,'source_entity') %}
     {% set raw = states[src] if src is string and src.startswith('sensor.') else none %}
     {% set data.ok = data.ok and raw is not none and not raw.attributes.get('restored',false)
           and is_number(raw.state) and as_timestamp(raw.last_reported,0) == state_attr(id,'source_reported_ts') %}
+    {% if gap and data.ok %}
+      {% set src_value = (reading|as_function)(dict(entity=src,polarity=state_attr(id,'source_polarity')),kind) %}
+      {% set data.ok = src_value is number and src_value == states(id)|float(none) and not state_attr(id,'restored') %}
+      {% set data.p1 = data.p1 + [state_attr(id,'source_reported_ts')] %}
+    {% endif %}
   {% endfor %}
-  {% do returns(edge and data.ok) %}
+  {% do returns(data.ok and (edge or (gap and data.p1|max <= now_s and now_s-data.p1|min <= 2.5
+        and data.p1|max-data.p1|min <= 0.6 and (data.p1|min-ac_at)|abs <= 2))) %}
 {%- endmacro %}
 
 {# A wake-up identifies one sample, never a power command. Skip the extra

@@ -3,9 +3,11 @@
 from __future__ import annotations
 import asyncio
 from collections import deque
-from dataclasses import dataclass
-from datetime import datetime
-from time import monotonic
+from contextlib import asynccontextmanager
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from time import monotonic, monotonic_ns
 from homeassistant.util import dt as dt_util
 from modbus_connection import ModbusError
 from .vendor.protocol.model import READABLE_RANGES
@@ -13,6 +15,150 @@ from .vendor.protocol.model import READABLE_RANGES
 # A live DC reading ends at 0x0126. The charge and discharge limits at
 # 0x012C/0x012D must belong to the same transaction as the SOC and DC data.
 _BATTERY_BLOCK = range(0x0100, 0x012E)
+_SLOW_S = 0.5
+
+
+def _bus_clock():
+    return monotonic_ns() / 1e9
+
+
+def _ms(seconds):
+    return round(seconds * 1000, 2)
+
+
+@dataclass(slots=True)
+class _BusUse:
+    """Local lock and call boundaries only. Never retain arguments or replies."""
+
+    action: str
+    address: int
+    requested: float = 0.0
+    acquired: float | None = None
+    ended: float | None = None
+    gap: tuple | None = None
+    phases: list = field(default_factory=list)
+    clock_error: bool = False
+
+    def now(self):
+        # A diagnostic clock failure must never prevent STOP or mask cancellation.
+        try:
+            return _bus_clock()
+        except Exception:
+            self.clock_error = True
+            return 0.0
+
+    def mark(self, phase, stamp=None):
+        self.phases.append((self.now() if stamp is None else stamp, phase))
+
+    def overlap(self, begin, end):
+        """Only count each phase's intersection with the requested window."""
+        phases = {}
+        until = end
+        for stamp, name in reversed(self.phases):
+            elapsed = until - max(stamp, begin)
+            if elapsed > 0:
+                phases[name] = phases.get(name, 0) + elapsed
+            until = min(until, stamp)
+            if until <= begin:
+                break
+        return {key: _ms(value) for key, value in phases.items() if _ms(value)}
+
+
+class _BusTiming:
+    """Bounded evidence of serialized activity on this driver's lock."""
+
+    def __init__(self):
+        self._active = None
+        self._history = deque(maxlen=32)
+        self._slow = deque(maxlen=24)
+        self._gaps = deque(maxlen=24)
+        self.errors = self.slow_count = self.gap_count = 0
+
+    @asynccontextmanager
+    async def track(self, lock, action, address):
+        use = _BusUse(action, address)
+        use.requested = use.now()
+        result = "interrupted"
+        try:
+            async with lock:
+                use.acquired = use.now()
+                self._active = use
+                use.mark("local", use.acquired)
+                yield use
+                result = "completed"
+        except asyncio.CancelledError:
+            result = "cancelled"
+            raise
+        finally:
+            # Lock already released. A cancelled waiter must leave the
+            # actual holder intact and must never appear as a holder itself.
+            if self._active is use:
+                self._active = None
+            try:
+                use.ended = use.now()
+                if use.clock_error:
+                    self.errors += 1
+                else:
+                    self._record(use, result)
+            except Exception:
+                self.errors += 1
+
+    def _holders(self, begin, end):
+        matches = []
+        for use in (*self._history, self._active):
+            if use is None or use.clock_error:
+                continue
+            left = max(begin, use.acquired)
+            right = min(end, use.ended) if use.ended is not None else end
+            if right > left:
+                matches.append((right - left, use, left, right))
+        # Bound details even after a very long pause. Time outside the
+        # retained evidence cannot be attributed to the bus or scheduler.
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return {
+            "holders": [
+                dict(action=use.action, start_register=use.address,
+                     overlap_ms=_ms(duration), phases_ms=use.overlap(left, right))
+                for duration, use, left, right in matches[:6]
+            ],
+            "other_held_ms": _ms(sum(item[0] for item in matches[6:])),
+            "unattributed_ms": _ms(max(0, end - begin - sum(item[0] for item in matches))),
+        }
+
+    def _window(self, use, request, end):
+        start = use.acquired if use.acquired is not None else end
+        return dict(bus_wait_ms=_ms(start - request),
+                    wait=self._holders(request, start),
+                    held_ms=_ms(end - start) if use.acquired is not None else None,
+                    phases_ms=use.overlap(start, end))
+
+    def _record(self, use, result):
+        if use.ended - use.requested >= _SLOW_S or use.gap is not None:
+            row = dict(at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                       action=use.action, start_register=use.address, result=result)
+            if use.ended - use.requested >= _SLOW_S:
+                self.slow_count += 1
+                self._slow.append(dict(row, **self._window(use, use.requested, use.ended)))
+            if use.gap is not None:
+                # A queued AC poll can predate the last receipt. Its own
+                # post-receipt work belongs to the next interval.
+                previous, receipt, received_at = use.gap
+                request = max(previous, use.requested)
+                self.gap_count += 1
+                self._gaps.append(dict(
+                    row, received_at=received_at.isoformat(timespec="milliseconds"),
+                    interval_ms=_ms(receipt - previous),
+                    before_request_ms=_ms(request - previous),
+                    before_request=self._holders(previous, request),
+                    **self._window(use, request, receipt),
+                ))
+        if use.acquired is not None:
+            self._history.append(use)
+
+    def summary(self):
+        return dict(slow_ms=_ms(_SLOW_S), slow_count=self.slow_count,
+                    slow=deepcopy(list(self._slow)), gap_count=self.gap_count,
+                    ac_gaps=deepcopy(list(self._gaps)), observer_errors=self.errors)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +177,7 @@ class ReadOnlyBus:
     def __init__(self, unit):
         self.__unit = unit
         self._io = asyncio.Lock()
+        self.bus_timing = _BusTiming()
         self._received = {}
         self._serial = 0
         self._closed = False
@@ -65,7 +212,7 @@ class ReadOnlyBus:
                 or not any(lo <= address <= address + count - 1 <= hi
                            for lo, hi in READABLE_RANGES)):
             raise ModbusError("Invalid VitaPower read range")
-        async with self._io:
+        async with self.bus_timing.track(self._io, "poll", address) as use:
             if self._closed:
                 raise ModbusError("Reader stopped")
             self._serial += 1
@@ -75,8 +222,10 @@ class ReadOnlyBus:
             start = monotonic()
             ok = False
             try:
+                use.mark("read", start)
                 block = await self.__unit.read_holding_registers(address, count)
                 end = monotonic()
+                use.mark("local", end)
                 if (self._closed or not isinstance(block, (list, tuple))
                         or len(block) != count
                         or any(type(w) is not int or not 0 <= w <= 65535 for w in block)):
@@ -92,6 +241,7 @@ class ReadOnlyBus:
                     # is an inverter sampling timestamp. Keep no register data.
                     if self.ac_receipts and end - self.ac_receipts[-1] > 3:
                         previous = self.ac_receipts[-1]
+                        use.gap = previous, end, stamp[2]
                         self.ac_gaps.append((
                             stamp[2], round(1000 * (end - previous), 2),
                             round(1000 * (start - previous), 2),

@@ -34,6 +34,14 @@ class ChangeTraceTest(unittest.IsolatedAsyncioTestCase):
     def changes(self):
         return self.trace.diagnostics()["power_changes"]
 
+    async def test_check_reports_firmware_evidence_without_reading_the_device(self):
+        counts = len(self.unit.reads), len(self.unit.writes)
+        for value in (True, False, None):
+            with patch.object(self.ctrl.readings, "firmware", SimpleNamespace(verified=value)):
+                row = self.trace.check(self.ctrl, "first_permit", 0)
+                self.assertIs(row["firmware_verified"], value)
+        self.assertEqual((len(self.unit.reads), len(self.unit.writes)), counts)
+
     async def test_zero_controller_and_bus_wait_are_not_the_ack_or_ac(self):
         self.assertEqual(self.changes()[-1]["request_source"], "select")
         read, write = self.unit.read_holding_registers, self.unit.write_registers
@@ -122,12 +130,39 @@ class ChangeTraceTest(unittest.IsolatedAsyncioTestCase):
         self.ac(0, failed=True)
         self.ac(0)
         self.assertEqual(self.changes()[-1]["result"], "invalid_ac")
+        self.assertEqual(self.changes()[-1]["invalid_ac_reason"], "read_failed")
         self.assertIsNone(self.changes()[-1]["target"])
         await self.ctrl.async_set_setpoint(-650)
         self.advance(3.2)
         self.ac(650)
         self.assertEqual(self.changes()[-1]["result"], "measurement_gap")
         self.assertIsNone(self.changes()[-1]["reaction"])
+
+    async def test_invalid_ac_only_records_a_reason_for_an_open_change(self):
+        now = self.clock.return_value
+        cases = [(None, None, "missing_stamp"), (0, 0, "invalid_stamp"),
+                 (float("nan"), 0, "invalid_stamp"), (now+.1, 0, "future_stamp"),
+                 (now-2.501, 0, "receipt_too_old"), (now, float("inf"), "invalid_watts"),
+                 (now, -4501, "invalid_watts"), (now, "private", "invalid_watts")]
+        for i, (stamp, watts, reason) in enumerate(cases):
+            with self.subTest(reason=reason, case=i):
+                await self.ctrl.async_set_setpoint(-650 if i % 2 else 0)
+                before = self.changes()[-1]
+                self.assertEqual(before["result"], "observing")
+                self.trace.observe_ac(stamp, watts)
+                self.trace.observe_ac(None, None, failed=True)  # Cannot rewrite a closed change.
+                self.assertEqual(self.changes()[-1], dict(before, result="invalid_ac",
+                                                          invalid_ac_reason=reason))
+        json.dumps(self.changes(), allow_nan=False)
+
+    async def test_ac_age_and_watts_limits_remain_inclusive(self):
+        await self.ctrl.async_set_setpoint(0)
+        self.advance(2.6)
+        self.trace.observe_ac(self.clock.return_value-2.5, 4500)
+        self.trace.observe_ac(self.clock.return_value, -4500)
+        row = self.changes()[-1]
+        self.assertEqual(row["ac_timing"]["receipts"], 2)
+        self.assertNotIn("invalid_ac_reason", row)
 
     async def test_release_ends_watch_without_an_additional_zero(self):
         await self.ctrl.async_set_setpoint(0)

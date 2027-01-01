@@ -840,6 +840,36 @@ def _nom_limit(ctrl, power, base, target, ceiling, edge=None):
     return target
 
 
+_DISPATCH_GROUPS = ("battery", "inverter", "system", "dispatch")
+
+
+def _complete_readings(rd, cfg, bus):
+    """Same cache conditions for the two live permits and the idle readiness hint."""
+    return (all(source_available(rd, k) for k in _DISPATCH_GROUPS)
+            and source_available(cfg, "settings") and not rd.data.failed and not cfg.data.failed
+            and 0 <= monotonic() - cfg.data.captured_s["settings"] <= 360
+            and rd._link_errors == bus.failures)
+
+
+def start_readings_until(ctrl):
+    """Veto an idle start on expired cache data. Never grant a dispatch here."""
+    data = ctrl.entry.runtime_data
+    runtime = data.get("driver") if isinstance(data, Mapping) else None
+    rd = ctrl.readings
+    if runtime is None or runtime.controller is not ctrl or runtime.readings is not rd:
+        return 0
+    cfg = runtime.settings
+    if not _complete_readings(rd, cfg, ctrl.device.modbus_unit) or not rd.firmware.verified:
+        return 0
+    # The number follows full reports. AC-only and unchanged HA publications
+    # cannot give battery, system or dispatch another ten seconds.
+    until = min(min(rd.data.captured_s[k] for k in _DISPATCH_GROUPS) + 10,
+                cfg.data.captured_s["settings"] + 360)
+    wall = time()
+    left = until - monotonic()
+    return round(wall + left, 3) if 0 < left <= 10 else 0
+
+
 def permit(ctrl, power, *, rechecking_peak=False):
     ctrl._house_candidate = None
     if getattr(ctrl, "_wake", None) is not None:
@@ -856,10 +886,7 @@ def permit(ctrl, power, *, rechecking_peak=False):
     require(state(h, "input_boolean.vp_calibration_hold").state == "off", "calibration hold")
     require(type(power) is int and not ctrl._stopping and ctrl._started and
             not ctrl._release_pending and ctrl._duration() >= 1, "inactive grant")
-    require(all(source_available(rd, k) for k in ("battery", "inverter", "system", "dispatch"))
-            and source_available(cfg, "settings") and not rd.data.failed and not cfg.data.failed
-            and 0 <= monotonic() - cfg.data.captured_s["settings"] <= 360
-            and rd._link_errors == dev.modbus_unit.failures, "incomplete or old readings")
+    require(_complete_readings(rd, cfg, dev.modbus_unit), "incomplete or old readings")
     require(serial and dev.identity.serial_number == serial
             and dev.serial_number == serial, "identity mismatch")
     wizard, profile, hw, meters, status = installation(h)
