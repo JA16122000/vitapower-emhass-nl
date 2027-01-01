@@ -203,6 +203,7 @@ class PriceSourcesTest(unittest.TestCase):
 
     def test_tibber_selects_only_the_configured_home_in_euro(self):
         package = yaml.safe_load((TEMPLATES.parent / "optional" / "vitapower_tibber.yaml").read_text()
+                                 .replace("!include ../vitapower/prijsbronnen.yaml", "{}")
                                  .replace("!include ../vitapower/tibber.yaml", "{}"))
         response_template = package["template"][0]["actions"][-1]["variables"]["prices"]
         env = NativeEnvironment(undefined=StrictUndefined)
@@ -217,7 +218,10 @@ class PriceSourcesTest(unittest.TestCase):
         ):
             with self.subTest(selected=selected, unit=unit):
                 values = template.render(result=response, home_name=selected, price_sensor="sensor.voorbeeld",
-                                         state_attr=lambda *_: unit)
+                                         state_attr=lambda _, key: unit if key == "unit_of_measurement" else None,
+                                         is_state=lambda *_: True, has_value=lambda _: True,
+                                         tibber_entry="active",
+                                         config_entry_attr=lambda _, key: "loaded" if key == "state" else None)
                 self.assertEqual(values, expected)
 
     def test_explicit_units(self):

@@ -380,7 +380,8 @@ class DispatchTrace:
 
     def capture(self, ctrl, previous, command, start, before, pre_at, pre_clock,
                 after, wrote, outcome, stage, *, wait_started=None, write_started=None,
-                readback_started=None, readback_done=None, permit_sample=None):
+                readback_started=None, readback_done=None, permit_sample=None,
+                late_ack_ms=None):
         """A lost grant is observed only at pre-read. Its end time and cause are unknown."""
         now = monotonic()
         elapsed = pre_clock - self._ack_at if pre_clock is not None and self._ack_at is not None else None
@@ -429,6 +430,9 @@ class DispatchTrace:
                 getattr(battery, "max_charge_power", None)),
             "battery_age_ms": age("battery"), "ac_age_ms": age("inverter"),
         }
+        if late_ack_ms is not None:
+            row["late_ack_ms"] = late_ack_ms
+            self.counters["late_ack_" + outcome] += 1
         _snapshot(row, "pre", before)
         _snapshot(row, "post", after)
         # No power decision here. An inactive register alone cannot distinguish
@@ -630,6 +634,23 @@ class ManagedBus(ReadOnlyBus):
             raise ModbusError('Invalid dispatch reply')
         return tuple(words)
 
+    def _check_late_ack(self, ctrl, command, context):
+        """Verify the original command again. Never renegotiate after FC16."""
+        power = -command.power
+        self.submit_step = "late_permit"
+        self.dispatch_trace.check(ctrl, self.submit_step, power)
+        require(context == ctrl._request_context() and
+                (not power or ctrl._grant_context == context), "request superseded")
+        try:
+            target = permit(ctrl, power)
+        except (CeasePower, IdleTransition, WakeRequired, WakeObservation, KeepZero) as error:
+            # A transition before FC16 can select another command. A pending
+            # write must instead follow the verified release path.
+            raise HomeAssistantError("VitaPower: late confirmation refused") from error
+        require((power == 0 and target is None) or target == command.target_soc,
+                "request superseded")
+        ctrl._check_io_time()
+
     def _forget_inactive(self):
         """Only after a validated physical read with the active bit clear."""
         self.owned = self.pending = self.house_grant = None
@@ -714,7 +735,7 @@ class ManagedBus(ReadOnlyBus):
             start=monotonic()
             previous = self.last_ack_command
             current = reply = pre_at = pre_clock = None
-            permit_sample = None
+            permit_sample = late_ack_ms = None
             write_started = readback_started = readback_done = None
             writes = self.dispatch_writes
             outcome = "failed"
@@ -892,18 +913,35 @@ class ManagedBus(ReadOnlyBus):
                 returning = ctrl._nom_return_at if not command.power and mode and mode.state == "Automatisch" else None
                 if returning is not None:
                     nom_mode = self.nom_mode_since
-                self.pending=tuple(words[:9])
+                epoch, owner = ctrl._epoch, self.owned
+                requested = ctrl.mode, ctrl.setpoint
+                context = ctrl._grant_context if command.power else ctrl._request_context()
+                ctrl._check_io_time()
+                self.pending = expected = tuple(words[:9])
                 self.dispatch_writes += 1
                 self.submit_step = "write"
                 write_started = monotonic()
                 await self._writer.write_registers(DISPATCH_ADDRESS,list(words))
+                # A concurrent explicit release invalidates the grant before
+                # waiting for this lock. Do not reserve time for a revoked ACK.
+                ctrl._check_ready(epoch)
+                write_by = ctrl._begin_confirmation(command.duration)
                 self.submit_step = "readback"
                 readback_started = monotonic()
                 reply=await self._readback()
                 readback_done = monotonic()
+                completed = ctrl._check_io_time()
+                if completed >= write_by:
+                    late_ack_ms = round(1000 * (completed - write_by), 1)
                 self.submit_step = "match_ack"
-                if reply!=self.pending:
+                if reply != expected or self.pending != expected:
                     raise ModbusError('Dispatch readback mismatch')
+                require(not self._closed and self.controller is ctrl and self.owned == owner,
+                        "ownership change")
+                ctrl._check_ready(epoch)
+                if late_ack_ms is not None:
+                    require(requested == (ctrl.mode, ctrl.setpoint), "request superseded")
+                    self._check_late_ack(ctrl, command, context)
                 # Solar-only jobs can start online and become idle much
                 # later. Prove overlap of two real, identical zero holds,
                 # including the time spent waiting for the new readback.
@@ -959,7 +997,7 @@ class ManagedBus(ReadOnlyBus):
                                                 pre_at, pre_clock, reply,
                                                 self.dispatch_writes != writes,
                                                 outcome, self.submit_step,
-                                                permit_sample=permit_sample,
+                                                permit_sample=permit_sample, late_ack_ms=late_ack_ms,
                                                 wait_started=wait_started, write_started=write_started,
                                                 readback_started=readback_started, readback_done=readback_done)
                 except Exception:

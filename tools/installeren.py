@@ -168,7 +168,12 @@ def main():
     parser.add_argument("--bijwerken", action="store_true", help="Werk herkenbare originele distributiebestanden bij")
     args = parser.parse_args()
     try:
-        install(args.bestemming.expanduser(), files(ROOT, args.tibber, args.nordpool),
+        destination = args.bestemming.expanduser()
+        # Neem eerder geïnstalleerde adapters mee bij een gewone update.
+        # Hetzelfde hashbeleid bewaart eigen wijzigingen aan die pakketten.
+        tibber = args.tibber or (args.bijwerken and (destination / "packages/vitapower_tibber.yaml").is_file())
+        nordpool = args.nordpool or (args.bijwerken and (destination / "packages/vitapower_nordpool.yaml").is_file())
+        install(destination, files(ROOT, tibber, nordpool),
                 preview=args.proef, update=args.bijwerken)
     except (OSError, ValueError) as err:
         parser.exit(1, f"Installatie onderbroken. {err}\n")

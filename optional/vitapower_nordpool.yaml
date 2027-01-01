@@ -10,6 +10,7 @@ template:
     actions:
       - variables:
           market: !include ../vitapower/marktcontract.yaml
+          sources: !include ../vitapower/prijsbronnen.yaml
           provider: "{{ states('input_select.vp_price_source') }}"
           first: "{{ today_at().isoformat() }}"
           tomorrow: "{{ (today_at() + timedelta(days=1)).isoformat() }}"
@@ -18,16 +19,33 @@ template:
           next_data: {}
       - variables:
           cfg: "{{ market.get('contracts', {}).get(provider, {}) }}"
+          entry: "{{ market.get('config_entry') }}"
       - variables:
           issue: >-
             {% from 'vp_market.jinja' import config_error %}
-            {{ (config_error | as_function)(cfg) if market.get('config_entry')
-               else 'Vul de Nord Pool-config_entry in' }}
+            {% set profile = sources.get(provider) if sources is mapping else none %}
+            {% if not has_value('input_select.vp_price_source') or state_attr('input_select.vp_price_source', 'restored') %}
+              Geen actieve leverancier
+            {% elif profile is mapping and profile.get('entity') != 'sensor.vp_contracttarief' %}
+              Eigen prijsbron geselecteerd
+            {% elif entry is not string or not entry %}
+              Vul de Nord Pool-config_entry in
+            {% elif config_entry_attr(entry, 'domain') != 'nordpool'
+                  or config_entry_attr(entry, 'state') != 'loaded'
+                  or config_entry_attr(entry, 'disabled_by') is not none %}
+              Nord Pool-koppeling niet actief
+            {% else %}
+              {{ (config_error | as_function)(cfg) }}
+            {% endif %}
+      - variables:
+          price_action: "{{ 'nordpool.get_price_indices_for_date' if not issue else '' }}"
       - if:
           - condition: template
-            value_template: "{{ not issue and cfg.valid_from <= first[:10] <= cfg.valid_through }}"
+            value_template: >-
+              {{ price_action != '' and is_state('input_select.vp_price_source', provider)
+                 and cfg.valid_from <= first[:10] <= cfg.valid_through }}
         then:
-          - action: nordpool.get_price_indices_for_date
+          - action: "{{ price_action }}"
             continue_on_error: true
             data:
               config_entry: "{{ market.config_entry }}"
@@ -39,9 +57,12 @@ template:
       - if:
           - condition: template
             value_template: >-
-              {{ not issue and cfg.valid_from <= tomorrow[:10] <= cfg.valid_through and now().hour >= 12 }}
+              {{ price_action != '' and is_state('input_select.vp_price_source', provider)
+                 and config_entry_attr(entry, 'state') == 'loaded'
+                 and config_entry_attr(entry, 'disabled_by') is none
+                 and cfg.valid_from <= tomorrow[:10] <= cfg.valid_through and now().hour >= 12 }}
         then:
-          - action: nordpool.get_price_indices_for_date
+          - action: "{{ price_action }}"
             continue_on_error: true
             data:
               config_entry: "{{ market.config_entry }}"
@@ -50,6 +71,13 @@ template:
               currency: EUR
               resolution: "{{ cfg.resolution_minutes }}"
             response_variable: next_data
+      # Een bronwissel of uitgeschakelde koppeling tijdens de oproep
+      # maakt ook het al ontvangen antwoord ongeldig.
+      - variables:
+          issue: >-
+            {{ issue if issue or (is_state('input_select.vp_price_source', provider)
+               and config_entry_attr(entry, 'state') == 'loaded'
+               and config_entry_attr(entry, 'disabled_by') is none) else 'Prijsbron gewijzigd' }}
       - variables:
           today_result: >-
             {% from 'vp_market.jinja' import price_day %}
