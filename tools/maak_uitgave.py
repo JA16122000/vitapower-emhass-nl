@@ -25,6 +25,7 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_sleep_choice.py", "test_restart_demand.py", "test_slow_zero.py",
     "test_zero_restart.py",
     "test_b5_ac.py", "test_b5_bus.py", "test_b5_readiness.py", "test_b5_shadow.py",
     "test_b4_confirmation.py", "test_b4_peak_idle.py",

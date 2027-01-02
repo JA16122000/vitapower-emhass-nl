@@ -20,7 +20,8 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import CONTROL_MODES, MAX_CHARGE_W, MODE_AUTO, MODE_OFF, MODE_ON
 from .panel import panel_state
 from .coordinator import VitaPowerConfigEntry, VitaPowerDataUpdateCoordinator
-from .limits import ChargeRestriction, IdleTransition, WakeObservation, WakeRequired, KeepZero, require
+from .limits import (ChargeRestriction, DeferSleepingZero, IdleTransition,
+                     WakeObservation, WakeRequired, KeepZero, require)
 from .vendor.protocol import DispatchCommand, VitaPower
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS
 
@@ -32,6 +33,10 @@ WRITE_TIMEOUT = 3
 # One final FC03 can use the remaining second of the 25 s grant after
 # reserving 3 s for FC16 and 21 s for the command. Never used for writes.
 ACK_WINDOW = 1
+# Budget for an optional renewal only. No change to either I/O deadline.
+ZERO_WRITE_MARGIN = .5
+# Keep at least ten seconds even allowing for a previous delayed confirmation.
+ZERO_HOLD_RESERVE = 10 + WRITE_TIMEOUT + ACK_WINDOW
 
 
 @dataclass
@@ -42,6 +47,7 @@ class _IdleRefresh:
     seen: tuple
     selector: tuple
     first_idle: bool
+    sleeping_context: tuple | None = None
     renewed_mode: int | None = None
     charge_context: tuple | None = None
     continuous_zero: bool = False
@@ -445,12 +451,18 @@ class VitaPowerController:
         """Only release an owned or in-flight command, never an unknown one."""
         # For a planned handoff the controller lock remains held and the bus
         # must revalidate the demand under its lock before writing STOP.
-        handoff, self.zero_handoff = self.zero_handoff, None
+        handoff = self.zero_handoff
+        # A wake rechecks the same live zero under the bus lock. Dropping
+        # its proof here would reject a valid incoming 600 s command.
+        if not for_wake or (handoff is not None and handoff.outgoing):
+            self.zero_handoff = None
         self._release_pending = not for_wake
         bus=self.device.modbus_unit
         if bus.owned is None and bus.pending is None and self.device.dispatch_command is None:
+            self.zero_handoff = None
             self._release_pending=False
             return
+        keep_zero = False
         try:
             async with asyncio.timeout(WRITE_TIMEOUT * 2):
                 await self.device.async_stop_dispatch()
@@ -459,10 +471,22 @@ class VitaPowerController:
                 )
             if list(active) != [0]:
                 raise HomeAssistantError("VitaPower has not confirmed release")
+        except KeepZero:
+            # No write. _keep_zero checks identity and the original deadline
+            # again. Do not refresh the hold or replay the power request.
+            keep_zero = True
+            raise
         except (ModbusError, TimeoutError) as err:
             raise HomeAssistantError("VitaPower release could not be verified") from err
+        finally:
+            if not keep_zero:
+                self.zero_handoff = None
         self._release_pending = False
         if handoff is not None:
+            status = self.entry.runtime_data.get("zero_restart_status")
+            if for_wake and status and status.get("stage") == "observed":
+                # A verified wake release is not an ACK of nonzero power.
+                status.update(stage="wake_released", released=time())
             from .zero_restart import forget
             await forget(self, handoff)
 
@@ -583,6 +607,24 @@ class VitaPowerController:
             raise TimeoutError
         return now
 
+    def _defer_sleeping_zero(self, refresh):
+        """Skip the write only for the same, healthy, automatic sleeping zero."""
+        now = self._check_io_time()
+        if (self._write_timer.when() - now >= ACK_WINDOW + ZERO_WRITE_MARGIN
+                or self.zero_handoff is not None or self._operation_end is not None
+                or self._wake is not None or self._idle_peak is not None
+                or not refresh.first_idle or refresh.deferred_w or self.setpoint
+                or refresh.selector[0] != "Automatisch" or refresh.charge_context
+                or self.device.inverter.ac_power != 0 or getattr(self.device.battery, "dc_power", None) != 0
+                or not 1 <= refresh.previous.duration <= 21
+                or refresh.previous.soc_raw != refresh.command.soc_raw
+                or refresh.seen[0] + refresh.previous.duration - monotonic() < ZERO_HOLD_RESERVE):
+            return False
+        ctx = self._request_context()
+        return (ctx == refresh.sleeping_context and len(ctx) == 13 and ctx[3][0][0] == "Vooruit plannen"
+                and ctx[3][2] is not None and ctx[3][2][0] is False
+                and ctx[7] is True and ctx[8] == 0)
+
     def _begin_confirmation(self, duration: int) -> float:
         """Only after a completed write, protect its one in-flight readback."""
         now = self._check_io_time()
@@ -700,6 +742,11 @@ class VitaPowerController:
                             refresh = _IdleRefresh(command, bus.last_ack_command, bus.last_seen,
                                                    (mode.state, mode.last_changed), first_idle,
                                                    deferred_w=deferred_w)
+                            if (first_idle and not deferred_w and mode.state == "Automatisch"
+                                    and self.device.inverter.work_mode == 0
+                                    and self.device.inverter.ac_power == 0
+                                    and getattr(self.device.battery, "dc_power", None) == 0):
+                                refresh.sleeping_context = self._request_context()
                             if mode.state == "Laden":
                                 context = self._request_context()
                                 intent = context[3][2]
@@ -711,6 +758,20 @@ class VitaPowerController:
                     self._idle_refresh = refresh
                     try:
                         await self._submit(command)
+                    except DeferSleepingZero:
+                        self._check_ready(epoch)
+                        self._check_io_time()
+                        bus.check_wake_zero(self)
+                        require(refresh is not None and refresh.previous is bus.last_ack_command
+                                and refresh.seen is bus.last_seen and requested == 0
+                                and self.zero_handoff is None, "missing zero proof")
+                        # The old hardware clock is the upper bound. A new HA
+                        # request, never a timer, must authorize a later write.
+                        self._expires = min(self._expires, refresh.seen[0] + refresh.previous.duration)
+                        event = self._record_event("idle_zero", stage, "pre_read",
+                                                   "deferred_zero", 0, started)
+                        event.update(work_mode=0, write_attempted=False)
+                        return
                     except KeepZero as decision:
                         require(bool(deferred_w), "request superseded")
                         self._keep_zero(decision, requested, started, epoch)

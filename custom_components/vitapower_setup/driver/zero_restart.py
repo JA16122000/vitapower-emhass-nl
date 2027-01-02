@@ -50,6 +50,7 @@ class Handoff:
     issued: float
     tick: float
     outgoing: bool
+    rest: tuple | None = None
 
     def valid(self):
         elapsed, ticks = time() - self.issued, monotonic() - self.tick
@@ -99,6 +100,51 @@ def _check(ctrl, epoch, context, previous):
     return _identity_for(ctrl.entry)
 
 
+def _reference(plan):
+    """Immutable context only. No watts, setpoint or restorable authorisation."""
+    revision = plan.get("plan_revision")
+    if (isinstance(revision, str) and len(revision) == 16
+            and all(c in "0123456789abcdef" for c in revision)):
+        return revision, timestamp(plan["valid_until"]), plan["price_source"]
+    return None
+
+
+def sleeping_reference(ctrl):
+    """Optional hint for a fresh solve. Never send a command or extend ownership."""
+    if (ctrl is None or ctrl._stopping or ctrl._release_pending or ctrl._wake is not None
+            or ctrl.mode != "on" or ctrl.setpoint != 0 or ctrl._operation_end
+            or ctrl._holding_owned is not None or ctrl._idle_peak is not None
+            or not _zero(ctrl.device) or ctrl.readings.firmware.checking):
+        return None
+    bus = ctrl.device.modbus_unit
+    if bus._closed or bus.controller is not ctrl:
+        return None
+    bus.check_wake_zero(ctrl)
+    now = time()
+    profile = _identity_for(ctrl.entry)[-1]
+    hold = ctrl.zero_handoff
+    if hold is not None:
+        if hold.outgoing or not hold.matches(ctrl, bus.last_ack_command) or not hold.rest:
+            return None
+        revision, end, source = hold.rest
+        until = hold.issued + SECONDS
+    else:
+        plan = state(ctrl.hass, "sensor.vp_plan").attributes
+        row = plan["slots"][0]
+        ref = _reference(plan)
+        if (not ref or plan.get("valid") is not True or plan.get("installation_profile") != profile
+                or plan.get("session_id") != state(ctrl.hass, "input_text.vp_plan_session").state
+                or row.get("lookahead") is not True or row.get("power_w") != 0
+                or "sale" in row or timestamp(row["end"]) != ref[1]):
+            return None
+        revision, end, source = ref
+        until = now + bus.last_ack_command.duration - (monotonic() - bus.last_seen[0])
+    if not end - 900 <= now < min(until, end):
+        return None
+    return dict(revision=revision, end=end, profile=profile, source=source, seen=now,
+                until=min(until, end), origin="restart" if hold else "regular")
+
+
 def _install(ctrl, handoff):
     bus = ctrl.device.modbus_unit
     command = handoff.command
@@ -131,7 +177,8 @@ async def prepare(ctrl):
             current = await bus._readback()
             require(current == bus.owned and _check(ctrl, epoch, context, previous) == identity,
                     "changed zero")
-            hold = Handoff(command, time(), monotonic(), True)
+            ref = _reference(state(ctrl.hass, "sensor.vp_plan").attributes)
+            hold = Handoff(command, time(), monotonic(), True, ref)
             bus.pending = tuple(words[:9])
             bus.dispatch_writes += 1
             await bus._writer.write_registers(DISPATCH_ADDRESS, list(words))
@@ -142,7 +189,7 @@ async def prepare(ctrl):
             try:
                 require(_zero(ctrl.device) and ctrl._epoch == epoch and not ctrl._release_pending,
                         "cancelled")
-                await store.async_save(dict(identity=identity, issued=hold.issued, words=list(reply)))
+                await store.async_save(dict(identity=identity, issued=hold.issued, words=list(reply), rest=ref))
                 confirmed = await bus._readback()
                 require(confirmed == reply and hold.preparing() and ctrl._epoch == epoch
                         and not ctrl._release_pending and not bus._closed
@@ -189,7 +236,15 @@ async def consume(hass, entry, bus, device):
             command = DispatchCommand(power=0, target_soc=round(words[6] * 0.4, 1), duration=SECONDS)
             require(list(command.registers()[:9]) == words and command.runs_on(device.dispatch),
                     "different command")
-            hold = Handoff(command, issued, monotonic() - (time() - issued), False)
+            ref = proof.get("rest")
+            if not (isinstance(ref, (list, tuple)) and len(ref) == 3
+                    and isinstance(ref[0], str) and len(ref[0]) == 16
+                    and all(c in "0123456789abcdef" for c in ref[0])
+                    and type(ref[1]) in (int, float) and ref[1] % 900 == 0
+                    and ref[1] - 900 <= issued < ref[1] and isinstance(ref[2], str)):
+                ref = None
+            hold = Handoff(command, issued, monotonic() - (time() - issued), False,
+                           tuple(ref) if ref else None)
             async with bus._io:
                 if await bus._readback() == tuple(words) and hold.valid():
                     return hold

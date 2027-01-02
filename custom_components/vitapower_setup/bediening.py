@@ -1000,6 +1000,19 @@ class Panel:
                 self.nom_return_from_ts = self.return_to_auto_ts = None
         a.update(return_to_auto_ts=self.return_to_auto_ts, nom_return_from_ts=self.nom_return_from_ts)
         a["house_transition"] = self._house_transition(now, v, a, device)
+        # The normal panel heartbeat already samples this installation. Do not
+        # poll the inverter or add an automation to decide between equal plans.
+        if (auto and not ev_hold and not watts and self.value("sensor.vp_p1_status") == "ok"
+                and self.value("binary_sensor.vp_huispiek") == "off"
+                and self.value("input_boolean.vp_calibration_hold") == "off"):
+            try:
+                from .driver.zero_restart import sleeping_reference
+                reference = sleeping_reference(self.entry.runtime_data["driver"].controller)
+                if reference:
+                    a["sleeping_reference"] = reference
+            except Exception:
+                # No optional hint while data or a live permit is missing.
+                pass
         if self.ev:
             a.update(ev_enabled=True, ev_limit_w=ev_limit, ev_reason=ev_reason)
             if ev_hold:
