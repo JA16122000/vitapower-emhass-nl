@@ -592,13 +592,15 @@ class ManagedBus(ReadOnlyBus):
     async def _poll_extra(self, address, deadline):
         """Yield the existing unit's quiet time to higher-priority traffic."""
         ctrl = self.controller
-        if self._closed or self._io.locked() or ctrl is None or ctrl.busy:
+        if (self._closed or self._io.locked() or ctrl is None or ctrl.busy
+                or getattr(ctrl, "_wake", None) is not None):
             return
         previous = self.sequence, self.dispatch_reads, self.failures
         await asyncio.sleep(0.12)
         extra = self.extra_registers
         if (self._io.locked() or self._closed or ctrl is not self.controller
-                or ctrl.busy or ctrl.hass.is_stopping or not ctrl._started or ctrl._stopping
+                or ctrl.busy or getattr(ctrl, "_wake", None) is not None
+                or ctrl.hass.is_stopping or not ctrl._started or ctrl._stopping
                 or ctrl._release_pending or self.pending is not None
                 or previous != (self.sequence, self.dispatch_reads, self.failures)
                 or (ctrl._expires and ctrl._expires <= deadline)
@@ -615,7 +617,15 @@ class ManagedBus(ReadOnlyBus):
             if (self._closed or ctrl.busy or deadline - monotonic() < TIMEOUT_S + 0.15
                     or previous != (self.sequence, self.dispatch_reads, self.failures)):
                 return
-            await extra._read_one(self._writer, address, timing=use)
+            quiet = getattr(ctrl, "_last_online_zero", None)
+            if (address == 0x044B and quiet and quiet[0] is self.last_seen and self.last_ack_power == 0
+                    and self.last_seen is not None and 0 <= monotonic() - self.last_seen[0] <= 3.0
+                    and self.last_ack_command is not None and self.last_ack_command.duration >= 14
+                    and ctrl._expires > deadline + 3 and ctrl._wake is None and ctrl._quiet_online()
+                    and self.owned is not None and not ctrl.setpoint and ctrl.mode == "on"):
+                await extra._read_one(self._writer, address, timing=use, spare_until=deadline)
+            else:
+                await extra._read_one(self._writer, address, timing=use)
         if self._closed or ctrl.hass.states.get(ENABLE_ENTITY) is not state:
             extra.configure(False)
 
@@ -930,6 +940,15 @@ class ManagedBus(ReadOnlyBus):
                     command = replace(command, power=-target.watts)
                     target = target.target
                 require(target is None or target == command.target_soc, 'request superseded')
+                # Optional renewal on an online inverter. Both permits and a
+                # locked read of all nine words precede this one-shot branch.
+                if (refresh and command is refresh.command and not command.power
+                        and current == self.owned and current[0] == 1
+                        and self.last_seen is refresh.seen and self.last_ack_command is refresh.previous
+                        and ctrl._defer_online_zero(refresh)):
+                    self.check_wake_zero(ctrl)
+                    self.submit_step = "pre_read"
+                    raise DeferSleepingZero("deferred_zero")
                 self.submit_step = "remaining_time"
                 # A slow pre-read can consume whole seconds. Narrow only the
                 # duration, after BOTH checks, without resetting either clock.

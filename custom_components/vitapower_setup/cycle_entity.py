@@ -9,6 +9,10 @@ from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+try:
+    from homeassistant.helpers.event import async_track_state_report_event
+except ImportError:
+    async_track_state_report_event = None
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
@@ -179,7 +183,11 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
         extra = await self.async_get_last_extra_data()
         previous = extra.as_dict() if extra else None
         self.async_on_remove(async_track_state_change_event(self.hass, self._source[0], self._changed))
-        # last_reported advances on unchanged readings without a state_changed event.
+        # Unchanged native AC receipts can be missed by a one-second clock.
+        # Observe only this AC entity. The regular clock remains the gap watchdog.
+        if async_track_state_report_event is not None:
+            self.async_on_remove(async_track_state_report_event(
+                self.hass, self._source[0][0], self._reported_ac))
         self.async_on_remove(async_track_time_interval(self.hass, self._refresh, timedelta(seconds=1)))
         self._sample()
         now = self._status_since = dt_util.utcnow().timestamp()
@@ -207,6 +215,17 @@ class CycleEfficiency(SensorEntity, RestoreEntity):
             self._publish()
         elif event.data.get("entity_id") == self._source[0][0] and (
                 state.attributes.get("vitapower_cadence") == "ac900_soc4500"):
+            self._sample()
+            self._publish()
+
+    @callback
+    def _reported_ac(self, event):
+        if event.data.get("entity_id") != self._source[0][0]:
+            return
+        # Read the actual current state, with its own last_reported only.
+        # _sample validates identity, monotonicity, duplicate stamps and age.
+        power = self.hass.states.get(self._source[0][0])
+        if power and power.attributes.get("vitapower_cadence") == "ac900_soc4500":
             self._sample()
             self._publish()
 

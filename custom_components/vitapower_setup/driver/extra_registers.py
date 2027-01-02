@@ -232,7 +232,7 @@ class ExtraRegisters:
                     return address
         return None
 
-    async def _read_one(self, unit, address, *, timing=None):
+    async def _read_one(self, unit, address, *, timing=None, spare_until=None):
         """Caller owns the managed bus lock. No retries or shared failure stamps."""
         count, interval, keys = _BLOCKS[address]
         started = monotonic()
@@ -256,11 +256,19 @@ class ExtraRegisters:
         block["reads"] += 1
         details = {}
         try:
-            async with asyncio.timeout(TIMEOUT_S):
+            # A single in-flight read of both extended fault masks, only in
+            # verified quiet time. No retry, no cached "off" on a timeout.
+            budget = TIMEOUT_S
+            if (address == 0x044B and spare_until is not None
+                    and all(self.value(key) is not None for key in keys)):
+                budget = max(budget, min(.42, spare_until - monotonic() - .18))
+            async with asyncio.timeout(budget):
                 if timing is not None:
                     timing.mark("read")
                 try:
                     words = await unit.read_holding_registers(address, count)
+                    if address == 0x044B and monotonic() - started >= budget:
+                        raise TimeoutError
                 finally:
                     if timing is not None:
                         timing.mark("local")
