@@ -25,6 +25,9 @@ TOOLS = (
     *PRIOR_HASHES,
 )
 TESTS = (
+    "test_cycle_reports.py", "test_mask_slack.py", "test_p1_edge.py",
+    "test_pair.py", "test_proof.py", "test_reconfirm.py", "test_tail.py",
+    "test_wake_first.py", "test_wake_gap.py", "track.json", "replay1127.py",
     "test_sleep_choice.py", "test_restart_demand.py", "test_slow_zero.py",
     "test_zero_restart.py",
     "test_b5_ac.py", "test_b5_bus.py", "test_b5_readiness.py", "test_b5_shadow.py",
@@ -198,6 +201,9 @@ PUBLIC_DOCS = (
     "docs/releases/2027.1.0b4.md",
     "docs/releases/2027.1.0b5.md",
     "docs/releases/2027.1.0b6.md",
+    "docs/releases/2027.1.0b7.md",
+    "docs/releases/2027.1.0b8.md",
+    "docs/releases/2027.1.0b9.md",
 )
 
 

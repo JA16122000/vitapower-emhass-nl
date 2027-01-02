@@ -82,6 +82,34 @@ template:
     variables:
       hw: !include ../vitapower/hardware.yaml
     actions:
+      # Alleen de weergave. De laatste twee P1-kanalen kunnen nog worden
+      # gepubliceerd wanneer de eerste waarde de rustwaarnemer al wijzigt.
+      # Laat bij een echte fout de gebruikelijke controle direct doorgaan.
+      - if:
+          - condition: template
+            value_template: >-
+              {% set w = state_attr('sensor.vp_grid_power','source_reported_ts') %}
+              {% set v = state_attr('sensor.vp_voltage','source_reported_ts') %}
+              {% set a = state_attr('sensor.vp_grid_current','source_reported_ts') %}
+              {{ trigger is defined and trigger.platform|default('') == 'state'
+                 and trigger.entity_id|default('') == 'binary_sensor.vp_idle_import'
+                 and is_state('sensor.vp_p1_status','ok')
+                 and w is number and v is number and a is number
+                 and is_number(states('sensor.vp_grid_power'))
+                 and is_number(states('sensor.vp_voltage'))
+                 and is_number(states('sensor.vp_grid_current'))
+                 and 0 <= as_timestamp(now())-w <= 5 and w-[v,a]|min > 0.6
+                 and w >= [v,a]|max }}
+        then:
+          - wait_template: >-
+              {% set t = [state_attr('sensor.vp_grid_power','source_reported_ts'),
+                          state_attr('sensor.vp_voltage','source_reported_ts'),
+                          state_attr('sensor.vp_grid_current','source_reported_ts')] %}
+              {{ not is_state('sensor.vp_p1_status','ok') or t|select('number')|list|length != 3
+                 or t|max-t|min <= 0.6 }}
+            timeout:
+              milliseconds: 80
+            continue_on_timeout: true
       - variables:
           snapshot: >-
             {% from 'vitapower_control.jinja' import control_status %}
@@ -232,7 +260,6 @@ automation:
         entity_id: binary_sensor.vp_huispiek
         from: 'on'
         to: 'off'
-        for: '00:00:04'
         id: einde_huispiek
       - trigger: template
         id: gewijzigde_vraag
@@ -298,7 +325,24 @@ automation:
           {{ as_timestamp(states('input_text.vp_plan_session'), 0) > 0 }}
       - condition: template
         value_template: >-
-          {% if trigger is defined and trigger.id | default('') == 'inhalen' %}
+          {% if trigger is defined and trigger.id | default('') == 'einde_huispiek' %}
+            {# Only the actual on -> off edge after support. A disabled
+               controller, maintenance or missing data is not an appliance end. #}
+            {% set edge = as_timestamp(trigger.to_state.last_changed,0) %}
+            {% set t = as_timestamp(now()) %}
+            {% set g = state_attr('sensor.vp_grid_power','source_reported_ts') %}
+            {% set a = state_attr('sensor.vp_battery_power','source_reported_ts') %}
+            {{ is_state('binary_sensor.vp_huispiek','off')
+               and as_timestamp(states['binary_sensor.vp_huispiek'].last_changed,0) == edge
+               and is_state('input_boolean.vp_control_enabled','on')
+               and is_state('input_boolean.vp_control_paused','off')
+               and is_state('input_boolean.vp_calibration_hold','off')
+               and is_state('input_select.vp_mode','Automatisch')
+               and is_state('input_select.vp_strategy','Vooruit plannen')
+               and is_state('sensor.vp_p1_status','ok')
+               and g is number and a is number and 0 <= t-g <= 5 and 0 <= t-a <= 5 and (g-a)|abs <= 2
+               and 0 < as_timestamp(state_attr('sensor.vp_plan','solve_started_at'),0) < edge <= t }}
+          {% elif trigger is defined and trigger.id | default('') == 'inhalen' %}
             {% set p = 'sensor.vp_plan' %}
             {% set now_s = as_timestamp(now()) %}
             {% set began = as_timestamp(state_attr(p,'solve_started_at'),0) %}

@@ -155,6 +155,28 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
             except Exception:
                 _LOGGER.exception('VitaPower AC publication failed')
 
+    def _online_first(self, bus, before, stamp):
+        """Use one normal AC-only publication for the rising online edge.
+
+        No commands here. Keep the old group stamps and the full poll due.
+        Only with valid recent slow reports from AFTER our own release.
+        """
+        ctrl = getattr(bus, "controller", None)
+        wake = getattr(ctrl, "_wake", None)
+        now = monotonic()
+        if (not wake or not wake.released or wake.online_seen or wake.ack is not None
+                or ctrl.busy or ctrl._stopping or ctrl._release_pending
+                or bus.owned is not None or bus.pending is not None or bus._closed
+                or self.firmware.checking or self.firmware.wrong_device
+                or type(self.device.inverter.work_mode) is not int or self.device.inverter.work_mode != 1
+                or not wake.since < stamp <= now < wake.deadline or now - stamp > .5
+                or self._period > .91 or self._period <= 0 or self._next_full <= 0
+                or now-self._next_full > .5 or self.device.dispatch_command is not None):
+            return False
+        return all(wake.since < before.captured_s[name] <= stamp and
+                   now - before.captured_s[name] + self._period <= 5.75
+                   for name in ("battery", "dispatch", "system"))
+
     async def _paced_read(self, bus, previous):
         """Refresh AC first. Every fifth tick also refreshes all other groups."""
         before = getattr(self, 'data', None)
@@ -174,7 +196,8 @@ class VitaPowerDataUpdateCoordinator(DataUpdateCoordinator[ReadingReport]):
         if (stamp is None or report.failed or not self.firmware.verified
                 or self._link_errors != bus.failures):
             self._next_full = 0.0
-        elif monotonic() < self._next_full and start < self._next_full:
+        elif ((monotonic() < self._next_full and start < self._next_full)
+              or self._online_first(bus, before, stamp)):
             # Preserve the receipt times of all slower groups. No new battery
             # sample, dispatch ACK, or firmware evidence is inferred from AC.
             self.ac_only = True

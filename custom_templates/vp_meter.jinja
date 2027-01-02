@@ -32,25 +32,31 @@
     {% set src = state_attr(eid,'source_entity') %}
     {% set st = states[src] if src is string and src.startswith('sensor.') else none %}
     {% set stamp = as_timestamp(st.last_reported,0) if st is not none else 0 %}
-    {% if st is not none and not st.attributes.get('restored',false) and is_number(st.state)
-          and 0 <= now_s-stamp <= 5 and stamp > state_attr(eid,'source_reported_ts')|float(0) %}
+    {% set kind = ['power','voltage','current'][loop.index0] %}
+    {% set numeric = (reading|as_function)(dict(entity=src,polarity=1),kind)
+         if st is not none else none %}
+    {% if numeric is number and 0 <= now_s-stamp <= 5
+          and stamp > state_attr(eid,'source_reported_ts')|float(0) %}
       {% set pending.stamps = pending.stamps + [stamp] %}
     {% endif %}
   {% endfor %}
   {% do returns(pending.stamps|length == 3 and pending.stamps|max-pending.stamps|min <= max_spread) %}
 {%- endmacro %}
 
-{# Wake on complete source loss even before the next clock tick. A partial
-   publication never forms a usable new set by itself. No polling or writes. #}
+{# Explicit loss of even one channel invalidates a frame. Staggered
+   numeric updates cannot trigger this veto. Never poll the meter here. #}
 {% macro p1_source_loss(returns) -%}
-  {% set missing = namespace(count=0) %}
+  {% set missing = namespace(count=0, unavailable=false) %}
   {% for eid in ['sensor.vp_grid_power','sensor.vp_voltage','sensor.vp_grid_current'] %}
     {% set src = state_attr(eid,'source_entity') %}
-    {% if src is string and src.startswith('sensor.') and not is_number(states(src)) %}
-      {% set missing.count = missing.count + 1 %}
+    {% if src is string and src.startswith('sensor.') %}
+      {% if states(src) == 'unavailable' or state_attr(src,'restored') is sameas true %}
+        {% set missing.unavailable = true %}
+      {% endif %}
+      {% if not is_number(states(src)) %}{% set missing.count = missing.count + 1 %}{% endif %}
     {% endif %}
   {% endfor %}
-  {% do returns(missing.count == 3) %}
+  {% do returns(missing.unavailable or missing.count == 3) %}
 {%- endmacro %}
 
 {# A large remaining error may be nearly constant. Wake the existing guarded

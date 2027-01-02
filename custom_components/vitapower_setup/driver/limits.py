@@ -263,6 +263,12 @@ def p1(hass, profile, meters, status, session_start):
                 and finite(sign) and sign in (-1, 1)
                 and attrs.get("source_entity") == src and not isinstance(attrs.get("source_polarity"), bool)
                 and attrs.get("source_polarity") in (sign, str(int(sign))), "meter mapping")
+        # A normalization update can trail a reported outage. Only veto
+        # with the live source. It is never a fallback or a grant.
+        live = hass.states.get(src)
+        if live is not None:
+            require(live.state not in ("unavailable", "unknown", "", None)
+                    and not live.attributes.get("restored"), "P1 source lost")
         sources.add(src)
         if phase != "single":
             row = registry.async_get(src)
@@ -1088,9 +1094,28 @@ def permit(ctrl, power, *, rechecking_peak=False):
             require(not _automatic_sale(h, row, low, b.soc), "inverter not online")
             at = float(state(h, "sensor.vp_grid_power").attributes["source_reported_ts"])
             ac_at = rd.data.captured_s["inverter"]
-            require(0 <= time() - at <= 2.5 and 0 <= monotonic() - ac_at <= 2.5,
-                    "incomplete or old readings")
+            meter_age, ac_age = time() - at, monotonic() - ac_at
             fits = -power <= min(base, base - forecast)
+            if not (0 <= meter_age <= 2.5 and 0 <= ac_age <= 2.5):
+                # Losing the stricter *wake* window is not a reason to
+                # start native discharge. Drop this request, clear the
+                # observation and require a new sustained peak. The bus
+                # rechecks all nine words under lock. No zero renewal.
+                bus = dev.modbus_unit
+                old = bus.last_ack_command
+                dc = getattr(b, "dc_power", None)
+                require(0 <= meter_age <= 5 and 0 <= ac_age <= 5
+                        and abs(meter_age-ac_age) <= 2.5 and fits
+                        and finite(dc) and abs(dc) <= 45 and abs(inv.ac_power) <= 45
+                        and ctrl.mode == "on" and not ctrl.zero_handoff
+                        and not getattr(wake, "released", False)
+                        and old is not None and old.power == 0 and 1 <= old.duration <= 21
+                        and bus.last_seen is not None
+                        and 0 <= monotonic()-bus.last_seen[0] <= old.duration-14,
+                        "incomplete or old readings")
+                demand.peak = ()
+                demand.defer = None
+                raise demand
             if base - forecast >= 500 and fits:
                 demand.peak = (row["end"], forecast, at, ac_at)
             else:

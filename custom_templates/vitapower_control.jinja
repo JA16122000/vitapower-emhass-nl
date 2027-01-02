@@ -583,6 +583,23 @@
              ((watts+45-floor-forecast)/10)|round(0,'ceil')|int * 10 %}
         {% set step = bound if confirmed and ((rising and watts+500 <= bound <= limits.discharge)
               or (partial and 100 < bound < 500 and meter.at >= accepted+3.2 and ac.at >= accepted+3.2)) else none %}
+        {# After the AC plateau is independently established, bind this exact
+           event to the *same* lower, rounded live demand as the normal loop.
+           Keep both independent pairs, the later ACK, all the time gates and
+           the final comparison with the current request. Never widen a step. #}
+        {% if partial and step is number and forecast >= 0 %}
+          {% set tr = states['sensor.vp_peak_tracking'] %}
+          {% set anchor = as_timestamp(tr.last_changed,0) if tr is not none else 0 %}
+          {% set demand = ((ac.value+meter.grid-forecast)/10)|round(0,'floor')|int * 10 %}
+          {% if 100 < demand < step and tr is not none and not tr.attributes.get('restored',false)
+                and tr.attributes.get('unit_of_measurement') == 'W' and tr.state|float(0) == watts
+                and sent <= anchor <= now_s and 0 <= now_s-as_timestamp(tr.last_reported,0) <= 2.5
+                and as_timestamp(tr.last_reported,0) >= ac.at
+                and [meter.at,ac.at]|min >= [anchor,accepted,sent]|max + 3.2
+                and sent <= ack.at <= now_s and now_s-ack.at <= 8 %}
+            {% set step = demand %}
+          {% endif %}
+        {% endif %}
         {% set result = dict(key=key,clocks=clocks,pairs=valid.pairs,floor=floor,step=step,forecast=forecast) %}
         {% do returns(dict(result,ramp=ramp) if ramp is mapping else result) %}
       {% endif %}
@@ -859,7 +876,12 @@
         {% set step = [window.low + (window.plateau_floor if trim_only else window.floor),window.baseline[1]]|min %}
       {% endif %}
     {% endif %}
+    {# A new P1, AC or dispatch report can arrive ahead of the normalized
+       entities. Do not end support on a superseded plateau. #}
+    {% set still_current = tracked and observed and remote == 'on' and -500 < ack.value <= -50
+        and (peak_sources_match|as_function)(now_s,none,-ack.value) %}
     {% do returns(dict(previous=requested.state|float,accepted=ack.value,remote=remote=='on',stable_zero=stable,
+        current_tail=still_current,
         stable_power=running and not trim_only,stable_trim=trim_only,house_ac_since=first if verified and matched else none,
         command_at=as_timestamp(requested.last_changed),accepted_at=as_timestamp(answer.last_changed),
         ac_at=ac.at,meter_at=meter.at,now_s=now_s,charging_since=since,
@@ -1072,9 +1094,29 @@
         and -500 < feedback.previous <= -50 and feedback.accepted == feedback.previous
         and (ac.value + feedback.previous)|abs <= 45
         and [grid.at,ac.at]|min >= [feedback.command_at,feedback.accepted_at]|max + 3.2 %}
+    {# A rest slot can outlive a kettle spike. Return to the actual plan
+       when only a small settled tail remains. Require a complete tracked
+       plateau and a separate readback. Never treat ramp-down as rest. #}
+    {% set anchor = feedback.get('tracking_since') if feedback is mapping else none %}
+    {% set fresh = feedback.get('ack_at') if feedback is mapping else none %}
+    {% set settled_tail = active and row.power_w == 0 and 100 < excess < 500
+        and anchor is number and fresh is number and feedback.remote
+        and feedback.get("current_tail") is sameas true
+        and (excess + feedback.previous)|abs <= 45
+        and -500 < feedback.previous <= -50 and feedback.accepted == feedback.previous
+        and (ac.value + feedback.previous)|abs <= 45
+        and 0 <= feedback.now_s - fresh <= 8 and fresh > anchor
+        and 0 <= feedback.now_s - grid.at <= 1.5 and 0 <= feedback.now_s - ac.at <= 1.5
+        and (grid.at-ac.at)|abs <= 1 and grid.at == feedback.meter_at and ac.at == feedback.ac_at
+        and anchor >= feedback.command_at and [grid.at,ac.at]|min >= [anchor,feedback.accepted_at]|max + 3.2 %}
+    {% set tail = tail or settled_tail %}
     {% set target = [net,excess]|min if net > 0 and
          (excess >= 500 or (active and not tail and excess > 100)) else 0 %}
-    {% if feedback is mapping and (active or target > 0) %}
+    {% if settled_tail %}
+      {# End the temporary contribution only. The normal physical writer and
+         every final permit still apply. No STOP, release, or second writer. #}
+      {% do returns(0) %}
+    {% elif feedback is mapping and (active or target > 0) %}
       {# Assess the end threshold through the same pending-command observation
          as ordinary discharge. A mixed AC/P1 pair must not turn the peak off
          before this observation, or become a second, artificial power cap. #}

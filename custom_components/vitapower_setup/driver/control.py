@@ -48,6 +48,7 @@ class _IdleRefresh:
     selector: tuple
     first_idle: bool
     sleeping_context: tuple | None = None
+    online_context: tuple | None = None
     renewed_mode: int | None = None
     charge_context: tuple | None = None
     continuous_zero: bool = False
@@ -147,6 +148,7 @@ class VitaPowerController:
         self.zero_handoff = None
         self._release_pending = True
         self._idle_followup = None
+        self._last_online_zero = None
         self._idle_refresh = None
         self._charge_hold = None
         self._idle_peak = None
@@ -189,6 +191,7 @@ class VitaPowerController:
             self._cancel_wake()
         self._epoch += 1
         self._idle_followup = None
+        self._last_online_zero = None
         self._idle_refresh = None
         self._grant_context = None
         self._sale_ack = None
@@ -625,6 +628,35 @@ class VitaPowerController:
                 and ctx[3][2] is not None and ctx[3][2][0] is False
                 and ctx[7] is True and ctx[8] == 0)
 
+    def _quiet_online(self):
+        # Consumption of the inverter itself can be visible as a few W.
+        inverter = self.device.inverter
+        dc = getattr(self.device.battery, "dc_power", None)
+        return (inverter.work_mode == 1 and type(dc) in (int, float) and abs(dc) <= 45
+                and type(inverter.ac_power) in (int, float) and abs(inverter.ac_power) <= 45)
+
+    def _defer_online_zero(self, refresh):
+        """One optional renewal, before any write. Neither deadline moves."""
+        now = self._check_io_time()
+        old = self._last_online_zero
+        # A fresh 21 s zero does not need to occupy the bus in the final
+        # 750 ms of the fast AC interval. The original 3 s limit stands.
+        sample = self.readings.data.captured_s.get("inverter")
+        ac_due = (type(sample) in (int, float) and 2.25 <= monotonic() - sample < 3)
+        ctx = refresh.online_context
+        if (ctx is None or not old or old[0] is not refresh.seen or old[1] != ctx
+                or self._request_context() != ctx or not self._quiet_online()
+                or (self._write_timer.when() - now >= 2.25 and not ac_due)
+                or self.zero_handoff is not None or self._operation_end is not None
+                or self._wake is not None or self._idle_peak is not None or self.setpoint
+                or refresh.first_idle or refresh.deferred_w or refresh.charge_context
+                or refresh.selector[0] != "Automatisch" or not 1 <= refresh.previous.duration <= 21
+                or refresh.previous.soc_raw != refresh.command.soc_raw
+                or refresh.seen[0] + refresh.previous.duration - monotonic() < ZERO_HOLD_RESERVE):
+            return False
+        return (len(ctx) == 13 and ctx[3][0][0] == "Vooruit plannen" and ctx[3][2] is not None
+                and ctx[3][2][0] is False and ctx[7] is True and ctx[8] == 0)
+
     def _begin_confirmation(self, duration: int) -> float:
         """Only after a completed write, protect its one in-flight readback."""
         now = self._check_io_time()
@@ -747,6 +779,8 @@ class VitaPowerController:
                                     and self.device.inverter.ac_power == 0
                                     and getattr(self.device.battery, "dc_power", None) == 0):
                                 refresh.sleeping_context = self._request_context()
+                            if not first_idle and mode.state == "Automatisch" and self._quiet_online():
+                                refresh.online_context = self._request_context()
                             if mode.state == "Laden":
                                 context = self._request_context()
                                 intent = context[3][2]
@@ -770,7 +804,8 @@ class VitaPowerController:
                         self._expires = min(self._expires, refresh.seen[0] + refresh.previous.duration)
                         event = self._record_event("idle_zero", stage, "pre_read",
                                                    "deferred_zero", 0, started)
-                        event.update(work_mode=0, write_attempted=False)
+                        self._last_online_zero = None
+                        event.update(work_mode=self.device.inverter.work_mode, write_attempted=False)
                         return
                     except KeepZero as decision:
                         require(bool(deferred_w), "request superseded")
@@ -780,6 +815,11 @@ class VitaPowerController:
                         self._idle_refresh = None
                         self._charge_owned = None
                         self._sale_owned = None
+                    self._last_online_zero = None
+                    if (refresh and refresh.online_context and epoch == self._epoch
+                            and self._quiet_online() and bus.last_ack_power == 0
+                            and refresh.online_context == self._request_context()):
+                        self._last_online_zero = (bus.last_seen, refresh.online_context)
                     previous_hold, self._charge_hold = self._charge_hold, None
                     if (refresh and refresh.charge_context and refresh.continuous_zero
                             and epoch == self._epoch and refresh.charge_context == self._request_context()):
