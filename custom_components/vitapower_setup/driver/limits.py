@@ -46,6 +46,10 @@ class IdleTransition(HomeAssistantError):
     """Require proof of a still active, owned zero before any idle renewal."""
 
 
+class DeferSleepingZero(HomeAssistantError):
+    """The locked pre-read verified the previous zero. No new write or ACK."""
+
+
 class WakeObservation(HomeAssistantError):
     """Observe an already released automatic wake. Never a zero permit."""
     verified_inactive = False

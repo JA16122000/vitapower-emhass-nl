@@ -14,7 +14,7 @@ from .extra_registers import ENABLE_ENTITY, TIMEOUT_S, ExtraRegisters
 from .passive import ReadOnlyBus
 from .panel import panel_state
 from .vendor.protocol.dispatch import DISPATCH_ADDRESS,STOP_REGISTERS,DispatchCommand
-from .limits import (CeasePower, ChargeHandover, IdleTransition, WakeObservation, WakeRequired,
+from .limits import (CeasePower, ChargeHandover, DeferSleepingZero, IdleTransition, WakeObservation, WakeRequired,
                      KeepZero, NomLimit, SaleHandover, observe_nom_match, permit, require)
 
 
@@ -399,7 +399,8 @@ class DispatchTrace:
         """A lost grant is observed only at pre-read. Its end time and cause are unknown."""
         now = monotonic()
         elapsed = pre_clock - self._ack_at if pre_clock is not None and self._ack_at is not None else None
-        self._ack_at = now if outcome == "accepted" else None
+        if outcome != "deferred_zero":
+            self._ack_at = now if outcome == "accepted" else None
         dev = ctrl.device
         battery = getattr(dev, "battery", None)
         soc = _number(getattr(battery, "soc", None))
@@ -478,6 +479,8 @@ class DispatchTrace:
             self.counters["observer_errors"] += 1
         self._step(dict(event="transport", **row), inactive or outcome == "released")
         self.counters["observed"] += 1
+        if outcome == "deferred_zero":
+            self.counters["deferred_zero"] += 1
         if same:
             self.counters["same_power_target"] += 1
         if inactive or outcome in ("failed", "soc_stop"):
@@ -894,6 +897,12 @@ class ManagedBus(ReadOnlyBus):
                     if deferred and monotonic() - self.last_seen[0] < min(5, ack.duration / 2):
                         raise KeepZero(deferred)
                     idle_mode = ctrl.device.inverter.work_mode
+                    # Both permits saw sleep. The locked read matched all nine
+                    # words. Do not begin an optional write with little time
+                    # left when the existing hold still has ample time.
+                    if idle_mode == 0 and ctrl._defer_sleeping_zero(refresh):
+                        self.submit_step = "pre_read"
+                        raise DeferSleepingZero("deferred_zero")
                     target = None
                 else:
                     if refresh is not None and refresh.first_idle:
@@ -1009,7 +1018,9 @@ class ManagedBus(ReadOnlyBus):
             except BaseException as error:
                 use.mark("local")
                 self.house_grant = None
-                if isinstance(error, KeepZero):
+                if isinstance(error, DeferSleepingZero):
+                    outcome = "deferred_zero"
+                elif isinstance(error, KeepZero):
                     outcome = "wake_online" if str(error) == "online" else str(error)
                 elif isinstance(error, WakeRequired):
                     outcome = "wake_required"

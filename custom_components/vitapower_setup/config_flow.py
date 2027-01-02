@@ -26,7 +26,7 @@ from .setup_files import FUSE_RATINGS, INSTALLATION_PROFILES, ConfigConflict, pr
 FORM_LINKS = {
     "user": {"guide_url": REPOSITORY+"#readme"},
     "install": {
-        "files_url": REPOSITORY+"/releases/download/v2027.1.0b8/Home-Assistant-installatie.zip",
+        "files_url": REPOSITORY+"/releases/download/v2027.1.0b9/Home-Assistant-installatie.zip",
         "tools_url": "https://my.home-assistant.io/redirect/tools_yaml/",
         "card_url": "https://github.com/cataseven/Statistics-Graph-Chart-Card",
     },

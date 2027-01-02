@@ -812,6 +812,109 @@ def validate(result, rows, body, started, finished, lookahead=False, *, physical
             "generated_at": iso(finished), "valid_until": iso(rows[0]["t"] + STEP), "slots": slots}
 
 
+def rest_choice(rows, slots, result, model, body, reference, source, session, now):
+    """Move the whole marginal discharge, or nothing. No extra solve or writer.
+
+    P_batt is already scaled to 15 minutes, including the partial first slot.
+    Keep raw Wh throughout. Only move into unused, equally or better priced
+    house demand before any charge, export or reserve action. The cumulative
+    SOC difference must return to zero before leaving this simple prefix.
+    """
+    if not isinstance(reference, dict) or not slots or slots[0]["power_w"] >= 0:
+        return None
+    ref, price = reference, rows[0]["price"]
+    end = rows[0]["t"] + STEP
+    prof = model.get("installation_profile")
+    if (ref.get("origin") not in ("regular", "restart") or not prof or ref.get("profile") != prof
+            or ref.get("source") != source or not isinstance(ref.get("revision"), str)
+            or len(ref["revision"]) != 16 or any(c not in "0123456789abcdef" for c in ref["revision"])
+            or ref.get("end") != end or not rows[0]["t"] <= now < end
+            or not timestamp(session) <= ref["seen"] <= now < ref["until"] <= end
+            or now - ref["seen"] > 10 or price < 0
+            or body["set_nodischarge_to_grid"] is not True or body["number_of_batteries"] != 1
+            or body["number_of_deferrable_loads"] or any(body["weight_battery_discharge"])
+            or slots[0].get("reserve_credit_wh") != 0 or slots[0].get("reserve_status")):
+        return None
+    plan = result["plan"]
+    initial = number(plan[0]["P_batt"], "Ontlading")
+    if initial <= 0:
+        return None
+    remaining = initial
+    cap, eta = model["capacity_wh"], model["discharge_efficiency"]
+    delta, changes, saving = 0., [], 0.
+    soc = body["soc_init"]
+    for i, slot in enumerate(slots):
+        raw = number(plan[i]["P_batt"], "Ontlading")
+        net = body["load_power_forecast"][i] - body["pv_power_forecast"][i]
+        if ("sale" in slot or slot["reserve_charge_w"] or raw < -1e-6
+                or net <= 0 or body["battery_discharge_availability"][i] != 1
+                or plan[i]["optim_status"] != "Optimal"
+                or net > body["maximum_power_from_grid"][i] + 1e-6
+                or not slot.get("lookahead") or raw > net + .01):
+            return None
+        # Check the solver's actual energy accounting. A model with different
+        # conversion losses must stay with its original answer.
+        soc -= raw / (4 * cap * eta)
+        if abs(soc - number(plan[i]["SOC_opt"], "SOC")) > .0001:
+            return None
+        if not i:
+            delta = initial
+            watts = 0
+        else:
+            room = max(0., min(net, model["discharge_w"] * eta) - raw)
+            take = min(remaining, room) if rows[i]["price"] >= price else 0.
+            remaining -= take
+            saving += take * (rows[i]["price"] - price) / 4000
+            delta -= take
+            watts = -round(raw + take)
+        level = soc + delta / (4 * cap * eta)
+        if not model["soc_min"]/100 - 1e-7 <= level <= model["soc_max"]/100 + 1e-7:
+            return None
+        changes.append((watts, round(100 * level, 2) if remaining else slot["soc_end_pct"]))
+        if not remaining:
+            break
+    if remaining or abs(delta) > 1e-7 or saving < 0:
+        return None
+    alternative = [dict(s) for s in slots]
+    for s, (watts, pct) in zip(alternative, changes):
+        s.update(power_w=watts, ordinary_power_w=watts, soc_end_pct=pct, ordinary_soc_end_pct=pct)
+    alternative[0].update(sleep_choice=ref["origin"], sleep_revision=ref["revision"],
+                          solver_power_w=slots[0]["power_w"], moved_wh=round(initial / 4, 6),
+                          saving_eur=round(saving, 10), moved_until=slots[len(changes)-1]["end"])
+    return alternative
+
+
+def sleeping_alternative(ha, rows, slots, response, model, body, source, session, tz, buffer_wh):
+    """A missing hint cannot invalidate or authorize an otherwise valid plan."""
+    try:
+        panel = ha.state("sensor.vp_bediening")
+        attrs = panel["attributes"]
+        if (panel["state"] in ("unknown", "unavailable") or attrs.get("restored")
+                or attrs.get("active") is not False or attrs.get("recovery_w") != 0):
+            return None
+        alt = rest_choice(rows, slots, response, model, body, attrs.get("sleeping_reference"),
+                          source, session, datetime.now(UTC).timestamp())
+        if alt:
+            # Reject a different sale/reserve decision, even in a future slot.
+            ordinary = [dict(s, power_w=s["ordinary_power_w"], soc_end_pct=s["ordinary_soc_end_pct"])
+                        for s in alt]
+            add_reserve_charge(rows, ordinary, model, 0, timestamp(slots[0]["start"]) +
+                               STEP - slots[0]["modeled_seconds"])
+            if any(a["reserve_charge_w"] != b["reserve_charge_w"] for a, b in zip(ordinary, slots)):
+                return None
+            offers = sale_opportunities(rows, model, tz, buffer_wh, alt)
+            for s, offer in zip(alt, offers):
+                if offer:
+                    offer["floor_pct"] = max(offer["floor_pct"], s["peak_reserve_soc_pct"])
+                if (offer or None) != s.get("sale"):
+                    return None
+            alt[0]["solar_charge_soc_limit"] = solar_charge_ceiling(alt, model, 100 * body["soc_init"])
+            return alt
+    except PLAN_ERRORS:
+        return None
+    return None
+
+
 def solar_charge_ceiling(slots, model, soc):
     """Room for unexpected PV in the idle quarter, valued against later grid purchases."""
     current = slots[0]
@@ -960,6 +1063,10 @@ def run(config_path, *, reserve_updates=None, bindings=None, solve_deadline=None
                 offer["floor_pct"] = max(offer["floor_pct"], slot["peak_reserve_soc_pct"])
                 slot["sale"] = offer
         if enabled and reserve_available:
+            if automatic_since and credit == 0 and slots[0]["power_w"] < 0:
+                alt = sleeping_alternative(ha, rows, slots, response, model, body, source, session_id, tz, buffer_wh)
+                if alt:
+                    result["slots"] = alt
             first = result["slots"][0]
             record = dict(profile=model.get("installation_profile"), cap=model["capacity_wh"],
                           credit=credit, started=started, at=soc_at, soc=soc, until=start+STEP,

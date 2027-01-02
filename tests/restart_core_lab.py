@@ -196,11 +196,26 @@ def idle_inputs(hass, entry):
     edge = int(now // 900) * 900
     def iso(t):
         return datetime.fromtimestamp(t, timezone.utc).isoformat()
-    put("sensor.vp_plan", "ready", dict(valid=True, installation_profile=PROFILE,
+    put("sensor.vp_plan", "ready", dict(valid=True, installation_profile=PROFILE, plan_revision="ab"*8,
         session_id=hass.states.get("input_text.vp_plan_session").state, price_source="Test",
         prices_updated_at=hass.states.get("sensor.vp_prices").last_updated.isoformat(),
         solve_started_at=iso(now), generated_at=iso(now), valid_until=iso(edge+900),
         slots=[dict(start=iso(edge), end=iso(edge+900), power_w=0, band="middle", lookahead=True)]))
+
+
+def prove_choice(ctrl, expected):
+    from custom_components.vitapower_setup.driver.zero_restart import sleeping_reference
+    from test_sleep_choice import proposal, plan
+    ref = sleeping_reference(ctrl)
+    assert ref and ref["origin"] == expected and ref["revision"] == "ab"*8, ref
+    now = time.time()
+    args = proposal(now, PROFILE, seconds=900-now%900)
+    result = plan.rest_choice(**args, reference=ref)
+    assert result and result[0]["power_w"] == 0 and result[0]["solver_power_w"] == -65
+    args["rows"][2]["price"] = .29
+    assert plan.rest_choice(**args, reference=ref) is None
+    report("rest", expected, "proposed_W", -65, "chosen_W", 0,
+           "shift_Wh", result[0]["moved_wh"], "cheaper-later retains demand")
 
 
 async def exercise(boot, action, previous):
@@ -308,6 +323,8 @@ async def exercise(boot, action, previous):
             if action in ("stock_sleep", "stock_resume"):
                 assert hass.services.has_service(DOMAIN, "prepare_zero_restart")
                 idle_inputs(hass, entry)
+                if action == "stock_resume":
+                    prove_choice(ctrl, "restart")
                 await ctrl.async_set_setpoint(0)
                 if action == "stock_sleep":
                     await ctrl.async_set_mode("on")
@@ -322,6 +339,7 @@ async def exercise(boot, action, previous):
                     await ctrl.async_set_setpoint(0)
                 else:
                     assert len(unit.writes) == 1 and 0 < unit.current()[8] <= 21
+                    prove_choice(ctrl, "regular")
                 assert all(x[0] == 1 and x[2] == 32000 for x in unit.writes)
                 report(action, "confirmed without STOP", [x[8] for x in unit.writes])
                 start = len(unit.writes)
